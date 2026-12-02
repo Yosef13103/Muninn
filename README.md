@@ -1,6 +1,6 @@
 # Muninn
 
-**Never lose a moment.**
+**Never lose a memory.**
 
 A lightweight, open-source instant replay application for Windows, currently in private development.
 

@@ -33,7 +33,7 @@ def outline(text, weight, size, x, y, spacing, color):
 inter = (svg / "wordmark-dark.svg").read_text(encoding="utf-8")
 # Preserve the exact approved artwork, including its raven path.
 mark = inter.split('<g fill="#F8F7FC">', 1)[0].split('viewBox="0 0 455 135">', 1)[1]
-jakarta = '<svg xmlns="http://www.w3.org/2000/svg" width="455" height="135" viewBox="0 0 455 135">' + mark + outline("Muninn", 800, 68, 145, 76, -1.7, "#F8F7FC") + outline("Never lose a moment.", 400, 23, 146, 111, -0.25, "#BDB3D3") + "</svg>"
+jakarta = '<svg xmlns="http://www.w3.org/2000/svg" width="455" height="135" viewBox="0 0 455 135">' + mark + outline("Muninn", 800, 68, 145, 76, -1.7, "#F8F7FC") + outline("Never lose a memory.", 400, 23, 146, 111, -0.25, "#BDB3D3") + "</svg>"
 (svg / "wordmark-jakarta-dark.svg").write_text(jakarta, encoding="utf-8")
 def inner(s): return s[s.index(">")+1:s.rindex("</svg>")]
 comparison = '<svg xmlns="http://www.w3.org/2000/svg" width="550" height="340" viewBox="0 0 550 340"><rect width="550" height="340" rx="16" fill="#171420"/><g transform="translate(24 24)">' + inner(inter) + '</g><text x="170" y="156" fill="#BDB3D3" font-size="14" font-family="Segoe UI, sans-serif">Inter Display ExtraBold — approved reference</text><g transform="translate(24 180)">' + inner(jakarta) + '</g><text x="170" y="321" fill="#BDB3D3" font-size="14" font-family="Segoe UI, sans-serif">Plus Jakarta Sans ExtraBold — candidate</text></svg>'
