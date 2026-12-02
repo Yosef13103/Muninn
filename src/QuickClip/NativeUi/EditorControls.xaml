@@ -1,0 +1,419 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Deferred styles resolve BasedOn/StaticResource inside this dictionary only, so the shared design tokens are merged here. -->
+    <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Design.xaml"/></ResourceDictionary.MergedDictionaries>
+
+    <!-- Clip view (Watch / Quick edit / Advanced) controls converted from the approved
+         muninn-v2.css: .seg.ws, .btn.sm, .kbd, .titlebtn, .mx/.mb, .ms, .rchip and range inputs.
+         Merge after Design.xaml; every brush is a DynamicResource so theme switches apply. -->
+
+    <!-- .seg host: sunken, radius 8, 1 DIP inset line. Child margins supply the 2 DIP padding and gap. -->
+    <Style x:Key="EdSegHost" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource Sunken}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="8"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+
+    <!-- .seg button: 26 DIP, radius 6, 12/500, fg2 -> fg1; on = raised2. -->
+    <Style x:Key="EdSegButton" TargetType="{x:Type RadioButton}">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="Height" Value="26"/>
+        <Setter Property="Margin" Value="1"/>
+        <Setter Property="Padding" Value="10,0"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{DynamicResource Fg2}"/>
+        <Setter Property="FontFamily" Value="{DynamicResource UiFont}"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="FontWeight" Value="Medium"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource FocusRing}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type RadioButton}">
+                    <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True">
+                            <ContentPresenter.Resources><Style TargetType="{x:Type TextBlock}"/></ContentPresenter.Resources>
+                        </ContentPresenter>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource Fg1}"/></Trigger>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Raised2}"/>
+                <Setter Property="Foreground" Value="{DynamicResource Fg1}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- .seg button as an invokable command (workspace selector). Tag="on" marks the current workspace. -->
+    <Style x:Key="EdSegCommand" TargetType="ButtonBase" BasedOn="{StaticResource ButtonCore}">
+        <Setter Property="Height" Value="26"/>
+        <Setter Property="Margin" Value="1"/>
+        <Setter Property="Padding" Value="10,0"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{DynamicResource Fg2}"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="FontWeight" Value="Medium"/>
+        <Setter Property="Template" Value="{StaticResource ButtonTemplateR6}"/>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource Fg1}"/></Trigger>
+            <Trigger Property="Tag" Value="on">
+                <Setter Property="Background" Value="{DynamicResource Raised2}"/>
+                <Setter Property="Foreground" Value="{DynamicResource Fg1}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <!-- Workspace selector command whose "on" background is the shared sliding indicator (ModeSelector). -->
+    <Style x:Key="EdSegCommandFlat" TargetType="ButtonBase" BasedOn="{StaticResource ButtonCore}">
+        <Setter Property="Height" Value="26"/>
+        <Setter Property="Margin" Value="1"/>
+        <Setter Property="Padding" Value="10,0"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{DynamicResource Fg2}"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="FontWeight" Value="Medium"/>
+        <Setter Property="Template" Value="{StaticResource ButtonTemplateR6}"/>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource Fg1}"/></Trigger>
+            <Trigger Property="Tag" Value="on"><Setter Property="Foreground" Value="{DynamicResource Fg1}"/></Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- Original QuickClip TimelineDivider: 1 DIP rule with a 44x4 grip; accent on hover/focus, 6 DIP while dragging. -->
+    <Style x:Key="EdSplitRows" TargetType="{x:Type Thumb}">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="Height" Value="12"/>
+        <Setter Property="Cursor" Value="SizeNS"/>
+        <Setter Property="Focusable" Value="True"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Thumb}">
+                    <Grid Background="Transparent">
+                        <Border x:Name="Rule" Height="1" VerticalAlignment="Center" Margin="12,0" Background="{DynamicResource Line}"/>
+                        <Border x:Name="Grip" Width="44" Height="4" CornerRadius="2" Background="{DynamicResource Line2}"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource AccentFg}"/></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource AccentFg}"/></Trigger>
+                        <Trigger Property="IsDragging" Value="True"><Setter TargetName="Grip" Property="Height" Value="6"/><Setter TargetName="Grip" Property="Background" Value="{DynamicResource AccentFg}"/></Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Grip" Property="Opacity" Value="0.4"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <!-- Original InspectorDivider, as a vertical grip between the preview and the inspector. -->
+    <Style x:Key="EdSplitColumns" TargetType="{x:Type Thumb}">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="Width" Value="10"/>
+        <Setter Property="Cursor" Value="SizeWE"/>
+        <Setter Property="Focusable" Value="True"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Thumb}">
+                    <Grid Background="Transparent">
+                        <Border x:Name="Grip" Width="4" Height="44" CornerRadius="2" Background="Transparent"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource AccentFg}"/></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource AccentFg}"/></Trigger>
+                        <Trigger Property="IsDragging" Value="True"><Setter TargetName="Grip" Property="Width" Value="6"/><Setter TargetName="Grip" Property="Background" Value="{DynamicResource AccentFg}"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- .btn.sm: 26 DIP, radius 7, 12/500, raised. -->
+    <ControlTemplate x:Key="EdButtonTemplateR7" TargetType="ButtonBase">
+        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="7"
+                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" SnapsToDevicePixels="True">
+            <ContentPresenter Margin="{TemplateBinding Padding}" Focusable="False" RecognizesAccessKey="True"
+                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+        </Border>
+    </ControlTemplate>
+    <Style x:Key="EdSmallButton" TargetType="ButtonBase" BasedOn="{StaticResource StandardButton}">
+        <Setter Property="Height" Value="{DynamicResource NativeSettingsHeight26}"/>
+        <Setter Property="MinWidth" Value="{DynamicResource NativeSettingsHeight26}"/>
+        <Setter Property="Padding" Value="9,0"/>
+        <Setter Property="FontSize" Value="{DynamicResource NativeSettingsText12}"/>
+        <Setter Property="Template" Value="{StaticResource EdButtonTemplateR7}"/>
+    </Style>
+    <Style x:Key="EdSmallGhostButton" TargetType="ButtonBase" BasedOn="{StaticResource GhostButton}">
+        <Setter Property="Height" Value="{DynamicResource NativeSettingsHeight26}"/>
+        <Setter Property="MinWidth" Value="{DynamicResource NativeSettingsHeight26}"/>
+        <Setter Property="Padding" Value="9,0"/>
+        <Setter Property="FontSize" Value="{DynamicResource NativeSettingsText12}"/>
+        <Setter Property="Template" Value="{StaticResource EdButtonTemplateR7}"/>
+    </Style>
+    <!-- .btn.icon.on / .btn.sm.on: accent tint with accent line while checked. -->
+    <Style x:Key="EdToggleIcon" TargetType="{x:Type ToggleButton}" BasedOn="{StaticResource GhostButton}">
+        <Setter Property="Width" Value="32"/>
+        <Setter Property="Padding" Value="0"/>
+    </Style>
+    <Style x:Key="EdSmallToggle" TargetType="{x:Type ToggleButton}" BasedOn="{StaticResource EdSmallGhostButton}"/>
+
+    <!-- .kbd -->
+    <Style x:Key="EdKbd" TargetType="Border" BasedOn="{StaticResource ShellKeycap}"/>
+    <Style x:Key="EdKbdText" TargetType="TextBlock" BasedOn="{StaticResource ShellKeycapText}"/>
+
+    <!-- .titlebtn: 30 DIP, radius 8, 15/600; edit glyph appears on hover. -->
+    <Style x:Key="EdTitleButton" TargetType="ButtonBase" BasedOn="{StaticResource ButtonCore}">
+        <Setter Property="Height" Value="30"/>
+        <Setter Property="Padding" Value="8,0"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="FontSize" Value="15"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="MaxWidth" Value="340"/>
+        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource Raised}"/></Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- .mx .mb: 24 DIP track mute toggle. Checked = track enabled; unchecked strikes the name. -->
+    <Style x:Key="EdMixerToggle" TargetType="{x:Type CheckBox}">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="Width" Value="24"/>
+        <Setter Property="Height" Value="24"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Cursor" Value="Arrow"/>
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource FocusRing}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type CheckBox}">
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource Raised2}"/></Trigger>
+                        <Trigger Property="IsChecked" Value="False"><Setter TargetName="Bd" Property="Opacity" Value="0.55"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- .cb (original EditorTrackCheck): 18 DIP, radius 5, 1.5 DIP fg3 ring; checked = accent with a white check. -->
+    <Style x:Key="EdCheck" TargetType="{x:Type CheckBox}">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="Width" Value="24"/>
+        <Setter Property="Height" Value="24"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource FocusRing}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type CheckBox}">
+                    <Grid Background="Transparent">
+                        <Border x:Name="Box" Width="18" Height="18" CornerRadius="5" BorderThickness="1.5" BorderBrush="{DynamicResource Fg3}" Background="Transparent"/>
+                        <Path x:Name="Mark" Data="M4.5,9.5 L7.5,12.5 L13.5,5.5" Stroke="White" StrokeThickness="2" Width="18" Height="18" Visibility="Collapsed" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Box" Property="Background" Value="{DynamicResource Accent}"/>
+                            <Setter TargetName="Box" Property="BorderThickness" Value="0"/>
+                            <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Fg2}"/></Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- .ms: 22 DIP M / S lane toggles. -->
+    <Style x:Key="EdLaneToggle" TargetType="{x:Type ToggleButton}">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="Width" Value="22"/>
+        <Setter Property="Height" Value="22"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="Background" Value="{DynamicResource Raised}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Fg2}"/>
+        <Setter Property="FontFamily" Value="{DynamicResource UiFont}"/>
+        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="FontWeight" Value="Bold"/>
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource FocusRing}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type ToggleButton}">
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <ContentPresenter.Resources><Style TargetType="{x:Type TextBlock}"/></ContentPresenter.Resources>
+                        </ContentPresenter>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Raised2}"/>
+                <Setter Property="Foreground" Value="{DynamicResource Fg1}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="EdMuteLaneToggle" TargetType="{x:Type ToggleButton}" BasedOn="{StaticResource EdLaneToggle}">
+        <Style.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Background" Value="#E0A030"/>
+                <Setter Property="Foreground" Value="#141414"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="EdSoloLaneToggle" TargetType="{x:Type ToggleButton}" BasedOn="{StaticResource EdLaneToggle}">
+        <Style.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Background" Value="#5AA9FF"/>
+                <Setter Property="Foreground" Value="#0D1420"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- input[type=range]: 18 DIP, 4 DIP press track, 14 DIP white knob, no fill. -->
+    <Style x:Key="EdRangeThumb" TargetType="{x:Type Thumb}">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Width" Value="14"/>
+        <Setter Property="Height" Value="14"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Thumb}">
+                    <Grid>
+                        <Ellipse Fill="#40000000" Margin="0,1,0,-1"/>
+                        <Ellipse x:Name="Knob" Fill="#FFFFFF" Stroke="#40000000" StrokeThickness="1"/>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="EdRangeSpacer" TargetType="{x:Type RepeatButton}">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="IsTabStop" Value="False"/>
+        <Setter Property="Template">
+            <Setter.Value><ControlTemplate TargetType="{x:Type RepeatButton}"><Border Background="Transparent"/></ControlTemplate></Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="EdRange" TargetType="{x:Type Slider}">
+        <Setter Property="Height" Value="18"/>
+        <Setter Property="MinWidth" Value="20"/>
+        <Setter Property="IsMoveToPointEnabled" Value="True"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource FocusRing}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Slider}">
+                    <Grid x:Name="Root" Background="Transparent">
+                        <Border Height="4" CornerRadius="2" VerticalAlignment="Center" Background="{DynamicResource Press}" IsHitTestVisible="False"/>
+                        <Track x:Name="PART_Track">
+                            <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource EdRangeSpacer}" Command="{x:Static Slider.DecreaseLarge}"/></Track.DecreaseRepeatButton>
+                            <Track.Thumb><Thumb Style="{StaticResource EdRangeThumb}"/></Track.Thumb>
+                            <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource EdRangeSpacer}" Command="{x:Static Slider.IncreaseLarge}"/></Track.IncreaseRepeatButton>
+                        </Track>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Root" Property="Opacity" Value="0.45"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- .scrub: 20 DIP seek with 5 DIP press track, Tag-hosted part markers (.mk) under the accent fill and 14 DIP knob. -->
+    <Style x:Key="EdScrubFill" TargetType="{x:Type RepeatButton}">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="IsTabStop" Value="False"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type RepeatButton}">
+                    <Grid Background="Transparent">
+                        <Border Height="5" Margin="7,0,-7,0" CornerRadius="2.5" VerticalAlignment="Center" Background="{DynamicResource AccentFg}"/>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="EdScrubKnob" TargetType="{x:Type Thumb}">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Width" Value="14"/>
+        <Setter Property="Height" Value="14"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Thumb}">
+                    <Grid>
+                        <Ellipse Fill="#55000000" Margin="-1,0,-1,-2"/>
+                        <Ellipse Fill="#FFFFFF"/>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="EdScrub" TargetType="{x:Type Slider}">
+        <Setter Property="Height" Value="20"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="IsMoveToPointEnabled" Value="True"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource FocusRing}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Slider}">
+                    <Grid x:Name="Root" Background="Transparent">
+                        <Border Height="5" CornerRadius="2.5" VerticalAlignment="Center" Background="{DynamicResource Press}" IsHitTestVisible="False"/>
+                        <ContentPresenter Content="{TemplateBinding Tag}" IsHitTestVisible="False"/>
+                        <Track x:Name="PART_Track" Margin="-7,0">
+                            <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource EdScrubFill}" Command="{x:Static Slider.DecreaseLarge}"/></Track.DecreaseRepeatButton>
+                            <Track.Thumb><Thumb Style="{StaticResource EdScrubKnob}"/></Track.Thumb>
+                            <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource EdRangeSpacer}" Command="{x:Static Slider.IncreaseLarge}"/></Track.IncreaseRepeatButton>
+                        </Track>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Root" Property="Opacity" Value="0.5"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- .rchip part chip select button (inherits chip colours). -->
+    <Style x:Key="EdChipButton" TargetType="ButtonBase" BasedOn="{StaticResource ButtonCore}">
+        <Setter Property="Height" Value="24"/>
+        <Setter Property="Padding" Value="2,0"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Border}}"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="Template" Value="{StaticResource ButtonTemplateR6}"/>
+    </Style>
+    <Style x:Key="EdChipRemove" TargetType="ButtonBase" BasedOn="{StaticResource ButtonCore}">
+        <Setter Property="Width" Value="20"/>
+        <Setter Property="Height" Value="20"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Template" Value="{StaticResource EdButtonTemplateR7}"/>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource Press}"/></Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- .callout.info -->
+    <Style x:Key="EdCallout" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource Sunken}"/>
+        <Setter Property="CornerRadius" Value="10"/>
+        <Setter Property="Padding" Value="11,9"/>
+    </Style>
+</ResourceDictionary>

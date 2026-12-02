@@ -1,0 +1,148 @@
+using QuickClip.Gallery;
+using QuickClip.Media;
+using QuickClip.Mpv;
+using QuickClip.Web;
+
+namespace QuickClip.Tests;
+
+[Collection("media")]
+public sealed class WebNativePlaybackMediaTests(MediaFixture media)
+{
+    [Fact]
+    public async Task Verified_volume_path_probes_and_plays_both_legacy_stems_without_audio_device()
+    {
+        var file = new FileInfo(media.TwoTracks);
+        var captured = new DateTimeOffset(file.CreationTimeUtc);
+        var clip = new ClipItem(file, new ClipDetails(captured, "Fixture", "two tracks"), new ClipHeader(6, captured));
+        var library = new LibraryPageService(_ => Task.FromResult(new LibrarySnapshot([clip], 1)), () => 1,
+            c => MediaSource.Capture(c.Path), new SessionMediaRegistry(), () => [media.Dir],
+            probe: (path, token) => MediaInfo.ProbeAsync(path, token, localOnly: true));
+        string id = (await library.PageAsync(new(0, 10, "", true, false), 1, CancellationToken.None)).Items.Single().Id;
+        var source = await library.OpenPlaybackAsync(id, CancellationToken.None);
+        Assert.Null(source.Error);
+        Assert.NotNull(source.Audio);
+        Assert.Equal([1, 2], source.Audio.Ids);
+        Assert.Null(source.Audio.MixId);
+        Assert.StartsWith(@"\\?\Volume{", source.Input!, StringComparison.OrdinalIgnoreCase);
+        var wav = media.Out("web-native-verified-stems.wav");
+        var ready = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        IDisposable? reads = source.Reads;
+        try
+        {
+            var player = new MpvPlayer(IntPtr.Zero, new Dictionary<string, string>
+            {
+                ["vo"] = "null", ["hwdec"] = "no", ["force-window"] = "no",
+                ["keep-open"] = "no", ["ao"] = "pcm", ["ao-pcm-file"] = wav, ["ao-pcm-waveheader"] = "yes",
+            });
+            // The adapter is the same one used by the WebView2 preview.
+            using var engine = new MpvPlaybackEngine(player);
+            engine.Ready += (_, error) => ready.TrySetResult(error);
+            player.EventReceived += (evt, _) => { if (evt == MpvEventId.EndFile) ended.TrySetResult(); };
+            Assert.True(engine.Set("pause", "yes"));
+            Assert.True(source.Audio.Configure(engine));
+            var transfer = reads;
+            reads = null;
+            Assert.True(engine.Load(source.Input!, transfer, CancellationToken.None) > 0);
+            Assert.Equal(0, await ready.Task.WaitAsync(TimeSpan.FromSeconds(15)));
+            Assert.True(source.Audio.Matches(engine));
+            Assert.Equal("yes", engine.Get("pause"));
+            Assert.True(engine.Set("pause", "no"));
+            await ended.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        }
+        finally { reads?.Dispose(); }
+
+        Assert.True(new FileInfo(wav).Length > 10_000);
+        Assert.True(await MediaFixture.BandLevel(wav, 0, MediaFixture.MicHz, 0.25, 1) > -35);
+        Assert.True(await MediaFixture.BandLevel(wav, 0, MediaFixture.DesktopHz, 0.25, 1) > -35);
+    }
+
+    [Fact]
+    public async Task Edited_native_audio_uses_verified_stem_selection_and_crop()
+    {
+        var info = await MediaInfo.ProbeAsync(media.TwoTracks, CancellationToken.None, localOnly: true);
+        var plan = PlaybackAudioPlan.FromMedia(info)!;
+        var wav = media.Out("web-native-edited.wav");
+        var ready = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var player = new MpvPlayer(IntPtr.Zero, new Dictionary<string, string>
+        {
+            ["vo"] = "null", ["hwdec"] = "no", ["force-window"] = "no",
+            ["keep-open"] = "no", ["ao"] = "pcm", ["ao-pcm-file"] = wav, ["ao-pcm-waveheader"] = "yes",
+        });
+        using (var engine = new MpvPlaybackEngine(player))
+        {
+            engine.Ready += (_, error) => ready.TrySetResult(error);
+            player.EventReceived += (evt, _) => { if (evt == MpvEventId.EndFile) ended.TrySetResult(); };
+            Assert.True(engine.Set("pause", "yes"));
+            Assert.True(plan.Configure(engine));
+            Assert.True(engine.Load(media.TwoTracks, null, CancellationToken.None) > 0);
+            Assert.Equal(0, await ready.Task.WaitAsync(TimeSpan.FromSeconds(15)));
+            Assert.True(plan.ConfigureEdited(engine, [new EditTrack(info.EditableAudio[0].Index, 1)]));
+            Assert.Throws<BridgeException>(() => plan.ConfigureEdited(engine, [new EditTrack(int.MaxValue, 1)]));
+            Assert.True(engine.Set("vf", "lavfi=[crop=100:80:0:0]"));
+            Assert.True(engine.Set("pause", "no"));
+            await ended.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        }
+        Assert.True(new FileInfo(wav).Length > 10_000);
+        Assert.True(await MediaFixture.BandLevel(wav, 0, MediaFixture.MicHz, 0.25, 1) > -35);
+        double mic = await MediaFixture.BandLevel(wav, 0, MediaFixture.MicHz, 2.5, 1);
+        double desk = await MediaFixture.BandLevel(wav, 0, MediaFixture.DesktopHz, 2.5, 1);
+        Assert.True(mic - desk > 30, $"Edited preview mic {mic} dB, desktop {desk} dB");
+    }
+
+    [Fact]
+    public void Audio_plan_recognizes_only_a_default_first_full_mix()
+    {
+        MediaInfo Make(bool isDefault)
+        {
+            var info = new MediaInfo { Path = "fixture.mp4" };
+            info.Audio.Add(new AudioStreamInfo { Ordinal = 0, Title = ExportBuilder.FullMixTitle, IsDefault = isDefault });
+            info.Audio.Add(new AudioStreamInfo { Ordinal = 1, Title = "Mic" });
+            return info;
+        }
+        Assert.Equal(1, PlaybackAudioPlan.FromMedia(Make(true))!.MixId);
+        Assert.Null(PlaybackAudioPlan.FromMedia(Make(false))!.MixId);
+    }
+    [Fact]
+    public async Task Shared_manifest_opens_real_edl_and_retains_verified_sources()
+    {
+        using var fixture = new SharedPlaybackFixture();
+        var (path, manifest) = await fixture.CreateAsync("web-edl");
+        var file = new FileInfo(manifest);
+        var captured = new DateTimeOffset(file.CreationTimeUtc);
+        var clip = new ClipItem(file, new ClipDetails(captured, "Fixture", "shared"), new ClipHeader(1.5, captured));
+        var library = new LibraryPageService(_ => Task.FromResult(new LibrarySnapshot([clip], 1)), () => 1,
+            c => MediaSource.Capture(c.Path), new SessionMediaRegistry(), () => [fixture.Root],
+            probe: (p, ct) => MediaInfo.ProbeAsync(p, ct, localOnly: true));
+        string id = (await library.PageAsync(new(0, 10, "", true, false), 1, CancellationToken.None)).Items.Single().Id;
+        var source = await library.OpenPlaybackAsync(id, CancellationToken.None);
+        Assert.Null(source.Error);
+        Assert.StartsWith("edl://", source.Input!);
+        Assert.NotNull(source.Audio);
+        var ready = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        IDisposable? reads = source.Reads;
+        try
+        {
+            Assert.True(SharedReplayPlaybackSafetyTests.IsLocked(path));
+            using var engine = new MpvPlaybackEngine(SharedReplayPlaybackSafetyTests.Headless());
+            engine.Ready += (_, error) => ready.TrySetResult(error);
+            Assert.True(engine.Set("pause", "yes"));
+            Assert.True(source.Audio.Configure(engine));
+            var transfer = reads;
+            reads = null;
+            Assert.True(engine.Load(source.Input!, transfer, CancellationToken.None) > 0);
+            Assert.Equal(0, await ready.Task.WaitAsync(TimeSpan.FromSeconds(15)));
+            Assert.True(source.Audio.Matches(engine));
+            Assert.InRange(double.Parse(engine.Get("duration")!, System.Globalization.CultureInfo.InvariantCulture), 1.4, 1.6);
+            Assert.True(SharedReplayPlaybackSafetyTests.IsLocked(path));
+        }
+        finally { reads?.Dispose(); }
+        await SharedReplayPlaybackSafetyTests.UntilAsync(() => !SharedReplayPlaybackSafetyTests.IsLocked(path));
+        File.Delete(path);
+        var unavailable = await library.OpenPlaybackAsync(id, CancellationToken.None);
+        Assert.NotNull(unavailable.Error);
+        Assert.Null(unavailable.Reads);
+    }
+
+}

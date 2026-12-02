@@ -1,0 +1,120 @@
+using QuickClip.Gallery;
+using QuickClip.Media;
+using QuickClip.Web;
+
+namespace QuickClip.Tests;
+
+[Collection("media")]
+public sealed class WebThumbnailTests(MediaFixture media)
+{
+    private static LibraryPageService Library(string path, string root, double duration,
+        SessionMediaRegistry? registry = null, Func<string, bool>? eligible = null,
+        Func<string, CancellationToken, Task<MediaInfo>>? probe = null)
+    {
+        var file = new FileInfo(path);
+        var captured = new DateTimeOffset(file.CreationTimeUtc);
+        var clip = new ClipItem(file, new ClipDetails(captured, "Fixture", "thumbnail"), new ClipHeader(duration, captured));
+        return new LibraryPageService(_ => Task.FromResult(new LibrarySnapshot([clip], 1)), () => 1,
+            c => MediaSource.Capture(c.Path), registry ?? new SessionMediaRegistry(), () => [root],
+            probe: probe, isEligible: eligible, thumbnails: true);
+    }
+
+    private static async Task<ClipDto> Card(LibraryPageService library)
+        => (await library.PageAsync(new(0, 10, "", true, false), 1, CancellationToken.None)).Items.Single();
+
+    [Theory]
+    [InlineData("https://muninn-media.invalid/media/thumbnail/m_0123456789abcdef0123456789abcdef/480.jpg", true)]
+    [InlineData("https://muninn-media.invalid/media/thumbnail/m_0123456789abcdef0123456789abcdef/720.jpg", true)]
+    [InlineData("https://muninn-media.invalid/media/thumbnail/m_0123456789abcdef0123456789abcdef/960.jpg", true)]
+    [InlineData("https://muninn-media.invalid/media/thumbnail/m_0123456789abcdef0123456789abcdef/100000.jpg", false)]
+    [InlineData("https://muninn-media.invalid/media/thumbnail/m_0123456789abcdef0123456789abcdef/480.jpg?x=1", false)]
+    [InlineData("https://muninn-media.invalid/media/thumbnail/../480.jpg", false)]
+    [InlineData("https://muninn-media.invalid/media/thumbnail/m_%2f23456789abcdef0123456789abcdef/480.jpg", false)]
+    [InlineData("https://muninn-media.invalid.evil/media/thumbnail/m_0123456789abcdef0123456789abcdef/480.jpg", false)]
+    [InlineData("file:///C:/private.jpg", false)]
+    public void OnlyCanonicalOpaqueThumbnailRoutesAreAccepted(string url, bool accepted)
+        => Assert.Equal(accepted, WebThumbnailRoute.TryParse(url, out _, out _));
+
+    [Fact]
+    public async Task ActualThumbnailIsBoundToCurrentVerifiedMediaAndReusedAcrossSessions()
+    {
+        string path = media.Out("web-thumbnail-source.mp4");
+        File.Copy(media.TwoTracks, path);
+        bool eligible = true;
+        var library = Library(path, media.Dir, 6, eligible: _ => eligible);
+        var card = await Card(library);
+        Assert.Equal(WebThumbnailRoute.Url(card.Id, 480), card.ThumbnailUrl);
+        var bytes = await library.ThumbnailAsync(card.Id, 480, CancellationToken.None);
+        Assert.NotNull(bytes);
+        Assert.True(bytes.Length > 100);
+        using (var stream = new MemoryStream(bytes))
+        {
+            var decoder = new System.Windows.Media.Imaging.JpegBitmapDecoder(stream,
+                System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+            Assert.InRange(decoder.Frames[0].PixelWidth, 1, 480);
+            Assert.True(decoder.Frames[0].PixelHeight > 0);
+        }
+
+        // A distinct registry cannot use the other document's opaque ID. Cache reuse
+        // depends on pinned physical identity rather than the session's random ID.
+        var other = Library(path, media.Dir, 6);
+        Assert.Null(await other.ThumbnailAsync(card.Id, 480, CancellationToken.None));
+        var second = await Card(other);
+        Assert.NotEqual(card.Id, second.Id);
+        Assert.Equal(bytes, await other.ThumbnailAsync(second.Id, 480, CancellationToken.None));
+        Assert.Null(await library.ThumbnailAsync(card.Id, 900, CancellationToken.None));
+        eligible = false;
+        Assert.Null(await library.ThumbnailAsync(card.Id, 480, CancellationToken.None));
+        eligible = true;
+
+        // Replace the physical occupant even when timestamp and length are restored.
+        var original = new FileInfo(path);
+        string replacement = media.Out("web-thumbnail-replacement.mp4");
+        File.Copy(media.TwoTracks, replacement);
+        File.SetCreationTimeUtc(replacement, original.CreationTimeUtc);
+        File.SetLastWriteTimeUtc(replacement, original.LastWriteTimeUtc);
+        File.Move(replacement, path, overwrite: true);
+        Assert.Null(await library.ThumbnailAsync(card.Id, 480, CancellationToken.None));
+        var fresh = await Card(library);
+        Assert.NotEqual(card.Id, fresh.Id);
+        Assert.NotNull(await library.ThumbnailAsync(fresh.Id, 480, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task SharedThumbnailRevalidatesEverySourceEvenWhenCached()
+    {
+        using var fixture = new SharedPlaybackFixture();
+        var shared = await fixture.CreateAsync("thumbnail");
+        var library = Library(shared.Clip, fixture.Root, 1.5);
+        var card = await Card(library);
+        Assert.NotNull(await library.ThumbnailAsync(card.Id, 480, CancellationToken.None));
+        File.Move(shared.Source, shared.Source + ".parked");
+        Assert.Null(await library.ThumbnailAsync(card.Id, 480, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task CachedAudioPlanNeverBypassesTheVerifiedHandle()
+    {
+        string path = media.Out("web-metadata-cache.mp4");
+        File.Copy(media.TwoTracks, path);
+        int probes = 0;
+        var library = Library(path, media.Dir, 6, probe: async (input, token) =>
+        {
+            Interlocked.Increment(ref probes);
+            return await MediaInfo.ProbeAsync(input, token, localOnly: true);
+        });
+        var card = await Card(library);
+        var first = await library.OpenPlaybackAsync(card.Id, CancellationToken.None);
+        Assert.Null(first.Error);
+        Assert.NotNull(first.Audio);
+        first.Reads?.Dispose();
+        var second = await library.OpenPlaybackAsync(card.Id, CancellationToken.None);
+        Assert.Null(second.Error);
+        second.Reads?.Dispose();
+        Assert.Equal(1, probes);
+        File.Move(path, path + ".parked");
+        var stale = await library.OpenPlaybackAsync(card.Id, CancellationToken.None);
+        Assert.NotNull(stale.Error);
+        Assert.Equal(1, probes);
+    }
+}

@@ -1,0 +1,85 @@
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using QuickClip.Library;
+using QuickClip.NativeUi;
+
+namespace QuickClip.Tests;
+
+public sealed class NativeActivityPanelTests
+{
+    private static Task Sta(Action action)
+    {
+        var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread=new Thread(()=>
+        {
+            try{action();done.SetResult();}
+            catch(Exception e){done.SetException(e);}
+        }){IsBackground=true};
+        thread.SetApartmentState(ApartmentState.STA);thread.Start();
+        return done.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+    private static IEnumerable<DependencyObject> Walk(DependencyObject root)
+    {
+        yield return root;
+        foreach(var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+            foreach(var item in Walk(child))yield return item;
+    }
+    private static void Click(Button b)=>b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+    private static NativeActivityPanel Panel(ShellActivityHistory h,Action<ShellActivityTarget> navigate,Action close,Action changed)
+    {
+        var p=new NativeActivityPanel(h,navigate,close,changed);
+        p.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/Muninn;component/NativeUi/Design.xaml",UriKind.Relative)});
+        return p;
+    }
+    [Fact]
+    public Task Filter_clicks_keep_same_controls_and_never_close_feed()=>Sta(()=>
+    {
+        var h=new ShellActivityHistory();
+        h.RecordIndex(LibraryIndexOutcome.Completed);h.RecordIndex(LibraryIndexOutcome.Failed);
+        h.ObserveUpdate("test",null);
+        int closes=0,changes=0,opens=0;
+        var p=Panel(h,_=>opens++,()=>closes++,()=>changes++);
+        var original=p.Filters.ToDictionary(x=>x.Key,x=>x.Value);
+        Assert.Equal(7,original.Count);
+        Assert.Equal("All 3",original[ShellEventFilter.All].Content);
+        Assert.Equal("Indexing 2",original[ShellEventFilter.Indexing].Content);
+        Assert.Equal("Failures 1",original[ShellEventFilter.Failures].Content);
+        for(int i=0;i<120;i++)
+        {
+            var filter=(ShellEventFilter)(i%original.Count);
+            Click(original[filter]);p.Refresh();
+            Assert.Equal(filter,p.Filter);
+            Assert.Equal("Selected",AutomationProperties.GetItemStatus(original[filter]));
+            Assert.Equal(Math.Max(1,h.Snapshot(filter).Length),p.Feed.Children.Count);
+            Assert.All(original,x=>Assert.Same(x.Value,p.Filters[x.Key]));
+            Assert.All(original,x=>Assert.NotNull(LogicalTreeHelper.GetParent(x.Value)));
+        }
+        Assert.Equal(0,closes);Assert.Equal(0,opens);Assert.Equal(0,changes);
+        p.Select(ShellEventFilter.Indexing);
+        var row=p.Feed.Children[0];p.Refresh();Assert.Same(row,p.Feed.Children[0]);
+        h.RecordIndex(LibraryIndexOutcome.Completed);p.Refresh();
+        Assert.Equal("Indexing 3",original[ShellEventFilter.Indexing].Content);
+        Assert.Equal(3,p.Feed.Children.Count);
+        Click(p.DismissMatching);
+        Assert.Empty(h.Snapshot(ShellEventFilter.Indexing));Assert.Single(h.Snapshot());
+        Assert.False(p.DismissMatching.IsEnabled);Assert.Equal(1,changes);Assert.Equal(0,closes);
+    });
+    [Fact]
+    public Task History_rows_navigate_or_dismiss_without_mutating_unrelated_history()=>Sta(()=>
+    {
+        var h=new ShellActivityHistory();h.RecordIndex(LibraryIndexOutcome.Completed);h.ObserveUpdate("v2",null);
+        int closes=0,changes=0;var targets=new List<ShellActivityTarget>();
+        var p=Panel(h,targets.Add,()=>closes++,()=>changes++);
+        p.Select(ShellEventFilter.Indexing);
+        var entry=h.Snapshot(ShellEventFilter.Indexing).Single();
+        var buttons=Walk(p.Feed).OfType<Button>().ToArray();
+        Click(buttons.Single(x=>AutomationProperties.GetAutomationId(x)=="ActivityOpen"+entry.Id));
+        Assert.Equal(new[]{ShellActivityTarget.Library},targets);Assert.Equal(1,closes);
+        Assert.Equal(2,h.Snapshot().Length);
+        Click(buttons.Single(x=>AutomationProperties.GetAutomationId(x)=="ActivityDismiss"+entry.Id));
+        Assert.Single(h.Snapshot());Assert.Equal(1,changes);Assert.Equal(1,closes);
+        Assert.Equal("All 1",p.Filters[ShellEventFilter.All].Content);
+    });
+}

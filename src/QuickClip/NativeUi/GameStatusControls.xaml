@@ -1,0 +1,151 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Host supplies these brushes (CSS variable equivalents): OkBrush, WarnBrush, ErrBrush, Fg1Brush, Fg3Brush,
+         RaisedBrush, Raised2Brush, LineBrush, AccBrush, AccFgBrush, AccTintBrush. The caller picks style and text. -->
+    <!-- Ok/Warn/Error: 13% tint on a separate layer, so text is never faded. -->
+    <ControlTemplate x:Key="MuninnGameStatusTintTemplate" TargetType="ContentControl">
+        <Grid>
+            <Border x:Name="Tint" CornerRadius="10" Background="{TemplateBinding Background}" Opacity="0.13"/>
+            <Border x:Name="Outline" CornerRadius="10" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"/>
+            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Grid>
+        <ControlTemplate.Triggers>
+            <DataTrigger Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True">
+                <Setter TargetName="Tint" Property="Opacity" Value="1"/>
+            </DataTrigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+    <ControlTemplate x:Key="MuninnGameStatusSolidTemplate" TargetType="ContentControl">
+        <Border CornerRadius="10" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}"
+                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+    </ControlTemplate>
+    <Style x:Key="MuninnGameStatusMuted" TargetType="ContentControl">
+        <Setter Property="Height" Value="20"/>
+        <Setter Property="Padding" Value="8,0"/>
+        <Setter Property="HorizontalAlignment" Value="Left"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="IsTabStop" Value="False"/>
+        <Setter Property="UseLayoutRounding" Value="True"/>
+        <Setter Property="Foreground" Value="{DynamicResource Fg3}"/>
+        <Setter Property="Background" Value="{DynamicResource Raised}"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Template" Value="{StaticResource MuninnGameStatusSolidTemplate}"/>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
+                <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="MuninnGameStatusOk" TargetType="ContentControl" BasedOn="{StaticResource MuninnGameStatusMuted}">
+        <Setter Property="Foreground" Value="{DynamicResource Ok}"/>
+        <Setter Property="Background" Value="{DynamicResource Ok}"/>
+        <Setter Property="Template" Value="{StaticResource MuninnGameStatusTintTemplate}"/>
+    </Style>
+    <Style x:Key="MuninnGameStatusWarn" TargetType="ContentControl" BasedOn="{StaticResource MuninnGameStatusOk}">
+        <Setter Property="Foreground" Value="{DynamicResource Warn}"/>
+        <Setter Property="Background" Value="{DynamicResource Warn}"/>
+    </Style>
+    <Style x:Key="MuninnGameStatusError" TargetType="ContentControl" BasedOn="{StaticResource MuninnGameStatusOk}">
+        <Setter Property="Foreground" Value="{DynamicResource Err}"/>
+        <Setter Property="Background" Value="{DynamicResource Err}"/>
+    </Style>
+    <Style x:Key="MuninnGameStatusAccent" TargetType="ContentControl" BasedOn="{StaticResource MuninnGameStatusMuted}">
+        <Setter Property="Foreground" Value="{DynamicResource AccentFg}"/>
+        <Setter Property="Background" Value="{DynamicResource AccentTint}"/>
+    </Style>
+    <!-- Keyboard-only focus ring. In high contrast two alternating system colors stay visible on any row fill. -->
+    <Style x:Key="MuninnGameRowFocus">
+        <Setter Property="Control.Template">
+            <Setter.Value>
+                <ControlTemplate>
+                    <Grid Margin="1" SnapsToDevicePixels="True">
+                        <Rectangle x:Name="Base" RadiusX="4" RadiusY="4" StrokeThickness="2" Stroke="{DynamicResource Accent}"/>
+                        <Rectangle x:Name="Dash" RadiusX="4" RadiusY="4" StrokeThickness="2" StrokeDashArray="2 2" Visibility="Collapsed" Stroke="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <DataTrigger Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True">
+                            <Setter TargetName="Base" Property="Stroke" Value="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"/>
+                            <Setter TargetName="Dash" Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <!-- Item content owns the adaptive layout and should inherit Foreground for selected-state contrast.
+         Canonical .gtr: 48 DIP, padding 0 12; .gtr+.gtr draws an inset 1-DIP top separator that takes no layout space. -->
+    <Style x:Key="MuninnGameRow" TargetType="ListBoxItem">
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="MinHeight" Value="48"/>
+        <Setter Property="Padding" Value="12,0"/>
+        <Setter Property="Foreground" Value="{DynamicResource Fg1}"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource MuninnGameRowFocus}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                    <Grid SnapsToDevicePixels="True">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                        </Border>
+                        <Rectangle x:Name="Separator" Height="1" VerticalAlignment="Top" Fill="{DynamicResource Line}"
+                                   IsHitTestVisible="False" SnapsToDevicePixels="True"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <!-- High contrast draws a real border instead (see style triggers). -->
+                        <DataTrigger Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True">
+                            <Setter TargetName="Separator" Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <!-- Later triggers win: hover, selected, high contrast, disabled. -->
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource Raised2}"/></Trigger>
+            <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{DynamicResource AccentTint}"/></Trigger>
+            <DataTrigger Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
+                <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.WindowTextBrushKey}}"/>
+                <Setter Property="BorderThickness" Value="0,0,0,1"/>
+            </DataTrigger>
+            <MultiDataTrigger>
+                <MultiDataTrigger.Conditions><Condition Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True"/>
+                    <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True"/></MultiDataTrigger.Conditions>
+                <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="Padding" Value="11,0,11,0"/>
+            </MultiDataTrigger>
+            <MultiDataTrigger>
+                <MultiDataTrigger.Conditions><Condition Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True"/>
+                    <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource Self}}" Value="True"/></MultiDataTrigger.Conditions>
+                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.HighlightTextBrushKey}}"/>
+                <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.HighlightBrushKey}}"/>
+            </MultiDataTrigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
+            <MultiDataTrigger>
+                <MultiDataTrigger.Conditions><Condition Binding="{Binding Path=(SystemParameters.HighContrast)}" Value="True"/>
+                    <Condition Binding="{Binding IsEnabled, RelativeSource={RelativeSource Self}}" Value="False"/></MultiDataTrigger.Conditions>
+                <Setter Property="Opacity" Value="1"/>
+                <Setter Property="Background" Value="{DynamicResource {x:Static SystemColors.WindowBrushKey}}"/>
+                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"/>
+            </MultiDataTrigger>
+        </Style.Triggers>
+    </Style>
+</ResourceDictionary>

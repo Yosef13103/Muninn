@@ -1,0 +1,811 @@
+using System.Security.Cryptography;
+using QuickClip.Gallery;
+using QuickClip.Library;
+using QuickClip.Media;
+
+namespace QuickClip.Web;
+
+/// <summary>
+/// Session-scoped opaque media IDs. An ID is bound to one path and the
+/// verified media stamp observed when it was issued; the path never leaves
+/// the process. A changed stamp yields a new ID and retires the old one.
+/// </summary>
+internal sealed class SessionMediaRegistry
+{
+    public const int MaxEntries = 200_000;
+
+    private sealed record Entry(string Id, string Path, object Stamp);
+
+    private readonly Dictionary<string, Entry> _byId = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Entry> _byPath = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _gate = new();
+
+    public int Count { get { lock (_gate) return _byId.Count; } }
+
+    /// <summary>Returns the stable ID for this path+stamp, or null when the registry is full.</summary>
+    public string? Register(string path, object stamp)
+    {
+        lock (_gate)
+        {
+            if (_byPath.TryGetValue(path, out var existing))
+            {
+                if (Equals(existing.Stamp, stamp)) return existing.Id;
+                _byId.Remove(existing.Id);
+                _byPath.Remove(path);
+            }
+            if (_byId.Count >= MaxEntries) return null;
+            string id = "m_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+            var entry = new Entry(id, path, stamp);
+            _byId[id] = entry;
+            _byPath[path] = entry;
+            return id;
+        }
+    }
+
+    /// <summary>
+    /// Resolves an ID for in-process native use only. The caller supplies the
+    /// current stamp reader; a mismatch or unknown ID resolves to nothing.
+    /// </summary>
+    public string? Resolve(string id, Func<string, object?> currentStamp)
+    {
+        Entry? entry;
+        lock (_gate)
+            if (!BridgeProtocol.IsValidId(id) || !_byId.TryGetValue(id, out entry)) return null;
+        object? stamp;
+        try { stamp = currentStamp(entry.Path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        return stamp != null && Equals(stamp, entry.Stamp) ? entry.Path : null;
+    }
+
+    /// <summary>The path and stamp bound at issue, for in-process native revalidation only.</summary>
+    public bool TryGetBinding(string id, out string path, out object stamp)
+    {
+        path = "";
+        stamp = null!;
+        lock (_gate)
+        {
+            if (!BridgeProtocol.IsValidId(id) || !_byId.TryGetValue(id, out var entry)) return false;
+            path = entry.Path;
+            stamp = entry.Stamp;
+            return true;
+        }
+    }
+
+    // A successful owned move retires only that exact binding. Never evict
+    // live IDs from an incomplete or filtered page, or a superseded path ID.
+    internal void Retire(string id)
+    {
+        lock (_gate)
+        {
+            if (_byId.Remove(id, out var entry))
+                _byPath.Remove(entry.Path);
+        }
+    }
+
+    internal void Retire(MediaSource source)
+    {
+        lock (_gate)
+        {
+            if (_byPath.TryGetValue(source.Path, out var entry) && Equals(entry.Stamp, source))
+            {
+                _byPath.Remove(entry.Path);
+                _byId.Remove(entry.Id);
+            }
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_gate)
+        {
+            _byId.Clear();
+            _byPath.Clear();
+        }
+    }
+}
+
+internal sealed record ClipDto(string Id, string Title, string Game, string CapturedAt, double? DurationSeconds,
+    long SizeBytes, bool Favorite, bool Combined, string[] Tags, string? ThumbnailUrl)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal DateTime FileCreatedAtUtc { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal Guid? IndexId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool NewSeen { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal IReadOnlyList<LibraryTagDefinition> TagDefinitions { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal LibraryCollection? FolderDefinition { get; init; }
+}
+
+internal sealed record LibraryPageDto(long Revision, int Total, ClipDto[] Items);
+
+internal sealed record LibraryPageQuery(int Offset, int Limit, string Query, bool Newest, bool Favorite,
+    string Filter = "all", string FilterValue = "")
+{
+    public const int MaxLimit = 100;
+    public const int MaxQuery = 128;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal GalleryClipFilter? NativeTagFilter { get; init; }
+
+    public static LibraryPageQuery Parse(System.Text.Json.JsonElement element)
+    {
+        var p = new BridgeParams(element, "offset", "limit", "query", "sort", "favorite", "filter", "filterValue");
+        int offset = p.Int("offset", 0, int.MaxValue);
+        int limit = p.Int("limit", 1, MaxLimit);
+        string query = p.String("query", MaxQuery, "").Trim();
+        string sort = p.String("sort", 16, "newest");
+        if (sort is not ("newest" or "oldest")) throw new BridgeException(BridgeError.InvalidParams("Invalid sort."));
+        bool favorite = p.Bool("favorite", false);
+        string filter = p.String("filter", 16, "all");
+        string value = p.String("filterValue", 256, "");
+        if (filter is not ("all" or "combined" or "game" or "tag" or "folder") ||
+            ((filter is "game" or "tag" or "folder") != (value.Length > 0)) || value.Any(char.IsControl) ||
+            (filter == "folder" && (!Guid.TryParseExact(value, "D", out var folderId) || folderId == Guid.Empty)))
+            throw new BridgeException(BridgeError.InvalidParams("Invalid library filter."));
+        return new(offset, limit, query, sort == "newest", favorite, filter, value);
+    }
+}
+
+/// <summary>Result of reading the authoritative index: null clips means the index is unavailable.</summary>
+internal sealed record LibrarySnapshot(IReadOnlyList<ClipItem>? Clips, long Stamp, LibraryCollection[]? Collections = null, LibraryReferenceCollection[]? References = null);
+
+/// <summary>
+/// Pages the authoritative Personal library index. Holds one materialized
+/// snapshot until the library organization revision or configured folders
+/// change, or until invalidated; never invents rows or falls back to fixtures.
+/// </summary>
+internal sealed class LibraryPageService
+{
+    private readonly Func<CancellationToken, Task<LibrarySnapshot>> _load;
+    private readonly Func<long> _currentStamp;
+    private readonly Func<ClipItem, object?> _stamp;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private LibrarySnapshot? _cached;
+    private long _storageEpoch,_storageSnapshotEpoch=-1;
+    internal long StorageEpoch=>Interlocked.Read(ref _storageEpoch);
+    internal bool HasCurrentStorageSnapshot=>Volatile.Read(ref _cached) is {Clips:not null} cached &&
+        cached.Stamp==_currentStamp()&&Interlocked.Read(ref _storageSnapshotEpoch)==StorageEpoch;
+    private readonly Func<string[]?, CancellationToken, Task>? _reconcileFiles;
+
+    private readonly Func<IReadOnlyList<string>?>? _eligibleRoots;
+    private readonly Func<IReadOnlyList<MediaSource>, CancellationToken, (string[] Paths, IDisposable Reads)> _hold;
+    private readonly Func<string, CancellationToken, Task<MediaInfo>>? _probe;
+    private readonly Func<string, bool>? _isEligible;
+    private readonly bool _thumbnails;
+    // Per host, bounded exact-identity metadata cache. Every hit still requires a verified open handle.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<MediaSource, PlaybackAudioPlan> _audioPlans = new();
+    private readonly SemaphoreSlim _thumbnailRequests = new(64, 64);
+
+    /// <param name="eligibleRoots">Currently eligible configured roots; null disables playback resolution.</param>
+    /// <param name="hold">Verified handle hold (production: <see cref="MediaSource.HoldVerifiedPaths"/>).</param>
+    public LibraryPageService(Func<CancellationToken, Task<LibrarySnapshot>> load, Func<long> currentStamp,
+        Func<ClipItem, object?> stamp, SessionMediaRegistry registry,
+        Func<IReadOnlyList<string>?>? eligibleRoots = null,
+        Func<IReadOnlyList<MediaSource>, CancellationToken, (string[] Paths, IDisposable Reads)>? hold = null,
+        Func<string, CancellationToken, Task<MediaInfo>>? probe = null,
+        Func<string, bool>? isEligible = null, bool thumbnails = false,
+        Func<string[]?, CancellationToken, Task>? reconcileFiles = null)
+    {
+        _load = load;
+        _currentStamp = currentStamp;
+        _stamp = stamp;
+        Registry = registry;
+        _eligibleRoots = eligibleRoots;
+        _hold = hold ?? ((sources, token) => MediaSource.HoldVerifiedPaths(sources, token));
+        _probe = probe;
+        _isEligible = isEligible;
+        _thumbnails = thumbnails;
+        _reconcileFiles = reconcileFiles;
+    }
+
+    /// <summary>
+    /// Resolves a current-session media id for native playback. Revalidates
+    /// that the id is still in the current index snapshot and under a currently
+    /// eligible root, that the bound source is a verified <see cref="MediaSource"/>
+    /// captured at issue, and holds verified read handles (exact FileStamp,
+    /// no reparse, no Moments) whose ownership passes to the player. The
+    /// returned input is a stable volume path that never reaches the page.
+    /// </summary>
+    public async Task<PlaybackSource> OpenPlaybackAsync(string id, CancellationToken token)
+    {
+        if (!Registry.TryGetBinding(id, out string path, out object bound))
+            throw new BridgeException(BridgeError.NotFound());
+        var snapshot = await SnapshotAsync(token);
+        if (snapshot.Clips is not { } clips)
+            throw new BridgeException(BridgeError.Unavailable("The library index is unavailable."));
+        if (!clips.Any(clip => string.Equals(clip.Path, path, StringComparison.OrdinalIgnoreCase)))
+            throw new BridgeException(BridgeError.NotFound());
+        if (bound is not MediaSource source || !SamePath(source.Path, path))
+            return PlaybackSource.Unavailable(PlaybackStateDto.UnsupportedSource);
+        if (_eligibleRoots?.Invoke() is not { Count: > 0 } roots || !IsUnderRoot(source.Path, roots) ||
+            ClipLibrary.IsMomentsPath(source.Path) || (_isEligible != null && !_isEligible(source.Path)))
+            throw new BridgeException(BridgeError.NotFound());
+        if (QuickClip.Recording.SharedReplayManifest.IsManifest(source.Path))
+            return await OpenSharedPlaybackAsync(id, source, token);
+        token.ThrowIfCancellationRequested();
+        IDisposable? held = null;
+        try
+        {
+            var (paths, reads) = await Task.Run(() => _hold([source], token), token);
+            held = reads;
+            if (paths.Length != 1 || string.IsNullOrEmpty(paths[0]))
+                return PlaybackSource.Unavailable(PlaybackStateDto.Unavailable);
+            // Probe the same pinned local-volume file that mpv will open.
+            // Keep the verified handles alive through the probe and native load.
+            PlaybackAudioPlan? audio = null;
+            if (_probe != null)
+            {
+                if (source.Stamp.Identity == null || !_audioPlans.TryGetValue(source, out audio))
+                {
+                    using var probeTiming = Log.Begin(DiagnosticCategory.Editor, "Web playback probe");
+                    var media = await _probe(paths[0], token);
+                    audio = PlaybackAudioPlan.FromMedia(media);
+                    if (audio == null)
+                        return PlaybackSource.Unavailable(PlaybackStateDto.UnsupportedSource);
+                    token.ThrowIfCancellationRequested();
+                    if (source.Stamp.Identity != null)
+                    {
+                        if (_audioPlans.Count >= 256) _audioPlans.Clear();
+                        _audioPlans.TryAdd(source, audio);
+                    }
+                    probeTiming?.Complete();
+                }
+                else Log.Event(DiagnosticCategory.Editor, "Web playback verified metadata cache hit");
+            }
+            token.ThrowIfCancellationRequested();
+            if ((_isEligible != null && !_isEligible(source.Path)) ||
+                !Registry.TryGetBinding(id, out string currentPath, out object current) ||
+                !SamePath(currentPath, path) || !Equals(bound, current))
+                throw new BridgeException(BridgeError.NotFound());
+            var result = new PlaybackSource(paths[0], held, null, audio);
+            held = null;
+            return result;
+        }
+        catch (Exception ex) when (ex is ExportException or IOException or UnauthorizedAccessException
+            or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            // Changed, linked or unreadable: no message or path reaches the page.
+            return PlaybackSource.Unavailable(PlaybackStateDto.Unavailable);
+        }
+        finally { held?.Dispose(); }
+    }
+
+    private async Task<PlaybackSource> OpenSharedPlaybackAsync(string id, MediaSource source, CancellationToken token)
+    {
+        if (_probe == null || source.Stamp.Identity == null)
+            return PlaybackSource.Unavailable(PlaybackStateDto.UnsupportedSource);
+        IDisposable? manifestRead = null;
+        IDisposable? sourceReads = null;
+        try
+        {
+            var read = await Task.Run(source.OpenVerified, token);
+            manifestRead = read;
+            var manifest = QuickClip.Recording.SharedReplayManifest.Read(source.Path);
+            var sources = manifest.ResolveSources(source.Path, AppSettings.Current);
+            bool Allowed() => CanEditPath(source.Path) &&
+                _eligibleRoots?.Invoke() is { Count: > 0 } roots &&
+                sources.All(s => IsUnderRoot(s.Path, roots) && !ClipLibrary.IsMomentsPath(s.Path));
+            if (!Allowed()) return PlaybackSource.Unavailable(PlaybackStateDto.Unavailable);
+            var opened = await Task.Run(() => manifest.OpenResolvedMpvEdl(source, sources, token), token);
+            sourceReads = opened.Sources;
+            PlaybackAudioPlan? audio = null;
+            string[]? shape = null;
+            foreach (string path in opened.Paths.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                token.ThrowIfCancellationRequested();
+                var media = await _probe(path, token);
+                var next = PlaybackAudioPlan.FromMedia(media);
+                var nextShape = media.Audio.Select(a => $"{a.Ordinal}:{a.Index}:{a.Channels}:{a.Title}:{a.Codec}").ToArray();
+                if (next == null || media.Video == null || (audio != null &&
+                    (!audio.Ids.SequenceEqual(next.Ids) || audio.MixId != next.MixId || !shape!.SequenceEqual(nextShape))))
+                    return PlaybackSource.Unavailable(PlaybackStateDto.UnsupportedSource);
+                if (audio != null && (audio.Width != next.Width || audio.Height != next.Height))
+                    next = next with { Width = 0, Height = 0 };
+                // The EDL owns its logical duration; do not inherit a physical segment endpoint correction.
+                audio = next with { TimelineDurationOverride = null };
+                shape = nextShape;
+            }
+            token.ThrowIfCancellationRequested();
+            if (!Allowed() || !Registry.TryGetBinding(id, out var pathNow, out var bindingNow) ||
+                !SamePath(source.Path, pathNow) || !Equals(source, bindingNow))
+                throw new BridgeException(BridgeError.NotFound());
+            var result = new PlaybackSource(opened.Input, new SharedPlaybackReads(sourceReads, manifestRead), null, audio);
+            sourceReads = null;
+            manifestRead = null;
+            return result;
+        }
+        catch (Exception ex) when (ex is ExportException or IOException or UnauthorizedAccessException or
+            InvalidOperationException or System.Text.Json.JsonException)
+        {
+            return PlaybackSource.Unavailable(PlaybackStateDto.Unavailable);
+        }
+        finally
+        {
+            sourceReads?.Dispose();
+            manifestRead?.Dispose();
+        }
+    }
+
+    private sealed class SharedPlaybackReads(IDisposable sources, IDisposable manifest) : IDisposable
+    {
+        public void Dispose()
+        {
+            try { sources.Dispose(); }
+            finally { manifest.Dispose(); }
+        }
+    }
+
+    internal bool CanUseSharedSources(IReadOnlyList<MediaSource> sources) =>
+        _eligibleRoots?.Invoke() is { Count: > 0 } roots &&
+        sources.All(s => s.Stamp.Identity != null && IsUnderRoot(s.Path, roots) && !ClipLibrary.IsMomentsPath(s.Path));
+
+    // Native file picker may resolve only an existing eligible indexed row.
+    internal async Task<ClipDto?> FindIndexedFileAsync(string path,CancellationToken token)
+    {
+        if(!CanEditPath(path))return null;
+        var snapshot=await SnapshotAsync(token);
+        var clip=snapshot.Clips?.FirstOrDefault(c=>SamePath(c.Path,path));
+        if(clip==null||Map(clip) is not {} dto)return null;
+        var (source,_)=await ResolveEditAsync(dto.Id,token);
+        using var verified=source.OpenVerified();
+        return dto;
+    }
+
+    internal bool CanEditPath(string path) =>
+        _eligibleRoots?.Invoke() is { Count: > 0 } roots && IsUnderRoot(path, roots) &&
+        !ClipLibrary.IsMomentsPath(path) && (_isEligible?.Invoke(path) ?? true);
+
+    internal async Task<(MediaSource Source, ClipDetails Details)> ResolveEditAsync(string id, CancellationToken token)
+    {
+        if (!Registry.TryGetBinding(id, out string path, out object bound) || bound is not MediaSource source ||
+            source.Stamp.Identity == null || !SamePath(path, source.Path) || !CanEditPath(path))
+            throw new BridgeException(BridgeError.Unavailable("The selected source is not available for editing."));
+        var snapshot = await SnapshotAsync(token);
+        var clip = snapshot.Clips?.FirstOrDefault(c => SamePath(c.Path, path));
+        if (clip == null || !Registry.TryGetBinding(id, out string current, out object latest) ||
+            !SamePath(path, current) || !Equals(bound, latest)) throw new BridgeException(BridgeError.NotFound());
+        return (source, clip.Details);
+    }
+
+    private static bool SamePath(string a, string b)
+    {
+        try { return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
+    }
+
+    internal static bool IsUnderRoot(string path, IReadOnlyList<string> roots)
+    {
+        string full;
+        try { full = Path.GetFullPath(path); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
+        foreach (string root in roots)
+        {
+            if (string.IsNullOrEmpty(root)) continue;
+            string prefix;
+            try { prefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar; }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { continue; }
+            if (full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    public SessionMediaRegistry Registry { get; }
+    internal bool ThumbnailsAvailable => _thumbnails;
+
+    internal async Task<byte[]?> ThumbnailAsync(string id, int width, CancellationToken token, int? sample = null)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!_thumbnails || !WebThumbnailRoute.IsWidth(width) || sample is < 0 or >= WebThumbnailRoute.FilmstripFrames || !_thumbnailRequests.Wait(0)) return null;
+        double? fraction = sample is int frame ? (frame + .5) / WebThumbnailRoute.FilmstripFrames : null;
+        try
+        {
+            if (!Registry.TryGetBinding(id, out string path, out object bound) ||
+                bound is not MediaSource source || source.Stamp.Identity == null || !SamePath(source.Path, path)) return null;
+            var snapshot = await SnapshotAsync(token);
+            var clip = snapshot.Clips?.FirstOrDefault(c => SamePath(c.Path, path));
+            if (clip == null) return null;
+            // Bound I/O and generation off the dispatcher; the shared generator has two slots.
+            return await Task.Run(async () =>
+            {
+                if (_eligibleRoots?.Invoke() is not { Count: > 0 } roots || !IsUnderRoot(path, roots) ||
+                    ClipLibrary.IsMomentsPath(path) || (_isEligible != null && !_isEligible(path))) return null;
+                using var timing = Log.Begin(DiagnosticCategory.Library, "Web thumbnail");
+                var held = _hold([source], token);
+                using var reads = held.Reads;
+                if (held.Paths.Length != 1 || string.IsNullOrEmpty(held.Paths[0])) return null;
+                byte[]? result;
+                if (QuickClip.Recording.SharedReplayManifest.IsManifest(path))
+                {
+                    var manifest = QuickClip.Recording.SharedReplayManifest.Read(held.Paths[0]);
+                    var sources = manifest.ResolveSources(path, AppSettings.Current);
+                    if (sources.Any(s => s.Stamp.Identity == null || !IsUnderRoot(s.Path, roots) || ClipLibrary.IsMomentsPath(s.Path)))
+                        return null;
+                    var verified = _hold(sources, token);
+                    using var sourceReads = verified.Reads;
+                    result = await ThumbnailCache.GetVerifiedAsync([source, .. sources], manifest.Duration, width,
+                        seek => ThumbnailCache.SharedThumbnailInput(manifest, verified.Paths, seek), token, fraction);
+                }
+                else
+                    {
+                    double? duration = clip.Duration;
+                    if (fraction != null && duration is not > 0 && _probe != null) duration = (await _probe(held.Paths[0], token)).Duration;
+                    result = await ThumbnailCache.GetVerifiedAsync([source], duration, width, seek => (held.Paths[0], seek), token, fraction);
+                }
+                token.ThrowIfCancellationRequested();
+                if (!Registry.TryGetBinding(id, out string currentPath, out object current) || !SamePath(path, currentPath) ||
+                    !Equals(bound, current) || (_isEligible != null && !_isEligible(path))) return null;
+                timing?.Complete();
+                return result;
+            }, token);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExportException or
+            InvalidDataException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            return null;
+        }
+        finally { _thumbnailRequests.Release(); }
+    }
+
+    /// <summary>Total and availability from the authoritative index (cached until invalidated).</summary>
+    public async Task<LibrarySummaryDto> SummaryAsync(CancellationToken token)
+    {
+        var snapshot = await SnapshotAsync(token);
+        if (snapshot.Clips is not { } clips) return new(0, false);
+        return await Task.Run(() =>
+        {
+            token.ThrowIfCancellationRequested();
+            var now=DateTime.UtcNow;
+            return new LibrarySummaryDto(clips.Count, true)
+            {
+                Favorites = clips.Count(c => c.IsFavorite),
+                Combined = clips.Count(c => c.IsCombined),
+                IndexedBytes = clips.Sum(c => c.Size),
+                NewBadgeIds = clips.Where(c => LibraryNewBadgePolicy.IsNew(c.FileCreatedAt,c.NewSeen,now))
+                    .Select(c=>c.Details.IndexId).OfType<Guid>().Distinct().ToArray(),
+                Games = Facets(clips.Select(c => c.Folder)),
+                Tags = Facets(clips.SelectMany(c => c.Details.Tags.Distinct(StringComparer.OrdinalIgnoreCase))),
+                Folders = FolderFacets(clips, snapshot.Collections),
+                ReferenceCollections = ReferenceFacets(clips,snapshot.References),
+                NativeGames = NativeGameFacets(clips,snapshot.Collections,now),
+                NativeTags = NativeTagFacets(clips),
+                NativeDiskFolders = NativeDiskOrganization.Build(clips,_eligibleRoots?.Invoke()??[],token),
+                NativeGlobalFolders = FolderFacets(clips,(snapshot.Collections??clips.Select(c=>c.Details.Collection).OfType<LibraryCollection>().DistinctBy(c=>c.Id).ToArray()).Where(c=>c.GameId==null).ToArray())
+            };
+        }, token);
+    }
+
+    // Bounded transport; counts cover the index, not the displayed page.
+    private static LibraryFacetDto[] Facets(IEnumerable<string> names) => names
+        .Where(n => n.Length is > 0 and <= 256 && !n.Any(char.IsControl))
+        .GroupBy(n => n, StringComparer.OrdinalIgnoreCase)
+        .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+        .Take(200).Select(g => new LibraryFacetDto(g.Key, g.Count())).ToArray();
+
+    private static NativeTagFacet[] NativeTagFacets(IEnumerable<ClipItem> clips)=>
+        clips.SelectMany(c=>c.Details.TagDefinitions.Where(t=>t.AppliesTo(c.Details.GameId)).DistinctBy(t=>t.Id))
+            .GroupBy(t=>t.Id).Select(g=>new NativeTagFacet(g.Key,g.First().Name,g.Count(),g.First().GameId))
+            .OrderBy(t=>t.Name,StringComparer.OrdinalIgnoreCase).ThenBy(t=>t.Id).ToArray();
+
+    private static NativeGameFacet[] NativeGameFacets(IReadOnlyList<ClipItem> clips,LibraryCollection[]? definitions,DateTime now)
+    {
+        var folders=definitions??clips.Select(c=>c.Details.Collection).OfType<LibraryCollection>().DistinctBy(c=>c.Id).ToArray();
+        // Known games group by catalog identity, never their mutable display name.
+        // Unassociated legacy recordings group by name without absorbing known IDs.
+        var known=clips.Where(c=>c.Details.GameId!=null).GroupBy(c=>c.Details.GameId!,StringComparer.Ordinal)
+            .Select(g=>Build(g.Key,g.OrderByDescending(c=>c.Created).First().Folder,g.ToArray()));
+        var legacy=clips.Where(c=>c.Details.GameId==null).GroupBy(c=>c.Folder,StringComparer.OrdinalIgnoreCase)
+            .Select(g=>Build(null,g.Key,g.ToArray()));
+        return known.Concat(legacy).OrderBy(g=>g.Name,StringComparer.OrdinalIgnoreCase)
+            .ThenBy(g=>g.GameId,StringComparer.Ordinal).ToArray();
+
+        NativeGameFacet Build(string? game,string name,ClipItem[] members)
+        {
+            var scoped=folders.Where(f=>game!=null&&f.GameId==game).ToArray();
+            // Legacy global folders can be used by any game, but remain in the
+            // global folder section rather than misleadingly becoming local definitions.
+            return new(game,name,members.Length,members.Count(c=>c.Details.Collection==null),
+                FolderFacets(members,scoped),NativeTagFacets(members).Where(t=>t.GameId!=null).ToArray())
+            {
+                EarliestClip=members.Min(c=>c.Details.CapturedAt),
+                LatestClip=members.Max(c=>c.Details.CapturedAt),
+                NewIds=members.Where(c=>LibraryNewBadgePolicy.IsNew(c.FileCreatedAt,c.NewSeen,now))
+                    .Select(c=>c.Details.IndexId).OfType<Guid>().Distinct().ToArray()
+            };
+        }
+    }
+
+    private static LibraryFolderDto[] ReferenceFacets(IReadOnlyList<ClipItem> clips,LibraryReferenceCollection[]? definitions)
+    {
+        var counts=clips.SelectMany(c=>c.ReferenceCollectionIds.Distinct()).GroupBy(id=>id).ToDictionary(g=>g.Key,g=>g.Count());
+        return (definitions??[]).Select(c=>new LibraryFolderDto(c.Id.ToString("D"),c.Name,counts.GetValueOrDefault(c.Id),null))
+            .OrderBy(c=>c.Name,StringComparer.OrdinalIgnoreCase).ThenBy(c=>c.Id).ToArray();
+    }
+
+    private static LibraryFolderDto[] FolderFacets(IReadOnlyList<ClipItem> clips, LibraryCollection[]? definitions)
+    {
+        var assigned = clips.Where(c => c.Details.Collection != null)
+            .GroupBy(c => c.Details.Collection!.Id).ToDictionary(g => g.Key, g => g.ToArray());
+        return (definitions ?? assigned.Values.Select(g => g[0].Details.Collection!).ToArray())
+            .Where(c => c.Id != Guid.Empty && ClipDetails.IsValidTag(c.Name))
+            .Select(c =>
+            {
+                assigned.TryGetValue(c.Id, out var members);
+                return new LibraryFolderDto(c.Id.ToString("D"), c.Name, members?.Length ?? 0,
+                    c.GameId == null ? null : members?.FirstOrDefault()?.Folder ?? "Game-specific");
+            })
+            .OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.Game).ThenBy(c => c.Id)
+            .Take(200).ToArray();
+    }
+
+    public void Invalidate(){Interlocked.Increment(ref _storageEpoch);Volatile.Write(ref _cached,null);}
+
+    // The footer consumes only the already-published index snapshot; never initiates a scan.
+    internal (string[] Paths,bool Truncated)? CachedStoragePaths(int limit)
+    {
+        long epoch=StorageEpoch;
+        var cached=Volatile.Read(ref _cached);
+        if(cached?.Clips is not {} clips||cached.Stamp!=_currentStamp()||Interlocked.Read(ref _storageSnapshotEpoch)!=epoch)return null;
+        var paths=clips.Take(limit).Select(c=>c.Path).ToArray();
+        return epoch==StorageEpoch&&ReferenceEquals(cached,Volatile.Read(ref _cached))&&cached.Stamp==_currentStamp()
+            ?(paths,clips.Count>limit):null;
+    }
+
+    // Explicit user reload differs from annotation/publication invalidation.
+    // Serialize with snapshot loading and retain stable IDs for unchanged media.
+    internal Task RefreshFromDiskAsync(CancellationToken token) => RefreshFromDiskAsync(null, token);
+
+    internal async Task RefreshFromDiskAsync(string[]? changedDirectories, CancellationToken token)
+    {
+        if (_reconcileFiles == null) throw new InvalidOperationException("Filesystem refresh is unavailable.");
+        await _gate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            Invalidate();
+            await _reconcileFiles(changedDirectories, token).ConfigureAwait(false);
+        }
+        finally { Invalidate(); _gate.Release(); }
+    }
+
+    public async Task<LibraryPageDto> PageAsync(LibraryPageQuery query, long revision, CancellationToken token)
+    {
+        var snapshot = await SnapshotAsync(token);
+        if (snapshot.Clips is not { } clips)
+            throw new BridgeException(BridgeError.Unavailable("The library index is unavailable."));
+
+        return await Task.Run(() => ProjectPage(clips, query, revision, token), token);
+    }
+
+    private IEnumerable<ClipItem> BaseGroup(IEnumerable<ClipItem> matching, LibraryPageQuery query) =>
+        query.Filter switch
+        {
+            "combined" => matching.Where(clip => clip.IsCombined),
+            "game" => matching.Where(clip => string.Equals(clip.Folder, query.FilterValue, StringComparison.OrdinalIgnoreCase)),
+            "game-id" when QuickClip.Discovery.GameRecordingPolicy.IsId(query.FilterValue,256) =>
+                matching.Where(clip => string.Equals(clip.Details.GameId,query.FilterValue,StringComparison.Ordinal)),
+            "game-id" => matching.Where(_=>false),
+            "disk-folder" => NativeDiskOrganization.Select(matching,_eligibleRoots?.Invoke()??[],query.FilterValue),
+            "game-legacy" => matching.Where(c=>c.Details.GameId==null&&string.Equals(c.Folder,query.FilterValue,StringComparison.OrdinalIgnoreCase)),
+            "game-root" => matching.Where(c=>c.Details.GameId==query.FilterValue&&c.Details.Collection==null),
+            "legacy-root" => matching.Where(c=>c.Details.GameId==null&&c.Details.Collection==null&&string.Equals(c.Folder,query.FilterValue,StringComparison.OrdinalIgnoreCase)),
+            "tag" => matching.Where(clip => clip.Details.Tags.Contains(query.FilterValue, StringComparer.OrdinalIgnoreCase)),
+            "tag-definition" when long.TryParse(query.FilterValue,System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture,out var tagDefinitionId)&&tagDefinitionId>0 =>
+                matching.Where(clip => clip.Details.TagDefinitions.Any(definition=>
+                    definition.Id==tagDefinitionId&&definition.AppliesTo(clip.Details.GameId))),
+            "tag-definition" => matching.Where(_=>false),
+            "reference" => matching.Where(clip => Guid.TryParseExact(query.FilterValue,"D",out var referenceId)&&clip.ReferenceCollectionIds.Contains(referenceId)),
+            "folder" => matching.Where(clip => Guid.TryParseExact(query.FilterValue, "D", out var id) && clip.Details.Collection?.Id == id),
+            _ => matching
+        };
+
+    internal async Task<string[]> NativeTagGameScopesAsync(LibraryPageQuery query, CancellationToken token)
+    {
+        var snapshot = await SnapshotAsync(token).ConfigureAwait(false);
+        if (snapshot.Clips is not { } clips)
+            throw new BridgeException(BridgeError.Unavailable("The library index is unavailable."));
+        return await Task.Run(() =>
+        {
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var clip in BaseGroup(clips, query))
+            {
+                token.ThrowIfCancellationRequested();
+                if (clip.Details.GameId is { } id) ids.Add(id);
+            }
+            return ids.Order(StringComparer.Ordinal).ToArray();
+        }, token).ConfigureAwait(false);
+    }
+
+    /// <summary>Opaque cards for exact indexed paths, for presentation only. Unknown paths are omitted.</summary>
+    internal async Task<(string Path,ClipDto Card)[]> CardsForPathsAsync(IReadOnlyCollection<string> paths,CancellationToken token)
+    {
+        var snapshot=await SnapshotAsync(token).ConfigureAwait(false);
+        if(snapshot.Clips is not {} clips)return [];
+        var wanted=new HashSet<string>(paths,StringComparer.OrdinalIgnoreCase);
+        return await Task.Run(()=>clips.Where(c=>wanted.Contains(c.Path)).Select(c=>(c.Path,Card:Map(c)))
+            .Where(c=>c.Card!=null).Select(c=>(c.Path,c.Card!)).ToArray(),token).ConfigureAwait(false);
+    }
+
+    private LibraryPageDto ProjectPage(IReadOnlyList<ClipItem> clips, LibraryPageQuery query, long revision, CancellationToken token)
+    {
+        var matching = BaseGroup(clips, query);
+        if (query.Favorite) matching = matching.Where(clip => clip.IsFavorite);
+        if (query.NativeTagFilter is { } tags)
+            matching = matching.Where(clip => tags.MatchesTags(clip.Details));
+        if (query.Query.Length > 0) matching = matching.Where(clip => Matches(clip, query.Query));
+        var ordered = query.Newest
+            ? matching.OrderByDescending(clip => clip.Details.CapturedAt).ThenBy(clip => clip.Path, StringComparer.OrdinalIgnoreCase)
+            : matching.OrderBy(clip => clip.Details.CapturedAt).ThenBy(clip => clip.Path, StringComparer.OrdinalIgnoreCase);
+        var list = ordered.ToList();
+        token.ThrowIfCancellationRequested();
+
+        var items = new List<ClipDto>(Math.Min(query.Limit, Math.Max(0, list.Count - query.Offset)));
+        foreach (var clip in list.Skip(query.Offset).Take(query.Limit))
+        {
+            token.ThrowIfCancellationRequested();
+            if (Map(clip) is { } dto) items.Add(dto);
+        }
+        return new(revision, list.Count, [.. items]);
+    }
+
+    internal async Task<LibraryGameStatistics> GameStatisticsAsync(string game,AppSettings settings,bool byGameId,CancellationToken token,bool legacyOnly=false)
+    {
+        var snapshot=await SnapshotAsync(token).ConfigureAwait(false);
+        if(snapshot.Clips is not {} clips)throw new IOException("Library index unavailable.");
+        return await Task.Run(()=>LibraryGameStatistics.Measure(game,clips,settings,CanEditPath,DateTime.Today,token,byGameId:byGameId,legacyOnly:legacyOnly),token).ConfigureAwait(false);
+    }
+
+    internal async Task<string[]> StoragePathsAsync(CancellationToken token)
+    {
+        var snapshot=await SnapshotAsync(token).ConfigureAwait(false);
+        if(snapshot.Clips is not {} clips)throw new IOException("Library index unavailable.");
+        return await Task.Run(()=>clips.Select(c=>c.Path).Where(CanEditPath).ToArray(),token).ConfigureAwait(false);
+    }
+
+    private async Task<LibrarySnapshot> SnapshotAsync(CancellationToken token)
+    {
+        var cached = Volatile.Read(ref _cached);
+        if (cached != null && cached.Stamp == _currentStamp() && Interlocked.Read(ref _storageSnapshotEpoch)==StorageEpoch) return cached;
+        await _gate.WaitAsync(token);
+        try
+        {
+            cached = Volatile.Read(ref _cached);
+            if (cached != null && cached.Stamp == _currentStamp() && Interlocked.Read(ref _storageSnapshotEpoch)==StorageEpoch) return cached;
+            long epoch=StorageEpoch;
+            var loaded = await _load(token);
+            if(epoch==StorageEpoch){Volatile.Write(ref _cached,loaded);Interlocked.Exchange(ref _storageSnapshotEpoch,epoch);}
+            return loaded;
+        }
+        finally { _gate.Release(); }
+    }
+
+    private static bool Matches(ClipItem clip, string text) =>
+        clip.Title.Contains(text, StringComparison.CurrentCultureIgnoreCase) ||
+        clip.Folder.Contains(text, StringComparison.CurrentCultureIgnoreCase) ||
+        clip.Details.Tags.Any(tag => tag.Contains(text, StringComparison.CurrentCultureIgnoreCase));
+
+    internal ClipDto? Map(ClipItem clip)
+    {
+        object? stamp;
+        try { stamp = _stamp(clip); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        if (stamp == null || Registry.Register(clip.Path, stamp) is not { } id) return null;
+        return new(id, clip.Title, clip.Folder,
+            clip.Details.CapturedAt.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture),
+            clip.Duration is double d && double.IsFinite(d) && d >= 0 ? d : null,
+            clip.Size, clip.IsFavorite, clip.IsCombined, [.. clip.Details.Tags],
+            ThumbnailUrl: _thumbnails && stamp is MediaSource { Stamp.Identity: not null } ? WebThumbnailRoute.Url(id, 480) : null)
+        {
+            FileCreatedAtUtc = clip.FileCreatedAt, IndexId = clip.Details.IndexId, NewSeen = clip.NewSeen,
+            TagDefinitions = clip.Details.TagDefinitions, FolderDefinition = clip.Details.Collection
+        };
+    }
+
+    /// <summary>
+    /// Production binding: reads the existing Personal library index across the
+    /// configured, currently eligible roots, excluding the Moments archive. A
+    /// disabled index or Moments root reports unavailable rather than scanning.
+    /// </summary>
+    public static LibraryPageService ForPersonalLibrary(SessionMediaRegistry registry, bool reconcileOnFirstLoad = false, LibraryIndexActivity? indexActivity = null)
+    {
+        bool reconcile = reconcileOnFirstLoad;
+        // Configured sources and excluded folders as last reconciled. A changed policy
+        // needs a full disk pass: newly included folders have no current index rows.
+        string? reconciledPolicy = null;
+        static string Policy(AppSettings settings) => string.Join('\n',
+            SavedRecordingFolders.Additional(settings).Prepend(settings.ClipsFolder)) + "\n\n" +
+            string.Join('\n', settings.LibraryExclusions ?? []);
+        Task Reconcile(string[]? changedDirectories, CancellationToken token) => indexActivity==null
+            ? ReconcileCore(changedDirectories,token,null)
+            : indexActivity.RunAsync(progress=>ReconcileCore(changedDirectories,token,progress));
+        async Task ReconcileCore(string[]? changedDirectories, CancellationToken token, Action<string,double?>? progress)
+        {
+            var settings = AppSettings.Current;
+            string policy = Policy(settings);
+            var folders = await Task.Run(() => EligibleRoots(settings), token).ConfigureAwait(false);
+            if (folders is not { Length: > 0 }) throw new IOException("Library roots unavailable.");
+            // Watch events never authorize new roots. Revalidate scopes against
+            // current configured roots; overflow/root/missing scope => full scan.
+            var exclusions = settings.LibraryExclusions ?? [];
+            var scoped = !reconcile && policy == reconciledPolicy && changedDirectories is { Length: > 0 and <= 16 };
+            if (scoped && changedDirectories!.Any(path => !folders.Any(folder => LibraryFiles.Within(path, folder))))
+                scoped = false;
+            foreach (string folder in folders)
+            {
+                string[]? scopes = null;
+                if (scoped)
+                {
+                    var relative = changedDirectories!.Where(path => LibraryFiles.Within(path, folder))
+                        .Select(path => Path.GetRelativePath(folder, path)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                    if (relative.Length == 0) continue;
+                    if (relative.All(path => path != "." && !ClipLibrary.IsExcluded(path, exclusions) &&
+                        LibraryFiles.InspectPath(Path.Combine(folder, path), directory: true) == ClipAvailability.Available))
+                        scopes = relative;
+                }
+                // Each root has its own materialization denominator; never present that as global progress.
+                var loaded = await PersonalLibrary.Current.LoadAsync(folder, exclusions, scopes, token,
+                    progress==null?null:(label,_)=>progress(label,null)).ConfigureAwait(false);
+                if (!loaded.Scan.Complete || loaded.Scan.RootAvailability != ClipAvailability.Available)
+                    throw new IOException("Library reconciliation incomplete.");
+            }
+            reconcile = false;
+            reconciledPolicy = policy;
+        }
+        return new(
+            async token =>
+            {
+                long stamp = PersonalLibrary.Current.OrganizationRevision;
+                var settings = AppSettings.Current;
+                string[] exclusions = settings.LibraryExclusions ?? [];
+                string[]? folders = await Task.Run(() => EligibleRoots(settings), token);
+                if (folders is not { Length: > 0 }) return new(null, stamp);
+                // A fresh isolated preview must discover actual files, not depend
+                // on a previously opened WPF Gallery or synthetic fixture rows.
+                if (reconcile || reconcileOnFirstLoad && Policy(settings) != reconciledPolicy) await Reconcile(null, token);
+                var clips = await PersonalLibrary.Current.ReadIndexedClipsAsync(token, folders: folders, exclusions: exclusions);
+                var collections = await PersonalLibrary.Current.ReadExistingCollectionsAsync(token);
+                var references=await PersonalLibrary.Current.ReadReferenceCollectionsAsync(token);
+                return new(clips, stamp, collections,references); // Never stamp an older snapshot with a newer mutation.
+            },
+            () => PersonalLibrary.Current.OrganizationRevision,
+            VerifiedSource,
+            registry,
+            () => EligibleRoots(AppSettings.Current),
+            probe: (path, token) => MediaInfo.ProbeAsync(path, token, localOnly: true),
+            isEligible: CurrentlyEligible, thumbnails: Deps.FFmpeg != null, reconcileFiles: Reconcile);
+    }
+
+    private static bool CurrentlyEligible(string path)
+    {
+        var settings = AppSettings.Current;
+        return EligibleRoots(settings) is { Length: > 0 } roots &&
+            PersonalLibrary.IsCachedPathEligible(path, roots, settings.LibraryExclusions ?? []);
+    }
+
+    /// <summary>
+    /// Currently eligible configured roots, or null when the index is disabled
+    /// or the primary root is missing or the Moments archive. Moments roots are never eligible.
+    /// </summary>
+    internal static string[]? EligibleRoots(AppSettings settings)
+    {
+        string root = settings.ClipsFolder;
+        if (!PersonalLibrary.Enabled || string.IsNullOrEmpty(root) || ClipLibrary.IsMomentsPath(root)) return null;
+        return SavedRecordingFolders.Additional(settings).Prepend(root)
+            .Where(folder => !ClipLibrary.IsMomentsPath(folder) && Directory.Exists(folder))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    /// <summary>
+    /// Registration stamp: the verified MediaSource (full path + exact
+    /// FileStamp) captured at issue. Reparse, Moments, unavailable or
+    /// outside-root files get no id.
+    /// </summary>
+    private static object? VerifiedSource(ClipItem clip)
+    {
+        if (!CurrentlyEligible(clip.Path)) return null;
+        try { return MediaSource.Capture(clip.Path); }
+        catch (ExportException) { return null; }
+    }
+}

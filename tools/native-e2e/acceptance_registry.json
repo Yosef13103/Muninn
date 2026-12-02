@@ -1,0 +1,1870 @@
+{
+  "schema": 1,
+  "features": [
+    {
+      "id": "gallery.search",
+      "workspace": "Gallery",
+      "controls": [
+        "GallerySearch"
+      ],
+      "action": "Search existing and missing fixture",
+      "oracle": "Exact card filter and restoration",
+      "implementation": "implemented",
+      "scenario": "gallery.search",
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "gallery.watcher",
+      "workspace": "Gallery",
+      "controls": [],
+      "action": "Create, modify, rename and delete disposable media",
+      "oracle": "Observed library index and cards",
+      "implementation": "implemented",
+      "scenario": "gallery.watcher",
+      "required": [
+        "semantic",
+        "backend"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "gallery.cards",
+      "workspace": "Gallery",
+      "controls": [
+        "Clipm_.*",
+        "Quickeditm_.*",
+        "Morem_.*",
+        "Favoritem_.*",
+        "Selectm_.*",
+        "SelectGroup.*",
+        "SelectMode",
+        "FavoritesOnly",
+        "Sort",
+        "Size[ SML]+",
+        "Filter.*",
+        "Section.*",
+        "Refreshlibrary",
+        "ManageCollections",
+        "ImportClip"
+      ],
+      "action": "Exercise every card/menu/filter/selection action",
+      "oracle": "Selection, tags, collection, sort, media identity, empty and error states",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "gallery.hover",
+      "workspace": "Gallery",
+      "controls": [],
+      "action": "Hover, leave, rapid re-entry, scroll, large library",
+      "oracle": "Muted decoded frame progression and cancellation",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "physical",
+        "visual",
+        "performance"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "recovery.trash-restore",
+      "workspace": "Gallery",
+      "controls": [
+      "RecentlyDeletedWorkspace",
+        "NavDeleted",
+        "UndoLastTrash",
+        "Trash.*",
+        "Restore.*"
+      ],
+      "action": "Trash then restore fixture",
+      "oracle": "File hash and restored index",
+      "implementation": "implemented",
+      "scenario": "recovery.trash-restore",
+      "required": [
+        "semantic",
+        "backend",
+        "physical"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "recovery.conflicts",
+      "workspace": "Gallery",
+      "controls": [],
+      "action": "Batch, conflict, cancellation, shared media and rollback",
+      "oracle": "Receipt, hash, allocated vs file length, original protection",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "recovery.overlap-montage",
+      "workspace": "Gallery",
+      "controls": [
+        "FindLibraryOverlaps",
+        ".*Overlap.*",
+        ".*Montage.*"
+      ],
+      "action": "Verify positive overlap, targeted undo and ordered montage",
+      "oracle": "Actual output streams, order, duration and index",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "editor.transport-export",
+      "workspace": "Editor",
+      "controls": [
+        "ModeWatch",
+        "ModeQuickEdit",
+        "ModeAdvanced",
+        "PlaybackplayPause",
+        "PlaybackSeek",
+        "NativeTimeline",
+        "ExportClip"
+      ],
+      "action": "Open fixture, seek, switch modes and export",
+      "oracle": "Position continuity and real four-second export",
+      "implementation": "implemented",
+      "scenario": "editor.transport-export",
+      "required": [
+        "semantic",
+        "backend",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "editor.transport-detail",
+      "workspace": "Editor",
+      "controls": [
+        "Playback.*",
+        "Queue.*",
+        "Backtolibrary",
+        "ClipTitle",
+        "Favorite",
+        "Clipactions",
+        "PreviewVolume"
+      ],
+      "action": "Transport, speed, fullscreen, queue, loop, audio preview",
+      "oracle": "Decoded frames, cursor, actual volume and state",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "editor.ranges",
+      "workspace": "Editor",
+      "controls": [
+        "QuickPreviewEdits",
+        "RangeStart",
+        "RangeEnd",
+        "UndoEdit",
+        "AddRange",
+        "ResetRanges",
+        "SetIn",
+        "SetOut",
+        "Snapping",
+        "PreviewEdits",
+        "QuickTimeline.*",
+        "Inspector.*",
+        "QuickAspect",
+        "AdvancedTimelineFit",
+        "ApplyCopyPartCrop",
+        "CopyCropAllOthers",
+        "CopyPartCrop",
+        "CopyPartCropMenu",
+        "CropPartScope",
+        "CustomCropAspect",
+        "QuickVideoCrop",
+        "RemoveRange",
+        "RemoveSelectedPart",
+        "RulerPartOrder"
+      ],
+      "action": "Add/move/trim/remove multiple ranges, undo, redo, drafts, crop, zoom and resize",
+      "oracle": "Exact range, decoded frame, preserved draft and output",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "editor.audio",
+      "workspace": "Editor",
+      "controls": [
+        "Track[0-9]+",
+        "LaneSolo[0-9]+",
+        "LaneGain[0-9]+",
+        "QuickTrack[0-9]+",
+        "QuickGain[0-9]+",
+        "QuickGainPercent[0-9]+",
+        "QuickGainDb[0-9]+",
+        "LaneGainPercent[0-9]+",
+        "LaneGainDb[0-9]+",
+        "InspectorGain[0-9]+",
+        "InspectorGainPercent[0-9]+",
+        "InspectorGainDb[0-9]+",
+        "AddedSoundName",
+        "AddedSoundStatus",
+        "AddExternalSound",
+        "ExternalSoundTrack",
+        "ExternalSoundHeader[0-9]+",
+        "SoundOffset",
+        "SoundTrimStart",
+        "SoundTrimLength",
+        "SoundGain",
+        "MuteExternalSound",
+        "SoloExternalSound",
+        "ApplyExternalSound",
+        "RemoveExternalSound",
+        "PlaceExternalSound",
+        "StemTracks"
+      ],
+      "action": "Mute, solo, gain, overflow and external audio",
+      "oracle": "Decoded stems and export mix",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual",
+        "backend",
+        "media"
+      ],
+      "blocker": "Source connects added-sound picker/drop, import, placement, staging/preview and guarded export; current exact-pin decoded stems, added-sound preview/export, draft/restart and physical workflow proof pending.",
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "editor.external-player",
+      "workspace": "Editor",
+      "controls": [
+        "OpenExternalPlayer",
+        "ExternalPlayerChoices",
+        "OpenExternalDefault",
+        "OpenExternalVlc",
+        "OpenExternalPreferred",
+        "OpenExternalBrowse",
+        "ExternalPlayerPreferences",
+        "CurrentExternalPlayer",
+        "ExternalPlayerPreferenceStatus",
+        "ChooseExternalPlayer",
+        "ResetExternalPlayer"
+      ],
+      "action": "Open actual external player with consent",
+      "oracle": "Correct media path/process and errors",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual",
+        "backend"
+      ],
+      "blocker": "NativeWindow.Media.cs connects the actual external-player menu to the identity/consent-gated saved-media handoff; preview disallows launch. Verify actual external process, saved file identity, failures, settings restart and authorized interaction.",
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "export.options-share",
+      "workspace": "Editor",
+      "controls": [
+        "ExportMenu",
+        "ExportQuality.*",
+        "ExportOptions",
+        "ShareClip",
+        "ExportPartsCombined",
+        "ExportPartsScope"
+      ],
+      "action": "Options, multi-range, crop, stems, share and replacement",
+      "oracle": "Actual ffprobe/audio content, profile and file preservation",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual",
+        "backend",
+        "media"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "games.catalogue",
+      "workspace": "Games",
+      "controls": [
+        "GameSearch",
+        "CloseGameDetails"
+      ],
+      "action": "Search and select fixture game",
+      "oracle": "Correct matching row and detail",
+      "implementation": "implemented",
+      "scenario": "games.catalogue",
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "games.stores",
+      "workspace": "Games",
+      "controls": [
+        "GameStore.*",
+        "ScanGames",
+        "PauseGames",
+        "RefreshGames",
+        "GameAutoScan",
+        "GameFilter.*",
+        "GameSourceFilter.*",
+        "GameProvider",
+        "GameSidebarToggle"
+      ],
+      "action": "Toggle and refresh supported providers, disable unavailable",
+      "oracle": "Real discovery request and persisted state",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "games.management",
+      "workspace": "Games",
+      "controls": [
+      "GameProfileAssignment",
+        "AddGame",
+        "ToggleCapture",
+        "ShowClips",
+        "Rename",
+        "ChooseArtwork",
+        "AssignProfile",
+        "EditProfile",
+        "Attach",
+        "ToggleBlock",
+        "ToggleLauncher",
+        "RemoveManual",
+        "GameDiscordCapture"
+      ],
+      "action": "Approve paths, profiles, artwork, companion and capture policy",
+      "oracle": "Catalogue identity and policy; detected app activates expected recorder",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "settings.navigation-themes",
+      "workspace": "Settings",
+      "controls": [
+        "SettingsCategory:.*",
+        "SettingsSearch",
+        "SettingsCategories",
+        "Theme:.*"
+      ],
+      "action": "Visit categories, switch themes, narrow layout",
+      "oracle": "Visible category and theme navigation",
+      "implementation": "implemented",
+      "scenario": "settings.navigation-themes",
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "settings.recording",
+      "workspace": "Settings",
+      "controls": [
+        "Instantreplay",
+        "Overlapmode:.*",
+        "Cliplength.*"
+      ],
+      "action": "Change each supported recording preference; validate and restore",
+      "oracle": "Actual typed backend setting, persistence and service effect; explicit unavailable reason",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "settings.quality",
+      "workspace": "Settings",
+      "controls": [
+        "Framerate:.*",
+        "Encoder.*",
+        "Resolution.*",
+        "Bitrate.*",
+        "Quality.*",
+        "Picturesize",
+        "Aspectratio",
+        "Recordingquality",
+        "NVENCpreset"
+      ],
+      "action": "Change each supported quality preference; validate and restore",
+      "oracle": "Actual typed backend setting, persistence and service effect; explicit unavailable reason",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "settings.capture",
+      "workspace": "Settings",
+      "controls": [
+        "Capturecursor",
+        ".*Display.*",
+        "Capturemethod.*"
+      ],
+      "action": "Change each supported capture preference; validate and restore",
+      "oracle": "Actual typed backend setting, persistence and service effect; explicit unavailable reason",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "settings.audio",
+      "workspace": "Settings",
+      "controls": [
+        "SettingsUnavailable:Audiorouting",
+        "AudioRoutingMode",
+        "Audio(RefreshDevices|ApplyRouting|DiscardRouting|EndpointPicker|MicrophonePicker)",
+        "AudioTrack(Enabled|Label|Mix|Up|Down):.*",
+        "RecordMicrophone",
+        "SeparateMicrophoneTracks",
+        "Recordmicrophone",
+        "Separatemicrophonetracks",
+        ".*Device.*"
+      ],
+      "action": "Verify preview restriction and session microphone controls; live routing draft/apply/discard requires isolated hardware qualification",
+      "oracle": "Actual typed backend setting, persistence and service effect; explicit unavailable reason",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "settings.camera",
+      "workspace": "Settings",
+      "controls": [
+        "Mirrorcamera",
+        "Cropcameratoframe",
+        "Camera.*"
+      ],
+      "action": "Change each supported camera preference; validate and restore",
+      "oracle": "Actual typed backend setting, persistence and service effect; explicit unavailable reason",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "settings.hotkeys",
+      "workspace": "Settings",
+      "controls": [
+        "Hotkey.*",
+        "OpenKeysWorkspace"
+      ],
+      "action": "Change each supported hotkeys preference; validate and restore",
+      "oracle": "Actual typed backend setting, persistence and service effect; explicit unavailable reason",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "settings.notifications",
+      "workspace": "Settings",
+      "controls": [
+      "Notifywhenreplayisenabled",
+      "Notifywhengamerecordingstarts",
+      "Notifywhenclipissaved",
+      "Notifywhendesktoprecordingstarts",
+      "Notifywhendesktoprecordingstops",
+      "Showrecordingstatusicons",
+      "Showmicrophonestatus",
+      "Statusiconplacement",
+      "Showsavedbannerinrecordings",
+      "Detailedsavedbanner",
+      "Showcliptitle",
+      "Showgame",
+      "Showcapturesource",
+      "Showclipduration",
+      "Showresolution",
+      "ShowFPS",
+      "Showsavehotkey",
+      "Bannerplacement",
+      "Banneranimation",
+      "Bannersize",
+      "Bannersize:Apply",
+      "Banneropacity",
+      "Bannerduration",
+      "Bannerduration:Apply",
+      "Showsavedimage",
+      "Imagefit",
+      "Imageplacement",
+      "Imageanimation",
+      "Imagesize",
+      "Imagesize:Apply",
+      "Imageopacity",
+      "Imageduration",
+        "Clipnotifications",
+        "Playasound",
+        "Windowsnotification",
+        "Showanoticeingame",
+        "Notifyoncapturefailure",
+        "Notifywhensaveisinactive",
+        "Soundvolume"
+      ],
+      "action": "Change each supported notifications preference; validate and restore",
+      "oracle": "Actual typed backend setting, persistence and service effect; explicit unavailable reason",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "settings.storage",
+      "workspace": "Settings",
+      "controls": [
+        "MeasureStorage",
+        "Library.*"
+      ],
+      "action": "Change each supported storage preference; validate and restore",
+      "oracle": "Actual typed backend setting, persistence and service effect; explicit unavailable reason",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "settings.sharing",
+      "workspace": "Settings",
+      "controls": [
+        "Motionblurwhensharing",
+        "Shareprofile.*",
+        "DefaultShareProfile",
+        "Sharesizelimit",
+        "DefaultShareProfileChoices",
+        "DefaultShareProfileChoice:.*",
+        "ShareProfileOrder",
+        "ShareProfileUp",
+        "ShareProfileDown"
+      ],
+      "action": "Change each supported sharing preference; validate and restore",
+      "oracle": "Actual typed backend setting, persistence and service effect; explicit unavailable reason",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual",
+        "backend",
+        "media"
+      ],
+      "blocker": "Native preference/profile order controls exist; real share export, persistence/restart, top-five/remaining menu and error recovery need evidence.",
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "settings.general",
+      "workspace": "Settings",
+      "controls": [
+      "Defaulteditormode",
+      "Defaultexportaction",
+        "Openmode:.*",
+        "Startintray",
+        "Whenyouclosethewindow:.*",
+        "Checkforupdatesautomatically"
+      ],
+      "action": "Change each supported general preference; validate and restore",
+      "oracle": "Actual typed backend setting, persistence and service effect; explicit unavailable reason",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "settings.appearance",
+      "workspace": "Settings",
+      "controls": [
+        "Denselayout",
+        "Interfacescale:.*",
+        "Thumbnailsize",
+        "CustomThemeExpansion",
+        "CustomThemeJson",
+        "SavedCustomThemes",
+        "ThemeAesthetic",
+        "ThemeColorHex",
+        "ThemeColorRole",
+        "ThemeDraftName",
+        "ThemeDraftPreview",
+        "ThemeDraftStatus",
+        "ThemeFileStatus",
+        "ThemeGradientAngle",
+        "ThemeGradientStops",
+        "LoadSavedTheme",
+        "SelectSavedTheme",
+        "DeleteSavedTheme",
+        "ImportThemeJson",
+        "ExportThemeJson",
+        "CopyThemePrompt",
+        "NewThemeJson",
+        "PreviewThemeJson",
+        "SaveCustomTheme",
+        "TouchUpTheme",
+        "ResetThemeColor",
+        "UpdateThemeGradient",
+        "RemoveThemeGradient",
+        "Thumbnailsize:.*"
+      ],
+      "action": "Change each supported appearance preference; validate and restore",
+      "oracle": "Actual typed backend setting, persistence and service effect; explicit unavailable reason",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual",
+        "backend"
+      ],
+      "blocker": "Native custom theme editor is routed from Appearance; file import/export, prompt clipboard, persisted custom theme and invalid rollback require exact candidate proof.",
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "settings.diagnostics",
+      "workspace": "Settings",
+      "controls": [
+        "SettingsUnavailable:.*"
+      ],
+      "action": "Change each supported diagnostics preference; validate and restore",
+      "oracle": "Actual typed backend setting, persistence and service effect; explicit unavailable reason",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "shell.jobs-keys",
+      "workspace": "Jobs/Keys",
+      "controls": [
+        "Nav.*",
+        "CloseJobs",
+        "KeysSearch",
+        "RecheckRecovery"
+      ],
+      "action": "Navigate Jobs and filter Keys",
+      "oracle": "Completed output present and key filter",
+      "implementation": "implemented",
+      "scenario": "shell.jobs-keys",
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "jobs.operations",
+      "workspace": "Jobs",
+      "controls": [
+        "RevealJob.*",
+        "RetryJob.*",
+        "CancelJob.*"
+      ],
+      "action": "Cancel, failure, retry and reveal",
+      "oracle": "Actual terminal job and file output",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "shell.lifecycle",
+      "workspace": "Shell",
+      "controls": [
+        "Minimize",
+        "Maximize",
+        "Close"
+      ],
+      "action": "Startup/tray/close/reopen and shutdown",
+      "oracle": "Owned process, window, services and settings",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "recording.preview-isolation",
+      "workspace": "Shell",
+      "controls": [
+        "SaveClip"
+      ],
+      "action": "Check master/save disabled in disposable preview",
+      "oracle": "No capture enabled",
+      "implementation": "implemented",
+      "scenario": "recording.preview-isolation",
+      "required": [
+        "semantic"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "recording.capture",
+      "workspace": "Recording",
+      "controls": [
+        "SaveClip"
+      ],
+      "action": "Configure synthetic game, discover, record, save then edit/export",
+      "oracle": "Decoded identifiable frames/audio tracks, FPS, duration, codec and index",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "backend",
+        "performance"
+      ],
+      "blocker": "Authorized capture environment required",
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "onboarding",
+      "workspace": "Onboarding",
+      "controls": [
+        "StartNativeGuidedSetup",
+        "ReviewNativeGuidedSetup",
+        "NativeSetupBack",
+        "NativeSetupNext",
+        "NativeSetupPause",
+        "NativeGuidedSetup",
+        "NativeSetupProgress",
+        "NativeSetupPosition",
+        "NativeSetupTitle",
+        "NativeSetupReview",
+        "NativeSetupStatus",
+        "RecordingFolderLocation",
+        "ChooseRecordingFolder"
+      ],
+      "action": "Next/back/skip/cancel/resume, consent and first clip",
+      "oracle": "Persisted choices and actual recording",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "physical",
+        "visual",
+        "backend"
+      ],
+      "blocker": "Guided setup card and step commit are wired in NativeSettingsView.Setup and NativeWindow.Workspaces; clean first-run consent, full required flow and actual first clip/restart remain unqualified.",
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "release.migration",
+      "workspace": "Install",
+      "controls": [],
+      "action": "Historical/custom/portable install, opt-in, rollback, update and uninstall",
+      "oracle": "Media paths preserved, atomic application/metadata migration",
+      "implementation": "pending",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "backend"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "visual.motion",
+      "workspace": "All",
+      "controls": [],
+      "action": "Theme/DPI/responsive/hover/press/focus/transitions",
+      "oracle": "Reference geometry, real HWND hit targets, measured cadence",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "physical",
+        "visual",
+        "performance"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "performance.workloads",
+      "workspace": "All",
+      "controls": [],
+      "action": "Matched cold/warm, large library, navigation, idle, recording, export",
+      "oracle": "Latency percentiles, CPU/GPU, memory, handles and cleanup",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "performance"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "disabled/error where applicable"
+      ],
+      "persistence": "Verify after restart where preference or data changes",
+      "recovery": "Preserve original data and verify failure/cancel",
+      "themes": [
+        "Dark",
+        "Light",
+        "Onyx"
+      ],
+      "viewports": [
+        "1440x900",
+        "900x620"
+      ]
+    },
+    {
+      "id": "settings.session-mutations",
+      "workspace": "Settings",
+      "controls": [],
+      "action": "Parameterize supported switches and selection choices; navigate away and reopen then restore",
+      "oracle": "Visible actual toggle/choice state survives workspace reconstruction; unchanged settings file; no disk or service effect claimed",
+      "implementation": "implemented",
+      "scenario": "settings.session-mutations",
+      "required": [
+        "semantic"
+      ],
+      "blocker": null,
+      "states": [
+        "normal",
+        "restore"
+      ],
+      "persistence": "Session readback only; disk persistence covered separately",
+      "recovery": "Restore initial choices",
+      "themes": [
+        "Dark"
+      ],
+      "viewports": [
+        "1440x900"
+      ]
+    },
+  {
+      "id": "gallery.badge-cohorts",
+      "workspace": "Gallery",
+      "controls": [
+        "MarkAllNewSeen",
+        "FindLibraryOverlaps",
+        "CancelLibraryRecovery"
+      ],
+      "action": "Actual elapsed cohorts, global Mark All, no-match, and restart",
+      "oracle": "UIA visibility and identity plus read-only SQLite/seed verification",
+      "implementation": "partial",
+      "scenario": "gallery.badge-cohorts",
+      "required": [
+        "semantic",
+        "backend",
+        "physical",
+        "visual"
+      ],
+      "blocker": "Latest clean integrated app pin unavailable; all-route/minimize/race/visual gates remain",
+      "states": [
+        "initial",
+        "later arrival",
+        "viewed",
+        "mark all",
+        "restart"
+      ],
+      "persistence": "Same exact disposable profile after restart",
+      "recovery": "Preserve seed/arrival bytes and first failure",
+      "themes": [
+        "Dark"
+      ],
+      "viewports": [
+        "owned default"
+      ]
+    },
+    {
+      "id": "gallery.metadata-restart",
+      "workspace": "Gallery",
+      "controls": [
+        "AnnotationTitle",
+        "AnnotationGame",
+        "AnnotationTags",
+        "AnnotationFavorite",
+        "RemoveBookmark",
+        "BookmarkTime",
+        "BookmarkLabel",
+        "CancelAnnotations",
+        "SaveAnnotations",
+        "AddBookmark",
+        "BulkReferenceCollection",
+        "ReferenceCollectionName",
+        "CreateReferenceCollection",
+        "AddReferenceMembership",
+        "CloseReferenceCollections",
+        "AnnotationFeedback"
+      ],
+      "action": "Actual overlay cancel/invalid/save, reference membership and restart",
+      "oracle": "Independent SQLite exact identity/revision/field verification",
+      "implementation": "partial",
+      "scenario": "gallery.metadata-restart",
+      "required": [
+        "semantic",
+        "backend",
+        "physical",
+        "visual"
+      ],
+      "blocker": "Latest clean integrated app pin unavailable; Rename/timeline bookmark and visual/keyboard gates remain",
+      "states": [
+        "cancel",
+        "invalid",
+        "save",
+        "restart"
+      ],
+      "persistence": "Exact disposable profile restart",
+      "recovery": "No metadata writes on invalid/cancel; preserve source",
+      "themes": [
+        "Dark"
+      ],
+      "viewports": [
+        "owned default"
+      ]
+    },
+    {
+      "id": "editor.offscreen-continuity",
+      "workspace": "Editor",
+      "controls": [],
+      "action": "Moving decoder and HWND resize with actual source-coordinate crop",
+      "oracle": "Mandatory actual placement/entry identity, moving decoder samples and independent fixture pixel comparison",
+      "implementation": "partial",
+      "scenario": "editor.offscreen-continuity",
+      "required": [
+        "semantic",
+        "media",
+        "physical",
+        "visual"
+      ],
+      "blocker": "Editor moving-resize-v1 producer and future exact clean app pin pending; physical cadence/legitimate hide paths separate",
+      "states": [
+        "Watch",
+        "Quick Edit",
+        "Advanced",
+        "moving resize",
+        "crop"
+      ],
+      "persistence": "Actual draft readback and replacement undo",
+      "recovery": "Retain first failure, never capture owner display",
+      "themes": [
+        "Dark"
+      ],
+      "viewports": [
+        "rapid shrink/grow"
+      ]
+    },
+  {
+      "id": "gallery.preset-geometry",
+      "workspace": "Gallery",
+      "controls": [],
+      "action": "Reuse existing focused semantic scenario",
+      "oracle": "Existing focused geometry probe; discrete owned window resize and card dimensions only",
+      "implementation": "partial",
+      "scenario": "gallery.preset-geometry",
+      "required": [
+        "semantic",
+        "visual",
+        "physical"
+      ],
+      "blocker": "Current exact integrated runtime not yet qualified; see scoped H5 gates",
+      "states": [
+        "existing focused journey"
+      ],
+      "persistence": "Only where explicitly tested by scenario",
+      "recovery": "Retain first failure and original fixtures",
+      "themes": [
+        "Dark"
+      ],
+      "viewports": [
+        "owned default"
+      ]
+    },
+    {
+      "id": "editor.gain-controls",
+      "workspace": "Editor",
+      "controls": [],
+      "action": "Reuse existing focused semantic scenario",
+      "oracle": "Existing numeric gain, mute, invalid rejection and continuity probe; not exact PCM or paging",
+      "implementation": "partial",
+      "scenario": "editor.gain-controls",
+      "required": [
+        "semantic",
+        "media",
+        "physical"
+      ],
+      "blocker": "Current exact integrated runtime not yet qualified; see scoped H5 gates",
+      "states": [
+        "existing focused journey"
+      ],
+      "persistence": "Only where explicitly tested by scenario",
+      "recovery": "Retain first failure and original fixtures",
+      "themes": [
+        "Dark"
+      ],
+      "viewports": [
+        "owned default"
+      ]
+    },
+    {
+      "id": "editor.v3-navigation",
+      "workspace": "Editor",
+      "controls": [],
+      "action": "Reuse existing focused semantic scenario",
+      "oracle": "Existing part scope/end/restart and cursor persistence journey; verify current scope locators",
+      "implementation": "partial",
+      "scenario": "editor.v3-navigation",
+      "required": [
+        "semantic",
+        "media",
+        "visual",
+        "physical"
+      ],
+      "blocker": "Current exact integrated runtime not yet qualified; see scoped H5 gates",
+      "states": [
+        "existing focused journey"
+      ],
+      "persistence": "Only where explicitly tested by scenario",
+      "recovery": "Retain first failure and original fixtures",
+      "themes": [
+        "Dark"
+      ],
+      "viewports": [
+        "owned default"
+      ]
+    },
+    {
+      "id": "editor.v3-parts",
+      "workspace": "Editor",
+      "controls": [],
+      "action": "Reuse existing focused semantic scenario",
+      "oracle": "Existing independent parts and real decoded ordered export/persistence oracle; not live crop or new order menu",
+      "implementation": "partial",
+      "scenario": "editor.v3-parts",
+      "required": [
+        "semantic",
+        "backend",
+        "media",
+        "visual",
+        "physical"
+      ],
+      "blocker": "Current exact integrated runtime not yet qualified; see scoped H5 gates",
+      "states": [
+        "existing focused journey"
+      ],
+      "persistence": "Only where explicitly tested by scenario",
+      "recovery": "Retain first failure and original fixtures",
+      "themes": [
+        "Dark"
+      ],
+      "viewports": [
+        "owned default"
+      ]
+    },
+    {
+      "id": "games.store-filter",
+      "workspace": "Games",
+      "controls": [],
+      "action": "Reuse existing focused semantic scenario",
+      "oracle": "Existing independent catalogue filtering probe; not V2.1 store refresh or batch persistence",
+      "implementation": "partial",
+      "scenario": "games.store-filter",
+      "required": [
+        "semantic",
+        "backend",
+        "visual",
+        "physical"
+      ],
+      "blocker": "Current exact integrated runtime not yet qualified; see scoped H5 gates",
+      "states": [
+        "existing focused journey"
+      ],
+      "persistence": "Only where explicitly tested by scenario",
+      "recovery": "Retain first failure and original fixtures",
+      "themes": [
+        "Dark"
+      ],
+      "viewports": [
+        "owned default"
+      ]
+    },
+    {
+      "id": "gallery.c18-services",
+      "workspace": "Gallery",
+      "controls": [],
+      "action": "Dedicated exclusive packaged service harness",
+      "oracle": "Eight restart boundaries, ordered montage with decoded video and soundtrack, positive overlap with targeted Undo; independent SQLite and retained media",
+      "implementation": "partial",
+      "scenario": "gallery.c18-services",
+      "required": [
+        "semantic",
+        "backend",
+        "media",
+        "visual",
+        "physical"
+      ],
+      "blocker": "Reviewed clean integrated package execution pending; native overlay preview/geometry and physical owner gates remain separate",
+      "states": [
+        "remove/restore restart",
+        "ordered montage",
+        "positive overlap",
+        "targeted Undo"
+      ],
+      "persistence": "Fresh process reopen and read-only SQLite",
+      "recovery": "Invalid/busy/limit controls; original bytes and first failures retained",
+      "themes": [
+        "not applicable service-only"
+      ],
+      "viewports": [
+        "not applicable service-only"
+      ]
+    },
+    {
+      "id": "shell.clips-search-scope",
+      "workspace": "Shell",
+      "controls": [],
+      "action": "Reuse existing semantic scenario",
+      "oracle": "Clips search filters Clips and is hidden or inert in eight other workspaces; no global command search",
+      "implementation": "partial",
+      "scenario": "shell.clips-search-scope",
+      "required": [
+        "semantic",
+        "physical",
+        "visual"
+      ],
+      "blocker": "Current exact integrated runtime not yet qualified; physical and visual gates remain",
+      "states": [
+        "existing semantic journey"
+      ],
+      "persistence": "Session navigation only",
+      "recovery": "Retain first failure and original fixtures",
+      "themes": [
+        "Dark"
+      ],
+      "viewports": [
+        "owned default"
+      ]
+    },
+    {
+      "id": "gallery.favorite-continuity",
+      "workspace": "Gallery",
+      "controls": [],
+      "action": "Reuse existing semantic scenario",
+      "oracle": "In-place favorite, filter and revisit with independent read-only SQLite row",
+      "implementation": "partial",
+      "scenario": "gallery.favorite-continuity",
+      "required": [
+        "semantic",
+        "backend",
+        "physical",
+        "visual"
+      ],
+      "blocker": "Current exact integrated runtime not yet qualified; physical and visual gates remain",
+      "states": [
+        "existing semantic journey"
+      ],
+      "persistence": "Only where explicitly tested by scenario",
+      "recovery": "Retain first failure and original fixtures",
+      "themes": [
+        "Dark"
+      ],
+      "viewports": [
+        "owned default"
+      ]
+    },
+    {
+      "id": "qa.acceptance-accounting",
+      "workspace": "QA",
+      "controls": [],
+      "action": "Reconcile all original and supplemental owner IDs, registered scenarios, source/runtime inventory and observed skip/conditional-pass accounting",
+      "oracle": "Exact candidate and source identity, ordered scenario receipts, per-ID modality and blocker ledger, no accepted skips or unknown controls",
+      "implementation": "partial",
+      "scenario": null,
+      "required": [
+        "semantic",
+        "backend"
+      ],
+      "blocker": "Offline accounting and source census only; exact integrated full regression, product journeys and unresolved source/runtime inventory remain open.",
+      "states": [
+        "complete",
+        "incomplete",
+        "failed",
+        "unclassified"
+      ],
+      "persistence": "Evidence bound to exact candidate",
+      "recovery": "Preserve first failures; reject malformed evidence",
+      "themes": [
+        "not applicable"
+      ],
+      "viewports": [
+        "not applicable"
+      ]
+    }
+  ],
+  "ownerFamilies": {
+    "G0": 7,
+    "C": 18,
+    "P": 6,
+    "E": 16,
+    "Q": 4,
+    "A": 8,
+    "GM": 14,
+    "S": 9,
+    "R": 5
+  },
+  "scenariosWithoutFeature": {
+    "agent.semantic-plan": "Operator-supplied plan; covers no fixed feature",
+    "concurrent.isolation-a": "Runner isolation probe, not a product feature",
+    "concurrent.isolation-b": "Runner isolation probe, not a product feature",
+    "editor.captured-window": "Separately authorized captured-media journey; its semantic result cannot qualify live capture",
+    "performance.native-controlled": "Emits a semantic result only; cannot satisfy performance.workloads",
+    "performance.native-retention": "Emits a semantic result only; cannot satisfy performance.workloads"
+  },
+  "ownerLinkGaps": {},
+  "openMismatches": {
+    "E-01": "Owner limit is five new parts with larger valid drafts retained; EditorParts.AddLimit is still 10 on d4804cd. Require exact candidate proof of five-part cap and larger legacy drafts; historical ten-part closure is superseded."
+  },
+  "handsOnRegistry": "hands_on_registry.json",
+  "noninteractiveExceptions": {
+    "DecreaseLarge": "Framework scroll/range button; parent interaction covered separately",
+    "IncreaseLarge": "Framework scroll/range button; parent interaction covered separately",
+    "VerticalScrollBar": "Framework scrollbar; scrolling requires separate physical case",
+    "PageDown": "Framework scrollbar button; scrolling requires separate physical case"
+  }
+}

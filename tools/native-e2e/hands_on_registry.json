@@ -1,0 +1,754 @@
+{
+  "schema": 1,
+  "scope": "H5 supplemental gates, not new owner checklist IDs; historic evidence not current candidate pass",
+  "requirements": [
+    {
+      "id": "H5-01",
+      "ownerIds": [
+        "P-01",
+        "P-02",
+        "G0-01",
+        "E-12",
+        "R-05"
+      ],
+      "contracts": [
+        "editor.offscreen-continuity"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "Moving decoder in all three modes, mandatory actual HWND placement, entry identity, seek/audio and decoded frames"
+        },
+        {
+          "modality": "media",
+          "state": "pending",
+          "oracle": "Actual decoded fixture media/decoder state and relevant output checks; no hardware or monitor inference"
+        },
+        {
+          "modality": "physical",
+          "state": "blocked",
+          "oracle": "Separate authorized physical input/display lease; not granted"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        }
+      ],
+      "historicalEvidence": "Historical ff4c810 paused resize only; crop failed",
+      "accepted": false
+    },
+    {
+      "id": "H5-02",
+      "ownerIds": [
+        "G0-01",
+        "C-06",
+        "R-05"
+      ],
+      "contracts": [
+        "gallery.preset-geometry"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "Per-layout search/status/Save Clip nonintersection and persistent identity; preset geometry alone insufficient"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        },
+        {
+          "modality": "physical",
+          "state": "blocked",
+          "oracle": "Separate authorized physical input/display lease; not granted"
+        }
+      ],
+      "historicalEvidence": "Shell focused tests only",
+      "accepted": false
+    },
+    {
+      "id": "H5-03",
+      "ownerIds": [
+        "E-12",
+        "P-02",
+        "R-05"
+      ],
+      "contracts": [
+        "editor.offscreen-continuity"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "Splitter-specific stable timeline, scroll, geometry and layout samples; resize alone insufficient"
+        },
+        {
+          "modality": "physical",
+          "state": "blocked",
+          "oracle": "Separate authorized physical input/display lease; not granted"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        }
+      ],
+      "historicalEvidence": "No splitter motion proof",
+      "accepted": false
+    },
+    {
+      "id": "H5-04",
+      "ownerIds": [
+        "C-01"
+      ],
+      "contracts": [
+        "gallery.badge-cohorts"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "Global filtered Mark All, later arrivals, exact SQLite identities and restart; pagination/transaction race separate"
+        },
+        {
+          "modality": "backend",
+          "state": "pending",
+          "oracle": "Actual service results and independent read-only data/persistence oracle, not only UI navigation"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        }
+      ],
+      "historicalEvidence": "Library historical badge + restart",
+      "accepted": false
+    },
+    {
+      "id": "H5-05",
+      "ownerIds": [
+        "C-10"
+      ],
+      "contracts": [
+        "gallery.cards",
+        "gallery.hover"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "Menu dismissal Escape/outside, deactivation/navigation/scroll/recycle and hover suppression"
+        },
+        {
+          "modality": "physical",
+          "state": "blocked",
+          "oracle": "Separate authorized physical input/display lease; not granted"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        }
+      ],
+      "historicalEvidence": "Lifecycle model tests only",
+      "accepted": false
+    },
+    {
+      "id": "H5-06",
+      "ownerIds": [
+        "C-11"
+      ],
+      "contracts": [
+        "gallery.badge-cohorts",
+        "gallery.c18-services"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "Actual no-match result and stable five toolbar RuntimeIds/query; positive/cancel and continuous geometry separate"
+        },
+        {
+          "modality": "backend",
+          "state": "pending",
+          "oracle": "Actual service results and independent read-only data/persistence oracle, not only UI navigation"
+        },
+        {
+          "modality": "performance",
+          "state": "blocked",
+          "oracle": "Quiet matched-host runtime and actual resource measurements unavailable"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        }
+      ],
+      "historicalEvidence": "Library historical no-match 483ms",
+      "accepted": false
+    },
+    {
+      "id": "H5-07",
+      "ownerIds": [
+        "C-01"
+      ],
+      "contracts": [
+        "gallery.badge-cohorts"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "270s unseen, 300s acknowledged, late arrival, filter refresh, ready playback, restart; minimize/leave/all routes and races separate"
+        },
+        {
+          "modality": "backend",
+          "state": "pending",
+          "oracle": "Actual service results and independent read-only data/persistence oracle, not only UI navigation"
+        },
+        {
+          "modality": "physical",
+          "state": "blocked",
+          "oracle": "Separate authorized physical input/display lease; not granted"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        }
+      ],
+      "historicalEvidence": "Library historical real elapsed cohort + restart",
+      "accepted": false
+    },
+    {
+      "id": "H5-08",
+      "ownerIds": [
+        "E-08",
+        "E-09"
+      ],
+      "contracts": [
+        "editor.gain-controls"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "Whole percent, rounded dB, Muted, fractional edit, exact PCM and changed-gain export"
+        },
+        {
+          "modality": "media",
+          "state": "pending",
+          "oracle": "Actual decoded fixture media/decoder state and relevant output checks; no hardware or monitor inference"
+        },
+        {
+          "modality": "physical",
+          "state": "blocked",
+          "oracle": "Separate authorized physical input/display lease; not granted"
+        }
+      ],
+      "historicalEvidence": "Prior gain UI and PCM/model subchecks; exact fractional comparison open",
+      "accepted": false
+    },
+    {
+      "id": "H5-09",
+      "ownerIds": [
+        "E-08",
+        "E-09",
+        "P-02"
+      ],
+      "contracts": [
+        "editor.gain-controls"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "Two visible track cards, narrow paging and counts, retain gain/mute"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        },
+        {
+          "modality": "physical",
+          "state": "blocked",
+          "oracle": "Separate authorized physical input/display lease; not granted"
+        }
+      ],
+      "historicalEvidence": "Gain probe does not cover paging",
+      "accepted": false
+    },
+    {
+      "id": "H5-10",
+      "ownerIds": [
+        "E-06",
+        "P-01"
+      ],
+      "contracts": [
+        "editor.v3-navigation",
+        "editor.offscreen-continuity"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "Exact selected-part end/restart in both editors, decoder boundary vs ruler presentation"
+        },
+        {
+          "modality": "media",
+          "state": "pending",
+          "oracle": "Actual decoded fixture media/decoder state and relevant output checks; no hardware or monitor inference"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        },
+        {
+          "modality": "physical",
+          "state": "blocked",
+          "oracle": "Separate authorized physical input/display lease; not granted"
+        }
+      ],
+      "historicalEvidence": "Historical v3 navigation passed; pixel end unverified",
+      "accepted": false
+    },
+    {
+      "id": "H5-11",
+      "ownerIds": [
+        "E-01",
+        "E-05",
+        "E-06",
+        "A-01"
+      ],
+      "contracts": [
+        "editor.v3-navigation"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "Explicit scope and Add part, independent preview/loop, snapping tooltip and actual snapping"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        },
+        {
+          "modality": "physical",
+          "state": "blocked",
+          "oracle": "Separate authorized physical input/display lease; not granted"
+        }
+      ],
+      "historicalEvidence": "Pending Editor locator change",
+      "accepted": false
+    },
+    {
+      "id": "H5-12",
+      "ownerIds": [
+        "A-01",
+        "Q-04",
+        "A-08"
+      ],
+      "contracts": [
+        "editor.offscreen-continuity",
+        "editor.v3-parts"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "Direct crop overlay, actual decoded coordinates/pixels/dimensions, export/draft/undo; first failure diagnostics"
+        },
+        {
+          "modality": "media",
+          "state": "pending",
+          "oracle": "Actual decoded fixture media/decoder state and relevant output checks; no hardware or monitor inference"
+        },
+        {
+          "modality": "physical",
+          "state": "blocked",
+          "oracle": "Separate authorized physical input/display lease; not granted"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        }
+      ],
+      "historicalEvidence": "ff4c810 crop preview failed; preset exports passed",
+      "accepted": false
+    },
+    {
+      "id": "H5-13",
+      "ownerIds": [
+        "A-05",
+        "A-06",
+        "E-02",
+        "E-07"
+      ],
+      "contracts": [
+        "editor.v3-parts"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "All reorder commands, identical-range stable IDs/color/selection/undo/draft, ordered decoded exports"
+        },
+        {
+          "modality": "media",
+          "state": "pending",
+          "oracle": "Actual decoded fixture media/decoder state and relevant output checks; no hardware or monitor inference"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        },
+        {
+          "modality": "physical",
+          "state": "blocked",
+          "oracle": "Separate authorized physical input/display lease; not granted"
+        }
+      ],
+      "historicalEvidence": "Historical v3 ordered export; new indicators/reorder open",
+      "accepted": false
+    },
+    {
+      "id": "H5-14",
+      "ownerIds": [
+        "A-02",
+        "A-03",
+        "A-04",
+        "G0-07",
+        "C-17"
+      ],
+      "contracts": [
+        "gallery.metadata-restart"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "In-window cancel/invalid/save, title/tag/bookmark, reference membership, restart SQLite; Rename/timeline bookmark separate"
+        },
+        {
+          "modality": "backend",
+          "state": "pending",
+          "oracle": "Actual service results and independent read-only data/persistence oracle, not only UI navigation"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        },
+        {
+          "modality": "physical",
+          "state": "blocked",
+          "oracle": "Separate authorized physical input/display lease; not granted"
+        }
+      ],
+      "historicalEvidence": "Library historical metadata-02; first failed run retained",
+      "accepted": false
+    },
+    {
+      "id": "H5-15",
+      "ownerIds": [
+        "GM-03"
+      ],
+      "contracts": [
+        "games.management"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "Explicit Discord toggle no redundant confirm, actual rollback/gating"
+        },
+        {
+          "modality": "backend",
+          "state": "pending",
+          "oracle": "Actual service results and independent read-only data/persistence oracle, not only UI navigation"
+        },
+        {
+          "modality": "hardware",
+          "state": "blocked",
+          "oracle": "Explicit isolated live hardware/capture/output authorization absent"
+        }
+      ],
+      "historicalEvidence": "No capture/VC authorization",
+      "accepted": false
+    },
+    {
+      "id": "H5-16",
+      "ownerIds": [
+        "R-01",
+        "R-03",
+        "R-05"
+      ],
+      "contracts": [
+        "recording.preview-isolation",
+        "recording.capture"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "Synthetic lazy preview/pin/dismiss/grace/epoch lifecycle and aspect; actual texture and resource cost separate"
+        },
+        {
+          "modality": "hardware",
+          "state": "blocked",
+          "oracle": "Explicit isolated live hardware/capture/output authorization absent"
+        },
+        {
+          "modality": "performance",
+          "state": "blocked",
+          "oracle": "Quiet matched-host runtime and actual resource measurements unavailable"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        }
+      ],
+      "historicalEvidence": "Synthetic tests only",
+      "accepted": false
+    },
+    {
+      "id": "H5-17",
+      "ownerIds": [
+        "GM-01",
+        "GM-02",
+        "GM-04",
+        "GM-05",
+        "GM-06"
+      ],
+      "contracts": [
+        "games.store-filter",
+        "games.stores"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "Discovery vs filter, refresh, batch persistence/rollback, collapse retaining filter, disabled provider"
+        },
+        {
+          "modality": "backend",
+          "state": "pending",
+          "oracle": "Actual service results and independent read-only data/persistence oracle, not only UI navigation"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        },
+        {
+          "modality": "physical",
+          "state": "blocked",
+          "oracle": "Separate authorized physical input/display lease; not granted"
+        }
+      ],
+      "historicalEvidence": "Integrated UI/backend; current fidelity not qualified",
+      "accepted": false
+    },
+    {
+      "id": "H5-18",
+      "ownerIds": [
+        "G0-01",
+        "G0-03",
+        "G0-07",
+        "P-02",
+        "E-09",
+        "GM-04",
+        "S-01"
+      ],
+      "contracts": [
+        "visual.motion",
+        "settings.navigation-themes"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "Accessibility, default/hover/pressed/focus/disabled controls, themes and viewports"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        },
+        {
+          "modality": "physical",
+          "state": "blocked",
+          "oracle": "Separate authorized physical input/display lease; not granted"
+        }
+      ],
+      "historicalEvidence": "V2.1 pinned reference; native styles not qualified",
+      "accepted": false
+    },
+    {
+      "id": "H5-19",
+      "ownerIds": [
+        "S-08",
+        "S-01"
+      ],
+      "contracts": [
+        "settings.notifications",
+        "settings.session-mutations"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "Original settings parity, local shared renderer previews, actual suppression/persistence/rollback"
+        },
+        {
+          "modality": "backend",
+          "state": "pending",
+          "oracle": "Actual service results and independent read-only data/persistence oracle, not only UI navigation"
+        },
+        {
+          "modality": "hardware",
+          "state": "blocked",
+          "oracle": "Explicit isolated live hardware/capture/output authorization absent"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        },
+        {
+          "modality": "physical",
+          "state": "blocked",
+          "oracle": "Separate authorized physical input/display lease; not granted"
+        }
+      ],
+      "historicalEvidence": "Partial notifications UI; actual audition forbidden",
+      "accepted": false
+    },
+    {
+      "id": "H5-20",
+      "ownerIds": [
+        "S-01",
+        "S-02",
+        "S-03",
+        "S-04",
+        "S-05",
+        "S-06",
+        "S-07",
+        "S-08",
+        "S-09",
+        "R-05"
+      ],
+      "contracts": [
+        "settings.navigation-themes",
+        "settings.session-mutations"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "All twelve category-specific controls, real service effects, persistence and migration/rollback"
+        },
+        {
+          "modality": "backend",
+          "state": "pending",
+          "oracle": "Actual service results and independent read-only data/persistence oracle, not only UI navigation"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        },
+        {
+          "modality": "hardware",
+          "state": "blocked",
+          "oracle": "Explicit isolated live hardware/capture/output authorization absent"
+        }
+      ],
+      "historicalEvidence": "Partial rich Settings; no native fidelity yet",
+      "accepted": false
+    },
+    {
+      "id": "H5-21",
+      "ownerIds": [
+        "G0-04",
+        "E-10",
+        "E-11",
+        "E-12",
+        "E-13",
+        "E-14",
+        "E-15",
+        "E-16",
+        "R-05"
+      ],
+      "contracts": [
+        "editor.offscreen-continuity",
+        "export.options-share"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "Persistent Share/Export identity/order/primary state, distinct menus and options, rapid reversal/reduced motion"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        },
+        {
+          "modality": "physical",
+          "state": "blocked",
+          "oracle": "Separate authorized physical input/display lease; not granted"
+        }
+      ],
+      "historicalEvidence": "Pending Editor; no clean runtime",
+      "accepted": false
+    },
+    {
+      "id": "H5-22",
+      "ownerIds": [
+        "R-03",
+        "R-05",
+        "GM-04",
+        "S-01",
+        "E-07",
+        "A-06"
+      ],
+      "contracts": [
+        "visual.motion",
+        "editor.v3-parts",
+        "games.stores",
+        "settings.navigation-themes"
+      ],
+      "gates": [
+        {
+          "modality": "semantic",
+          "state": "pending",
+          "oracle": "Preserve 87 IDs/22 H5, V2.1 Settings/Games, native editor thin ruler override, actual service behavior"
+        },
+        {
+          "modality": "visual",
+          "state": "blocked",
+          "oracle": "Exact candidate visual comparison and owner review; no private capture"
+        },
+        {
+          "modality": "owner-recheck",
+          "state": "blocked",
+          "oracle": "Actual native owner review after scoped qualification"
+        }
+      ],
+      "historicalEvidence": "15 approved reference files verified; native compare pending",
+      "accepted": false
+    }
+  ]
+}

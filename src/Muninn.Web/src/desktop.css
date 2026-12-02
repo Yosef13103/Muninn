@@ -1,0 +1,48 @@
+/* Desktop envelope only. Canonical design CSS is unchanged. */
+html,body{width:100%;height:100%;overflow:hidden;margin:0}
+body{background:#0e0e10}
+.stage{width:100vw;height:100vh;min-width:0;min-height:0;padding:0;gap:0;overflow:hidden}
+.stage .app,.stage .app.w-1100,.stage .app.w-900{width:100%;height:0;min-width:0;min-height:0;flex:1 1 0%;box-shadow:none;border-radius:0}
+.stage>.proto{display:none}
+html.poc-controls .stage>.proto{display:flex;max-width:none;padding:8px 12px;gap:10px;flex:none}
+html.poc-controls .stage .app{height:0;min-height:0}
+.tb{app-region:drag;-webkit-app-region:drag}
+.tb button,.tb input,.tb select,.tb a,.tb .tsearch,.tb .cchip,.tb .cap-pop{app-region:no-drag;-webkit-app-region:no-drag}
+.edit-timeline{display:flex;flex-direction:column;gap:5px;min-width:0}
+.edit-timeline-tools{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.edit-track{height:76px;min-height:76px;position:relative;overflow:hidden;touch-action:none;background:var(--raised);border:1px solid var(--line);border-radius:5px;cursor:crosshair}
+.edit-ruler{height:24px;position:relative;font-size:10px;color:var(--muted);pointer-events:none}
+.edit-ruler span{position:absolute;top:3px;border-left:1px solid currentColor;padding-left:3px;white-space:nowrap}
+.edit-ranges{position:absolute;top:25px;bottom:4px;left:0;right:0}
+.edit-range{position:absolute;height:100%;background:color-mix(in srgb,var(--accent) 36%,transparent);border:1px solid var(--accent);box-sizing:border-box}
+.edit-range-body{position:absolute;inset:0;width:100%;border:0;background:none;color:inherit;cursor:grab}
+.edit-handle{position:absolute;top:0;bottom:0;width:9px;border:0;background:var(--accent);cursor:ew-resize;padding:0;z-index:1}
+.edit-handle.in{left:0}.edit-handle.out{right:0}
+.edit-playhead{position:absolute;top:0;bottom:0;width:2px;background:var(--accent);pointer-events:none;z-index:2}
+.edit-timeline input[type=range]{width:100%;height:12px}
+.edit-crop{position:relative;overflow:hidden;touch-action:none;background:#000;align-self:center}
+.edit-crop img{width:100%;height:100%;object-fit:fill;pointer-events:none}
+.edit-crop-rect{position:absolute;box-shadow:0 0 0 600px #0009;border:1px solid white;box-sizing:border-box}
+.edit-crop-body{position:absolute;inset:0;width:100%;background:none;border:0;cursor:move}
+.edit-crop-handle{position:absolute;width:12px;height:12px;background:var(--accent);border:1px solid white;padding:0}
+.edit-crop-handle.nw{top:0;left:0;cursor:nwse-resize}.edit-crop-handle.ne{top:0;right:0;cursor:nesw-resize}
+.edit-crop-handle.sw{bottom:0;left:0;cursor:nesw-resize}.edit-crop-handle.se{bottom:0;right:0;cursor:nwse-resize}
+.edit-filmstrip{position:absolute;top:25px;bottom:4px;display:flex;pointer-events:none;opacity:.75}.edit-filmstrip img{width:12.5%;height:100%;object-fit:cover;min-width:0}.edit-range-body{font-weight:600;text-shadow:0 1px 3px #000}
+.edit-waveform{height:36px;min-width:80px;flex:1;color:var(--accent);background:var(--raised);cursor:crosshair}
+.web-fullscreen .tb,.web-fullscreen .rail,.web-fullscreen .side,.web-fullscreen .cv-h,.web-fullscreen .qe-bottom,.web-fullscreen .side-r,.web-fullscreen .foot{display:none!important}.web-fullscreen .body,.web-fullscreen .content,.web-fullscreen .pl-body,.web-fullscreen .pl-main{min-width:0;min-height:0;flex:1;gap:0;padding:0}.web-fullscreen .stagev{flex:1;min-height:0;background:#000}.web-fullscreen .pctl{flex:none}
+.app.t-dark,.app.t-onyx{color-scheme:dark}.app.t-light{color-scheme:light}
+.app input[type=number],.app select,.app textarea,.app input[type=text]{background:var(--raised);color:var(--fg1);border:1px solid var(--line2);border-radius:6px;padding:4px 7px;font:inherit}
+.app select option{background:var(--panel);color:var(--fg1)}
+.app input:focus-visible,.app select:focus-visible,.app textarea:focus-visible{outline:2px solid var(--acc-fg);outline-offset:2px}
+.app input[type=range],.app input[type=checkbox]{accent-color:var(--acc)}
+.live-editor{flex:0 1 auto;min-height:0;max-height:50%;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;border-top:1px solid var(--line2);gap:8px}
+.live-editor.live-advanced{max-height:56%}.live-editor>*{flex-shrink:0}
+.live-export{position:sticky;bottom:0;align-self:flex-end;z-index:2;box-shadow:0 0 0 5px var(--panel)}
+.edit-track{border-color:var(--line2)}.edit-ruler{color:var(--fg3)}
+.protocol-detail{display:block;color:var(--fg2);font-size:11px;overflow-wrap:anywhere;max-width:420px}
+@media(max-height:650px){.live-editor.live-advanced{max-height:60%}.live-editor{gap:6px;padding:8px 12px}.edit-track{height:64px;min-height:64px}}
+.annotation-form{display:flex;flex-direction:column;gap:8px;padding:8px;overflow:auto;min-height:0;max-height:48vh;user-select:text}
+.annotation-form label{display:flex;flex-direction:column;gap:3px;color:var(--fg2)}.annotation-form label.annotation-check{flex-direction:row;align-items:center}
+.annotation-tags{display:flex;flex-wrap:wrap;gap:4px}.annotation-add,.annotation-bookmark{display:flex;align-items:center;gap:5px;min-width:0}
+.annotation-add input,.annotation-bookmark input[type=text]{flex:1;min-width:0}.annotation-bookmark input[type=number]{width:70px}
+.annotation-form .panel-h{padding:4px 0}.side-r .panel-c:has(.annotation-form){flex:0 1 auto;min-height:0}

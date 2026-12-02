@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWPF>true</UseWPF><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><AssemblyName>MuninnNativeE2E</AssemblyName><RestorePackagesWithLockFile>true</RestorePackagesWithLockFile><NuGetAudit>true</NuGetAudit></PropertyGroup>
+<ItemGroup><PackageReference Include="FlaUI.UIA3" Version="[5.0.0]" /></ItemGroup>
+<ItemGroup><None Update="candidate-default.json" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+<ItemGroup><Compile Remove="c18-harness/**/*.cs;quiet-tests/**/*.cs" /></ItemGroup>
+</Project>

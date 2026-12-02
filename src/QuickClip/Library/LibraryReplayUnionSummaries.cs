@@ -1,0 +1,56 @@
+using static QuickClip.Library.LibraryDatabase;
+
+namespace QuickClip.Library;
+
+internal sealed partial class LibraryIndex
+{
+    internal sealed record CombinedMember(Guid Id,string Title,DateTimeOffset CapturedAt,double? Duration);
+    /// <summary>An active combination whose visible result still matches the published file stamp.</summary>
+    internal sealed record CombinedSummary(Guid ResultId,DateTime PublishedUtc,string Title,string Game,
+        double? Duration,CombinedMember[] Members);
+
+    /// <summary>Read-only presentation query. Member counts come from the published membership rows,
+    /// never from names, durations or timestamps.</summary>
+    internal Task<CombinedSummary[]> ReadCombinedSummariesAsync(CancellationToken token) =>
+        Run(token, cancellation =>
+        {
+            using var db = _database.Open();
+            using var tx = db.BeginTransaction(deferred: true);
+            using var command = Command(db, tx, """
+                SELECT u.clip_id,u.published_ticks,c.title,c.game,c.duration_ticks,
+                    o.id,o.title,o.captured_ticks,o.captured_offset,o.duration_ticks
+                FROM replay_unions u JOIN clips c ON c.id=u.clip_id JOIN roots r ON r.id=c.root_id
+                JOIN replay_union_members m ON m.union_id=u.clip_id JOIN clips o ON o.id=m.clip_id
+                WHERE u.active=1 AND c.hidden=0 AND c.availability=0 AND r.availability=0
+                    AND c.path=u.result_path AND c.file_id=u.result_identity AND c.created_ticks=u.result_created
+                    AND c.modified_ticks=u.result_modified AND c.bytes=u.result_bytes
+                ORDER BY u.published_ticks DESC,u.clip_id,o.captured_ticks,o.id;
+                """);
+            using var reader = command.ExecuteReader();
+            var result = new List<CombinedSummary>();
+            var members = new List<CombinedMember>();
+            string? current = null;
+            CombinedSummary? head = null;
+            double? Seconds(int column) => reader.IsDBNull(column) ? null : TimeSpan.FromTicks(reader.GetInt64(column)).TotalSeconds;
+            void Flush()
+            {
+                if (head != null) result.Add(head with { Members = members.ToArray() });
+                members.Clear();
+            }
+            while (reader.Read())
+            {
+                cancellation.ThrowIfCancellationRequested();
+                string id = reader.GetString(0);
+                if (id != current)
+                {
+                    Flush();
+                    current = id;
+                    head = new(Guid.Parse(id), new DateTime(reader.GetInt64(1), DateTimeKind.Utc),
+                        reader.GetString(2), reader.GetString(3), Seconds(4), []);
+                }
+                members.Add(new(Guid.Parse(reader.GetString(5)), reader.GetString(6), ReadDate(reader, 7, 8), Seconds(9)));
+            }
+            Flush();
+            return result.ToArray();
+        });
+}

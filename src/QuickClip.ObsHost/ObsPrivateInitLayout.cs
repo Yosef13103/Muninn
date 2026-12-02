@@ -1,0 +1,153 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
+
+namespace QuickClip.ObsHost;
+
+// Stock 32.2.2 resolves installer inputs relative to CWD and creates
+// plugin_config/win-capture/.temp before it starts the compatibility updater.
+// Seal those paths in a *disposable* trial tree. This is a local filesystem
+// guard, not authorization to load the module or proof of network/target
+// isolation. Keep it held until the host has finished all native teardown.
+internal sealed class ObsPrivateInitLayout : IDisposable
+{
+    private readonly List<SafeFileHandle> directories = [];
+    private readonly List<FileStream> sentinels = [];
+    private DirectoryInfo? cache;
+    private byte[]? originalAcl;
+    private bool disposed;
+    internal string CachePath => cache!.FullName;
+    internal string TempPath => Path.Combine(CachePath, ".temp");
+
+    internal static ObsPrivateInitLayout Prepare(string scratch)
+    {
+        if (!Path.IsPathFullyQualified(scratch))
+            throw new IOException("Private OBS scratch must be absolute.");
+        scratch = Path.TrimEndingDirectorySeparator(Path.GetFullPath(scratch));
+        var host = Directory.GetParent(scratch);
+        var root = host?.Parent;
+        if (host == null || root == null || host.Name != "host" || Path.GetFileName(scratch) != "cwd" ||
+            !root.Name.StartsWith("obs-trial-", StringComparison.Ordinal) ||
+            !Guid.TryParseExact(root.Name[10..], "N", out _) ||
+            Path.GetPathRoot(scratch) is not { Length: 3 } ||
+            Path.Combine(root.FullName, "data", "obs-plugins", "win-capture", "graphics-hook64.dll").Length >= 260)
+            throw new IOException("Private OBS scratch layout is invalid.");
+        using var identity = WindowsIdentity.GetCurrent();
+        if (identity.User is not { } sid ||
+            new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
+            throw new IOException("Private OBS layout requires an unelevated user.");
+
+        var result = new ObsPrivateInitLayout();
+        try
+        {
+            // Pin every directory on the resolved local path without delete
+            // sharing; a rename or reparse cannot change the two-level CWD root
+            // while these handles are retained.
+            var ancestors = new Stack<string>();
+            for (DirectoryInfo? dir = new(scratch); dir != null; dir = dir.Parent)
+                ancestors.Push(dir.FullName);
+            while (ancestors.Count > 0) result.directories.Add(PinDirectory(ancestors.Pop()));
+
+            if (Directory.EnumerateFileSystemEntries(scratch).Any() ||
+                Directory.EnumerateFileSystemEntries(root.FullName).Any(path =>
+                    string.Equals(Path.GetFileName(path), "data", StringComparison.OrdinalIgnoreCase)))
+                throw new IOException("Private OBS scratch is not fresh.");
+
+            // A locked ordinary file occupies the directory name, so neither
+            // relative libobs lookup nor win-capture installer input can appear.
+            foreach (string path in new[] { Path.Combine(root.FullName, "data"), Path.Combine(scratch, "data") })
+                result.sentinels.Add(new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read));
+
+            string config = Path.Combine(scratch, "plugin_config");
+            result.cache = Directory.CreateDirectory(Path.Combine(config, "win-capture"));
+            result.directories.Add(PinDirectory(config));
+            result.directories.Add(PinDirectory(result.CachePath));
+
+            // An existing .temp file is NOT adequate: libobs treats
+            // ERROR_ALREADY_EXISTS as nonfatal. Prevent creation with an actual
+            // access-denied DACL on this dedicated cache directory only.
+            result.originalAcl = result.cache.GetAccessControl(AccessControlSections.Access).GetSecurityDescriptorBinaryForm();
+            var restricted = result.cache.GetAccessControl(AccessControlSections.Access);
+            restricted.AddAccessRule(new FileSystemAccessRule(sid,
+                FileSystemRights.CreateFiles | FileSystemRights.CreateDirectories,
+                InheritanceFlags.None, PropagationFlags.None, AccessControlType.Deny));
+            result.cache.SetAccessControl(restricted);
+            result.RequireSealed();
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
+    }
+
+    internal void RequireSealed()
+    {
+        if (disposed || cache == null || originalAcl == null ||
+            directories.Any(h => h.IsClosed || h.IsInvalid) ||
+            sentinels.Count != 2 || sentinels.Any(s => s.SafeFileHandle.IsClosed || s.SafeFileHandle.IsInvalid ||
+                (File.GetAttributes(s.Name) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) ||
+            Directory.EnumerateFileSystemEntries(CachePath).Any())
+            throw new IOException("Private OBS layout changed.");
+        // This is the same CreateDirectoryW failure the pinned libobs
+        // os_mkdir implementation must translate to MKDIR_ERROR. Never accept
+        // an already-existing directory or a successful create.
+        bool created = CreateDirectoryW(TempPath, IntPtr.Zero);
+        int error = Marshal.GetLastPInvokeError();
+        if (created || error != 5 || Path.Exists(TempPath))
+            throw new IOException("Private OBS updater cache creation was not denied.");
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        try
+        {
+            // Restore only the disposable cache ACL while its directory handle
+            // still pins the path. The supervisor owns removal of the tree.
+            if (cache != null && originalAcl != null)
+            {
+                var restore = new DirectorySecurity();
+                restore.SetSecurityDescriptorBinaryForm(originalAcl, AccessControlSections.Access);
+                cache.SetAccessControl(restore);
+            }
+        }
+        finally
+        {
+            foreach (var stream in sentinels) stream.Dispose();
+            for (int i = directories.Count - 1; i >= 0; --i) directories[i].Dispose();
+        }
+    }
+
+    private static SafeFileHandle PinDirectory(string path)
+    {
+        var handle = CreateFileW(path, 0x80, 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        if (handle.IsInvalid || !GetFileInformationByHandleEx(handle, 9, out var info, 8) ||
+            (info.Attributes & (uint)FileAttributes.Directory) == 0 ||
+            (info.Attributes & (uint)FileAttributes.ReparsePoint) != 0)
+        {
+            int error = Marshal.GetLastPInvokeError();
+            handle.Dispose();
+            throw new IOException("Private OBS directory could not be pinned.", new Win32Exception(error));
+        }
+        return handle;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AttributeTagInfo { internal uint Attributes, ReparseTag; }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security,
+        uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int infoClass,
+        out AttributeTagInfo info, uint bytes);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateDirectoryW(string path, IntPtr security);
+}

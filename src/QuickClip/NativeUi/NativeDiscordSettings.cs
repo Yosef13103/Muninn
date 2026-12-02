@@ -1,0 +1,429 @@
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using QuickClip.Recording;
+using QuickClip.Recording.Companion;
+using Button = System.Windows.Controls.Button;
+using ComboBox = System.Windows.Controls.ComboBox;
+using Image = System.Windows.Controls.Image;
+using Orientation = System.Windows.Controls.Orientation;
+
+namespace QuickClip.NativeUi;
+
+/// <summary>One native in-window Discord settings surface for Games and Recording.
+/// No capture, probe or private asset read on construction.</summary>
+internal static class NativeDiscordSettings
+{
+    internal static Task<bool?> OpenAsync(NativeWindow owner, FrameworkElement anchor) =>
+        owner.ShowInWindowOverlayAsync("Discord recording", 760, overlay =>
+        {
+            bool live = NativeWindow.LiveRecorderAllowed;
+            var done = Action("Done", "DiscordSettingsDone");
+            var content = Create(AppSettings.Current,
+                live ? (expected, requested) => NativeWindow.LiveRecorderAllowed
+                    ? App.Host!.RequestDiscordConfigurationAsync(expected, requested) : Task.FromResult(false) : null,
+                live ? requested => NativeWindow.LiveRecorderAllowed
+                    ? App.Host!.RequestManualDiscordAsync(requested) : Task.FromResult(false) : null,
+                live ? () => NativeWindow.LiveRecorderAllowed
+                    ? (Recorder.Instance.DiscordStatus, Recorder.Instance.ManualDiscordRequested)
+                    : ("Recorder unavailable", false) : null,
+                live ? () =>
+                {
+                    if (!NativeWindow.LiveRecorderAllowed) return null;
+                    var dialog = new Microsoft.Win32.OpenFileDialog
+                    {
+                        Title = "Choose a Discord placeholder image",
+                        Filter = "Placeholder images|*.png;*.jpg;*.jpeg;*.webp",
+                        CheckFileExists = true, Multiselect = false, RestoreDirectory = true
+                    };
+                    return dialog.ShowDialog(owner) == true ? dialog.FileName : null;
+                } : null,
+                live ? path => NativeWindow.LiveRecorderAllowed ? DiscordPlaceholderImage.TryLoad(path) : null : null,
+                Environment.OSVersion.Version.Build < 20348, busy => { overlay.Busy = busy; done.IsEnabled = !busy; }, overlay, done);
+            done.HorizontalAlignment = HorizontalAlignment.Right;
+            done.Click += (_, _) => overlay.RequestDismiss(false);
+
+            overlay.InitialFocus = done;
+
+            return content;
+        }, returnFocus: anchor);
+
+    internal static StackPanel Create(AppSettings settings,
+        Func<DiscordConfiguration, DiscordConfiguration, Task<bool>>? commit,
+        Func<bool, Task<bool>>? manual,
+        Func<(string Status, bool Manual)>? readStatus,
+        Func<string?>? chooseImage,
+        Func<string?, BitmapSource?>? decodeImage,
+        bool mirrorAvailable, Action<bool>? busyChanged = null, NativeOverlaySession? overlay = null, Button? done = null)
+    {
+        var root = new StackPanel();
+        AutomationProperties.SetAutomationId(root, "DiscordSettingsContent");
+        var heading=Word("Discord recording", "Fg1", 20, true);
+        if(overlay==null)root.Children.Add(heading);else overlay.FixedHeader=heading;
+        root.Children.Add(Word("Capture authorized Discord windows in one replay session. Games and deliberately started desktop recording take priority.", "Fg2"));
+        root.Children.Add(Word("Messages and profiles may appear in clips. Audio uses your configured Sources tracks once, not one copy per window.", "Fg2"));
+        if (commit == null) root.Children.Add(Word("Protected preview: synthetic composition only. No preferences, devices, images or recording are changed.", "Warn"));
+
+        var policy = Card(root, "Capture policy");
+        string[] editions = ["Discord", "DiscordPTB", "DiscordCanary"];
+        DiscordCaptureMode[] modes = [DiscordCaptureMode.DuringCalls, DiscordCaptureMode.WhileOpen, DiscordCaptureMode.Manual, DiscordCaptureMode.Disabled];
+        var enabled = Switch(policy, "Allow Discord companion recording", "DiscordCaptureEnabled");
+        var edition = Choice(policy, "Discord edition (one installation)", "DiscordEdition", ["Stable", "PTB", "Canary"]);
+        var mode = Choice(policy, "When to capture", "DiscordCaptureMode", ["During verified voice/video calls", "While open", "Manual (Start/Stop below)", "Disabled"]);
+        var status = Word("", "Fg2");
+        AutomationProperties.SetAutomationId(status, "DiscordStatus");
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        policy.Children.Add(status);
+        var manualButton = Action("Start Discord capture", "ManualDiscordCapture");
+        policy.Children.Add(manualButton);
+        policy.Children.Add(Word("For Manual, apply the policy first, then use Start/Stop Discord capture here. There is no dedicated Discord shortcut. Game and manual desktop recording retain priority.", "Fg2"));
+
+        var mirrorCard = Card(root, "Experimental");
+        var mirror = Switch(mirrorCard, "Experimental borderless DWM mirror", "DiscordCloakedMirror");
+        mirrorCard.Children.Add(Word("Windows 10 normally shows a capture outline. Experimental cloaked mirroring uses the same authorized windows; compatibility and GPU cost vary.", "Warn"));
+        ((Border)mirrorCard.Parent).Visibility = mirrorAvailable ? Visibility.Visible : Visibility.Collapsed;
+
+        var layout = Card(root, "Windows and layout");
+        var main = Switch(layout, "Capture main window", "DiscordIncludeMainWindow");
+        var popouts = Switch(layout, "Capture pop-outs", "DiscordIncludePopouts");
+        layout.Children.Add(Word("Up to three pop-outs beside the main window, or four when the main window is minimized. Windows retain their proportions.", "Fg2"));
+        var aspect = Choice(layout, "Maximum canvas aspect ratio", "DiscordMaxLayoutAspectRatio", ["16:9", "Up to 21:9"]);
+        var widthLabel = Word("", "Fg1", 13, true);
+        layout.Children.Add(widthLabel);
+        var width = new Slider { Minimum = AppSettings.DiscordMainWidthMinimum, Maximum = AppSettings.DiscordMainWidthMaximum, TickFrequency = 1,
+            IsSnapToTickEnabled = true, IsMoveToPointEnabled = true, Margin = new Thickness(0, 4, 0, 6) };
+        Auto(width, "DiscordMainWindowWidthPercent", "Main Discord window width percent");
+        layout.Children.Add(width);
+        layout.Children.Add(Word("Synthetic layout preview — no Discord window or live frames", "Fg2"));
+        var scenario = Choice(layout, "Example", "DiscordLayoutScenario", ["Main window only", "Main + one pop-out", "Main + three pop-outs", "Four pop-outs, main minimized", "Main minimized, no pop-outs"]);
+        scenario.SelectedIndex = 1;
+        var previewAspect = new Slider { Minimum = 16d / 9, Maximum = 2560d / 1080, Value = 2560d / 1080, IsMoveToPointEnabled = true };
+        Auto(previewAspect, "DiscordPreviewMainAspect", "Preview main window aspect ratio");
+        layout.Children.Add(previewAspect);
+        var canvas = new Canvas { Background = Brushes.Black, Width = 1920, Height = 1080, ClipToBounds = true };
+        AutomationProperties.SetAutomationId(canvas, "DiscordLayoutCanvas");
+        var divider = new Thumb { Width = 56, Focusable = false, Cursor = System.Windows.Input.Cursors.SizeWE, Background = Brushes.LightSteelBlue };
+        Auto(divider, "DiscordPreviewDivider", "Drag main window width");
+        var thumbTemplate = new ControlTemplate(typeof(Thumb));
+        var hitArea = new FrameworkElementFactory(typeof(Border));
+        hitArea.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+        var line = new FrameworkElementFactory(typeof(Border));
+        line.SetValue(Border.WidthProperty, 16d);
+        line.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+        line.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(144,150,255)));
+        line.SetValue(Border.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        hitArea.AppendChild(line);
+        thumbTemplate.VisualTree = hitArea;
+        divider.Template = thumbTemplate;
+        var viewbox = new Viewbox { Child = canvas, MaxHeight = 190, Stretch = Stretch.Uniform, Margin = new Thickness(0, 8, 0, 4) };
+        layout.Children.Add(viewbox);
+        var dimensions = Word("", "Fg2");
+        Auto(dimensions, "DiscordCanvasPreviewSize", "Preview canvas dimensions");
+        layout.Children.Add(dimensions);
+
+        var placeholder = Card(root, "When no eligible windows are available");
+        var placeholderMode = Choice(placeholder, "Placeholder", "DiscordPlaceholderMode", ["Discord is Minimized", "Custom image"]);
+        var imageActions = new WrapPanel();
+        var browse = Action("Choose image…", "DiscordChooseImage");
+        var show = Action("Preview selected image", "DiscordPreviewImage");
+        var remove = Action("Remove image", "DiscordRemoveImage");
+        foreach (var button in new[] { browse, show, remove }) imageActions.Children.Add(button);
+        placeholder.Children.Add(imageActions);
+        var imageStatus = Word("", "Fg2");
+        Auto(imageStatus, "DiscordPlaceholderImageStatus", "Placeholder image status");
+        placeholder.Children.Add(imageStatus);
+        var image = new Image { MaxHeight = 112, Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
+        var graphic = new Border { Background = new SolidColorBrush(Color.FromRgb(27,29,47)), CornerRadius = new CornerRadius(8), Padding = new Thickness(16),
+            Child = new TextBlock { Text = DiscordCompositionOptions.PlaceholderTitle, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center } };
+        var preview = new Grid { Background = Brushes.Black, MinHeight = 88 };
+        preview.Children.Add(graphic); preview.Children.Add(image);
+        placeholder.Children.Add(preview);
+        placeholder.Children.Add(Word("Local PNG, JPEG or WebP, up to 8 MiB and 4096 × 4096 pixels. Missing images use the default graphic.", "Fg2"));
+
+        var feedback = Word("", "Fg2");
+        Auto(feedback, "DiscordConfigurationStatus", "Discord settings result");
+        AutomationProperties.SetLiveSetting(feedback, AutomationLiveSetting.Polite);
+
+        var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+        var discard = Action("Discard changes", "DiscordDiscardConfiguration");
+        var apply = Action("Apply settings", "ApplyDiscordPolicy");
+        apply.SetResourceReference(Control.StyleProperty, "PrimaryButton");
+        actions.Children.Add(discard); actions.Children.Add(apply);
+        if(done!=null)actions.Children.Add(done);
+        var footer=new StackPanel();
+        footer.Children.Add(feedback);
+        footer.Children.Add(Word("Applying changes during Discord recording ends its current replay session and discards unsaved buffer footage. Save any clip first. Already saved clips are kept. Cancel discards unapplied changes.", "Fg2"));
+        footer.Children.Add(actions);
+        if(overlay==null)root.Children.Add(footer);else overlay.FixedActions=footer;
+
+        DiscordConfiguration baseline = DiscordConfiguration.FromSettings(settings);
+        string imagePath = baseline.Composition.DiscordPlaceholderImagePath;
+        bool updating = false, busy = false;
+        DiscordConfiguration Draft() => new(enabled.IsChecked == true,
+            mode.SelectedIndex >= 0 ? modes[mode.SelectedIndex] : baseline.Mode,
+            edition.SelectedIndex >= 0 ? editions[edition.SelectedIndex] : "",
+            mirrorAvailable ? mirror.IsChecked == true : baseline.CloakedMirror,
+            new(main.IsChecked == true, popouts.IsChecked == true, (int)Math.Round(width.Value),
+                aspect.SelectedIndex == 0 ? AppSettings.DiscordStandardLayoutAspectRatio : AppSettings.DiscordDefaultLayoutAspectRatio,
+                placeholderMode.SelectedIndex == 1 ? AppSettings.DiscordImagePlaceholder : AppSettings.DiscordMessagePlaceholder, imagePath));
+
+        void RefreshStatus()
+        {
+            var state = readStatus?.Invoke() ?? ("Protected preview — no live status", false);
+            status.Text = state.Status;
+            manualButton.Content = state.Manual ? "Stop Discord capture" : "Start Discord capture";
+            var saved = DiscordConfiguration.FromSettings(settings);
+            manualButton.IsEnabled = !busy && manual != null && Draft() == saved &&
+                (state.Manual || Recorder.CanRequestManualDiscord(settings));
+            manualButton.Visibility = saved.Mode == DiscordCaptureMode.Manual || state.Manual || mode.SelectedIndex==2 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void Draw()
+        {
+            var draft = Draft().Composition;
+            widthLabel.Text = $"Main window width: {draft.MainWidth}%";
+            bool hasMain = draft.DiscordIncludeMainWindow && scenario.SelectedIndex < 3;
+            int count = draft.DiscordIncludePopouts ? scenario.SelectedIndex switch { 1 => 1, 2 => 3, 3 => 4, _ => 0 } : 0;
+            bool vary = hasMain && count == 0 && draft.AllowWide;
+            previewAspect.Visibility = vary ? Visibility.Visible : Visibility.Collapsed;
+            const int h = 1080;
+            int w = draft.AllowWide && hasMain
+                ? count > 0 ? 2560 : (int)Math.Round(h * previewAspect.Value / 8) * 8 : 1920;
+            canvas.Width = w;
+            canvas.Children.Clear();
+            int mask = (hasMain ? 1 : 0) | (((1 << count) - 1) << 1);
+            if (mask == 0)
+            {
+                var fallback = new Grid { Width = w, Height = h, Background = new SolidColorBrush(Color.FromRgb(27,29,47)) };
+                bool custom = placeholderMode.SelectedIndex == 1;
+                bool loaded = custom && image.Source is BitmapSource && image.Visibility == Visibility.Visible;
+                Auto(fallback, "DiscordPreviewPlaceholder", loaded ? "Selected placeholder image" : DiscordCompositionOptions.PlaceholderTitle);
+                if (loaded)
+                {
+                    var picture = new Image { Source = image.Source, Stretch = Stretch.Uniform };
+                    Auto(picture, "DiscordPreviewPlaceholderImage", "Explicitly loaded placeholder image");
+                    fallback.Children.Add(picture);
+                }
+                else fallback.Children.Add(new TextBlock { Text = DiscordCompositionOptions.PlaceholderTitle,
+                    Foreground = Brushes.White, FontSize = 72, HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center });
+                canvas.Children.Add(fallback);
+                dimensions.Text = $"{w} x {h} - synthetic placeholder" +
+                    (custom && !loaded && imagePath.Length != 0 ? " (default example; select Preview selected image)" : "");
+                return;
+            }
+            var tiles = new CaptureEngine.DiscordTile[DiscordGroupPolicy.MaxWindows];
+            int result = CaptureEngine.PlanDiscordPreview(w, h, draft.AllowWide, draft.MainWidth, hasMain ? 0 : -1, mask, tiles);
+            for (int i = 0; i < tiles.Length; i++)
+            {
+                if ((result & (1 << i)) == 0) continue;
+                var tile = tiles[i];
+                double tw = tile.Right - tile.Left, th = tile.Bottom - tile.Top;
+                double ratio = i == 0 && vary ? previewAspect.Value : 16d / 9;
+                double fitW = Math.Min(tw, th * ratio), fitH = fitW / ratio;
+                var box = new Border { Width = fitW, Height = fitH, BorderThickness = new Thickness(7), BorderBrush = Brushes.Black,
+                    Background = new SolidColorBrush(i == 0 ? Color.FromRgb(43,48,89) : Color.FromRgb(64,69,130)),
+                    Child = new TextBlock { Text = i == 0 ? "Main window" : $"Pop-out {i}", Foreground = Brushes.White,
+                        FontSize = i == 0 ? 68 : 56, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
+                Auto(box, $"DiscordPreviewTile:{i}", i == 0 ? "Main window" : $"Pop-out {i}");
+                Canvas.SetLeft(box, tile.Left + (tw - fitW) / 2);
+                Canvas.SetTop(box, tile.Top + (th - fitH) / 2);
+                canvas.Children.Add(box);
+            }
+            // Keep the actual native divider geometry, but defer rebuilding during its drag.
+            if (hasMain && count > 0 && (result & 1) != 0)
+            {
+                Canvas.SetLeft(divider, tiles[0].Right - divider.Width / 2);
+                Canvas.SetTop(divider, tiles[0].Top); divider.Height = tiles[0].Bottom - tiles[0].Top;
+                divider.IsEnabled = width.IsEnabled; canvas.Children.Add(divider);
+            }
+            dimensions.Text = mask == 0 ? "No selected windows — placeholder" : result == 0 ? "Native layout preview unavailable" : $"{w} × {h}";
+        }
+
+        void RefreshActions()
+        {
+            var draft = Draft();
+            bool editing = !busy && commit != null;
+            if(done!=null)
+            {
+                var label=draft==baseline?"Done":"Cancel";
+                done.Content=label;AutomationProperties.SetName(done,label);
+            }
+            foreach (var control in new Control[] { enabled, edition, mode, main, popouts, aspect, width, placeholderMode, mirror })
+                control.IsEnabled = editing;
+            bool custom = placeholderMode.SelectedIndex == 1;
+            imageActions.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
+            browse.IsEnabled = editing && custom && chooseImage != null && decodeImage != null;
+            show.IsEnabled = !busy && custom && decodeImage != null && imagePath.Length != 0;
+            remove.IsEnabled = editing && custom && imagePath.Length != 0;
+            apply.IsEnabled = editing && draft != baseline;
+            discard.IsEnabled = editing && draft != baseline;
+            divider.IsEnabled = editing; RefreshStatus();
+        }
+
+        void SetImage(BitmapSource? source, string description)
+        {
+            image.Source = source;
+            image.Visibility = source != null && placeholderMode.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+            graphic.Visibility = image.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            imageStatus.Text = description; if (!updating) Draw();
+        }
+
+        void LoadSaved()
+        {
+            updating = true;
+            baseline = DiscordConfiguration.FromSettings(settings);
+            var c = baseline.Composition;
+            enabled.IsChecked = baseline.Enabled;
+            edition.SelectedIndex = Array.IndexOf(editions, baseline.Edition);
+            mode.SelectedIndex = Array.IndexOf(modes, baseline.Mode);
+            mirror.IsChecked = baseline.CloakedMirror;
+            main.IsChecked = c.DiscordIncludeMainWindow;
+            popouts.IsChecked = c.DiscordIncludePopouts;
+            aspect.SelectedIndex = c.AllowWide ? 1 : 0;
+            width.Value = c.MainWidth;
+            placeholderMode.SelectedIndex = c.DiscordPlaceholderMode == AppSettings.DiscordImagePlaceholder ? 1 : 0;
+            imagePath = c.DiscordPlaceholderImagePath;
+            SetImage(null, imagePath.Length == 0 ? "No image selected." : "Saved image retained. Select Preview selected image to load it.");
+            updating = false;
+            Draw(); RefreshActions();
+        }
+
+        void Change()
+        {
+            if (updating) return;
+            if (placeholderMode.SelectedIndex != 1) SetImage(null, imageStatus.Text);
+            Draw(); RefreshActions();
+        }
+        foreach (var toggle in new[] { enabled, main, popouts, mirror })
+        { toggle.Checked += (_, _) => Change(); toggle.Unchecked += (_, _) => Change(); }
+        foreach (var combo in new[] { edition, mode, aspect, placeholderMode, scenario }) combo.SelectionChanged += (_, _) => Change();
+        width.ValueChanged += (_, _) => Change();
+        previewAspect.ValueChanged += (_, _) => Change();
+        double draggedWidth = 0;
+        divider.DragStarted += (_, _) => draggedWidth = width.Value;
+        divider.DragDelta += (_, e) =>
+        {
+            if (!width.IsEnabled || canvas.Width <= 0) return;
+            draggedWidth = Math.Clamp(draggedWidth + 100 * e.HorizontalChange / canvas.Width, width.Minimum, width.Maximum);
+            Canvas.SetLeft(divider, canvas.Width * draggedWidth / 100 - divider.Width / 2);
+        };
+        divider.DragCompleted += (_, e) =>
+        {
+            if (!width.IsEnabled) return;
+            if (!e.Canceled) width.Value = Math.Round(draggedWidth);
+            Draw();
+        };
+        discard.Click += (_, _) => { if (discard.IsEnabled) { LoadSaved(); feedback.Text = "Unapplied changes discarded."; } };
+        browse.Click += (_, _) =>
+        {
+            if (!browse.IsEnabled) return;
+            var expected = Draft();
+            var path = chooseImage?.Invoke();
+            if (path == null) return;
+            if (Draft() != expected || !browse.IsEnabled)
+            { feedback.Text = "Settings changed while choosing the image. Choose again."; return; }
+            var decoded = decodeImage?.Invoke(path);
+            var local = DiscordPlaceholderImage.LocalImagePath(path);
+            if (decoded == null || local == null) { feedback.Text = "Could not load this local image; previous selection retained."; return; }
+            imagePath = local; SetImage(decoded, System.IO.Path.GetFileName(local)); RefreshActions();
+        };
+        show.Click += (_, _) =>
+        {
+            if (!show.IsEnabled) return;
+            var decoded = decodeImage?.Invoke(imagePath);
+            SetImage(decoded, decoded == null ? "Image unavailable. Default graphic will be used." : System.IO.Path.GetFileName(imagePath));
+        };
+        remove.Click += (_, _) => { if (remove.IsEnabled) { imagePath = ""; SetImage(null, "No image selected."); RefreshActions(); } };
+        apply.Click += async (_, _) =>
+        {
+            if (!apply.IsEnabled || commit == null) return;
+            var requested = Draft();
+            if (requested.Enabled && !ActivityProbe.IsSupportedEdition(requested.Edition))
+            { feedback.Text = "Select one supported Discord edition before enabling."; return; }
+            busy = true; busyChanged?.Invoke(true); RefreshActions();
+            bool accepted = false;
+            try { accepted = await commit(baseline, requested); }
+            catch (Exception ex) { Log.Failure(DiagnosticCategory.Settings, "Discord configuration rejected", ex); }
+            finally
+            {
+                busy = false; busyChanged?.Invoke(false); LoadSaved();
+                feedback.Text = accepted ? "Discord settings saved." : "Could not confirm change. Showing current saved settings.";
+            }
+        };
+        manualButton.Click += async (_, _) =>
+        {
+            if (!manualButton.IsEnabled || manual == null || readStatus == null) return;
+            bool request = !readStatus().Manual;
+            busy = true; busyChanged?.Invoke(true); RefreshActions();
+            bool accepted = false;
+            try { accepted = await manual(request); }
+            catch (Exception ex) { Log.Failure(DiagnosticCategory.Settings, "Manual Discord request rejected", ex); }
+            finally
+            {
+                busy = false; busyChanged?.Invoke(false); RefreshActions();
+                feedback.Text = accepted ? "Manual request updated. See recording status." : "Manual request not confirmed.";
+            }
+        };
+        if (readStatus != null)
+        {
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            timer.Tick += (_, _) =>
+            {
+                if (busy) return;
+                if (Draft() == baseline && DiscordConfiguration.FromSettings(settings) != baseline)
+                { LoadSaved(); feedback.Text = "Settings changed elsewhere; saved values refreshed."; }
+                else RefreshStatus();
+            };
+            root.Loaded += (_, _) => { RefreshStatus(); timer.Start(); };
+            root.Unloaded += (_, _) => timer.Stop();
+        }
+        if(overlay!=null)overlay.AllowOutsideDismiss=()=>!busy&&Draft()==baseline;
+        LoadSaved();
+        return root;
+    }
+
+    private static void Auto(DependencyObject item, string id, string name)
+    { AutomationProperties.SetAutomationId(item, id); AutomationProperties.SetName(item, name); }
+    private static TextBlock Word(string value, string brush, double size = 12, bool bold = false)
+    {
+        var t = new TextBlock { Text = value, FontSize = size, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 3) };
+        t.SetResourceReference(TextBlock.ForegroundProperty, brush);
+        return t;
+    }
+    private static StackPanel Card(StackPanel root, string heading)
+    {
+        var content = new StackPanel();
+        var card = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(12), Margin = new Thickness(0, 8, 0, 4), Child = content };
+        card.SetResourceReference(Border.BackgroundProperty, "Raised");
+        content.Children.Add(Word(heading, "Fg1", 15, true));
+        root.Children.Add(card);
+        return content;
+    }
+    private static ToggleButton Switch(StackPanel panel, string name, string id)
+    {
+        var line = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 5, 0, 5) };
+        var toggle = new ToggleButton { Width = 36, Height = 20 };
+        toggle.SetResourceReference(Control.StyleProperty, "MuninnSettingsSwitch");
+        Auto(toggle, id, name);
+        DockPanel.SetDock(toggle, Dock.Right); line.Children.Add(toggle);
+        line.Children.Add(Word(name, "Fg1", 13)); panel.Children.Add(line);
+        return toggle;
+    }
+    private static ComboBox Choice(StackPanel panel, string name, string id, string[] values)
+    {
+        panel.Children.Add(Word(name, "Fg1", 13));
+        var combo = new ComboBox { ItemsSource = values, MinWidth = 140, Margin = new Thickness(0, 2, 0, 5) };
+        Auto(combo, id, name); panel.Children.Add(combo); return combo;
+    }
+    private static Button Action(string label, string id)
+    {
+        var button = new Button { Content = label, MinHeight = 30, Margin = new Thickness(0, 4, 8, 4), Padding = new Thickness(10, 4, 10, 4) };
+        button.SetResourceReference(Control.StyleProperty, "StandardButton"); Auto(button, id, label); return button;
+    }
+}
