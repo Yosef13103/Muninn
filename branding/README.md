@@ -1,6 +1,6 @@
 # Muninn branding
 
-Never lose a moment.
+Never lose a memory.
 
 Approved direction: calm watchful raven integrated with a circular replay motif. Keep geometric, friendly, legible in monochrome and recognizable at 16 px. No generated bitmap artwork is used as a master.
 
