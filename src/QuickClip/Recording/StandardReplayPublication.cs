@@ -14,21 +14,33 @@ internal static class StandardReplayPublication
     // Per-save, opt-in timing; no path strings and no per-packet instrumentation.
     internal sealed class Timing
     {
-        private long _last = Stopwatch.GetTimestamp();
+        private readonly Func<long> _timestamp;
+        private long _last;
+        internal Timing(Func<long>? timestamp = null)
+        {
+            _timestamp = timestamp ?? Stopwatch.GetTimestamp;
+            _last = _timestamp();
+        }
+        // Capture the durable media boundary, before optional proof registration.
+        internal long? DurableRenameAtTick { get; private set; }
         internal double ProofValidationMs { get; private set; }
         internal double StagingFlushMs { get; private set; }
         internal double RenameMs { get; private set; }
         internal double ProofRegistrationMs { get; private set; }
         private double Lap()
         {
-            long now = Stopwatch.GetTimestamp();
+            long now = _timestamp();
             double elapsed = Stopwatch.GetElapsedTime(_last, now).TotalMilliseconds;
             _last = now;
             return elapsed;
         }
         internal void ProofValidated() => ProofValidationMs = Lap();
         internal void Flushed() => StagingFlushMs = Lap();
-        internal void Renamed() => RenameMs = Lap();
+        internal void Renamed()
+        {
+            RenameMs = Lap();
+            DurableRenameAtTick = _last;
+        }
         internal void Finished() => ProofRegistrationMs = Lap();
     }
 

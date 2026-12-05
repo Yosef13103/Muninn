@@ -1561,7 +1561,7 @@ internal sealed partial class Recorder
             long nativeFinished = requestedAtTick.HasValue ? Stopwatch.GetTimestamp() : 0;
             if (requestedAtTick is long start)
             {
-                double nativeMs = Stopwatch.GetElapsedTime(nativeStarted).TotalMilliseconds;
+                double nativeMs = Stopwatch.GetElapsedTime(nativeStarted, nativeFinished).TotalMilliseconds;
                 lock (_gate)
                 {
                     if (s.RecordingDiagnostics && generation == _replayGeneration && IsRunning)
@@ -1636,11 +1636,15 @@ internal sealed partial class Recorder
             complete = true;
             receipt = receipt with { Path = path };
             long publishedAtTick = requestedAtTick.HasValue ? Stopwatch.GetTimestamp() : 0;
+            // Standard publication returns after optional catalog work. Keep the
+            // actual public rename distinct from completion of that work.
+            long durableRenameAtTick = publicationTiming?.DurableRenameAtTick ?? publishedAtTick;
             int displaySeconds = requestedSeconds.HasValue ? (int)(actual?.TotalSeconds ?? 0) : seconds;
             var clip = new SavedClip(path, folder, displaySeconds);
             durable = (clip, receipt);
             try { ReplayPublished?.Invoke(receipt); }
             catch (Exception ex) { Log.Failure(DiagnosticCategory.Capture, "Durable replay notification failed", ex); }
+            long feedbackQueuedAtTick = requestedAtTick.HasValue ? Stopwatch.GetTimestamp() : 0;
             double collectionWaitMs = 0;
             if (AppProfile.IsPersonal)
             {
@@ -1695,7 +1699,7 @@ internal sealed partial class Recorder
             catch (Exception ex) { Log.Failure(DiagnosticCategory.Capture, "Replay receipt notification failed", ex); }
             if (requestedAtTick is long timingStart && publicationTiming is {} measured)
             {
-                var message = FormattableString.Invariant($"Replay save: request to position {Stopwatch.GetElapsedTime(timingStart, positionAtTick).TotalMilliseconds:F0} ms (save gate {request.SaveGateWaitMs:F0} ms), worker dispatch {Stopwatch.GetElapsedTime(positionAtTick, workerStarted).TotalMilliseconds:F0} ms, preparation {Stopwatch.GetElapsedTime(workerStarted, nativeStarted).TotalMilliseconds:F0} ms, native snapshot and mux {Stopwatch.GetElapsedTime(nativeStarted, nativeFinished).TotalMilliseconds:F0} ms, proof precheck {measured.ProofValidationMs:F0} ms, disk flush {measured.StagingFlushMs:F0} ms, rename {measured.RenameMs:F0} ms, proof registration/cleanup {measured.ProofRegistrationMs:F0} ms, metadata/admission {Stopwatch.GetElapsedTime(publishedAtTick, metadataAtTick).TotalMilliseconds:F0} ms (collection lookup {collectionWaitMs:F0} ms), event dispatch {Stopwatch.GetElapsedTime(metadataAtTick).TotalMilliseconds:F0} ms, total {Stopwatch.GetElapsedTime(timingStart).TotalMilliseconds:F0} ms, published bytes {receipt.PublishedMedia?.Stamp.Bytes.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable"}.");
+                var message = FormattableString.Invariant($"Replay save: request to position {Stopwatch.GetElapsedTime(timingStart, positionAtTick).TotalMilliseconds:F0} ms (save gate {request.SaveGateWaitMs:F0} ms), worker dispatch {Stopwatch.GetElapsedTime(positionAtTick, workerStarted).TotalMilliseconds:F0} ms, preparation {Stopwatch.GetElapsedTime(workerStarted, nativeStarted).TotalMilliseconds:F0} ms, native snapshot and mux {Stopwatch.GetElapsedTime(nativeStarted, nativeFinished).TotalMilliseconds:F0} ms, proof precheck {measured.ProofValidationMs:F0} ms, disk flush {measured.StagingFlushMs:F0} ms, rename {measured.RenameMs:F0} ms, proof registration/cleanup {measured.ProofRegistrationMs:F0} ms, request to durable rename {Stopwatch.GetElapsedTime(timingStart, durableRenameAtTick).TotalMilliseconds:F0} ms, durable rename to feedback enqueue {Stopwatch.GetElapsedTime(durableRenameAtTick, feedbackQueuedAtTick).TotalMilliseconds:F0} ms, request to feedback enqueue {Stopwatch.GetElapsedTime(timingStart, feedbackQueuedAtTick).TotalMilliseconds:F0} ms, metadata/admission {Stopwatch.GetElapsedTime(feedbackQueuedAtTick, metadataAtTick).TotalMilliseconds:F0} ms (collection lookup {collectionWaitMs:F0} ms), event dispatch {Stopwatch.GetElapsedTime(metadataAtTick).TotalMilliseconds:F0} ms, total {Stopwatch.GetElapsedTime(timingStart).TotalMilliseconds:F0} ms, published bytes {receipt.PublishedMedia?.Stamp.Bytes.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable"}.");
                 lock (_gate)
                     if (AppSettings.Current.RecordingDiagnostics && generation == _replayGeneration && IsRunning)
                         Volatile.Write(ref _lastSaveTiming, message);
