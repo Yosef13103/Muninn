@@ -1,4 +1,18 @@
-# Bundled OBS Studio 32.2.2
+# Bundled OBS Studio 33.0.3 candidate
+
+Not deployed or release-qualified. The official Windows x64 archive is SHA-256 18a68c325adbda6f6082d5281021a8d1e35a6432842800618e8690b71925c107; exact source archive SHA-256 784879e4ce0c5cc69a34bb6ae0ed7f0a7c5fad59950ba04c3b43614f1df41a0c. Stage using the new 120-file manifest and explicit -ObsRuntimeSource. Do not modify the old shared/runtime package.
+
+OBS 33 moves win-capture to core/win-capture/win-capture.dll and its data to core/win-capture/data. The exact 33.0.3 game-capture-file-init.c checks ../../core/win-capture/data installer inputs before shared hook writes; the contained host now holds an ordinary-file sentinel at the scratch root core path in addition to both existing data guards. Keep the installed-OBS diagnostic separate. Hook version metadata remains 1.8.8.0, but the binaries differ. Existing hook-info offsets (type 8, window 12, map ID 40) and video/audio structure fields match the tagged source. This is not actual injection or capture qualification.
+
+Source-free qualification: 43 passed, 1 explicit stock-module initialization skip, 0 failed. Module-free real libobs startup/render/stop passed; ordinary stock module request refused with abi=ok; tampered/missing payload rejected; sealed updater directory probe denied. Runtime warnings: CoInitializeEx changed-mode error, default canvas warning, one external module counted by origin (not identified); no assertion claimed these are resolved. No isolated Agent Desktop configured; actual module-local initialization, write tracing, hook acquisition, generated capture and matched performance remain required. No capture behavior changed.
+
+OBS is GPL-2.0-or-later. Exact OBS COPYING from the verified source archive is stored at licenses/OBS-33.0.3-COPYING.txt and copied beside the runtime by packaging; the license and manifest are outside the strictly pinned runtime tree. This is not a complete third-party dependency or corresponding-source release audit. See the original release and source links below. Preserve the 32.2.2 package as rollback.
+
+- https://github.com/obsproject/obs-studio/releases/tag/33.0.3
+- https://github.com/obsproject/obs-studio/blob/33.0.3/plugins/win-capture/game-capture-file-init.c
+- https://github.com/obsproject/obs-studio/blob/33.0.3/plugins/win-capture/game-capture.c
+
+# Historical 32.2.2 baseline (rollback reference)
 
 Personal packaging consumes the official Windows x64 OBS 32.2.2 payload through `-ObsRuntimeSource`. It stages the 120 named files in `scripts/obs-runtime-32.2.2.json` and verifies each staged hash. The loose payload may come from the verified historical donor or the corresponding official archive and symbols. The host lives under `obs-trial/host`, with its runtime under `obs-trial/runtime`.
 

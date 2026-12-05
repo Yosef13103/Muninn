@@ -10,13 +10,19 @@ param(
 )
 # Keep SDK first-run initialization from modifying the Windows user PATH.
 $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
+$env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
 $hostUserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 if ($hostUserPath.Length -ge 8192 -or $hostUserPath -match '(?i)(?:QuickClip|Muninn|\\Temp\\)[^;]*\\\.dotnet\\tools(?:;|$)') {
     throw 'Unsafe persistent user PATH; stop and report environment drift before running .NET.'
 }
 
 $ErrorActionPreference = 'Stop'
-if (!$WorkspaceRoot) { $WorkspaceRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot) }
+if (!$WorkspaceRoot) {
+    $WorkspaceRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    if ((Split-Path -Leaf $WorkspaceRoot) -eq '3. Branches') {
+        $WorkspaceRoot = Split-Path -Parent $WorkspaceRoot
+    }
+}
 $root = (Resolve-Path -LiteralPath $WorkspaceRoot).Path
 $prod = Join-Path $root '1. Production'
 $dev = Join-Path $root '2. Development'
@@ -25,11 +31,11 @@ $shared = Join-Path $root '4. Shared'
 $data = Join-Path $root '5. Data\Development'
 $deps = Join-Path $shared 'Dependencies'
 $sdk = Join-Path $shared 'SDK\dotnet.exe'
-if ($Checkout -eq 'Production') { $work = $prod }
+if ($Checkout -eq 'Production') { throw 'Production repository is retired from development admission.' }
 elseif ($Checkout -eq 'Development') { $work = $dev }
 else {
     if ($Checkout -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or $Checkout -eq 'Archive') {
-        throw 'Specify Production, Development, or an active branch folder name.'
+        throw 'Specify Development or an active branch folder name.'
     }
     $work = Join-Path $branches $Checkout
 }
@@ -42,7 +48,11 @@ if ((Get-Item -LiteralPath $work -Force).Attributes -band [IO.FileAttributes]::R
 $top = git -C $work rev-parse --show-toplevel
 if ($LASTEXITCODE -ne 0 -or $top.Replace('/','\') -ine $work) { throw 'Checkout is not a registered Git worktree.' }
 $common = git -C $work rev-parse --path-format=absolute --git-common-dir
-if ($LASTEXITCODE -ne 0 -or $common.Replace('/','\') -ine (Join-Path $prod '.git')) { throw 'Checkout does not belong to this repository.' }
+if ($LASTEXITCODE -ne 0 -or $common.Replace('/','\') -ine (Join-Path $dev '.git')) { throw 'Checkout does not belong to the canonical development repository.' }
+$registered = @(git -C $dev -c core.quotePath=false worktree list --porcelain)
+if ($LASTEXITCODE -ne 0 -or $registered -notcontains ('worktree ' + $work.Replace('\','/'))) {
+    throw 'Checkout is not registered in the canonical development repository.'
+}
 function Hash-File([string]$Path) {
     $s = [IO.File]::OpenRead($Path)
     $sha = [Security.Cryptography.SHA256]::Create()
@@ -144,7 +154,7 @@ function Prepare-Native {
 $locks = Join-Path $shared 'Locks'
 New-Item -ItemType Directory -Path $locks -Force | Out-Null
 $lease = [IO.File]::Open((Join-Path $locks ((Hash-Text $work.ToUpperInvariant())+'.lock')), 'OpenOrCreate','ReadWrite','None')
-$vars = @('DOTNET_ROOT','NUGET_PACKAGES','DOTNET_CLI_TELEMETRY_OPTOUT','QUICKCLIP_PERSONAL_DATA_DIR','MUNINN_DATA_DIR','QUICKCLIP_CI','QUICKCLIP_TEST_CAPTURE','QUICKCLIP_TEST_RECYCLE_BIN','QUICKCLIP_TEST_DISCOVERY_SYMLINK')
+$vars = @('DOTNET_ROOT','NUGET_PACKAGES','DOTNET_CLI_HOME','TEMP','TMP','MSBUILDDISABLENODEREUSE','DOTNET_CLI_USE_MSBUILD_SERVER','DOTNET_CLI_TELEMETRY_OPTOUT','QUICKCLIP_PERSONAL_DATA_DIR','MUNINN_DATA_DIR','QUICKCLIP_CI','QUICKCLIP_TEST_CAPTURE','QUICKCLIP_TEST_RECYCLE_BIN','QUICKCLIP_TEST_DISCOVERY_SYMLINK')
 $previous = @{}
 foreach ($v in $vars) { $previous[$v]=[Environment]::GetEnvironmentVariable($v,'Process') }
 $profileLease = $null
@@ -176,6 +186,21 @@ try {
     Prepare-Dependencies
     if ($Action -eq 'Prepare') { return }
     if (!(Test-Path -LiteralPath $sdk -PathType Leaf)) { throw 'Shared .NET SDK missing.' }
+    # All CLI and temporary state belongs to this invocation, never the host profile.
+    $fixtureRoot = Join-Path $root '5. Data\Fixtures'
+    foreach ($path in @((Join-Path $root '5. Data'), $fixtureRoot)) {
+        if (!(Test-Path -LiteralPath $path -PathType Container) -or
+            ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Isolated SDK fixture root is missing or redirected.'
+        }
+    }
+    $sdkRun = Join-Path $fixtureRoot ('sdk-' + [Guid]::NewGuid().ToString('N'))
+    $env:DOTNET_CLI_HOME = Join-Path $sdkRun 'cli'
+    $env:TEMP = Join-Path $sdkRun 'tmp'
+    $env:TMP = $env:TEMP
+    New-Item -ItemType Directory -Path $env:DOTNET_CLI_HOME,$env:TEMP -Force | Out-Null
+    $env:MSBUILDDISABLENODEREUSE = '1'
+    $env:DOTNET_CLI_USE_MSBUILD_SERVER = '0'
     $env:DOTNET_ROOT = Split-Path -Parent $sdk
     $env:NUGET_PACKAGES = Join-Path $shared 'NuGet'
     $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
@@ -221,4 +246,7 @@ try {
     foreach ($v in $vars) { [Environment]::SetEnvironmentVariable($v,$previous[$v],'Process') }
     if ($profileLease) { $profileLease.Dispose() }
     $lease.Dispose()
+    if ([Environment]::GetEnvironmentVariable('Path', 'User') -cne $hostUserPath) {
+        throw 'Persistent user PATH changed during workspace execution; stop and report.'
+    }
 }

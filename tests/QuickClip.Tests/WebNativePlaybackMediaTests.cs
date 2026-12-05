@@ -92,11 +92,15 @@ public sealed class WebNativePlaybackMediaTests(MediaFixture media)
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Playback_at_100_percent_preserves_calibrated_stereo_tones_without_duplicate_mix(bool hybrid)
+    [InlineData(false,100,false)]
+    [InlineData(true,100,false)]
+    [InlineData(false,50,false)]
+    [InlineData(true,50,false)]
+    [InlineData(false,100,true)]
+    [InlineData(true,100,true)]
+    public async Task Playback_master_volume_preserves_calibrated_stereo_tones_without_duplicate_mix(bool hybrid,int master,bool muted)
     {
-        string suffix=hybrid?"hybrid":"legacy";
+        string suffix=(hybrid?"hybrid":"legacy")+$"-{master}-{muted}";
         string source=media.Out("unity-"+suffix+".mkv");
         string wav=media.Out("unity-"+suffix+".wav");
         // Both stems are stereo and below the limiter knee. A duplicate
@@ -135,6 +139,8 @@ public sealed class WebNativePlaybackMediaTests(MediaFixture media)
             Assert.Equal(0,await ready.Task.WaitAsync(TimeSpan.FromSeconds(15)));
             Assert.True(plan.Matches(engine));
             Assert.Equal(100d,double.Parse(engine.Get("volume")!,System.Globalization.CultureInfo.InvariantCulture));
+            Assert.True(engine.Set("volume",master.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            Assert.True(engine.Set("mute",muted?"yes":"no"));
             Assert.True(engine.Set("pause","no"));
             await ended.Task.WaitAsync(TimeSpan.FromSeconds(20));
         }
@@ -142,7 +148,10 @@ public sealed class WebNativePlaybackMediaTests(MediaFixture media)
         {
             double expected=await MediaFixture.BandLevel(source,ordinal,hz,.5,1);
             double actual=await MediaFixture.BandLevel(wav,0,hz,.5,1);
-            Assert.InRange(actual-expected,-1d,1d);
+            // Pinned libmpv uses cubic master-volume scaling; 100% is unity.
+            double delta=60*Math.Log10(master/100d);
+            if(muted)Assert.True(actual < -75,$"Muted {hz} Hz band: {actual} dB");
+            else Assert.InRange(actual-expected,delta-1d,delta+1d);
         }
     }
 

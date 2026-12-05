@@ -115,9 +115,9 @@ public sealed class V22TimelineContractTests
     });
 
     [Theory]
-    [InlineData(4)]
-    [InlineData(5)]
-    [InlineData(6)]
+    [InlineData(9)]
+    [InlineData(10)]
+    [InlineData(11)]
     [InlineData(64)]
     public Task New_part_cap_controls_preserve_existing_drafts_and_undo(int count) => OnSta(() =>
     {
@@ -137,13 +137,13 @@ public sealed class V22TimelineContractTests
             Assert.Equal(enabled, add.IsEnabled);
             if (!enabled) Assert.Equal(EditorParts.AddLimitMessage, quick.ToolTip);
         }
-        Check(count < 5);
+        Check(count < 10);
         var before = edit.Parts.Parts.ToArray();
-        if (count == 4)
+        if (count == 9)
         {
             quick.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Assert.Equal(5, edit.Parts.Parts.Length);
-            Assert.Equal(before, edit.Parts.Parts.Take(4));
+            Assert.Equal(10, edit.Parts.Parts.Length);
+            Assert.Equal(before, edit.Parts.Parts.Take(9));
             Check(false);
             edit.Undo();
             Assert.Equal(before, edit.Parts.Parts);
@@ -157,7 +157,7 @@ public sealed class V22TimelineContractTests
             var remove = Descendants<Button>(edit.AdvancedTimeline).Single(b => AutomationProperties.GetAutomationId(b) == "RemoveSelectedPart");
             remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.Equal(count - 1, edit.Parts.Parts.Length);
-            Check(count == 5);
+            Check(count == 10);
             edit.Undo();
             Assert.Equal(before, edit.Parts.Parts);
             Check(false);

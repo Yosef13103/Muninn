@@ -49,6 +49,31 @@ public sealed class NativeOverlayTests
         finally{typeof(NativeWindow).GetMethod("DisposeWindow",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null);}
     });
 
+    [Theory]
+    [InlineData(true,false)]
+    [InlineData(false,true)]
+    public Task Quit_cancels_idle_confirmation_without_accepting_or_enabling_backdrop_dismissal(bool destructive,bool warning)=>Sta(async()=>
+    {
+        var window=new NativeWindow();
+        const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+        bool closed=false;
+        window.Closed+=(_,_)=>closed=true;
+        try
+        {
+            var pending=window.ConfirmOperationOverlayAsync("Fixture confirmation","No file will be modified.","Confirm",destructive,warning);
+            var overlay=Assert.IsType<NativeOverlaySession>(typeof(NativeWindow).GetField("activeOverlay",flags)!.GetValue(window));
+            Assert.False(overlay.RequestDismiss(true));
+            Assert.False(pending.IsCompleted);
+            Assert.True(await window.RequestCloseAsync());
+            Assert.False(await pending);
+            Assert.True(closed);
+        }
+        finally
+        {
+            if(!closed)typeof(NativeWindow).GetMethod("DisposeWindow",flags)!.Invoke(window,null);
+        }
+    });
+
     [Fact]
     public Task Centered_overlay_is_contained_and_restores_existing_controls()=>Sta(async()=>
     {

@@ -8,8 +8,8 @@ internal sealed record EditorPart(Guid Id,int Color,MediaRange Range,EditCrop? C
 
 internal sealed record EditorParts(EditorPart[] Parts,Guid SelectedId)
 {
-    internal const int AddLimit=5;
-    internal const string AddLimitMessage="Part limit reached (5). Remove parts until fewer than 5 remain.";
+    internal const int AddLimit=10;
+    internal const string AddLimitMessage="Part limit reached (10). Remove parts until fewer than 10 remain.";
     [JsonIgnore] internal int SelectedIndex=>Array.FindIndex(Parts,p=>p.Id==SelectedId);
     [JsonIgnore] internal EditorPart Selected=>Parts[SelectedIndex];
     [JsonIgnore] internal MediaRange[] Ranges=>Parts.Select(p=>p.Range).ToArray();

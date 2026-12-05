@@ -1,5 +1,5 @@
 """Explicit, separately reviewed package pin. No auto-discovery of latest builds."""
-import hashlib,json,os,re
+import hashlib,json,os,re,subprocess
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 ROOT=next(p for p in HERE.parents if (p/"WORKSPACE.md").is_file())
@@ -17,6 +17,23 @@ def contained(path, parent, must_exist=True):
         if q.is_symlink() or q.is_junction():raise ValueError("Reparse path: "+str(q))
     if must_exist and not p.exists():raise ValueError("Missing path: "+str(p))
     return p
+
+def active_checkout(path):
+    """Admit only canonical dev or a directly registered worktree from its Git repository."""
+    w=contained(path,ROOT)
+    dev=contained(ROOT/"2. Development",ROOT)
+    if w!=dev and w.parent!=ROOT/"3. Branches":
+        raise ValueError("Checkout outside active development scope")
+    def git(at,*args):
+        return subprocess.check_output(["git","-C",str(at),*args],text=True,encoding="utf-8").strip()
+    if Path(git(w,"rev-parse","--show-toplevel"))!=w:
+        raise ValueError("Checkout top-level differs")
+    if Path(git(w,"rev-parse","--path-format=absolute","--git-common-dir"))!=dev/".git":
+        raise ValueError("Checkout outside canonical development repository")
+    registered=git(dev,"-c","core.quotePath=false","worktree","list","--porcelain").splitlines()
+    if "worktree "+w.as_posix() not in registered:
+        raise ValueError("Checkout not registered")
+    return w
 
 def load(pin_path=None):
     pin=contained(pin_path or os.environ.get(ENV,DEFAULT),ROOT)

@@ -6,7 +6,7 @@ using QuickClip.Recording.Obs;
 
 namespace QuickClip.ObsHost;
 
-// Hosts libobs 32.2.2 in its own process. Bundled game capture uses one guarded
+// Hosts libobs 33.0.3 in its own process. Bundled game capture uses one guarded
 // win-capture module. The host also supports source-free and module-free diagnostics.
 // The GPU scheduling priority that libobs-d3d11 raises during device creation is returned to normal.
 // The libobs signatures, structure layouts, constants and destroy-queue drain are adapted from
@@ -39,37 +39,37 @@ internal static unsafe partial class Program
     // (locale\en-US.ini for the host's locale). The other locales, PDBs and schemas are not read by a load.
     private static readonly (string Name, string Sha256)[] PinnedWinCapture =
     [
-        ("obs-plugins/64bit/win-capture.dll", "D251F79DAA9179F50A43C10FECB277ACAC3AEE7489A961BFDBB9C629E1A4DEE0"),
-        ("data/obs-plugins/win-capture/compatibility.json", "2D0B0D8005CAEF5E823FD9BAF9361DF473BA264B7BE38233E08C1312F9D39F12"),
-        ("data/obs-plugins/win-capture/package.json", "06E8EC3C8D75F07DE3D783AE3A585DAF7251AEA1C94506CD99BC4F3D389A1788"),
-        ("data/obs-plugins/win-capture/obs-vulkan64.json", "7B6B0813FB58B276847A8583EB5C3F94AEE7D7AD0AE3A1EF6133D5D8771F20F4"),
-        ("data/obs-plugins/win-capture/obs-vulkan32.json", "C16E0707AE66AD71E8A0720AEB6E6997A1017F19762333452AEF692115A9AB41"),
-        ("data/obs-plugins/win-capture/graphics-hook64.dll", "49C0DDEAC72B130D4F8AE90510219949022C1F992ADB48D81A4972F2CD6C2585"),
-        ("data/obs-plugins/win-capture/graphics-hook32.dll", "566B095DD1DE495A3F0233CB08D75AB3E7D7B184C80E2FC23F23F22CA8558632"),
-        ("data/obs-plugins/win-capture/inject-helper64.exe", "A785AE14B5DEBAE83404942D5EF7A51C83A53C603D6F5A23162D7F52FF96D9FF"),
-        ("data/obs-plugins/win-capture/inject-helper32.exe", "226DA6B414470D17A4B4D368BB55916AB3922B1AE10BB2325EA627F63B1AEA71"),
-        ("data/obs-plugins/win-capture/get-graphics-offsets64.exe", "79ED6D2A983CC93A7AD6B96EB9D0FAE21871988A2823CCE11D4060ACE35753FB"),
-        ("data/obs-plugins/win-capture/get-graphics-offsets32.exe", "4627F12B8295B1EBAFD9909DFD0EAA46583E68E8976C8FEF76E64122FD2149B6"),
-        ("data/obs-plugins/win-capture/locale/en-US.ini", "A4ADF55F3115083E9EADE4C9C41E95E31F3512C1EE6BE050CF955770E35B38F6"),
+        ("core/win-capture/win-capture.dll", "CE219A2E991E4273563F20E3E3061F84C9692D65689FD71E4B8DF1A5D5C2A49D"),
+        ("core/win-capture/data/compatibility.json", "67EA59EE82B8F8BBCEEB5B06EAF247DC8E36BB74123407B53AA44A10247C34C6"),
+        ("core/win-capture/data/package.json", "AEA3DAAAAFD45271EC4AC12BA20E7416ED6120B47807662CF6AF32FA67F37D78"),
+        ("core/win-capture/data/obs-vulkan64.json", "7B6B0813FB58B276847A8583EB5C3F94AEE7D7AD0AE3A1EF6133D5D8771F20F4"),
+        ("core/win-capture/data/obs-vulkan32.json", "C16E0707AE66AD71E8A0720AEB6E6997A1017F19762333452AEF692115A9AB41"),
+        ("core/win-capture/data/graphics-hook64.dll", "1261CF476829354A3831E97BC77B9AF6A1340832E3ED4E079DC2B98B79857D2A"),
+        ("core/win-capture/data/graphics-hook32.dll", "E51B81645DF3B06458547D9433EAA6B679B1E8FEB214EC14ECDFEB23E2A34B66"),
+        ("core/win-capture/data/inject-helper64.exe", "4ECC338F9232817F19A3F0228BD3DE4FB8BDDABFFA65A94B9227C02A1545BB0D"),
+        ("core/win-capture/data/inject-helper32.exe", "2BCD432D538EF4A9999FF9BE5BE1CD9079DFF94EB60C7E1AD0886BF6A822D122"),
+        ("core/win-capture/data/get-graphics-offsets64.exe", "46AA1BD9B246D5165A27B597B791B3B6D5E8BF6A1B4008F510BC9995CCCEBDAC"),
+        ("core/win-capture/data/get-graphics-offsets32.exe", "D761A8ABFC2AFB8392D561766A06A7D44D072558C49996DC78952CA221B6AD13"),
+        ("core/win-capture/data/locale/en-US.ini", "1926AA49F72B7C99BD69C0FF67A8F15A20384156591554357E2D58B7F645F368"),
     ];
 
-    // Official OBS-Studio-32.2.2-Windows-x64.zip, bin\64bit: obs.dll, its complete non-system import closure, and
+    // Official OBS-Studio-33.0.3-Windows-x64.zip, bin\64bit: obs.dll, its complete non-system import closure, and
     // libobs-winrt.dll, which the libobs graphics thread loads by name (its own imports are obs.dll and System32).
     private static readonly (string Name, string Sha256)[] Pinned =
     [
-        ("obs.dll", "9B9A76F64A1D27262209F1CFBEAF6D57A175CC4E823C71882BB7D5B5AB99BDCF"),
-        ("libobs-d3d11.dll", "A2A065786F146EEE219031BC9A28845CFF78ABF570296E88DD5AD051ABB8188F"),
-        ("w32-pthreads.dll", "C9A86555A0BC49A57E4FABB4D2AE384CE585BF744E41809DF851B5395727A674"),
-        ("zlib.dll", "2AD224C19800E03B741DE2BD1364DE9A2A7165B79BC03FB7125D66F7EDD3D0D5"),
-        ("avcodec-62.dll", "FC92FDFAB7B36D35ADBE2670238E03DA2FB640B4F84FB575BAA3E5440168C1FF"),
-        ("avformat-62.dll", "49735CE444AB91202F5E18FEA57B182C8CBF6D68E5B2474A3D866FD9CF5B6E51"),
-        ("avutil-60.dll", "91A0CCADFF6431B58EFD02CCA64B36BEF547D634D79566B9B019232D441B06EE"),
-        ("swresample-6.dll", "786BDB932EED3FEB588BA6957D277273A19367CC678E79C628EA7B31CADE49D9"),
-        ("swscale-9.dll", "E254F3CB131035214E152146016ABD08CCA3DC12C8D810E2809F27E363654C1C"),
-        ("libx264-164.dll", "87BF8A8331691B32CF6C8E9B282C9C2A825ED0B83EBA0F24E539F667C042684E"),
-        ("librist.dll", "96463308FF07C31F1BD768CB842B05C4965191CBF080EEADD3B34738D1816059"),
-        ("srt.dll", "4BC716719B6F142D60621D992B695E9D83AEACD8019C2C491AE8A7E6ACA00737"),
-        ("libobs-winrt.dll", "A77AE0EC5C2C23685D3C6DA15B6CB3339CE3EB7B528E52E969252B8C3F2639F1"),
+        ("obs.dll", "4AA1EFD403D8C61A54C2E72D04C9B94DAD9D53F0D96CD5D6E61B2FC218B67F0F"),
+        ("libobs-d3d11.dll", "7A7BC8E5B34FA025C39FB371C3F14B2A10EA40D146BB40D220AFECE685421AFF"),
+        ("w32-pthreads.dll", "02D181FDE6BEDAF9E740F10CD6D89EE9E5758844E7F3AF19E6C203112E92A3F2"),
+        ("zlib.dll", "394B5996DC19E78FD10FA1B47D131C5791FAD3E455DA2CDE8A2A3360A17AE71C"),
+        ("avcodec-62.dll", "F33398FCCFC88C3CE6C1432282C696CE3DC53DD37AB67D94664E36D90881A959"),
+        ("avformat-62.dll", "7F4880D095C17676E31BEBBC741C66291799C011E2E417B98078E05359E792EE"),
+        ("avutil-60.dll", "5FE631BD6B7D1031B58C10CDA3453EFAC2C19BF2D504D7296011AF9B3161897B"),
+        ("swresample-6.dll", "8C08FEB5FBA01D9F2EE3A105DF5ED771811C72629AD68A6CFF0301ED3AA186AA"),
+        ("swscale-9.dll", "80A4E580B67FD2C4367458691049DEA21B684BB45BB7475D9D7F6A0FBF79447E"),
+        ("libx264-164.dll", "2ECE01D406A7349A73B14F14F8107893A4BF146856C7A715DD365B6360970D45"),
+        ("librist.dll", "577B49C650D6D81242C444AC0BA39073D23AA74EB3BEA9BE18DB3D37E6856F8B"),
+        ("srt.dll", "A5687046579D3246145E4A13248B7C98FC1D407E7ACD2ABB20FD40998BEB6097"),
+        ("libobs-winrt.dll", "11D66A6D7C45069C8F0A148FB9EFF0DDFEF3E766F82496CCB62AA83DF22AB63D"),
     ];
 
     // The complete data\libobs directory of the same archive. libobs compiles these effects on demand, so the
@@ -772,13 +772,13 @@ internal static unsafe partial class Program
     /// <summary>
     /// Ported from Kairos ObsHost.ModulePaths and ObsHost.LoadModule (and the post-load/log-loaded tail of
     /// ObsHost.Start), GPL-2.0-or-later: opens and initializes one stock module from the pinned runtime's
-    /// obs-plugins\64bit and data\obs-plugins\&lt;name&gt;\, then finishes loading. Kairos records a failed module and
+    /// core\&lt;name&gt;\ and core\&lt;name&gt;\data\, then finishes loading. Kairos records a failed module and
     /// carries on; here any failure ends the host. Reached only when <see cref="ObsStockModuleGate"/> raised nothing.
     /// </summary>
     private static bool LoadStockModule(in ModuleApi modules, string runtime, string name, bool verifyModuleLocal)
     {
-        string binary = Path.Combine(runtime, "obs-plugins", "64bit", name + ".dll");
-        string moduleData = Path.Combine(runtime, "data", "obs-plugins", name) + Path.DirectorySeparatorChar;
+        string binary = Path.Combine(runtime, "core", name, name + ".dll");
+        string moduleData = Path.Combine(runtime, "core", name, "data") + Path.DirectorySeparatorChar;
         IntPtr module = IntPtr.Zero;
         // libobs derives the module name (and its config subdirectory) using a forward slash.
         IntPtr path = Marshal.StringToCoTaskMemUTF8(binary.Replace('\\', '/')),
@@ -852,7 +852,7 @@ internal static unsafe partial class Program
 
     private const int ModuleSuccess = 0;
 
-    // The module ABI Kairos Native/Obs.cs declares for libobs 32.2.2, resolved from the same obs.dll handle.
+    // The module ABI Kairos Native/Obs.cs declares for libobs 33.0.3, resolved from the same obs.dll handle.
     private readonly struct ModuleApi(IntPtr module)
     {
         private readonly delegate* unmanaged[Cdecl]<IntPtr*, IntPtr, IntPtr, int> _open = (delegate* unmanaged[Cdecl]<IntPtr*, IntPtr, IntPtr, int>)NativeLibrary.GetExport(module, "obs_open_module");

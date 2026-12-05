@@ -32,3 +32,7 @@ repository; they are read from a local folder and accepted only with the sizes a
 
 ### QRCoder
 Local QR encoding uses QRCoder 1.9.0 (MIT); see licenses/QRCoder-LICENSE.txt. No external QR service.
+
+## Bundled OBS runtime candidate
+
+OBS Studio 33.0.3 (GPL-2.0-or-later), official Windows x64 release. Exact upstream license: licenses/OBS-33.0.3-COPYING.txt. Release and source: https://github.com/obsproject/obs-studio/releases/tag/33.0.3. The full dependency notice and corresponding-source audit remains a separate distribution gate; this candidate is not approved for publication.

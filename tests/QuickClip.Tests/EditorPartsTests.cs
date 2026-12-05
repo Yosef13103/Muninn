@@ -27,32 +27,32 @@ public sealed class EditorPartsTests(MediaFixture media)
     }
 
     [Fact]
-    public void Five_part_cap_does_not_truncate_existing_larger_legacy_drafts()
+    public void Ten_part_cap_does_not_truncate_existing_larger_legacy_drafts()
     {
         var p=EditorParts.FromLegacy([new(0,6)],null);
-        for(int i=1;i<5;i++)p=p.Add(6,0);
-        Assert.Equal(5,p.Parts.Length);
-        Assert.Equal(5,p.Parts.Select(x=>x.Id).Distinct().Count());
-        Assert.Equal(5,p.Parts.Select(x=>x.Color).Distinct().Count());
+        for(int i=1;i<10;i++)p=p.Add(6,0);
+        Assert.Equal(10,p.Parts.Length);
+        Assert.Equal(10,p.Parts.Select(x=>x.Id).Distinct().Count());
+        Assert.Equal(10,p.Parts.Select(x=>x.Color).Distinct().Count());
         Assert.Equal(EditorParts.AddLimitMessage,Assert.Throws<ExportException>(()=>p.Add(6,0)).Message);
-        Assert.Equal(5,p.Remove(4).Add(6,0).Parts.Length);
+        Assert.Equal(10,p.Remove(9).Add(6,0).Parts.Length);
         var legacy=EditorParts.FromLegacy(Enumerable.Range(0,64).Select(i=>new MediaRange(i,i+0.5)).ToArray(),null);
         Assert.Null(legacy.Validate(64));
         Assert.Equal(64,legacy.Parts.Length);
-        foreach(var count in new[]{64,63,10,6,5})
+        foreach(var count in new[]{64,63,11,10})
         {
             var current=legacy;
             while(current.Parts.Length>count)current=current.Remove(0);
             var before=current.Parts.ToArray();
             var selected=current.SelectedId;
-            Assert.Equal("Part limit reached (5). Remove parts until fewer than 5 remain.",
+            Assert.Equal("Part limit reached (10). Remove parts until fewer than 10 remain.",
                 Assert.Throws<ExportException>(()=>current.Add(64,0)).Message);
             Assert.Equal(before,current.Parts);
             Assert.Equal(selected,current.SelectedId);
         }
-        var four=legacy;
-        while(four.Parts.Length>4)four=four.Remove(0);
-        Assert.Equal(5,four.Add(64,0).Parts.Length);
+        var nine=legacy;
+        while(nine.Parts.Length>9)nine=nine.Remove(0);
+        Assert.Equal(10,nine.Add(64,0).Parts.Length);
         Assert.Equal(new MediaRange(0,0.5),EditorParts.FromLegacy([new(0,0.5)],null).Add(.5,.4).Selected.Range);
     }
 

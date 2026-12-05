@@ -8,12 +8,13 @@ using System.Windows.Threading;
 using Rectangle=System.Windows.Shapes.Rectangle;
 using QuickClip.NativeUi;
 using QuickClip.Web;
+using Xunit.Abstractions;
 
 namespace QuickClip.Tests;
 
 // These fixtures replace process-wide library settings; exclude parallel collections.
 [Collection("Exclusive routing settings file")]
-public sealed class NativeGalleryStabilityTests
+public sealed class NativeGalleryStabilityTests(ITestOutputHelper output)
 {
     private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
     private static void Set(NativeWindow w,string name,object value)=>typeof(NativeWindow).GetField(name,Private)!.SetValue(w,value);
@@ -78,6 +79,17 @@ public sealed class NativeGalleryStabilityTests
             await window.RefreshAsync(true);
             Assert.False(Visible().Favorite);
             Assert.Equal(clip.IndexId,Visible().IndexId);
+            var beforeBulk=list.ItemsSource;
+            var selection=Assert.IsType<HashSet<string>>(typeof(NativeWindow).GetField("selection",Private)!.GetValue(window));
+            selection.Add(Visible().Id);
+            await (Task)Call(window,"BulkFavoriteAsync",true)!;
+            Assert.Same(beforeBulk,list.ItemsSource);
+            Assert.True(Visible().Favorite);
+            Assert.Contains(Visible().Id,selection);
+            await (Task)Call(window,"BulkFavoriteAsync",false)!;
+            Assert.Same(beforeBulk,list.ItemsSource);
+            Assert.False(Visible().Favorite);
+            Assert.Contains(Visible().Id,selection);
             Assert.False(window.IsVisible);
         }
         finally
@@ -87,6 +99,84 @@ public sealed class NativeGalleryStabilityTests
             scratch.Delete(true);
         }
     });
+
+    [Fact]
+    public Task Three_hundred_fifty_one_real_clips_continue_without_reset_and_preserve_bulk_favorite_selection()=>NativeOverlayTests.Sta(async()=>{
+        Assert.True(AppSettings.SaveDisabled);Assert.False(NativeWindow.LiveRecorderAllowed);
+        var scratch=Directory.CreateTempSubdirectory("muninn-gallery-351-");
+        var settings=AppSettings.Current;
+        var old=(settings.ClipsFolder,settings.AdditionalClipSources,settings.LibraryExclusions,settings.EnableLibraryIndex);
+        NativeWindow? window=null;
+        try
+        {
+            string root=scratch.CreateSubdirectory("clips").FullName;
+            string master=Path.Combine(scratch.FullName,"source.mp4");
+            await MediaFixture.Run(["-f","lavfi","-i","testsrc2=size=160x90:rate=10","-t","1","-an","-c:v","libx264","-threads","1",master]);
+            for(int i=0;i<351;i++)
+            {
+                string path=Path.Combine(root,$"clip-{i:D3}.mp4");
+                File.Copy(master,path);
+                var created=new DateTime(2024,1,1,0,0,0,DateTimeKind.Utc).AddMinutes(i);
+                File.SetCreationTimeUtc(path,created);File.SetLastWriteTimeUtc(path,created);
+            }
+            settings.ClipsFolder=root;settings.AdditionalClipSources=[];settings.LibraryExclusions=[];settings.EnableLibraryIndex=true;
+            window=new NativeWindow();Set(window,"libraryReady",true);
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            await window.RefreshAsync(true);
+            var firstMs=clock.ElapsedMilliseconds;
+            var list=(ListBox)window.FindName("GalleryList");
+            ClipDto[] Visible()=>list.Items.Cast<NativeGalleryRow>().Where(r=>r.Kind=="cards").SelectMany(r=>r.Clips).ToArray();
+            Assert.Equal(100,Visible().Length);
+            var rows=Assert.IsType<System.Collections.ObjectModel.ObservableCollection<NativeGalleryRow>>(list.ItemsSource);
+            var changes=new List<System.Collections.Specialized.NotifyCollectionChangedAction>();
+            rows.CollectionChanged+=(_,e)=>changes.Add(e.Action);
+            var continuationMs=new List<long>();
+            foreach(int offset in new[]{100,200,300})
+            {
+                var prefix=Visible().Select(c=>c.Id).ToArray();
+                Set(window,"offset",offset);
+                clock.Restart();
+                // Exercise the actual window continuation transaction without
+                // showing a window or injecting physical scroll input.
+                await (Task)Call(window,"RefreshGalleryWindowAsync",false,true,true,true)!;
+                continuationMs.Add(clock.ElapsedMilliseconds);
+                Assert.Same(rows,list.ItemsSource);
+                Assert.Equal(prefix,Visible().Take(prefix.Length).Select(c=>c.Id));
+                Assert.Equal(Math.Min(351,offset+100),Visible().Length);
+            }
+            var clips=Visible();
+            Assert.Equal(351,clips.Select(c=>c.Id).Distinct().Count());
+            Assert.All(clips,c=>Assert.NotNull(c.IndexId));
+            Assert.Equal(351,clips.Select(c=>c.IndexId).Distinct().Count());
+            var target=clips[^1];
+            var selection=Assert.IsType<HashSet<string>>(typeof(NativeWindow).GetField("selection",Private)!.GetValue(window));
+            selection.Add(target.Id);
+            clock.Restart();
+            await (Task)Call(window,"BulkFavoriteAsync",true)!;
+            long favoriteMs=clock.ElapsedMilliseconds;
+            Assert.Same(rows,list.ItemsSource);
+            Assert.Contains(target.Id,selection);
+            Assert.True(Assert.Single(Visible(),c=>c.Id==target.Id).Favorite);
+            Assert.DoesNotContain(System.Collections.Specialized.NotifyCollectionChangedAction.Reset,changes);
+            Assert.DoesNotContain(rows,r=>r.Kind.StartsWith("skeleton"));
+            Set(window,"favoritesOnly",true);Set(window,"offset",0);
+            await window.RefreshAsync(false);
+            Assert.Equal(target.IndexId,Assert.Single(Visible()).IndexId);
+            Set(window,"favoritesOnly",false);Set(window,"offset",300);
+            await window.RefreshAsync(true);
+            Assert.Equal(clips.Select(c=>c.IndexId),Visible().Select(c=>c.IndexId));
+            Assert.Equal(351,Directory.EnumerateFiles(root,"*.mp4").Count());
+            Assert.False(window.IsVisible);
+            output.WriteLine($"351 real MP4s: first 100 {firstMs} ms; continuations {string.Join(", ",continuationMs)} ms; one selected bulk favorite {favoriteMs} ms.");
+        }
+        finally
+        {
+            if(window!=null)Call(window,"DisposeWindow");
+            (settings.ClipsFolder,settings.AdditionalClipSources,settings.LibraryExclusions,settings.EnableLibraryIndex)=old;
+            scratch.Delete(true);
+        }
+    });
+
 
     [Fact]
     public Task Wheel_preview_retains_cards_and_regroups_only_when_settled()=>NativeOverlayTests.Sta(async()=>{

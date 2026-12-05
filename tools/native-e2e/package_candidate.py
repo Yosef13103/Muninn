@@ -18,7 +18,7 @@ def main():
     p.add_argument("--capture-sha",required=True)
     p.add_argument("--output",required=True,type=Path)
     a=p.parse_args()
-    w=pins.contained(a.checkout,pins.ROOT/"3. Branches")
+    w=pins.active_checkout(a.checkout)
     out=pins.contained(a.output,pins.EVIDENCE,False)
     log=pins.contained(a.build_log,pins.EVIDENCE)
     def git(*args):return subprocess.check_output(["git","-C",str(w),*args],text=True).strip()

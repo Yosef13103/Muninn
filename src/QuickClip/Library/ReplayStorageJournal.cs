@@ -20,9 +20,30 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
     internal bool Pending => LibraryFiles.InspectPath(PathName, false) != ClipAvailability.Missing;
     // One app process owns the profile. Fence scans that observed temporary
     // filesystem state even when the attempted SQLite transaction rolled back.
-    private static readonly long[] ScanFences = new long[32];
-    private ref long ScanFence => ref ScanFences[
-        (SavedRecordingFolders.Paths.GetHashCode(database.PathName) & int.MaxValue) % ScanFences.Length];
+    // Use the exact database path rather than a hash stripe: unrelated libraries
+    // must not invalidate each other's scans. An active journal keeps its state
+    // alive, including across an Apply/Recover on another index instance.
+    private sealed class ScanFenceState { internal long Version; }
+    private static readonly object ScanFenceGate = new();
+    private static readonly Dictionary<string, WeakReference<ScanFenceState>> ScanFences =
+        new(SavedRecordingFolders.Paths);
+    private readonly ScanFenceState _scanFence = GetScanFence(database.PathName);
+    private static ScanFenceState GetScanFence(string path)
+    {
+        lock (ScanFenceGate)
+        {
+            if (ScanFences.TryGetValue(path, out var existing) && existing.TryGetTarget(out var live))
+                return live;
+            // Reclaim expired path entries when new libraries are opened. No
+            // process-lifetime strong references to retired fixture/profile DBs.
+            foreach (string key in ScanFences.Where(p => !p.Value.TryGetTarget(out _)).Select(p => p.Key).ToArray())
+                ScanFences.Remove(key);
+            var state = new ScanFenceState();
+            ScanFences[path] = new(state);
+            return state;
+        }
+    }
+    private ref long ScanFence => ref _scanFence.Version;
     internal long ScanVersion => Interlocked.Read(ref ScanFence);
 
     internal static string PrepareDirectory(string root)

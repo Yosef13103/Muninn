@@ -327,9 +327,9 @@ public sealed class ObsHostProcessTests(ITestOutputHelper output)
 
     // A generated fixture with the verified libobs payload and the win-capture files; one module file is altered.
     [OptInTheory("QUICKCLIP_TEST_OBS_HOST")]
-    [InlineData("dll", "failed payload-mismatch module/obs-plugins/64bit/win-capture.dll")]
-    [InlineData("hook", "failed payload-mismatch module/data/obs-plugins/win-capture/graphics-hook64.dll")]
-    [InlineData("missing", "failed payload-missing module/data/obs-plugins/win-capture/compatibility.json")]
+    [InlineData("dll", "failed payload-mismatch module/core/win-capture/win-capture.dll")]
+    [InlineData("hook", "failed payload-mismatch module/core/win-capture/data/graphics-hook64.dll")]
+    [InlineData("missing", "failed payload-missing module/core/win-capture/data/compatibility.json")]
     public void Host_refuses_an_altered_stock_module_before_it_can_be_told_to_load(string change, string expected)
     {
         string runtime = Runtime();
@@ -341,12 +341,12 @@ public sealed class ObsHostProcessTests(ITestOutputHelper output)
             foreach (string name in PinnedLibraries) File.Copy(Path.Combine(runtime, "bin", "64bit", name), Path.Combine(bin, name));
             string data = Directory.CreateDirectory(Path.Combine(fixture, "data", "libobs")).FullName;
             foreach (string file in Directory.EnumerateFiles(Path.Combine(runtime, "data", "libobs"))) File.Copy(file, Path.Combine(data, Path.GetFileName(file)));
-            string plugins = Directory.CreateDirectory(Path.Combine(fixture, "obs-plugins", "64bit")).FullName;
-            File.Copy(Path.Combine(runtime, "obs-plugins", "64bit", "win-capture.dll"), Path.Combine(plugins, "win-capture.dll"));
-            string moduleData = Directory.CreateDirectory(Path.Combine(fixture, "data", "obs-plugins", "win-capture", "locale")).FullName;
+            string plugins = Directory.CreateDirectory(Path.Combine(fixture, "core", "win-capture")).FullName;
+            File.Copy(Path.Combine(runtime, "core", "win-capture", "win-capture.dll"), Path.Combine(plugins, "win-capture.dll"));
+            string moduleData = Directory.CreateDirectory(Path.Combine(fixture, "core", "win-capture", "data", "locale")).FullName;
             moduleData = Path.GetDirectoryName(moduleData)!;
-            foreach (string file in Directory.EnumerateFiles(Path.Combine(runtime, "data", "obs-plugins", "win-capture"))) File.Copy(file, Path.Combine(moduleData, Path.GetFileName(file)));
-            File.Copy(Path.Combine(runtime, "data", "obs-plugins", "win-capture", "locale", "en-US.ini"), Path.Combine(moduleData, "locale", "en-US.ini"));
+            foreach (string file in Directory.EnumerateFiles(Path.Combine(runtime, "core", "win-capture", "data"))) File.Copy(file, Path.Combine(moduleData, Path.GetFileName(file)));
+            File.Copy(Path.Combine(runtime, "core", "win-capture", "data", "locale", "en-US.ini"), Path.Combine(moduleData, "locale", "en-US.ini"));
             switch (change)
             {
                 case "dll": File.AppendAllText(Path.Combine(plugins, "win-capture.dll"), "generated change"); break;
@@ -384,7 +384,7 @@ public sealed class ObsHostProcessTests(ITestOutputHelper output)
     private static string Runtime()
     {
         string? runtime = Environment.GetEnvironmentVariable("QUICKCLIP_OBS_RUNTIME");
-        Assert.False(string.IsNullOrEmpty(runtime), "Set QUICKCLIP_OBS_RUNTIME to the extracted official OBS 32.2.2 portable payload.");
+        Assert.False(string.IsNullOrEmpty(runtime), "Set QUICKCLIP_OBS_RUNTIME to the extracted official OBS 33.0.3 portable payload.");
         return Path.GetFullPath(runtime!);
     }
 
@@ -410,7 +410,7 @@ public sealed class ObsHostProcessTests(ITestOutputHelper output)
         string dotnet = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!, "..", "..", "..")) + "\\";
         string[] forbidden =
         [
-            Path.Combine(runtime, "obs-plugins") + "\\",
+            Path.Combine(runtime, "core") + "\\",
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio") + "\\",
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "obs-studio-hook") + "\\",
         ];

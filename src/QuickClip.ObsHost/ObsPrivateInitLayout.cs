@@ -6,7 +6,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace QuickClip.ObsHost;
 
-// Stock 32.2.2 resolves installer inputs relative to CWD and creates
+// Stock 33.0.3 resolves installer inputs relative to CWD and creates
 // plugin_config/win-capture/.temp before it starts the compatibility updater.
 // Seal those paths in a *disposable* trial tree. This is a local filesystem
 // guard, not authorization to load the module or proof of network/target
@@ -34,7 +34,7 @@ internal sealed class ObsPrivateInitLayout : IDisposable
             !root.Name.StartsWith("obs-init-", StringComparison.Ordinal) ||
             !Guid.TryParseExact(root.Name[9..], "N", out _) ||
             Path.GetPathRoot(scratch) is not { Length: 3 } ||
-            Path.Combine(root.FullName, "data", "obs-plugins", "win-capture", "graphics-hook64.dll").Length >= 260)
+            Path.Combine(root.FullName, "core", "win-capture", "data", "graphics-hook64.dll").Length >= 260)
             throw new IOException("Module-local OBS scratch path is invalid.");
 
         var result = new ObsPrivateInitLayout { moduleLocalCwd = cwd.FullName };
@@ -42,8 +42,8 @@ internal sealed class ObsPrivateInitLayout : IDisposable
         {
             var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string directory in new[] { cwd.FullName, AppContext.BaseDirectory,
-                Path.Combine(runtime, "bin", "64bit"), Path.Combine(runtime, "obs-plugins", "64bit"),
-                Path.Combine(runtime, "data", "libobs"), Path.Combine(runtime, "data", "obs-plugins", "win-capture") })
+                Path.Combine(runtime, "bin", "64bit"), Path.Combine(runtime, "core", "win-capture"),
+                Path.Combine(runtime, "data", "libobs"), Path.Combine(runtime, "core", "win-capture", "data") })
             {
                 for (DirectoryInfo? ancestor = new(directory); ancestor != null; ancestor = ancestor.Parent)
                     if (paths.Add(ancestor.FullName)) result.directories.Add(PinDirectory(ancestor.FullName));
@@ -51,7 +51,7 @@ internal sealed class ObsPrivateInitLayout : IDisposable
 
             if (Directory.EnumerateFileSystemEntries(scratch).Any())
                 throw new IOException("Module-local OBS scratch is not fresh.");
-            foreach (string path in new[] { Path.Combine(root.FullName, "data"), Path.Combine(scratch, "data") })
+            foreach (string path in new[] { Path.Combine(root.FullName, "data"), Path.Combine(root.FullName, "core"), Path.Combine(scratch, "data") })
                 result.sentinels.Add(new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read));
 
             result.RequireModuleLocal();
@@ -68,7 +68,7 @@ internal sealed class ObsPrivateInitLayout : IDisposable
     {
         if (disposed || !string.Equals(moduleLocalCwd, Path.TrimEndingDirectorySeparator(Environment.CurrentDirectory),
                 StringComparison.OrdinalIgnoreCase) || directories.Any(h => h.IsClosed || h.IsInvalid) ||
-            sentinels.Count != 2 || sentinels.Any(s => s.SafeFileHandle.IsClosed || s.SafeFileHandle.IsInvalid ||
+            sentinels.Count != 3 || sentinels.Any(s => s.SafeFileHandle.IsClosed || s.SafeFileHandle.IsInvalid ||
                 (File.GetAttributes(s.Name) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0))
             throw new IOException("Module-local OBS layout changed.");
     }
@@ -84,7 +84,7 @@ internal sealed class ObsPrivateInitLayout : IDisposable
             !root.Name.StartsWith("obs-trial-", StringComparison.Ordinal) ||
             !Guid.TryParseExact(root.Name[10..], "N", out _) ||
             Path.GetPathRoot(scratch) is not { Length: 3 } ||
-            Path.Combine(root.FullName, "data", "obs-plugins", "win-capture", "graphics-hook64.dll").Length >= 260)
+            Path.Combine(root.FullName, "core", "win-capture", "data", "graphics-hook64.dll").Length >= 260)
             throw new IOException("Private OBS scratch layout is invalid.");
         using var identity = WindowsIdentity.GetCurrent();
         if (identity.User is not { } sid ||
@@ -104,12 +104,12 @@ internal sealed class ObsPrivateInitLayout : IDisposable
 
             if (Directory.EnumerateFileSystemEntries(scratch).Any() ||
                 Directory.EnumerateFileSystemEntries(root.FullName).Any(path =>
-                    string.Equals(Path.GetFileName(path), "data", StringComparison.OrdinalIgnoreCase)))
+                    (string.Equals(Path.GetFileName(path), "data", StringComparison.OrdinalIgnoreCase) || string.Equals(Path.GetFileName(path), "core", StringComparison.OrdinalIgnoreCase))))
                 throw new IOException("Private OBS scratch is not fresh.");
 
             // A locked ordinary file occupies the directory name, so neither
             // relative libobs lookup nor win-capture installer input can appear.
-            foreach (string path in new[] { Path.Combine(root.FullName, "data"), Path.Combine(scratch, "data") })
+            foreach (string path in new[] { Path.Combine(root.FullName, "data"), Path.Combine(root.FullName, "core"), Path.Combine(scratch, "data") })
                 result.sentinels.Add(new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read));
 
             string config = Path.Combine(scratch, "plugin_config");
@@ -140,7 +140,7 @@ internal sealed class ObsPrivateInitLayout : IDisposable
     {
         if (disposed || cache == null || originalAcl == null ||
             directories.Any(h => h.IsClosed || h.IsInvalid) ||
-            sentinels.Count != 2 || sentinels.Any(s => s.SafeFileHandle.IsClosed || s.SafeFileHandle.IsInvalid ||
+            sentinels.Count != 3 || sentinels.Any(s => s.SafeFileHandle.IsClosed || s.SafeFileHandle.IsInvalid ||
                 (File.GetAttributes(s.Name) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) ||
             Directory.EnumerateFileSystemEntries(CachePath).Any())
             throw new IOException("Private OBS layout changed.");

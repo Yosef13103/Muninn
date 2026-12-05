@@ -14,8 +14,8 @@ internal static class ObsStockModuleGate
 {
     internal const string WinCapture = "win-capture";
 
-    internal const string BundledVersion = "32.2.2";
-    internal const string BundledCoreHash = "9B9A76F64A1D27262209F1CFBEAF6D57A175CC4E823C71882BB7D5B5AB99BDCF";
+    internal const string BundledVersion = "33.0.3";
+    internal const string BundledCoreHash = "4AA1EFD403D8C61A54C2E72D04C9B94DAD9D53F0D96CD5D6E61B2FC218B67F0F";
     internal static string BundledRuntime(string appDirectory) =>
         Path.GetFullPath(Path.Combine(appDirectory, "obs-trial", "runtime"));
 

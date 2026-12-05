@@ -85,7 +85,7 @@ class Registry(unittest.TestCase):
         self.assertTrue(all(v.strip() for v in mismatches.values()))
         limit=int(re.search(r"\bAddLimit\s*=\s*(\d+)",read(PARTS)).group(1))
         if limit!=coverage.CURRENT_ADD_LIMIT:self.assertIn("E-01",mismatches)
-        self.assertEqual(5,coverage.CURRENT_ADD_LIMIT)
+        self.assertEqual(10,coverage.CURRENT_ADD_LIMIT)
 
 class Skips(unittest.TestCase):
     @classmethod

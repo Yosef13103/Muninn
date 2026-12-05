@@ -6,17 +6,19 @@ param([Parameter(Mandatory)][string]$WorkspaceRoot,
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
 $root = (Resolve-Path -LiteralPath $WorkspaceRoot).Path
-$legacy = Join-Path $root '2. Development'
-$worker = Join-Path $legacy 'src\QuickClip\Updates\PersonalInstall.ps1'
+# Read only the exact historical Git object; never execute from the retired checkout.
+$legacyGit = Join-Path $root '1. Production\.git'
+$legacyCommit = 'aa1d67604f02ccd07080226b33490b736a08f586'
+$expectedBlob = '66cb94adf6844c4f5fe7370c3cd5aa5b4c34808d'
+$expectedRaw = 'F5DA00BD2D12CD9518948D290AF270522C076FFE3A87ADBB56D89FBC9FEE9FA3'
 $expectedWorker = '190B54342F902B07C6DF8696CB832A47042ECBAE2ED810A08F983FD7F5E4C614'
-if ((git -C $legacy rev-parse HEAD) -cne 'aa1d67604f02ccd07080226b33490b736a08f586' -or
-    (Get-FileHash -LiteralPath $worker).Hash -cne $expectedWorker) {
-    throw 'Legacy donor source changed; review and explicitly repin this fixture.'
-}
+$env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
+$hostUserPath = [Environment]::GetEnvironmentVariable('Path','User')
+if ($hostUserPath.Length -ge 8192 -or $hostUserPath -match '(?i)(?:QuickClip|Muninn|\\Temp\\)[^;]*\\\.dotnet\\tools(?:;|$)') { throw 'Unsafe persistent user PATH.' }
 $fixtureParent = Join-Path $root '5. Data\Fixtures'
 $locks = Join-Path $root '4. Shared\Locks'
 $fixture = Join-Path $fixtureParent $FixtureId
-foreach ($path in @($root,$fixtureParent,$locks,$legacy,$worker)) {
+foreach ($path in @($root,$fixtureParent,$locks,$legacyGit)) {
     for ($entry = $path; $entry; $entry = [IO.Path]::GetDirectoryName($entry)) {
         if ((Get-Item -LiteralPath $entry -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw 'Redirected fixture or donor location.'
@@ -30,6 +32,34 @@ try {
     if (Get-Process QuickClip,Muninn -ErrorAction SilentlyContinue) { throw 'Application runtime is occupied.' }
     $null = New-Item -ItemType Directory -Path $fixture
     $env:TEMP = $env:TMP = (New-Item -ItemType Directory -Path (Join-Path $fixture 'temp')).FullName
+    $object = & git "--git-dir=$legacyGit" rev-parse "${legacyCommit}:src/QuickClip/Updates/PersonalInstall.ps1"
+    if ($LASTEXITCODE -ne 0 -or $object -cne $expectedBlob) { throw 'Legacy donor blob differs.' }
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = (Get-Command git.exe -ErrorAction Stop).Source
+    $start.Arguments = '--git-dir="' + $legacyGit + '" cat-file blob ' + $expectedBlob
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.CreateNoWindow = $true
+    $process = [Diagnostics.Process]::Start($start)
+    $memory = [IO.MemoryStream]::new()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $process.StandardOutput.BaseStream.CopyTo($memory)
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) { throw 'Historical Git blob read failed.' }
+        $raw = $memory.ToArray()
+        if ([BitConverter]::ToString($sha.ComputeHash($raw)).Replace('-','') -cne $expectedRaw) { throw 'Historical raw donor SHA differs.' }
+        $utf = [Text.UTF8Encoding]::new($false,$true)
+        $content = [regex]::Replace($utf.GetString($raw),'\r?\n',([string][char]13+[char]10))
+        $bytes = $utf.GetBytes($content)
+        if ([BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','') -cne $expectedWorker) { throw 'Historical worker SHA differs.' }
+        $worker = Join-Path $fixture 'pinned-legacy-worker.ps1'
+        [IO.File]::WriteAllBytes($worker,$bytes)
+    } finally {
+        $sha.Dispose()
+        $memory.Dispose()
+        $process.Dispose()
+    }
     $env:MUNINN_MIGRATION_FIXTURE = $fixture
     $marker = Join-Path $fixture 'fixture-authorization'
     $id = [Guid]::NewGuid().ToString('N')
@@ -178,7 +208,7 @@ return 0;
     if ((Get-FileHash -LiteralPath $sentinel).Hash -cne $sentinelHash) { throw 'External media sentinel changed.' }
     $report = [ordered]@{
         scope = 'Synthetic PE execution and exact legacy worker filesystem functions; no Inno or registry'
-        donorCommit = 'aa1d67604f02ccd07080226b33490b736a08f586'; donorWorkerSha256 = $expectedWorker
+        donorCommit = 'aa1d67604f02ccd07080226b33490b736a08f586'; donorWorkerSha256 = $expectedWorker; donorBlob = $expectedBlob; donorRawSha256 = $expectedRaw
         fixture = $fixture; packageSha256 = $packageHash; packageBytes = $packageSize
         oldProcessApprovedExit = $true; failureRollbackByteExact = $true; pendingCleared = $true
         successfulUpgrade = $true; syntheticBridgeRestart = $true; mediaSentinelSha256 = $sentinelHash
@@ -188,4 +218,5 @@ return 0;
     $report | ConvertTo-Json
 } finally {
     $lease.Dispose()
+    if ([Environment]::GetEnvironmentVariable('Path','User') -cne $hostUserPath) { throw 'Persistent user PATH drift.' }
 }

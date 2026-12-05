@@ -4,7 +4,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'obs-runtime-32.2.2.json') -Raw | ConvertFrom-Json
+$manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'obs-runtime-33.0.3.json') -Raw | ConvertFrom-Json
 if (Test-Path -LiteralPath $Destination) {
     throw "OBS runtime destination already exists: $Destination"
 }

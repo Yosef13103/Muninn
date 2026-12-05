@@ -342,13 +342,14 @@ public sealed class NativeEditorGainControlTests
         view.AddRangeAt(11.8);
         Assert.Equal(new MediaRange(10,12),view.SelectedRange);
         Assert.Equal(original,view.Parts.Parts[0]);
-        for(int i=view.Parts.Parts.Length;i<5;i++)view.AddRangeAt(1);
+        for(int i=view.Parts.Parts.Length;i<10;i++)view.AddRangeAt(1);
         var before=view.Parts.Parts.ToArray();
         string? feedback=null;view.Report+=s=>feedback=s;
         view.AddRange();
-        Assert.Contains("5",feedback);
+        Assert.Equal(10,before.Length);
+        Assert.Equal(EditorParts.AddLimitMessage,feedback);
         Assert.Equal(before,view.Parts.Parts);
-        view.Undo();Assert.Equal(4,view.Parts.Parts.Length);
+        view.Undo();Assert.Equal(9,view.Parts.Parts.Length);
         view.Redo();Assert.Equal(before,view.Parts.Parts);
     });
 

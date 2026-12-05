@@ -14,6 +14,11 @@ GATES={
  "QUICKCLIP_TEST_OWNED_WINDOW":("capture-hardware",["R-01"],"Explicit capture lease, exact generated HWND and fresh contained output; native diagnostic, not the automatic game route."),
  "QUICKCLIP_TEST_OWNED_CAPTURE_PERF":("capture-performance",["R-01","R-03"],"Exclusive runtime lease, pinned native DLL, HEVC NVENC and quiet host; generated HWND only, not whole-application performance."),
  "QUICKCLIP_TEST_OBS_LAYOUT":("obs-host",["R-01","R-02"],"Pinned OBS runtime in a private child host; source-free mkdir layout diagnostic, no module, target or capture."),
+ "QUICKCLIP_TEST_OBS_MODULE_LOCAL_INIT":("obs-host",["R-01","R-02"],"Exact pinned host/runtime, isolated graphical fixture and module-local initialization; no capture target."),
+ "QUICKCLIP_TEST_BUNDLED_OBS_BASELINE":("capture-hardware",["R-01","R-03"],"Exclusive admission and runtime lease, pinned generated D3D11 window and authorized display; decoded recording required."),
+ "QUICKCLIP_TEST_OWNER_PORTAL_OBS":("capture-hardware",["R-01"],"Exclusive admission and runtime lease, exact owned window, pinned OBS host and actual recording probe."),
+ "QUICKCLIP_TEST_OWNER_PORTAL_MEMORY":("capture-performance",["R-01","R-03","R-05"],"Exclusive admission and runtime lease, generated portal window, controlled OBS preview/recording cycles and resource measurements."),
+ "QUICKCLIP_TEST_WGC_REFERENCE_MEMORY":("capture-performance",["R-01","R-03","R-05"],"Exclusive admission and runtime lease, generated WGC source, replay and memory recovery under controlled workload."),
  "QUICKCLIP_TEST_RECYCLE_BIN":("recycle-bin",["C-13","C-14"],"Explicit disposition and authorized Windows Recycle Bin fixture operation; no owner data."),
  "QUICKCLIP_TEST_DISCOVERY_SYMLINK":("reparse",["GM-10","R-04","G0-06"],"Contained disposable link target and existing Windows link privilege; no privilege/system change."),
  "QUICKCLIP_TEST_NOTIFICATION_WINDOW":("window",["S-08"],"Explicit isolated window/visual lease; verify fixture notification only."),
@@ -27,6 +32,7 @@ GATES={
 # absent. xUnit counts them as PASSED, so they never appear in the skip total.
 # Reviewed at d4804cd; a listing is not evidence that the test body executed.
 CONDITIONAL_PASSES={
+ "AppVolumeTests.Cached_notification_survives_temporary_STA_and_subscriber_failure":"STA initialization is asserted, but without a render session the mixer notification assertions do not run.",
  "AppVolumeTests.Level_and_mute_reach_the_mixer_and_mixer_changes_are_reported":"No render endpoint/session: no mixer assertion runs.",
  "AppVolumeTests.Apps_with_audio_are_listed":"No render endpoint/session: no assertion runs.",
  "AppVolumeTests.Preview_audio_is_listed_as_QuickClip_in_the_mixer":"No render endpoint/session: no assertion runs.",
@@ -131,7 +137,7 @@ def classify(raw,sources):
                 unreviewedConditionalPasses=sorted({p["test"] for p in passes if not p["gated"] and not p["strictCiEnforced"] and not p["reason"]}))
 
 def audit(checkout,log,head):
-    checkout=pin.contained(checkout,pin.ROOT/"3. Branches")
+    checkout=pin.active_checkout(checkout)
     log=pin.contained(log,pin.EVIDENCE)
     def git(*a):return subprocess.check_output(["git","-C",str(checkout),*a],text=True,encoding="utf-8")
     if not re.fullmatch("[0-9a-f]{40}",head) or git("rev-parse",head+"^{commit}").strip()!=head:raise ValueError("Invalid source object")

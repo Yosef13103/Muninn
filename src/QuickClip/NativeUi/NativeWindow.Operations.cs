@@ -234,7 +234,7 @@ public partial class NativeWindow
                 catch(OperationCanceledException){throw;}
                 catch(Exception ex){failed++;Log.Failure(DiagnosticCategory.Library,"Bulk annotation item rejected",ex);}
             }
-            await RefreshAsync(true);Notify($"{changed} updated, {unchanged} unchanged, {failed} not updated.");
+            await RefreshAsync(true,preserveScroll:true,background:true);Notify($"{changed} updated, {unchanged} unchanged, {failed} not updated.");
         }
         catch(OperationCanceledException){}
         finally{libraryMutation=false;if(!closed)BuildHeader();}

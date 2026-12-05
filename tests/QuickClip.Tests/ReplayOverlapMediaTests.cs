@@ -874,6 +874,26 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
         var missing=Assert.Throws<ExportException>(()=>ReplayOverlapService.VerifyCompleteOriginalForRemux(source,invalid,17,
             span.First,span.Last,media.Out(name+"-missing.mp4"),default));
         Assert.Contains("Video packet sequence is discontinuous",missing.Message);
+        if(audio)
+        {
+            // An intact proof of an audio-short capture is not proof of full coverage.
+            // Separately use the original complete proof against that same shortened
+            // media to exercise missing original packet refusal.
+            string shortSource=media.Out(name+"-short-audio.mkv");
+            var shortSpan=Snapshot(master,shortSource,0,2_966_667,audioEndUs:1_900_000);
+            Assert.Equal(span,shortSpan);
+            string shortProof=SharedReplayStore.ProofPath(shortSource);
+            var shortHash=SHA256.HashData(File.ReadAllBytes(shortSource));
+            var shortProofHash=SHA256.HashData(File.ReadAllBytes(shortProof));
+            var shortAudio=Assert.Throws<ExportException>(()=>ReplayOverlapService.VerifyCompleteOriginalForRemux(
+                shortSource,shortProof,17,span.First,span.Last,media.Out(name+"-short-refused.mp4"),default));
+            Assert.Contains("does not cover the selected end",shortAudio.Message);
+            var missingAudio=Assert.Throws<ExportException>(()=>ReplayOverlapService.VerifyCompleteOriginalForRemux(
+                shortSource,proof,17,span.First,span.Last,media.Out(name+"-missing-audio-refused.mp4"),default));
+            Assert.Contains("missing packets from the capture proof",missingAudio.Message);
+            Assert.Equal(shortHash,SHA256.HashData(File.ReadAllBytes(shortSource)));
+            Assert.Equal(shortProofHash,SHA256.HashData(File.ReadAllBytes(shortProof)));
+        }
         Assert.Equal(originalHash,Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(source))));
         Assert.Equal(proofHash,Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(proof))));
     }

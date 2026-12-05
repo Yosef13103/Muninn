@@ -26,8 +26,8 @@ for _ids,_contract in (
     (("G0-04","E-11","E-12"),"editor.v3-navigation"),
 ):
     for _id in _ids:LINKS[_id]+=" "+_contract
-# Dec 1 owner correction supersedes the historical Nov 29 checklist cap.
-CURRENT_ADD_LIMIT=5
+# Dec 5 owner instruction restores the ten-part addition cap.
+CURRENT_ADD_LIMIT=10
 LINKS["R-03"]="qa.acceptance-accounting"
 LINKS["R-02"]+=" editor.audio"
 H5_SOURCE=ROOT/"6. Research/ChatGPT-Project-20261129/Tasks/OWNER-WAVE5-HANDS-ON-20261129.md"
@@ -83,7 +83,7 @@ def requirements(text, links, registry):
         blocker="No individual current-candidate outcome evidence; linked scenarios are only coverage leads."
         if id in ("C-01","C-12","C-13","C-17","C-18","A-02","A-04","G0-06","R-03"): blocker+=" Historical root-admission failure was corrected; require exact current-candidate feature evidence."
         if id in ("E-02","E-03","E-04","E-05","E-06","A-05","A-06"): blocker+=" Independent overlapping parts are implemented; require applicable exact-pin range, persistence, playback/export and visual outcomes."
-        if id=="E-01": blocker+=" Latest owner decision (2026-12-01): new adds capped at 5, preserve valid larger legacy drafts. Verify truthful above-cap feedback, unchanged rejection at 64/63/10/5, and 4 to 5 addition. Historical ten-part closure is superseded; exact candidate proof required."
+        if id=="E-01": blocker+=" Latest owner decision (2026-12-05): new adds capped at 10, preserve valid larger legacy drafts. Verify truthful above-cap feedback, unchanged rejection at 64/63/11/10, and 9 to 10 addition. Exact candidate proof required."
         if id=="R-01": blocker+=" Generated/imported fixture playback/export and publication/index subchecks are not a live recording. Require an authorized isolated record/save/index/watch/edit/export/restart journey."
         if id=="R-03": blocker+=" Registry/scenario/source inventory and skip accounting are engineering subchecks; full current-candidate acceptance remains open."
         if id=="R-05": blocker+=" Exact candidate qualification and owner hands-on review required; separate physical/display, live capture, performance and release gates."

@@ -48,9 +48,13 @@ public sealed class ObsPrivateInitLayoutTests(ITestOutputHelper output)
             string cache = Path.Combine(scratch, "plugin_config", "win-capture");
             string installer = Path.Combine(root, "data");
             string cwdData = Path.Combine(scratch, "data");
+            string installerCore = Path.Combine(root, "core");
             using (var lease = Prepare(scratch))
             {
                 Assert.True(File.Exists(installer));
+                Assert.True(File.Exists(installerCore));
+                Assert.False(Directory.Exists(installerCore));
+                Assert.ThrowsAny<IOException>(() => File.Move(installerCore, installerCore + ".moved"));
                 Assert.True(File.Exists(cwdData));
                 Assert.False(Directory.Exists(installer));
                 Assert.False(Directory.Exists(cwdData));

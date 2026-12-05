@@ -4,6 +4,7 @@ from pathlib import Path
 import candidate_pin as pin
 
 BASELINE="64c408ae10a59172a536d8a59455b5c2707b616b"
+CANONICAL_CHECKPOINT="45b92be7129c8d78bef002cd411a1a3638e5bd7e"
 LIBRARY_CASES=frozenset(("gallery.badge-cohorts","gallery.metadata-restart"))
 
 def verify_review(head, info, package, build_log):
@@ -11,12 +12,12 @@ def verify_review(head, info, package, build_log):
         raise ValueError("Dirty or overlay application pin cannot qualify")
     if not head or not re.fullmatch("[0-9a-f]{40}",head) or head!=info["head"] or head==BASELINE:
         raise ValueError("Explicit future integrated application HEAD required")
-    shared=pin.contained(pin.ROOT/"3. Branches/muninn-next",pin.ROOT/"3. Branches")
+    shared=pin.active_checkout(pin.ROOT/"2. Development")
     def git(*args):
         return subprocess.check_output(["git","-C",str(shared),*args],text=True).strip()
-    if git("branch","--show-current")!="integration/muninn-next" or git("rev-parse","HEAD")!=head or git("status","--porcelain"):
+    if git("branch","--show-current")!="dev" or git("rev-parse","HEAD")!=head or git("status","--porcelain"):
         raise ValueError("Shared integrated checkout not exact and clean")
-    if subprocess.run(["git","-C",str(shared),"merge-base","--is-ancestor",BASELINE,head],capture_output=True).returncode:
+    if subprocess.run(["git","-C",str(shared),"merge-base","--is-ancestor",CANONICAL_CHECKPOINT,head],capture_output=True).returncode:
         raise ValueError("Candidate is not descended from reviewed baseline")
     if not build_log: raise ValueError("Exact clean integrated strict build log required")
     log=pin.contained(Path(build_log),pin.EVIDENCE)

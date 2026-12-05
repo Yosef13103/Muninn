@@ -34,7 +34,7 @@ public sealed class ObsStockModuleGateTests
     {
         string app = Path.Combine(Path.GetTempPath(), "muninn-package");
         Assert.Equal(Path.Combine(app, "obs-trial", "runtime"), ObsStockModuleGate.BundledRuntime(app));
-        Assert.Equal("32.2.2", ObsStockModuleGate.BundledVersion);
+        Assert.Equal("33.0.3", ObsStockModuleGate.BundledVersion);
         Assert.NotEqual(ObsStockModuleGate.InstalledCoreHash, ObsStockModuleGate.BundledCoreHash);
     }
 

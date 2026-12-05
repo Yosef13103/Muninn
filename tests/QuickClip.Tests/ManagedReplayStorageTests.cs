@@ -99,6 +99,67 @@ public sealed class ManagedReplayStorageTests : IDisposable
         Assert.False(File.Exists(retained));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Journal_move_and_rollback_fence_same_database_but_not_unrelated_scans(bool sameDatabase)
+    {
+        var original = Media("original.mkv");
+        var writer = new LibraryIndex(Database, null, _ => new ClipHeader(4, null));
+        var writerRoot = await writer.RegisterRootAsync(_root);
+        await writer.ReconcileAsync(writerRoot);
+        var clip = Assert.Single(await writer.ReadGalleryAsync(writerRoot, null)).Details.IndexId!.Value;
+
+        // Choose an unrelated database that collided in the old 32-slot fence.
+        int stripe = (SavedRecordingFolders.Paths.GetHashCode(Database) & int.MaxValue) % 32;
+        string other = Enumerable.Range(0, 4096)
+            .Select(i => Path.Combine(_scratch.FullName, $"other-{i}.db"))
+            .First(p => (SavedRecordingFolders.Paths.GetHashCode(p) & int.MaxValue) % 32 == stripe);
+        string scanDb = sameDatabase ? Database : other;
+        string scanRoot = sameDatabase ? _root : _scratch.CreateSubdirectory("other-clips").FullName;
+        string fresh = Path.Combine(scanRoot, "fresh.mp4");
+        File.WriteAllText(fresh, "generated scan fixture");
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var scanner = new LibraryIndex(scanDb, null, path =>
+        {
+            if (path == fresh)
+            {
+                entered.Set();
+                if (!release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("Scan fixture was not released.");
+            }
+            return new ClipHeader(4, null);
+        });
+        var scanId = sameDatabase ? writerRoot : await scanner.RegisterRootAsync(scanRoot);
+        var scan = scanner.ReconcileAsync(scanId);
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(15)));
+            string retained = ReplayStorageJournal.AllocateManaged(_root, original.Path);
+            Journal().Apply(new(clip, true, [new(_root, original, retained, Hash(original.Path))]), default);
+            Assert.False(File.Exists(original.Path));
+            (original with { Path = retained }).Verify();
+            // Finish rollback before the scanner resumes. Pending alone would
+            // miss the intermediate filesystem state in the same database.
+            Journal().RecoverIfPending();
+            original.Verify();
+            Assert.False(File.Exists(retained));
+        }
+        finally { release.Set(); }
+
+        if (sameDatabase)
+            await Assert.ThrowsAsync<LibraryConflictException>(async () => await scan);
+        else
+            await scan;
+        await scanner.ReconcileAsync(scanId);
+        var rows = await new LibraryIndex(scanDb).ReadGalleryAsync(scanId, null);
+        Assert.Contains(rows, row => row.Path == fresh);
+        if (sameDatabase)
+            Assert.Contains(rows, row => row.Details.IndexId == clip && row.Path == original.Path);
+        original.Verify();
+    }
+
+
     [Fact]
     public void Historical_retained_paths_still_round_trip_and_are_not_relocated()
     {

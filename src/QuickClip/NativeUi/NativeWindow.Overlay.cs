@@ -74,6 +74,8 @@ public partial class NativeWindow
                 foreach(var label in content.Children.OfType<TextBlock>())Res(label,TextBlock.ForegroundProperty,"Err");
             confirm.Margin=new Thickness(8,0,0,0);actions.Children.Add(confirm);
             overlay.InitialFocus=cancel;overlay.AllowOutsideDismiss=()=>!destructive&&!warning;
+            // Explicit Quit may cancel a pending confirmation, never accept it. Backdrop clicks remain restricted.
+            overlay.AllowQuitDismiss=()=>true;
             overlay.FixedActions=actions;return body;
         })==true;
     }

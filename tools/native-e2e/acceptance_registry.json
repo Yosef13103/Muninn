@@ -1894,7 +1894,7 @@
   },
   "ownerLinkGaps": {},
   "openMismatches": {
-    "E-01": "Owner limit is five new parts with larger valid drafts retained; EditorParts.AddLimit is still 10 on d4804cd. Require exact candidate proof of five-part cap and larger legacy drafts; historical ten-part closure is superseded."
+    "E-01": "December 5 owner instruction restores the ten-part new-addition cap; larger valid drafts retained. Require exact candidate proof of ten-part cap and larger legacy draft compatibility; physical acceptance remains separate."
   },
   "handsOnRegistry": "hands_on_registry.json",
   "noninteractiveExceptions": {
