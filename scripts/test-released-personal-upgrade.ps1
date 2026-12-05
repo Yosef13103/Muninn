@@ -7,6 +7,13 @@ param(
     [ValidateSet('1.2.0','1.2.2')][string]$ReleasedVersion = '1.2.0',
     [ValidateSet('1.2.1','1.3.1','1.3.2')][string]$CandidateVersion = '1.2.1'
 )
+# Keep SDK first-run initialization from modifying the Windows user PATH.
+$env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
+$hostUserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+if ($hostUserPath.Length -ge 8192 -or $hostUserPath -match '(?i)(?:QuickClip|Muninn|\\Temp\\)[^;]*\\\.dotnet\\tools(?:;|$)') {
+    throw 'Unsafe persistent user PATH; stop and report environment drift before running .NET.'
+}
+
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable GitHub-hosted runner only.' }
 $installKey = 'HKCU:\Software\QuickClip Personal\Install'

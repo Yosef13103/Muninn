@@ -18,6 +18,13 @@ param(
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release'
 )
 
+# Keep SDK first-run initialization from modifying the Windows user PATH.
+$env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
+$hostUserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+if ($hostUserPath.Length -ge 8192 -or $hostUserPath -match '(?i)(?:QuickClip|Muninn|\\Temp\\)[^;]*\\\.dotnet\\tools(?:;|$)') {
+    throw 'Unsafe persistent user PATH; stop and report environment drift before running .NET.'
+}
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $workspaceSdk = Join-Path $root '.quickclip-local\dotnet\dotnet.exe'
