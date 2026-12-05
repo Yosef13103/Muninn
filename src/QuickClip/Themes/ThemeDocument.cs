@@ -5,13 +5,67 @@ using System.Windows.Media;
 
 namespace QuickClip.Themes;
 
+internal enum ThemeHeaderPaint { Legacy, Independent, Background, Sidebar }
+
 internal sealed record ThemeDocument(string Name, IReadOnlyDictionary<ThemeColor, Color> Palette)
 {
     internal const int MaxBytes = 8192;
     internal const int MaxNameLength = 48;
     internal const int Version = 2;
+    internal const int SharedSurfacesVersion = 4;
+    private const int AuthoringVersion = 5;
+    internal const int MaxJsonDepth = 5;
+    internal static readonly ThemeColor[] WarningSurfaces = [ThemeColor.ElevatedSurface, ThemeColor.OverlayBackground];
+    internal static readonly ThemeColor[] GradientTextRoles = [.. ThemePalette.TextRoles, ThemeColor.Warning];
+    internal static readonly ThemeColor[] GradientSignalRoles = [ThemeColor.Accent, ThemeColor.AccentHover, ThemeColor.Success, ThemeColor.Danger];
     internal IReadOnlyDictionary<ThemeColor, ThemeGradient> Gradients { get; init; } =
         FrozenDictionary<ThemeColor, ThemeGradient>.Empty;
+    internal bool SharedBackgroundSidebar { get; init; }
+    internal ThemeHeaderPaint HeaderPaint { get; init; }
+    internal Color HeaderColor { get; init; } = Colors.Black;
+    internal bool KeepLowContrast { get; init; }
+    internal ThemeColor HeaderSource => HeaderPaint switch
+    {
+        ThemeHeaderPaint.Independent => ThemeColor.Header,
+        ThemeHeaderPaint.Sidebar => ThemeColor.Sidebar,
+        _ => ThemeColor.Background,
+    };
+    internal Color ColorFor(ThemeColor role) => role == ThemeColor.Header
+        ? HeaderSource == ThemeColor.Header ? HeaderColor : Palette[HeaderSource]
+        : Palette[role];
+    internal bool CanApply => KeepLowContrast || !ReadabilityIssues().Any();
+
+    internal static bool IsSharedSurface(ThemeColor role) => role is ThemeColor.Background or ThemeColor.Sidebar;
+    internal static ThemeColor OtherSharedSurface(ThemeColor role) => role == ThemeColor.Background
+        ? ThemeColor.Sidebar : ThemeColor.Background;
+
+    internal bool SharedPaintsMatch()
+    {
+        var background = Gradients.GetValueOrDefault(ThemeColor.Background);
+        var sidebar = Gradients.GetValueOrDefault(ThemeColor.Sidebar);
+        return Palette[ThemeColor.Background] == Palette[ThemeColor.Sidebar] &&
+            (background is null || sidebar is null ? background is null && sidebar is null :
+                background.Angle == sidebar.Angle && background.Stops.SequenceEqual(sidebar.Stops) &&
+                Enumerable.Range(0, background.Stops.Length - 1).All(i => background.MidpointAt(i) == sidebar.MidpointAt(i)));
+    }
+
+    internal ThemeDocument WithPaint(ThemeColor role, Color basis, ThemeGradient? gradient)
+    {
+        if (role == ThemeColor.Header)
+            return this with { HeaderPaint = ThemeHeaderPaint.Independent, HeaderColor = basis, KeepLowContrast = false };
+        var palette = Palette.ToDictionary();
+        var gradients = Gradients.ToDictionary();
+        Set(role);
+        if (SharedBackgroundSidebar && IsSharedSurface(role)) Set(OtherSharedSurface(role));
+        return this with { Palette = palette.ToFrozenDictionary(), Gradients = gradients.ToFrozenDictionary(), KeepLowContrast = false };
+
+        void Set(ThemeColor target)
+        {
+            palette[target] = basis;
+            if (gradient is null) gradients.Remove(target);
+            else gradients[target] = gradient;
+        }
+    }
 
     internal static ThemeDocument Read(Stream stream)
     {
@@ -22,23 +76,53 @@ internal sealed record ThemeDocument(string Name, IReadOnlyDictionary<ThemeColor
         try
         {
             int offset = size >= 3 && bytes.AsSpan(0, 3).SequenceEqual(new byte[] { 0xEF, 0xBB, 0xBF }) ? 3 : 0;
-            using var json = JsonDocument.Parse(bytes.AsMemory(offset, size - offset), new JsonDocumentOptions { MaxDepth = 5 });
+            using var json = JsonDocument.Parse(bytes.AsMemory(offset, size - offset), new JsonDocumentOptions { MaxDepth = MaxJsonDepth });
             if (json.RootElement.ValueKind != JsonValueKind.Object ||
                 !json.RootElement.TryGetProperty("version", out var versionField) ||
                 versionField.ValueKind != JsonValueKind.Number || !versionField.TryGetInt32(out int version) ||
-                version is not (1 or Version))
+                version is not (1 or Version or ThemeGradient.MidpointDocumentVersion or SharedSurfacesVersion or AuthoringVersion))
                 throw new InvalidDataException("Unsupported theme version.");
-            var fields = version == 1 ? Fields(json.RootElement, ["version", "name", "colors"]) :
-                Fields(json.RootElement, ["version", "name", "colors", "gradients"]);
+            var fields = Fields(json.RootElement, version switch
+            {
+                1 => ["version", "name", "colors"],
+                AuthoringVersion => ["version", "name", "colors", "gradients", "sharedBackgroundSidebar", "header", "keepLowContrast"],
+                SharedSurfacesVersion => ["version", "name", "colors", "gradients", "sharedBackgroundSidebar"],
+                _ => ["version", "name", "colors", "gradients"],
+            });
+            bool shared = version == AuthoringVersion
+                ? ReadBoolean(fields["sharedBackgroundSidebar"]) : version == SharedSurfacesVersion;
+            if (version == SharedSurfacesVersion && fields["sharedBackgroundSidebar"].ValueKind != JsonValueKind.True)
+                throw new InvalidDataException("Version 4 requires linked background and sidebar.");
             string name = ValidateName(fields["name"].ValueKind == JsonValueKind.String ? fields["name"].GetString() : null);
             var colors = Fields(fields["colors"], ThemePalette.Colors.Select(key => key.ToString()).ToArray());
             var palette = new Dictionary<ThemeColor, Color>();
             foreach (var key in ThemePalette.Colors)
                 palette.Add(key, ReadColor(colors[key.ToString()], key.ToString()));
-            return new ThemeDocument(name, palette.ToFrozenDictionary())
+            var document = new ThemeDocument(name, palette.ToFrozenDictionary())
             {
-                Gradients = version == 1 ? FrozenDictionary<ThemeColor, ThemeGradient>.Empty : ReadGradients(fields["gradients"]),
+                Gradients = version == 1 ? FrozenDictionary<ThemeColor, ThemeGradient>.Empty : ReadGradients(fields["gradients"], version),
+                SharedBackgroundSidebar = shared,
             };
+            if (version == AuthoringVersion)
+            {
+                var header = Fields(fields["header"], ["paint", "color"]);
+                var mode = (header["paint"].ValueKind == JsonValueKind.String ? header["paint"].GetString() : null) switch
+                {
+                    "Legacy" => ThemeHeaderPaint.Legacy,
+                    "Independent" => ThemeHeaderPaint.Independent,
+                    "Background" => ThemeHeaderPaint.Background,
+                    "Sidebar" => ThemeHeaderPaint.Sidebar,
+                    _ => throw new InvalidDataException("Choose a valid header paint source."),
+                };
+                document = document with
+                {
+                    HeaderPaint = mode,
+                    HeaderColor = ReadColor(header["color"], "Header"),
+                    KeepLowContrast = ReadBoolean(fields["keepLowContrast"]),
+                };
+            }
+            document.Validate();
+            return document;
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
@@ -52,38 +136,54 @@ internal sealed record ThemeDocument(string Name, IReadOnlyDictionary<ThemeColor
         if (Palette.Count != ThemePalette.Colors.Length ||
             ThemePalette.Colors.Any(role => !Palette.TryGetValue(role, out var color) || color.A != 255))
             throw new InvalidDataException("Every theme role needs an opaque #RRGGBB color.");
+        if (!Enum.IsDefined(HeaderPaint) || HeaderColor.A != 255)
+            throw new InvalidDataException("The header needs a valid paint source and opaque color.");
         foreach (var (role, gradient) in Gradients) gradient.Validate(role);
+        if (SharedBackgroundSidebar && !SharedPaintsMatch())
+            throw new InvalidDataException("Linked background and sidebar must have identical colors and gradients.");
         return name;
     }
 
-    internal IEnumerable<string> ReadabilityWarnings() => ThemePalette.ReadabilityWarnings(Palette)
-        .Concat(Gradients.SelectMany(pair => GradientReadabilityWarnings(pair.Key, pair.Value)))
-        .Concat(WarningTextReadabilityWarnings());
+    internal IEnumerable<string> ReadabilityWarnings() => ReadabilityIssues().Select(rule => rule.Diagnostic);
+    internal IEnumerable<ThemeReadabilityRule> ReadabilityIssues() => ReadabilityRules()
+        .Where(rule => !rule.Passes(Palette[rule.Ink]));
 
-    private IEnumerable<string> WarningTextReadabilityWarnings()
+    internal IEnumerable<ThemeReadabilityRule> ReadabilityRules()
     {
-        foreach (var role in new[] { ThemeColor.ElevatedSurface, ThemeColor.OverlayBackground })
-            if (!Gradients.ContainsKey(role) && ThemePalette.Contrast(Palette[ThemeColor.Warning], Palette[role]) < 4.5)
-                yield return $"Warning on {role} is below 4.5:1.";
+        foreach (var surface in ThemePalette.TextSurfaces)
+        {
+            var range = Range(surface, false);
+            foreach (var ink in ThemePalette.TextRoles)
+                yield return new(ink, surface, ThemePalette.TextContrastMinimum, range, false);
+        }
+        var panel = Range(ThemeColor.Surface, false);
+        foreach (var ink in ThemePalette.SurfaceSignals)
+            yield return new(ink, ThemeColor.Surface, ThemePalette.SignalContrastMinimum, panel, false);
+        foreach (var surface in WarningSurfaces.Where(role => !Gradients.ContainsKey(role)))
+            yield return new(ThemeColor.Warning, surface, ThemePalette.TextContrastMinimum, Range(surface, false), false);
+        foreach (var surface in Gradients.Keys.Append(ThemeColor.Header))
+        {
+            if (surface == ThemeColor.Header && HeaderPaint == ThemeHeaderPaint.Legacy) continue;
+            bool gradient = Gradients.ContainsKey(surface == ThemeColor.Header ? HeaderSource : surface);
+            var range = Range(surface, true);
+            foreach (var ink in GradientTextRoles)
+                yield return new(ink, surface, ThemePalette.TextContrastMinimum, range, gradient);
+            foreach (var ink in GradientSignalRoles)
+                yield return new(ink, surface, ThemePalette.SignalContrastMinimum, range, gradient);
+        }
     }
 
-    private IEnumerable<string> GradientReadabilityWarnings(ThemeColor role, ThemeGradient gradient)
+    private (double Darkest, double Lightest) Range(ThemeColor surface, bool includeGradient)
     {
-        Color background = Palette[role];
-        var luminances = gradient.Stops.Select(stop => ThemePalette.Luminance(stop.CompositeOver(background))).ToArray();
-        double darkest = luminances.Min(), lightest = luminances.Max();
-        foreach (var foreground in new[] { ThemeColor.PrimaryText, ThemeColor.SecondaryText, ThemeColor.Accent,
-                     ThemeColor.AccentHover, ThemeColor.Success, ThemeColor.Warning, ThemeColor.Danger })
+        var basis = ColorFor(surface);
+        var source = surface == ThemeColor.Header ? HeaderSource : surface;
+        if (includeGradient && Gradients.TryGetValue(source, out var gradient))
         {
-            double ink = ThemePalette.Luminance(Palette[foreground]);
-            // Linear-light interpolation stays readable across a segment only if both ends
-            // meet the threshold on the same side of the foreground luminance.
-            double closest = Math.Clamp(ink, darkest, lightest);
-            bool normalText = foreground is ThemeColor.PrimaryText or ThemeColor.SecondaryText or ThemeColor.Warning;
-            double minimum = normalText ? 4.5 : 3;
-            if ((Math.Max(ink, closest) + .05) / (Math.Min(ink, closest) + .05) < minimum)
-                yield return $"{foreground} needs {(normalText ? "4.5" : "3")}:1 contrast across the {role} gradient.";
+            var values = gradient.Stops.Select(stop => ThemePalette.Luminance(stop.CompositeOver(basis))).ToArray();
+            return (values.Min(), values.Max());
         }
+        var luminance = ThemePalette.Luminance(basis);
+        return (luminance, luminance);
     }
 
     internal void Write(Stream stream)
@@ -91,7 +191,10 @@ internal sealed record ThemeDocument(string Name, IReadOnlyDictionary<ThemeColor
         string name = Validate();
         using var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true });
         writer.WriteStartObject();
-        writer.WriteNumber("version", Version);
+        int version = HeaderPaint != ThemeHeaderPaint.Legacy || KeepLowContrast ? AuthoringVersion :
+            SharedBackgroundSidebar ? SharedSurfacesVersion :
+            Gradients.Values.Any(g => g.HasCustomMidpoints) ? ThemeGradient.MidpointDocumentVersion : Version;
+        writer.WriteNumber("version", version);
         writer.WriteString("name", name);
         writer.WriteStartObject("colors");
         foreach (var key in ThemePalette.Colors) writer.WriteString(key.ToString(), ThemePalette.Hex(Palette[key]));
@@ -112,20 +215,37 @@ internal sealed record ThemeDocument(string Name, IReadOnlyDictionary<ThemeColor
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();
+            if (version >= ThemeGradient.MidpointDocumentVersion)
+            {
+                writer.WriteStartArray("midpoints");
+                for (int i = 0; i < gradient.Stops.Length - 1; i++) writer.WriteNumberValue(gradient.MidpointAt(i));
+                writer.WriteEndArray();
+            }
             writer.WriteEndObject();
         }
         writer.WriteEndObject();
+        if (version == AuthoringVersion)
+        {
+            writer.WriteBoolean("sharedBackgroundSidebar", SharedBackgroundSidebar);
+            writer.WriteStartObject("header");
+            writer.WriteString("paint", HeaderPaint.ToString());
+            writer.WriteString("color", ThemePalette.Hex(HeaderColor));
+            writer.WriteEndObject();
+            writer.WriteBoolean("keepLowContrast", KeepLowContrast);
+        }
+        else if (SharedBackgroundSidebar) writer.WriteBoolean("sharedBackgroundSidebar", true);
         writer.WriteEndObject();
     }
 
-    private static FrozenDictionary<ThemeColor, ThemeGradient> ReadGradients(JsonElement value)
+    private static FrozenDictionary<ThemeColor, ThemeGradient> ReadGradients(JsonElement value, int version)
     {
         var roles = ThemePalette.Colors.Where(ThemeGradient.Supports).Select(role => role.ToString()).ToArray();
         var gradients = new Dictionary<ThemeColor, ThemeGradient>();
         foreach (var (key, element) in Fields(value, roles, requireAll: false))
         {
             var role = Enum.Parse<ThemeColor>(key);
-            var fields = Fields(element, ["angle", "stops"]);
+            var fields = Fields(element, version >= ThemeGradient.MidpointDocumentVersion ?
+                ["angle", "stops", "midpoints"] : ["angle", "stops"]);
             var values = fields["stops"];
             if (values.ValueKind != JsonValueKind.Array || values.GetArrayLength() is < ThemeGradient.MinStops or > ThemeGradient.MaxStops)
                 throw new InvalidDataException($"Use {ThemeGradient.MinStops} to {ThemeGradient.MaxStops} gradient stops.");
@@ -137,11 +257,25 @@ internal sealed record ThemeDocument(string Name, IReadOnlyDictionary<ThemeColor
                     ReadInteger(properties["opacity"])));
             }
             var gradient = new ThemeGradient(ReadInteger(fields["angle"]), stops.MoveToImmutable());
+            if (version >= ThemeGradient.MidpointDocumentVersion)
+            {
+                var midpoints = fields["midpoints"];
+                if (midpoints.ValueKind != JsonValueKind.Array || midpoints.GetArrayLength() != gradient.Stops.Length - 1)
+                    throw new InvalidDataException("Use one transition midpoint per adjacent pair of stops.");
+                gradient = gradient with { Midpoints = midpoints.EnumerateArray().Select(ReadInteger).ToImmutableArray() };
+            }
             gradient.Validate(role);
             gradients.Add(role, gradient);
         }
         return gradients.ToFrozenDictionary();
     }
+
+    private static bool ReadBoolean(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.True => true,
+        JsonValueKind.False => false,
+        _ => throw new InvalidDataException("Theme switches must be true or false."),
+    };
 
     private static int ReadInteger(JsonElement value) =>
         value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int result) ? result :
@@ -192,7 +326,7 @@ internal static class SavedThemes
         foreach (var json in new[] { active }.Concat(themes ?? []))
         {
             if (ThemeResources.ReadSaved(json) is not { } theme ||
-                theme.ReadabilityWarnings().Any() || !names.Add(theme.Name)) continue;
+                !theme.CanApply || !names.Add(theme.Name)) continue;
             if (result.Count >= MaxThemes) break;
             result.Add(Encode(theme));
         }
@@ -202,7 +336,7 @@ internal static class SavedThemes
     internal static string[] Put(IEnumerable<string>? themes, ThemeDocument theme)
     {
         string name = theme.Validate();
-        if (theme.ReadabilityWarnings().FirstOrDefault() is { } warning) throw new InvalidDataException(warning);
+        if (!theme.CanApply) throw new InvalidDataException("Review the theme readability issues before saving.");
         var result = Normalize(themes, null).ToList();
         int index = result.FindIndex(json => string.Equals(ThemeResources.ReadSaved(json)?.Name, name,
             StringComparison.OrdinalIgnoreCase));

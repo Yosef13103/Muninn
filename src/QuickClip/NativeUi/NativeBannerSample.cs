@@ -17,27 +17,29 @@ internal sealed class NativeBannerSample : Border
     private const string Footer = "100% scale on a 100%-DPI display. Sample only — nothing is recorded or played.";
     private readonly Viewbox fit = new() { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly };
     private readonly Border card = new() { HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly DockPanel heading = new();
     private readonly TextBlock caption = Words(11, "Fg3");
     private readonly TextBlock note = Words(12, "Fg3");
     private ClipOverlayOptions shown = new();
     private bool playable;
     private System.Windows.Threading.DispatcherTimer? settle;
 
-    internal NativeBannerSample()
+    internal NativeBannerSample(string id = "SavedBannerSample", string name = "Saved banner appearance example")
     {
         CornerRadius = new CornerRadius(10);
         Padding = new Thickness(12);
         BorderThickness = new Thickness(1);
         SetResourceReference(BackgroundProperty, "Sunken");
         SetResourceReference(BorderBrushProperty, "Line");
-        AutomationProperties.SetAutomationId(this, "SavedBannerSample");
-        AutomationProperties.SetName(this, "Saved banner appearance example");
+        AutomationProperties.SetAutomationId(this, id);
+        AutomationProperties.SetName(this, name);
         var layout = new StackPanel();
         var title = Words(12, "Fg2");
         title.Text = "Actual size";
         title.FontWeight = FontWeights.SemiBold;
-        layout.Children.Add(title);
-        AutomationProperties.SetAutomationId(caption, "SavedBannerSample:Caption");
+        heading.Children.Add(title);
+        layout.Children.Add(heading);
+        AutomationProperties.SetAutomationId(caption, id + ":Caption");
         layout.Children.Add(caption);
         fit.Child = card;
         var zone = new Border
@@ -50,8 +52,16 @@ internal sealed class NativeBannerSample : Border
         note.Text = Footer;
         layout.Children.Add(note);
         Child = layout;
+        Unloaded += (_, _) => Stop();
+        IsVisibleChanged += (_, _) => { if (!IsVisible) Stop(); };
         fit.SizeChanged += (_, _) => UpdateNote();
         card.SizeChanged += (_, _) => UpdateNote();
+    }
+
+    internal void AddEntranceAction(System.Windows.Controls.Button button)
+    {
+        DockPanel.SetDock(button, Dock.Right);
+        heading.Children.Insert(0, button);
     }
 
     /// <summary>The banner currently drawn; null while another channel is shown.</summary>

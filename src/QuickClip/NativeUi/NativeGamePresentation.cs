@@ -3,7 +3,7 @@ using QuickClip.Discovery;
 namespace QuickClip.NativeUi;
 
 // UI projection only. Catalogue identity and mutation remain owned by host services.
-internal enum NativeGameCommandKind { Add, Rename, ToggleCapture, RemoveManual, Attach, ToggleBlock, ToggleLauncher, Detach, AssignProfile, EditProfile, ChooseArtwork, ResetArtwork, SetAutoScan, ShowClips, SetProvider, RefreshProvider, SetDiscord, ToggleApproval, AddGameFolder, AddSourceRoot, RemoveRoot, RefreshRoot, SetAllProviders, SetRootEnabled, SetDesktopCaptureEnabled }
+internal enum NativeGameCommandKind { Add, Rename, ToggleCapture, RemoveManual, Attach, ToggleBlock, ToggleLauncher, Detach, AssignProfile, EditProfile, ChooseArtwork, ResetArtwork, SetAutoScan, ShowClips, SetProvider, RefreshProvider, SetDiscord, ToggleApproval, AddGameFolder, AddSourceRoot, RemoveRoot, RefreshRoot, SetAllProviders, SetRootEnabled, SetDesktopCaptureEnabled, EditSaveLocation }
 internal sealed record NativeGameCommand(NativeGameCommandKind Kind,string? Id=null,string? Value=null);
 internal sealed record NativeGameActionResult(bool Success,string Message);
 internal sealed record NativeGameExecutable(string Path,string Label,bool Blocked,bool Launcher,bool CanDetach)
@@ -19,6 +19,7 @@ internal sealed record NativeGameDetails(string Id,bool Manual,string? ProfileId
 {
     internal bool CanEditProfile { get; init; } = true;
     internal bool CanAssignProfile { get; init; } = true;
+    internal string? SaveLocation { get; init; }
 }
 internal sealed record NativeGameBindings(
     Func<string,NativeGameDetails?> Details,

@@ -27,6 +27,14 @@ internal sealed record ExportRequest
     public string Quality { get; init; } = "high";      // original | best | high | good | small | size
     public double TargetSizeMB { get; init; } = 25;
     public int MaxShortSide { get; init; }               // 0 = original
+    internal ShareFraming Framing {get;init;}
+    internal bool PhoneCompatible { get; init; }
+    internal (int W,int H)? FramedCanvas => Framing==ShareFraming.Original||Media.Video is not {} v?null:VerticalCanvas(PartCanvas?.W??Crop?.W??v.Width,PartCanvas?.H??Crop?.H??v.Height,Framing,MaxShortSide);
+    internal static (int W,int H) VerticalCanvas(int w,int h,ShareFraming framing,int maxShort=0)
+    {
+        int k=framing==ShareFraming.CenterCrop?Math.Min(w/18,h/32):Math.Max((w+17)/18,(h+31)/32);
+        k=Math.Clamp(k,1,60);if(maxShort>0)k=Math.Max(1,Math.Min(k,maxShort/18));return(k*18,k*32);
+    }
     public double Fps { get; init; }                     // 0 = original
     public int AudioBitrateK { get; init; } = 192;
     /// <summary>Lowering the frame rate blends the dropped frames into motion blur rather than discarding them.</summary>
@@ -145,7 +153,7 @@ internal static class ExportBuilder
             var v = media.Video!;
             if (r.VideoMode == VideoMode.Copy && !c.IsGif)
             {
-                if (r.Crop != null || r.MaxShortSide > 0 || r.Fps > 0)
+                if (r.Crop != null || r.MaxShortSide > 0 || r.Fps > 0 || r.Framing!=ShareFraming.Original)
                     throw new ExportException("Copying the video can't crop it or change its size or frame rate.");
                 if (!c.CanCopyVideo(v.Codec))
                     throw new ExportException($"{CodecName(v.Codec)} video can't be copied into {c.Extension} as it is.");
@@ -301,9 +309,17 @@ internal static class ExportBuilder
         bool blur = lowerFps && r.MotionBlur && !c.IsGif && v.IsBt709 && MotionBlur.Helps(v.Fps, fps);
         if (lowerFps && !blur)
             chain.Add($"fps={F(fps)}");
-        bool scaled = maxShort > 0 && Math.Min(w, h) > maxShort;
+        bool scaled = r.Framing==ShareFraming.Original && maxShort > 0 && Math.Min(w, h) > maxShort;
         if (scaled)
             chain.Add(w >= h ? $"scale=-2:{maxShort}:flags=lanczos" : $"scale={maxShort}:-2:flags=lanczos");
+        if(r.FramedCanvas is {} frame)
+        {
+            if(r.Framing==ShareFraming.CenterCrop)
+            {chain.Add($"scale={frame.W}:{frame.H}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos");chain.Add($"crop={frame.W}:{frame.H}");}
+            else
+            {chain.Add($"scale=w='min(iw*sar,{frame.W})':h='min(ih,{frame.H})':force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1:flags=lanczos");chain.Add($"pad={frame.W}:{frame.H}:(ow-iw)/2:(oh-ih)/2:black");}
+            chain.Add("setsar=1");
+        }
         // After scaling: blending in linear light is the costly part, so it works on as few pixels as possible.
         if (blur)
             chain.Add(MotionBlur.Filter(v.Fps, fps, fullRange: v.ColorRange == "pc"));
@@ -321,6 +337,7 @@ internal static class ExportBuilder
         chain.Add("format=yuv420p");
         graph.Add($"{source}{string.Join(",", chain)}[vout]");
         outArgs.AddRange(["-map", "[vout]"]);
+        if (r.PhoneCompatible) outArgs.AddRange(["-pix_fmt", "yuv420p"]);
 
         var enc = VideoEncoders.Find(r.EncoderId);
         if (enc == null || !c.VideoFamilies.Contains(enc.Family))
@@ -532,6 +549,7 @@ internal static class ExportRunner
         };
         ct.ThrowIfCancellationRequested();
         p.Start();
+        using var owned = LiveOwnedProcesses.Track(p);
         bool ok = false;
         try
         {

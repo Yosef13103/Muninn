@@ -20,7 +20,23 @@ public sealed record MonitorInfo(string DeviceName, string FriendlyName, int Lef
 /// <summary>Monitors the engine can capture, with the names Windows shows in display settings.</summary>
 internal static class Monitors
 {
-    internal sealed record DisplayMode(string Name, int SourceWidth, int SourceHeight, int SignalWidth, int SignalHeight, double Refresh, string? Identity);
+    internal sealed record DisplayMode(string Name, int SourceWidth, int SourceHeight, int SignalWidth, int SignalHeight, double Refresh, string? Identity)
+    {
+        internal Obs.ObsNtAdapterLuid Adapter { get; init; }
+    }
+
+    internal static Obs.ObsNtAdapterLuid? AdapterFor(CaptureDisplay display) =>
+        ReadModes().TryGetValue(display.Device, out var mode) &&
+        StringComparer.OrdinalIgnoreCase.Equals(mode.Identity, display.Identity) ? mode.Adapter : null;
+
+    internal static CaptureDisplay? CurrentPhysicalDisplay(string? device)
+    {
+        if (string.IsNullOrEmpty(device)) return null;
+        var modes = ReadModes();
+        if (!modes.TryGetValue(device, out var mode) || string.IsNullOrEmpty(mode.Identity) ||
+            modes.Values.Count(m => StringComparer.OrdinalIgnoreCase.Equals(m.Identity, mode.Identity)) != 1) return null;
+        return new CaptureDisplay(device, mode.Identity);
+    }
     internal static string Diagnostics()
     {
         var modes = ReadModes();
@@ -145,7 +161,8 @@ internal static class Monitors
                     sm.infoType == 1 ? (int)sm.sourceWidth : 0, sm.infoType == 1 ? (int)sm.sourceHeight : 0,
                     tm.infoType == 2 ? (int)tm.signalWidth : 0, tm.infoType == 2 ? (int)tm.signalHeight : 0,
                     path.targetInfo.refreshDenominator == 0 ? 0 : (double)path.targetInfo.refreshNumerator / path.targetInfo.refreshDenominator,
-                    string.IsNullOrWhiteSpace(identity) ? null : identity);
+                    string.IsNullOrWhiteSpace(identity) ? null : identity)
+                    { Adapter = new(path.sourceInfo.adapterId.LowPart, path.sourceInfo.adapterId.HighPart) };
             }
             foreach (var device in result.Keys.ToArray())
             {

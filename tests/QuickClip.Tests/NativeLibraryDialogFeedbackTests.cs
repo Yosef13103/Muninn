@@ -220,4 +220,148 @@ public sealed class NativeLibraryDialogFeedbackTests
             scratch.Delete(true);
         }
     });
+    [Fact]
+    public Task Tag_manager_guards_scope_and_independent_drafts_with_fixed_footer()=>NativeOverlayTests.Sta(async()=>{
+        Assert.True(AppSettings.SaveDisabled);
+        var scratch=Directory.CreateTempSubdirectory("ex-lib-tags-");
+        var settings=AppSettings.Current;
+        var old=(settings.ClipsFolder,settings.AdditionalClipSources,settings.LibraryExclusions,settings.EnableLibraryIndex);
+        NativeWindow? window=null;Task? pending=null;
+        try
+        {
+            settings.ClipsFolder=scratch.FullName;settings.AdditionalClipSources=[];settings.LibraryExclusions=[];settings.EnableLibraryIndex=true;
+            window=new NativeWindow();typeof(NativeWindow).GetField("libraryReady",Private)!.SetValue(window,true);
+            var session=(NativeLibrarySession)typeof(NativeWindow).GetField("session",Private)!.GetValue(window)!;
+            string suffix=Guid.NewGuid().ToString("N")[..8],game="steam:987654371",otherGame="steam:987654372";
+            var global=await session.CreateTagAsync("Global "+suffix,null,default);
+            var tag=await session.CreateTagAsync("Same "+suffix,game,default);
+            var other=await session.CreateTagAsync(tag.Name,otherGame,default);
+            var root=(FrameworkElement)window.Content;
+            pending=Invoke(window,"BulkTagsAsync");
+            await Wait(()=>{Arrange(root);return Children<ListBox>(root).Any(x=>AutomationProperties.GetAutomationId(x)=="TagDefinitionList");});
+            var scope=Find<ComboBox>(root,"TagGameScope");
+            object Scope(string? id)=>scope.Items.Cast<object>().Single(x=>Equals(x.GetType().GetProperty("Id")!.GetValue(x),id));
+            scope.SelectedItem=Scope(game);
+            var list=Find<ListBox>(root,"TagDefinitionList");
+            LibraryTagDefinition Definition(object row)=>(LibraryTagDefinition)row.GetType().GetProperty("Definition")!.GetValue(row)!;
+            void Select(long id)=>list.SelectedItem=list.Items.Cast<object>().Single(x=>Definition(x).Id==id);
+            Assert.Contains(list.Items.Cast<object>(),x=>Definition(x).Id==global.Id);
+            Assert.DoesNotContain(list.Items.Cast<object>(),x=>Definition(x).Id==other.Id);
+            Select(tag.Id);CheckLayout(root,"TagManager","BulkTagCancel");
+            var name=Find<TextBox>(root,"BulkTagName");var color=Find<ComboBox>(root,"TagColor");
+            name.Text="Rename "+suffix;color.SelectedItem=TagPalette.Choices.Single(x=>x.Hex=="#60A5FA");
+            Assert.False(Overlay(window).RequestDismiss(true));
+            Assert.False(Overlay(window).RequestDismiss(false));
+            Click(root,"BulkTagCancel");Assert.False(pending.IsCompleted);
+            scope.SelectedItem=Scope(otherGame);
+            Assert.Equal(game,scope.SelectedItem.GetType().GetProperty("Id")!.GetValue(scope.SelectedItem));
+            Select(global.Id);Assert.Equal(tag.Id,Definition(list.SelectedItem).Id);
+            Assert.Equal("Rename "+suffix,name.Text);
+            Click(root,"ApplyTagColor");await Wait(()=>list.IsEnabled);
+            var saved=(await session.TagsAsync(default)).Single(x=>x.Id==tag.Id);
+            Assert.Equal(tag.Name,saved.Name);Assert.Equal("#60A5FA",saved.Color);
+            Assert.Equal("Rename "+suffix,name.Text);
+            color.SelectedItem=TagPalette.Choices.Single(x=>x.Hex=="#F87171");
+            Click(root,"RenameTag");await Wait(()=>list.IsEnabled);
+            saved=(await session.TagsAsync(default)).Single(x=>x.Id==tag.Id);
+            Assert.Equal("Rename "+suffix,saved.Name);Assert.Equal("#60A5FA",saved.Color);
+            Assert.Equal("#F87171",((TagColorChoice)color.SelectedItem).Hex);
+            Assert.False(Overlay(window).RequestDismiss(true));
+            Click(root,"BulkTagCancelDiscardDraft");Assert.Equal("#60A5FA",((TagColorChoice)color.SelectedItem).Hex);
+            Click(root,"DeleteTag");Assert.False(Overlay(window).RequestDismiss(true));
+            Assert.Contains(await session.TagsAsync(default),x=>x.Id==tag.Id);
+            Click(root,"Keep tag");
+            Click(root,"NewTagDraft");Assert.Equal("",name.Text);Assert.Null(color.SelectedItem is TagColorChoice choice?choice.Hex:"unexpected");
+            Assert.False(Find<Button>(root,"CreateGameTag").IsEnabled);
+            name.Text="   ";Assert.False(Find<Button>(root,"CreateGameTag").IsEnabled);
+            name.Text="Created "+suffix;Click(root,"CreateGameTag");await Wait(()=>list.IsEnabled);
+            var created=Assert.Single(await session.TagsAsync(default),x=>x.GameId==game&&x.Name=="Created "+suffix);
+            Click(root,"DeleteTag");Click(root,"ConfirmTagRemoval");await Wait(()=>list.IsEnabled);
+            Assert.DoesNotContain(await session.TagsAsync(default),x=>x.Id==created.Id);
+            Assert.Equal(other,(await session.TagsAsync(default)).Single(x=>x.Id==other.Id));
+            Assert.Contains(await session.TagsAsync(default),x=>x.Id==global.Id);
+            Assert.True(Overlay(window).RequestDismiss(true));await pending;pending=null;
+        }
+        finally
+        {
+            if(pending!=null&&window!=null){Overlay(window).AllowDismiss=null;Overlay(window).RequestDismiss(false);await pending.WaitAsync(TimeSpan.FromSeconds(8));}
+            if(window!=null)typeof(NativeWindow).GetMethod("DisposeWindow",Private)!.Invoke(window,null);
+            (settings.ClipsFolder,settings.AdditionalClipSources,settings.LibraryExclusions,settings.EnableLibraryIndex)=old;
+            scratch.Delete(true);
+        }
+    });
+    [Fact]
+    public Task Physical_folder_preview_is_invalidated_during_read_and_moves_and_undoes_real_media()=>NativeOverlayTests.Sta(async()=>{
+        Assert.True(AppSettings.SaveDisabled);
+        var scratch=Directory.CreateTempSubdirectory("ex-lib-physical-");
+        var settings=AppSettings.Current;
+        var old=(settings.ClipsFolder,settings.AdditionalClipSources,settings.LibraryExclusions,settings.EnableLibraryIndex);
+        NativeWindow? window=null;Task? pending=null;
+        try
+        {
+            string baseFolder=scratch.CreateSubdirectory("A long remembered base folder for verifying wrapped per-file paths").FullName;
+            string original=Path.Combine(baseFolder,"original.mkv");
+            await MediaFixture.WriteRemuxMkvAsync(original);
+            ClipDetailsStore.Write(original,new(DateTimeOffset.UnixEpoch,"Fixture","Folder move"){GameId="steam:987654373",Tags=["Keep"]});
+            var hash=System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original));
+            settings.ClipsFolder=scratch.FullName;settings.AdditionalClipSources=[];settings.LibraryExclusions=[];settings.EnableLibraryIndex=true;
+            window=new NativeWindow();typeof(NativeWindow).GetField("libraryReady",Private)!.SetValue(window,true);
+            var session=(NativeLibrarySession)typeof(NativeWindow).GetField("session",Private)!.GetValue(window)!;
+            var root=(FrameworkElement)window.Content;
+            async Task Open()
+            {
+                var clip=Assert.Single((await session.PageAsync(0,"",true,false,"all","",default)).Items);
+                pending=(Task)typeof(NativeWindow).GetMethod("PhysicalFolderTagAsync",Private)!.Invoke(window,[clip.Id])!;
+                await Wait(()=>{Arrange(root);return Children<TextBox>(root).Any(x=>AutomationProperties.GetAutomationId(x)=="PhysicalFolderTagPath");});
+            }
+            await Open();
+            var input=Find<TextBox>(root,"PhysicalFolderTagPath");
+            input.Text=@"Modded\First";
+            var admission=(SemaphoreSlim)typeof(NativeLibrarySession).GetField("readAdmission",Private)!.GetValue(session)!;
+            await admission.WaitAsync();
+            try
+            {
+                Click(root,"PreviewPhysicalFolderTag");Assert.True(Overlay(window).Busy);
+                Assert.False(Overlay(window).RequestDismiss(false));
+                input.Text=@"Modded\Changed";
+            }
+            finally{admission.Release();}
+            await Wait(()=>!Overlay(window).Busy);
+            Assert.False(Find<Button>(root,"ConfirmPhysicalFolderTag").IsEnabled);
+            Assert.DoesNotContain(Children<TextBlock>(root),x=>AutomationProperties.GetAutomationId(x)=="PhysicalFolderMoveAfter:0");
+            Assert.True(File.Exists(original));
+            Click(root,"PreviewPhysicalFolderTag");await Wait(()=>Find<Button>(root,"ConfirmPhysicalFolderTag").IsEnabled);
+            string destination=Path.Combine(baseFolder,"Modded","Changed","original.mkv");
+            Assert.Equal(original,Find<TextBlock>(root,"PhysicalFolderMoveBefore:0").Text);
+            Assert.Equal(destination,Find<TextBlock>(root,"PhysicalFolderMoveAfter:0").Text);
+            Assert.Contains("1 of 1",Find<TextBlock>(root,"PhysicalFolderMovePreview").Text);
+            Assert.Equal("Apply folder tag & move",AutomationProperties.GetName(Find<Button>(root,"ConfirmPhysicalFolderTag")));
+            CheckLayout(root,"PhysicalFolderTag","CancelPhysicalFolderTag");
+            input.Text=@"Modded\Other";Assert.False(Find<Button>(root,"ConfirmPhysicalFolderTag").IsEnabled);
+            input.Text=@"Modded\Changed";Assert.False(Find<Button>(root,"ConfirmPhysicalFolderTag").IsEnabled);
+            Click(root,"PreviewPhysicalFolderTag");await Wait(()=>Find<Button>(root,"ConfirmPhysicalFolderTag").IsEnabled);
+            Click(root,"ConfirmPhysicalFolderTag");await pending!.WaitAsync(TimeSpan.FromSeconds(8));pending=null;
+            Assert.False(File.Exists(original));Assert.Equal(hash,System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(destination)));
+            await Open();
+            Click(root,"PreviewPhysicalFolderTag");await Wait(()=>Find<Button>(root,"ConfirmPhysicalFolderTag").IsEnabled);
+            Assert.Equal("Remove folder tag & move",AutomationProperties.GetName(Find<Button>(root,"ConfirmPhysicalFolderTag")));
+            Assert.Equal(original,Find<TextBlock>(root,"PhysicalFolderMoveAfter:0").Text);
+            Click(root,"PreviewPhysicalFolderUndo");await Wait(()=>Find<Button>(root,"ConfirmPhysicalFolderTag").IsEnabled);
+            Assert.Equal("Undo last folder move",AutomationProperties.GetName(Find<Button>(root,"ConfirmPhysicalFolderTag")));
+            Assert.Equal(destination,Find<TextBlock>(root,"PhysicalFolderMoveBefore:0").Text);
+            Assert.Equal(original,Find<TextBlock>(root,"PhysicalFolderMoveAfter:0").Text);
+            Click(root,"ConfirmPhysicalFolderTag");await pending!.WaitAsync(TimeSpan.FromSeconds(8));pending=null;
+            Assert.True(File.Exists(original));Assert.False(File.Exists(destination));
+            Assert.Equal(hash,System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original)));
+            var restored=Assert.Single((await session.PageAsync(0,"",true,false,"all","",default)).Items);
+            Assert.Contains("Keep",restored.Tags);
+        }
+        finally
+        {
+            if(pending!=null&&window!=null){Overlay(window).RequestDismiss(false);await pending.WaitAsync(TimeSpan.FromSeconds(8));}
+            if(window!=null)typeof(NativeWindow).GetMethod("DisposeWindow",Private)!.Invoke(window,null);
+            (settings.ClipsFolder,settings.AdditionalClipSources,settings.LibraryExclusions,settings.EnableLibraryIndex)=old;
+            scratch.Delete(true);
+        }
+    });
 }

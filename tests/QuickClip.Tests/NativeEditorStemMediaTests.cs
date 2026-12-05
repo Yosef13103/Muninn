@@ -1,4 +1,4 @@
-using System.Globalization;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using QuickClip.Gallery;
 using QuickClip.Media;
@@ -12,6 +12,46 @@ namespace QuickClip.Tests;
 [Collection("media")]
 public sealed class NativeEditorStemMediaTests(MediaFixture media, ITestOutputHelper output)
 {
+    [Theory]
+    [InlineData(null)]
+    [InlineData("NaN")]
+    [InlineData("-1")]
+    public void Hybrid_reroute_rejects_missing_or_invalid_clock_before_changing_tracks(string? position)
+    {
+        using var engine = new RoutingEngine(position);
+        var plan = new PlaybackAudioPlan([1, 2, 3], 1) { Editable = [(2, 2), (3, 3)] };
+
+        Assert.False(plan.ConfigureEdited(engine, [new EditTrack(2, 1), new EditTrack(3, 1)]));
+        Assert.Equal(0, engine.Mutations);
+    }
+
+    private sealed class RoutingEngine(string? position) : IPlaybackEngine
+    {
+        public int Mutations { get; private set; }
+        public event Action<long, int>? Ready { add { } remove { } }
+        public long Load(string input, IDisposable? reads, CancellationToken token) => throw new NotSupportedException();
+        public void Stop() => throw new NotSupportedException();
+        public void Dispose() { }
+        public string? Get(string name) => name switch
+        {
+            "lavfi-complex" or "af" => "",
+            "aid" => "1",
+            "pause" => "yes",
+            "time-pos" => position,
+            _ => throw new ArgumentOutOfRangeException(nameof(name)),
+        };
+        public bool Set(string name, string value)
+        {
+            Mutations++;
+            return true;
+        }
+        public bool Command(params string[] args)
+        {
+            Mutations++;
+            return true;
+        }
+    }
+
     [Fact]
     public async Task Reopened_remux_uses_current_stem_indices_for_trim_crop_and_export()
     {
@@ -118,6 +158,8 @@ public sealed class NativeEditorStemMediaTests(MediaFixture media, ITestOutputHe
         {
             ["vo"] = "null", ["hwdec"] = "no", ["force-window"] = "no",
             ["keep-open"] = "no", ["ao"] = "pcm", ["ao-pcm-file"] = wav, ["ao-pcm-waveheader"] = "yes",
+            // Exercise track selection with packets prefetched beyond the first cutover.
+            ["demuxer-readahead-secs"] = "12",
         });
         using (var engine = new MpvPlaybackEngine(player))
         {
@@ -127,22 +169,43 @@ public sealed class NativeEditorStemMediaTests(MediaFixture media, ITestOutputHe
             Assert.True(engine.Load(source, null, default) > 0);
             Assert.Equal(0, await ready.Task.WaitAsync(TimeSpan.FromSeconds(15)));
             Assert.True(plan.Matches(engine));
+            double? ReadPosition() => player.GetDouble("time-pos");
+            string ClockState() =>
+                $"time-pos={ReadPosition():F3}, seeking={engine.Get("seeking")}, audio-pts={engine.Get("audio-pts")}, cache={engine.Get("demuxer-cache-time")}";
+            double startPosition = Assert.IsType<double>(ReadPosition());
             Assert.True(plan.ConfigureEdited(engine, Tracks(1, 1)));
+            if (hybrid)
+            {
+                // While paused, a settled jump identifies a decoder reroute issue
+                // independently of how late the running playback poll is scheduled.
+                var seekClock = Stopwatch.StartNew();
+                while (engine.Get("seeking") != "no" && seekClock.Elapsed < TimeSpan.FromSeconds(15))
+                    await Task.Delay(15);
+                output.WriteLine($"Hybrid reroute from {startPosition:F3}s after {seekClock.Elapsed.TotalMilliseconds:F0}ms. {ClockState()}");
+                Assert.Equal("no", engine.Get("seeking"));
+                Assert.InRange(Assert.IsType<double>(ReadPosition()), startPosition - .04, startPosition + .04);
+            }
+            Assert.Equal("yes", engine.Get("pause"));
+            var playbackClock = Stopwatch.StartNew();
             Assert.True(engine.Set("pause", "no"));
             async Task Until(double position)
             {
-                var until = DateTime.UtcNow.AddSeconds(20);
-                while (DateTime.UtcNow < until)
+                var clock = Stopwatch.StartNew();
+                TimeSpan previous = playbackClock.Elapsed;
+                while (clock.Elapsed < TimeSpan.FromSeconds(20))
                 {
-                    if (double.TryParse(engine.Get("time-pos"), NumberStyles.Float, CultureInfo.InvariantCulture, out double t) && t >= position)
+                    double? sample = ReadPosition();
+                    TimeSpan now = playbackClock.Elapsed;
+                    if (sample is double t && t >= position)
                     {
-                        output.WriteLine($"Reached {position}s at {t:F3}s");
+                        output.WriteLine($"Reached {position}s at {t:F3}s after {now.TotalSeconds:F3}s wall. Last poll gap {(now - previous).TotalMilliseconds:F0}ms. {ClockState()}");
                         Assert.InRange(t, position, position + .7);
                         return;
                     }
+                    previous = now;
                     await Task.Delay(15);
                 }
-                throw new TimeoutException("Playback did not reach " + position);
+                throw new TimeoutException($"Playback did not reach {position}s. {ClockState()}");
             }
             await Until(4);
             Assert.True(plan.ConfigureEdited(engine, Tracks(.25, 1)));

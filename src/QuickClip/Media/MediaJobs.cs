@@ -15,6 +15,7 @@ internal sealed record MediaJobView(Guid Id, string Name, bool Share, MediaJobSt
     internal string? DestinationLabel { get; init; }
     // A completion-time identity is available; the reveal action rechecks it.
     internal bool CanReveal { get; init; }
+    internal MediaSource? VerifiedOutput { get; init; }
 }
 
 internal sealed record MediaJobRequest(string Name, bool Share, IReadOnlyList<MediaSource> Sources, string? Destination,
@@ -64,9 +65,14 @@ internal sealed class MediaJobContext(Action<MediaJobState, double?> report, Sem
 /// <summary>Bounded app-level queue. Each request owns its input and output reservations until it settles.</summary>
 internal sealed class MediaJobs
 {
-    internal static MediaJobs Current { get; } = new(MediaOwnership.Current,
-        () => AppSettings.Current.MediaJobConcurrency,
-        () => Recorder.Instance.IsRunning);
+    internal static MediaJobs Current { get; } = CreateCurrent();
+    internal event Action<MediaJobView>? Terminal;
+    private static MediaJobs CreateCurrent()
+    {
+        var queue=new MediaJobs(MediaOwnership.Current,()=>AppSettings.Current.MediaJobConcurrency,()=>Recorder.Instance.IsRunning);
+        queue.Terminal+=QuickClip.NativeUi.ShellActivityHistory.Current.RecordJob;
+        return queue;
+    }
 
     private const int MaxPending = 32;
     private const int MaxHistory = 30;
@@ -174,6 +180,20 @@ internal sealed class MediaJobs
         catch (Exception ex) when (ex is ExportException or IOException or UnauthorizedAccessException) { return false; }
         using (read) reveal(output.Path);
         return true;
+    }
+
+    // Retain all verified file handles until the batch handoff has completed.
+    internal bool TryRevealOutputs(IReadOnlyList<Guid> ids,Action<string[]> reveal)
+    {
+        if(ids.Count is <1 or >64||ids.Distinct().Count()!=ids.Count)return false;
+        var paths=new string[ids.Count];
+        bool Visit(int index)
+        {
+            if(index==ids.Count){reveal(paths);return true;}
+            bool next=false;
+            return TryRevealOutput(ids[index],path=>{paths[index]=path;next=Visit(index+1);})&&next;
+        }
+        return Visit(0);
     }
 
     internal void Cancel(Guid id)
@@ -318,7 +338,11 @@ internal sealed class MediaJobs
         entry.Finished = Environment.TickCount64;
         entry.Reservation?.Dispose();
         entry.Cancel.Dispose();
-        entry.Completion.TrySetResult(entry.View());
+        var terminal=entry.View();
+        // Notification observers must never prevent queue settlement.
+        try { Terminal?.Invoke(terminal); }
+        catch(Exception ex) { Log.Failure(DiagnosticCategory.Editor,"Job feedback",ex); }
+        entry.Completion.TrySetResult(terminal);
         int excess = _entries.Count(e => !e.Active) - MaxHistory;
         if (excess > 0)
         {
@@ -360,7 +384,8 @@ internal sealed class MediaJobs
                     SourceLabel = sources ?? (Request.Sources.Count == 1 ? Path.GetFileName(Request.Sources[0].Path) :
                         Request.Sources.Count > 1 ? $"{Request.Sources.Count} source files" : null),
                     DestinationLabel = Request.PublishesOutput ? Path.GetFileName(Output ?? Request.Destination) : null,
-                    CanReveal = State == MediaJobState.Completed && OutputIdentity != null
+                    CanReveal = State == MediaJobState.Completed && OutputIdentity != null,
+                    VerifiedOutput = State == MediaJobState.Completed ? OutputIdentity : null
                 };
         }
     }

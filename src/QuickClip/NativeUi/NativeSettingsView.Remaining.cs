@@ -208,7 +208,7 @@ internal sealed partial class NativeSettingsView
                 Grid.SetColumn(segment,diskBar.Children.Count);diskBar.Children.Add(segment);
             }
             diskWords.Children.Add(diskBar);diskWords.Children.Add(diskDetails);
-            var grid = new StackPanel{Margin=new Thickness(0,8,0,0)};
+            var grid = new NativeSettingsColumnsPanel { MinColumnWidth = 155, MaxColumns = 3, ColumnGap = 12, RowGap = 4, Margin = new Thickness(0,8,0,0) };
             Card(grid, "Unique verified", "StorageUnique", "AccentFg");
             Card(grid, "Indexed files", "StorageIndexed", "AccentFg");
             Card(grid, "Shared pools", "StoragePool", "AccentFg");

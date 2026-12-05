@@ -75,6 +75,29 @@ public sealed class ClipNamingTests
     }
 
     [Fact]
+    public void Canonical_volume_root_does_not_consume_the_drive_letter_path_budget()
+    {
+        using var fixture = new TempFiles();
+        string Sized(int length) => Path.Combine(fixture.Directory,
+            new string('p', length - fixture.Directory.Length - 1));
+        string dir = System.IO.Directory.CreateDirectory(Sized(180)).FullName;
+        using (var pin = QuickClip.Library.LibraryFiles.OpenSafeDirectory(dir))
+        {
+            string stable = QuickClip.Library.LibraryFiles.StablePath(pin);
+            string stage = ClipNaming.ReserveStagingPath(stable, ".mp4");
+            Assert.True(stage.Length > 240);
+            Assert.True(File.Exists(stage));
+            using var verified = File.OpenRead(stage);
+            Assert.Equal(0, verified.Length);
+        }
+        string tooLong = System.IO.Directory.CreateDirectory(Sized(205)).FullName;
+        using var longPin = QuickClip.Library.LibraryFiles.OpenSafeDirectory(tooLong);
+        Assert.Throws<IOException>(() => ClipNaming.ReserveStagingPath(
+            QuickClip.Library.LibraryFiles.StablePath(longPin), ".mp4"));
+        Assert.Throws<IOException>(() => ClipNaming.ReserveStagingPath(tooLong, ".mp4"));
+    }
+
+    [Fact]
     public void Publication_leaves_existing_files_intact()
     {
         using var fixture = new TempFiles();

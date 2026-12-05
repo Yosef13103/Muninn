@@ -13,7 +13,7 @@
 #include <shared_mutex>
 
 struct QcCameraLayout;
-namespace qc { enum class CameraConfiguration : int; }
+namespace qc { enum class CameraConfiguration : int; class ObsTransportLease; }
 
 extern "C"
 {
@@ -190,10 +190,9 @@ namespace qc
         Engine(const QcConfig& config, bool endpointMode, const QcEndpointTrack* endpoints, int endpointCount,
             QcVideoOptions video, const wchar_t* displayIdentity, const QcGameWindow* game,
             const QcGameWindow* companion = nullptr, int companionCount = 0, HWND companionMain = nullptr,
-            const QcDiscordConfig* discord = nullptr, uint32_t obsTexture = 0,
-            DWORD obsPid = 0, const wchar_t* obsRevoked = nullptr,
-            const wchar_t* const* obsDisplays = nullptr, int obsDisplayCount = 0);
+            const QcDiscordConfig* discord = nullptr, std::shared_ptr<ObsTransportLease> obsLease = nullptr);
         ~Engine();
+        static int DisplayAdapterIndex(const wchar_t* device);
         bool Start(std::string& error, bool& windowUnavailable);
         /// Desktop records everything but `desktopExclude`'s process tree (nothing when that is 0) plus the trees of
         /// `desktopInclude`, less the sound of `desktopSubtract`'s trees (some of the Chat and Music processes), taken
@@ -217,7 +216,7 @@ namespace qc
             QcReplayVideo* savedVideo = nullptr, int64_t requestedFromUs = -1,
             bool* shortenedAtSessionStart = nullptr, int64_t requiredSource = 0, bool roundStartForward = false,
             const wchar_t* packetProof = nullptr, ProofOwnership* proofOwnership = nullptr);
-        void GetReplayPosition(QcReplayPosition& position, int64_t* sourceStartUs = nullptr, int64_t* retainedStartUs = nullptr);
+        void GetReplayPosition(QcReplayPosition& position, int64_t* sourceStartUs = nullptr, int64_t* retainedStartUs = nullptr, int64_t requestClockUs = -1);
         bool IsDiscordReplayEpochCurrent(int64_t session, int64_t source) const;
         void GetStats(QcStats& stats);
         bool TryReplayMemoryStats(QcReplayMemoryStats& stats);

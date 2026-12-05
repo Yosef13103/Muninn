@@ -240,6 +240,31 @@ public sealed partial class NativeSettingsPresentationTests
         Assert.All(previous!, b => Assert.Equal((byte)0, b));
     });
     [Fact]
+    public Task Camera_preview_format_is_available_only_with_an_admitted_live_frame() => Sta(() =>
+    {
+        var options = new CameraOptions { Enabled = true, DeviceId = "fixture" };
+        bool waiting = true;
+        var preview = new NativeRecordingCameraPreview((_, _) => waiting
+            ? new(CameraStatus.Waiting, AwaitingRecording: true)
+            : new(CameraStatus.Live, 320, 179, 1920, 1080, 641, 360));
+        preview.BeginRequest(options, 0);
+        Assert.False(preview.PollRequested(() => true, options, 1));
+        Assert.True(preview.AwaitingRecording);
+        Assert.Equal(0, preview.Frame.FormatWidth);
+
+        waiting = false;
+        Assert.True(preview.PollRequested(() => true, options, 2));
+        Assert.False(preview.AwaitingRecording);
+        Assert.Equal((641, 360), (preview.Frame.FormatWidth, preview.Frame.FormatHeight));
+        Assert.Contains("641 × 360", preview.Description);
+
+        Assert.False(preview.PollRequested(() => false, options, 3));
+        Assert.False(preview.Requested);
+        Assert.Equal(0, preview.Frame.FormatWidth);
+        Assert.Null(preview.Image.Source);
+    });
+
+    [Fact]
     public Task Camera_explicit_preview_waits_for_fresh_frames_and_never_retains_stale_pixels()=>Sta(()=>
     {
         var options=new CameraOptions{Enabled=true,Visible=true,DeviceId="fixture",Width=.3,Height=.2};
@@ -374,5 +399,26 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.Equal(0, cameraWrites);
         }
         finally { SynchronizationContext.SetSynchronizationContext(oldContext); }
+    });
+
+    [Fact]
+    public Task Settings_camera_preview_uses_selected_canvas_without_recording_consent() => Sta(() =>
+    {
+        var options = new CameraOptions { DeviceId = "selected", Enabled = false };
+        int reads = 0;
+        var preview = new NativeRecordingCameraPreview((pixels, info) =>
+        {
+            reads++;
+            return new(CameraStatus.Live, 320, 180, FormatWidth: 1280, FormatHeight: 720, SettingsOnly: true);
+        }, true, () => new CameraCanvas(1920, 1080));
+        preview.BeginRequest(options, 0);
+        Assert.True(preview.PollRequested(() => true, options, 1));
+        Assert.Equal(1920, preview.Frame.CanvasWidth);
+        Assert.Equal(1280, preview.Frame.FormatWidth);
+        Assert.True(preview.PollRequested(() => true, options with { Crop = true }, 2));
+        Assert.False(preview.PollRequested(() => true, options with { DeviceId = "other" }, 3));
+        Assert.False(preview.Requested);
+        Assert.Null(preview.Image.Source);
+        Assert.Equal(2, reads);
     });
 }

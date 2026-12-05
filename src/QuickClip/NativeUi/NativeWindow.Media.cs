@@ -170,6 +170,7 @@ public partial class NativeWindow
             if(watch is {} view&&activeClip is {} current)
                 view.Queue.SelectedItem=view.Queue.Items.OfType<ListBoxItem>().FirstOrDefault(i=>i.Tag is ClipDto c&&c.Id==current.Id);
             transition=false;
+            NotifyReplayViewerReleased();
         }
     }
     private void OnWatchVideoSizeChanged(object sender,SizeChangedEventArgs e)=>QueueMediaLayout();
@@ -347,11 +348,11 @@ public partial class NativeWindow
             var glyph=(VIcon)((StackPanel)chevron.Content).Children[0];glyph.Width=glyph.Height=12;
             chevron.Click+=(_,_)=>SaveMenu(chevron);split.Children.Add(chevron);
             mediaActionStrip=new NativeMediaActionStrip(share,split);
-            MediaActions.Children.Add(mediaFavorite);MediaActions.Children.Add(mediaMore);MediaActions.Children.Add(undoButton);MediaActions.Children.Add(mediaActionStrip);
+            frameCapture=HeaderButton("save","","GhostButton","CaptureFrame","Capture original frame as PNG");frameCapture.Click+=async(_,_)=>await CaptureFrameAsync();MediaActions.Children.Add(frameCapture);MediaActions.Children.Add(mediaFavorite);MediaActions.Children.Add(mediaMore);MediaActions.Children.Add(undoButton);MediaActions.Children.Add(mediaActionStrip);
             animate=false;
         }
         mediaFavorite!.Visibility=editor||standaloneMedia!=null?Visibility.Collapsed:Visibility.Visible;
-        mediaMore!.Visibility=Visibility.Visible;
+        mediaMore!.Visibility=Visibility.Visible;frameCapture!.Visibility=standaloneMedia==null&&clip.IndexId!=null?Visibility.Visible:Visibility.Collapsed;
         undoButton!.Visibility=editor?Visibility.Visible:Visibility.Collapsed;
         mediaFavorite.IsChecked=clip.Favorite;
         mediaFavorite.Content=InkGlyph(clip.Favorite?"starf":"star");
@@ -406,12 +407,14 @@ public partial class NativeWindow
     private void ShareMenu(FrameworkElement target)=>OpenMenu(target,"Share "+activeClip?.Title,BuildShareMenuItems(AppSettings.Current),300);
     internal List<object> BuildShareMenuItems(AppSettings settings)
     {
-        var profiles=SharingProfiles.Get(settings);
-        var defaultId=SharingProfiles.Default(settings).Id;
+        var profiles=SharingProfiles.GetPriorityOrder(settings);
+        var defaultId=SharingProfiles.SelectedDefaultId(settings);
+        // A missing custom default uses the legacy local fallback, not the first menu item.
+        var fallbackId = settings.ShareProfiles is not { Length: > 0 } ? SharingProfiles.Default(settings).Id : (Guid?)null;
         MenuItem Entry(SharingProfile profile)=>MenuEntry(profile.Name,profile.Id==defaultId?"check":"share",
             async()=>await ShareFromAnyModeAsync(profile),
             $"{profile.LimitMB:0.##} MB · stems mixed to one · runs in Jobs",
-            id:profile.Id==defaultId?"SharePrepare":"ShareProfile"+profile.Id.ToString("N"));
+            id:profile.Id==defaultId||profile.Id==fallbackId?"SharePrepare":"ShareProfile"+profile.Id.ToString("N"));
         var items=profiles.Take(5).Select(p=>(object)Entry(p)).ToList();
         if(profiles.Length>5)
         {
@@ -421,10 +424,11 @@ public partial class NativeWindow
             items.Add(more);
         }
         items.Add(new Separator());
+        if(!NativePreviewGate.Protected && Application.Current is App {NativeProduction:true} && standaloneMedia==null && activeClip!=null)items.Add(MenuEntry("Send saved clip to phone","share",async()=>await SendToPhoneAsync([activeClip.Id]),"Local network transfer",id:"SendClipToPhone"));
         items.Add(MenuEntry("Custom size...","share",async()=>await ShareCustomSizeAsync(),
             "One-time size limit; saved profiles stay unchanged",id:"ShareCustomSize"));
         if(mode!="Watch")items.Add(MenuEntry("Share saved original","share",async()=>await ShareSavedOriginalAsync(),
-            "Full saved recording with the default profile; ignores draft edits",id:"ShareSavedOriginal"));
+            "Full saved recording with the selected default or local fallback; ignores draft edits",id:"ShareSavedOriginal"));
         return items;
     }
     private async Task ShareCustomSizeAsync()
@@ -438,10 +442,13 @@ public partial class NativeWindow
     private async Task ShareSavedOriginalAsync()
     {
         if(activeClip is not {} clip||mediaLife==null||transition||modalDepth>0)return;
+        var profile=await PickDestinationFramingAsync(SharingProfiles.Default(AppSettings.Current));
+        if(profile==null||closed||activeClip?.Id!=clip.Id||mediaLife==null||transition)return;
         transition=true;
         try
         {
-            await MediaEditor.SubmitSavedShareAsync(clip.Id,SharingProfiles.Default(AppSettings.Current),mediaLife.Token);
+            var job=await MediaEditor.SubmitSavedShareAsync(clip.Id,profile,mediaLife.Token);
+            if(ShareDestinations.Get(profile.Destination) is {} target)_=CompleteDestinationAsync([Guid.ParseExact(job.Id,"N")],target);
             Notify("Original share copy queued. Open Jobs for actual status.");
         }
         catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Saved share submission failed",ex);Notify("Share was not queued.");}
@@ -734,27 +741,63 @@ public partial class NativeWindow
     private async Task QueueExportAsync(bool share,SharingProfile? profile=null,string? exportDestination=null,ExportSizeChoice? sizeChoice=null)
     {
         if(edit==null||activeClip==null||transition)return;
+        if(share)
+        {
+            var idBefore=activeClip.Id;var viewBefore=edit;
+            profile=await PickDestinationFramingAsync(profile??SharingProfiles.Default(AppSettings.Current));
+            if(profile==null||closed||transition||activeClip?.Id!=idBefore||!ReferenceEquals(edit,viewBefore))return;
+        }
          if(share&&edit.Selection.Ranges.Length>1&&!await ConfirmOperationOverlayAsync("Share one combined clip?","The share copy joins every part in order and repeats overlapping footage.","Prepare share copy",confirmId:"ConfirmCombinedShare"))return;
         transition=true;edit.FlushGesture();edit.IsEnabled=false;
         int queued=0;
+        var afterExport=share?AppSettings.ExportNothing:AppSettings.Current.NativeAfterExport;
+        var exportedJobs=new List<Guid>();
         try
         {
             if(!await SaveDraftAsync())return;
             var selection=edit.Selection;var id=activeClip.Id;var token=mediaLife!.Token;
+            bool mixAudio=AppSettings.Current.NativeExportMixAudio;
             if(!share&&exportDestination==null&&edit.SeparateOutputs)
             {
                 for(int i=0;i<selection.Ranges.Length;i++)
                 {
                     token.ThrowIfCancellationRequested();
-                    await MediaEditor.SubmitAsync(id,edit.Parts.Single(selection,i),token,false,i+1,sizeChoice:sizeChoice);
-                    queued++;
+                    var job=await MediaEditor.SubmitAsync(id,edit.Parts.Single(selection,i),token,false,i+1,sizeChoice:sizeChoice,mixAudio:mixAudio);
+                    exportedJobs.Add(Guid.ParseExact(job.Id,"N"));queued++;
                 }
             }
-            else{await MediaEditor.SubmitAsync(id,selection,token,share,shareProfile:profile,exportDestination:exportDestination,sizeChoice:sizeChoice);queued++;}
+            else{var job=await MediaEditor.SubmitAsync(id,selection,token,share,shareProfile:profile,exportDestination:exportDestination,sizeChoice:sizeChoice,mixAudio:mixAudio);exportedJobs.Add(Guid.ParseExact(job.Id,"N"));queued++;}
+            if(share&&ShareDestinations.Get((profile??SharingProfiles.Default(AppSettings.Current)).Destination) is {} target)_=CompleteDestinationAsync(exportedJobs.ToArray(),target);
+            if(afterExport!=AppSettings.ExportNothing)_=CompleteExportActionAsync(exportedJobs.ToArray(),afterExport);
             Notify($"{queued} {(share?"share":"export")} job(s) queued. Open Jobs for actual status.");
         }
         catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Native export submission failed",ex);Notify(queued==0?(ex is ExportException?ex.Message:"Export was not queued."):$"{queued} part job(s) queued before submission stopped. Check Jobs.");}
         finally{if(edit!=null)edit.IsEnabled=true;transition=false;}
+    }
+    private async Task CompleteExportActionAsync(Guid[] ids,string action)
+    {
+        // A queued job is not a publication receipt. Wait for every member of
+        // this export gesture, then hold exact output identities through handoff.
+        if(ids.Length==0||NativePreviewGate.Protected||Application.Current is not App {NativeProduction:true})return;
+        try
+        {
+            var tasks=ids.Select(MediaJobs.Current.CompletionFor).ToArray();
+            if(tasks.Any(t=>t==null))return;
+            var results=await Task.WhenAll(tasks.Select(t=>t!)).WaitAsync(lifetime.Token);
+            if(closed||closingPending||NativePreviewGate.Protected||Application.Current is not App {NativeProduction:true}||
+                results.Any(r=>r.State!=MediaJobState.Completed||!r.CanReveal))return;
+            if(!MediaJobs.Current.TryRevealOutputs(ids,paths=>{
+                if(action==AppSettings.ExportReveal)MediaJobReveal.Open(paths[0]);
+                else if(action==AppSettings.ExportCopy)
+                {
+                    var files=new System.Collections.Specialized.StringCollection();
+                    files.AddRange(paths);
+                    System.Windows.Clipboard.SetFileDropList(files);
+                }
+            }))Notify("Export saved, but the verified files are no longer available for the selected action.");
+        }
+        catch(OperationCanceledException)when(lifetime.IsCancellationRequested){}
+        catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Post-export action failed",ex);if(!closed)Notify("Export saved; the selected follow-up action could not be completed.");}
     }
     private void UpdatePlayback()
     {
@@ -1026,7 +1069,16 @@ public partial class NativeWindow
                     mode=="Watch"?lastEditorPreview:previewEdits,loopPart,watch?.EntireSource??false,standaloneMedia);
             if(fullscreen!=null)ToggleVideoFullscreen();await DisposeMediaAsync();return true;
         }
-        finally{transition=false;}
+        finally{transition=false;NotifyReplayViewerReleased();}
+    }
+    // Notify only after disposal actually completed and the UI transition settled.
+    private bool replayViewerReleased;
+    private void NotifyReplayViewerReleased()
+    {
+        if(!replayViewerReleased)return;
+        replayViewerReleased=false;
+        if(!closed&&!closingPending&&LiveRecorderAllowed)
+            QuickClip.Recording.ReplayAutoConsolidation.Current.NotifyViewerReleased();
     }
     private async Task DisposeMediaAsync(bool keepWatch=false)
     {
@@ -1063,19 +1115,30 @@ public partial class NativeWindow
             try{oldSurface?.Dispose();}
             finally{try{soundStage?.Dispose();}finally{if(soundTask!=null)await soundTask;}}
         }
+        replayViewerReleased|=oldPlayer!=null;
     }
     internal async Task<bool> RequestCloseAsync()
     {
         Dispatcher.VerifyAccess();
-        if(closed)return true;if(closingPending||libraryMutation||modalDepth>0)return false;closingPending=true;
+        if(closed)return true;if(closingPending)return false;closingPending=true;
         try
         {
             // Closing may reach this method synchronously from WPF's Closing event.
             // Always yield before any approved second Close, even with no active media.
             await Dispatcher.Yield(DispatcherPriority.Background);
             if(closed)return true;
+            // Dismiss only idle, clean overlays through their normal Cancel path.
+            // A confirmation or an unsaved draft must never be committed by Quit.
+            if(activeOverlay is {} overlay)
+            {
+                var recovery=recoveryIdle?.Task;
+                if(!overlay.RequestQuitDismiss())return false;
+                await overlay.Dismissed;
+                if(recovery!=null)await recovery;
+                await Dispatcher.Yield(DispatcherPriority.Background);
+            }
             if(libraryMutation||session.MutationActive||modalDepth>0||!await LeaveMediaAsync())return false;
-            await DrainGalleryHoverAsync();closingApproved=true;
+            await DrainGalleryHoverAsync();await DrainTrashWorkspaceAsync();closingApproved=true;
             try{Close();return closed;}
             finally{if(!closed)closingApproved=false;}
         }

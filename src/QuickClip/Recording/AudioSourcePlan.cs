@@ -17,7 +17,7 @@ internal sealed record AudioSourcePlan(
             return new(endpoints, [], false, false, false, endpoints.Count);
 
         IReadOnlyList<Microphones.Input> mics = settings.RecordMic
-            ? Microphones.Plan(settings.MicDeviceIds, getMicrophones())
+            ? PlanLegacyMicrophones(settings.MicDeviceIds, getMicrophones())
             : [];
         bool separateMics = settings.SeparateMicTracks && mics.Count > 1;
         bool splitChat = RecordingPresets.SplitChat(settings);
@@ -26,5 +26,24 @@ internal sealed record AudioSourcePlan(
             + (separateMics ? mics.Count : Math.Min(mics.Count, 1));
 
         return new(null, mics, separateMics, splitChat, splitMusic, audioTracks);
+    }
+
+    private static IReadOnlyList<Microphones.Input> PlanLegacyMicrophones(
+        IReadOnlyList<string> selections, IReadOnlyList<CaptureEngine.AudioDevice> devices)
+    {
+        if (!selections.Contains("")) return Microphones.Plan(selections, devices);
+
+        // Native capture reserves explicit IDs when resolving the default alias. Keep both
+        // slots, and give the reserved device's name to the explicit track.
+        var explicitIds = new HashSet<string>(selections, StringComparer.OrdinalIgnoreCase);
+        if (devices.Any(device => device.IsDefault != 0 && explicitIds.Contains(device.Id)))
+        {
+            devices = devices.Select(device =>
+            {
+                if (explicitIds.Contains(device.Id)) device.IsDefault = 0;
+                return device;
+            }).ToArray();
+        }
+        return Microphones.Plan(selections, devices);
     }
 }

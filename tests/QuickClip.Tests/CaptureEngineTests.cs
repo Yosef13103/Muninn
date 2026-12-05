@@ -521,71 +521,206 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
     [OptInFact("QUICKCLIP_TEST_OWNED_WINDOW")]
     public async Task Owned_window_fixed_graphics_capture_saves_only_generated_pixels()
     {
-        // Refuse unsafe output before opening a window or initializing capture.
-        var workspace = new DirectoryInfo(AppContext.BaseDirectory);
-        while (workspace != null && !Directory.Exists(Path.Combine(workspace.FullName, "3. Branches")))
-            workspace = workspace.Parent;
-        Assert.NotNull(workspace);
-        string evidence = Path.Combine(workspace!.FullName, "7. Evidence");
+        string evidence = Path.Combine(RequireOwnedWindowWorktree(), ".quickclip-local", "agent", "evidence");
         string clip = RequireOwnedWindowOutput(Environment.GetEnvironmentVariable("MUNINN_OWNED_WINDOW_OUTPUT"), evidence);
-        Assert.True(OwnedUtilityFixtureScope.Contained(Path.GetTempPath(), workspace.FullName));
         Assert.True(CaptureEngine.IsAvailable);
         CaptureEngine.Initialize();
         var monitor = Monitors.List().First(m => m.IsPrimary);
-        using var window = TestWindow.Show(monitor.Left + 120, monitor.Top + 120, 320, 240,
-            Colors.Blue, Colors.DarkBlue, topmost: true, showInTaskbar: true);
-        uint thread = OwnedWindowThread(window.Handle, out uint pid);
-        Assert.NotEqual(0u, thread);
-        Assert.Equal((uint)Environment.ProcessId, pid);
-        var owner = new WindowOwner(window.Handle, thread, pid, ProcessScan.StartTime(pid));
-        Assert.True(owner.Started > 0 && GameDetector.IsCurrent(owner));
-        string? device = null;
-        for (int attempt = 0; attempt < 20 && device == null; attempt++)
-        { device = Monitors.ForWindow(owner); if (device == null) await Task.Delay(100); }
-        Assert.NotNull(device);
-        var display = Assert.Single(Monitors.List(), m => m.DeviceName == device);
-        Assert.False(string.IsNullOrWhiteSpace(display.CaptureIdentity));
+        int x = monitor.Left + 80, y = monitor.Top + 80;
+        using var window = TestWindow.Show(x, y, 320, 240, Colors.Blue, Colors.DarkBlue, false, showInTaskbar: true);
+        using var cover = TestWindow.Show(x + 80, y + 40, 300, 200, Colors.Red, Colors.Red, true);
+        PlaceOwnedWindow(window, x, y, 320, 240);
+        PlaceOwnedWindow(cover, x + 80, y + 40, 300, 200);
+        var owner = GetOwnedWindowOwner(window);
+        string outputDirectory = Path.GetDirectoryName(clip)!;
+        var clips = new[] { clip, Path.Combine(outputDirectory, "owned-window-move.mp4"),
+            Path.Combine(outputDirectory, "owned-window-resize.mp4") };
 
         // The native fixed source branch passes hwnd=... to gfxcapture and never
         // calls Build() (monitor capture). No legacy null endpoint list.
         try
         {
-            var encoder = RecordingPresets.DefaultEncoder(await VideoEncoders.GetAvailableAsync());
-            Assert.NotNull(encoder);
-            output.WriteLine("Selected encoder: " + encoder.Id);
-            var started = CaptureEngine.StartWithStatus(display.DeviceName, "", 30, 320, 240,
-                encoder.Id, 2000, 192, 8, false, false, false, [], false, [],
-                new() { Backend = CaptureEngine.MonitorBackend.GameWindowGraphics, Diagnostics = 1 },
-                display.CaptureIdentity, owner, null);
-            Assert.Null(started.Error);
-            Assert.False(started.WindowUnavailable);
-            await Task.Delay(4200);
-            Assert.True(GameDetector.IsCurrent(owner));
-            Assert.False(CaptureEngine.VideoSourceLost());
-            Assert.Equal(1, CaptureEngine.GetStats().Running);
-            Assert.True(CaptureEngine.GetStats().BufferBytes > 0);
-            output.WriteLine(CaptureEngine.VideoDiagnostics());
-            Assert.Equal(clip, RequireOwnedWindowOutput(Path.GetDirectoryName(clip), evidence));
-            Assert.Null(CaptureEngine.Save(clip, 2, "Owned synthetic window"));
+            await StartOwnedWindowAsync(owner, monitor);
+            var first = await WaitForOwnedWindowFrameAsync();
+            var covered = await WaitForOwnedWindowFrameAsync(first, 3_200_000);
+            Assert.Null(CaptureEngine.Save(clips[0], 2, "Owned synthetic window covered"));
+
+            var beforeMove = await WaitForOwnedWindowFrameAsync(covered);
+            PlaceOwnedWindow(window, x + 36, y + 24, 320, 240);
+            Assert.Equal(monitor.DeviceName, Monitors.ForWindow(owner));
+            var moved = await WaitForOwnedWindowFrameAsync(beforeMove, 3_200_000);
+            Assert.Null(CaptureEngine.Save(clips[1], 2, "Owned synthetic window moved"));
+
+            var beforeResize = await WaitForOwnedWindowFrameAsync(moved);
+            PlaceOwnedWindow(window, x + 36, y + 24, 448, 252);
+            Assert.Equal(monitor.DeviceName, Monitors.ForWindow(owner));
+            await WaitForOwnedWindowFrameAsync(beforeResize, 3_200_000);
+            Assert.Null(CaptureEngine.Save(clips[2], 2, "Owned synthetic window resized"));
+            string diagnostics = CaptureEngine.VideoDiagnostics();
+            Assert.Contains("Windows Graphics Capture (window)", diagnostics);
+            output.WriteLine(diagnostics);
         }
         finally { CaptureEngine.Stop(); }
-        var info = await MediaInfo.ProbeAsync(clip);
-        Assert.NotNull(info.Video);
-        Assert.Equal((320, 240), (info.Video!.Width, info.Video.Height));
-        Assert.Empty(info.Audio);
-        Assert.InRange(info.Duration, 1.8, 3.5);
-        var (u, v) = await AverageChroma(clip);
-        output.WriteLine($"Generated blue source: U={u:0.0} V={v:0.0}, duration={info.Duration:0.000}");
-        Assert.True(u > 170 && v < 135, "Generated blue source chroma mismatch");
-        await MediaFixture.Run(["-xerror", "-i", clip, "-map", "0:v:0", "-f", "null", "-"]);
-        var (code, frames, error) = await Proc.RunAsync(Deps.FFmpeg!,
-            ["-v", "error", "-i", clip, "-map", "0:v:0", "-f", "framemd5", "-"]);
-        Assert.Equal(0, code);
-        Assert.True(string.IsNullOrWhiteSpace(error), error);
-        var distinct = frames.Split('\n').Where(line => !line.StartsWith("#") && line.Contains(','))
-            .Select(line => line.Split(',')[^1].Trim()).Distinct().Count();
-        Assert.True(distinct >= 2, $"Expected changing generated frames, observed {distinct} distinct hashes");
-        output.WriteLine($"Decoded unique frame hashes: {distinct}");
+
+        foreach (string phaseClip in clips)
+        {
+            var info = await MediaInfo.ProbeAsync(phaseClip);
+            Assert.NotNull(info.Video);
+            Assert.Equal((320, 240), (info.Video!.Width, info.Video.Height));
+            Assert.Empty(info.Audio);
+            Assert.InRange(info.Duration, 1.8, 3.5);
+            // The red covering window spans the source center in all phases. Crop away resize letterboxing.
+            var (u, v) = await AverageChroma(phaseClip, "crop=64:64,");
+            Assert.True(u > 170 && v < 135, $"{Path.GetFileName(phaseClip)}: generated blue source chroma mismatch");
+            var (code, frames, error) = await Proc.RunAsync(Deps.FFmpeg!,
+                ["-v", "error", "-xerror", "-i", phaseClip, "-map", "0:v:0", "-f", "framemd5", "-"]);
+            Assert.Equal(0, code);
+            Assert.True(string.IsNullOrWhiteSpace(error), error);
+            var distinct = frames.Split('\n').Where(line => !line.StartsWith("#") && line.Contains(','))
+                .Select(line => line.Split(',')[^1].Trim()).Distinct().Count();
+            Assert.True(distinct >= 2, $"Expected changing generated frames, observed {distinct} distinct hashes");
+            output.WriteLine($"{Path.GetFileName(phaseClip)}: U={u:0.0}, V={v:0.0}, duration={info.Duration:0.000}, unique frames={distinct}");
+        }
+
+        // A 16:9 source on the original 4:3 canvas adds a bottom bar only after resize.
+        const string bottomBand = "crop=64:12:128:220,";
+        var (beforeResizeU, _) = await AverageChroma(clips[1], bottomBand);
+        var (afterResizeU, afterResizeV) = await AverageChroma(clips[2], bottomBand);
+        Assert.True(beforeResizeU > 170, "The pre-resize bottom band should contain the blue source.");
+        Assert.InRange(afterResizeU, 120, 136);
+        Assert.InRange(afterResizeV, 120, 136);
+    }
+
+    [OptInTheory("QUICKCLIP_TEST_OWNED_WINDOW")]
+    [InlineData("minimize", (int)CaptureEngine.VideoLoss.WindowMinimized)]
+    [InlineData("hide", (int)CaptureEngine.VideoLoss.WindowHidden)]
+    [InlineData("cloak", (int)CaptureEngine.VideoLoss.WindowHidden)]
+    [InlineData("close", (int)CaptureEngine.VideoLoss.WindowChanged)]
+    [InlineData("display", (int)CaptureEngine.VideoLoss.WindowChanged)]
+    public async Task Owned_window_fixed_graphics_capture_retires_invalid_source(string transition, int expectedLoss)
+    {
+        RequireOwnedWindowWorktree();
+        Assert.True(CaptureEngine.IsAvailable);
+        CaptureEngine.Initialize();
+        var displays = Monitors.List();
+        var display = displays.First(m => m.IsPrimary);
+        using var window = TestWindow.Show(display.Left + 80, display.Top + 80, 320, 240,
+            Colors.Blue, Colors.DarkBlue, false, showInTaskbar: true);
+        PlaceOwnedWindow(window, display.Left + 80, display.Top + 80, 320, 240);
+        var owner = GetOwnedWindowOwner(window);
+        try
+        {
+            await StartOwnedWindowAsync(owner, display, testRefusals: transition == "display");
+            await WaitForOwnedWindowFrameAsync();
+            Assert.True(CaptureEngine.GetStats().BufferBytes > 0);
+            switch (transition)
+            {
+                case "minimize": window.Change(w => w.WindowState = System.Windows.WindowState.Minimized); break;
+                case "hide": window.Change(w => w.Hide()); break;
+                case "cloak":
+                    int cloak = 1;
+                    Assert.Equal(0, DwmSetWindowAttribute(window.Handle, 13 /* DWMWA_CLOAK */, in cloak, sizeof(int)));
+                    break;
+                case "close": window.Change(w => w.Close()); break;
+                case "display":
+                    var other = displays.FirstOrDefault(m => m.DeviceName != display.DeviceName);
+                    PlaceOwnedWindow(window, other?.Left + 8 ?? CaptureEngine.EnumOutputs().Max(m => m.Right) + 64,
+                        other?.Top + 8 ?? display.Top + 80, 320, 240);
+                    Assert.NotEqual(display.DeviceName, Monitors.ForWindow(owner));
+                    break;
+            }
+
+            var loss = CaptureEngine.VideoSourceLoss();
+            for (int attempt = 0; attempt < 30 && loss == CaptureEngine.VideoLoss.None; attempt++)
+            {
+                await Task.Delay(100);
+                loss = CaptureEngine.VideoSourceLoss();
+            }
+            Assert.Equal((CaptureEngine.VideoLoss)expectedLoss, loss);
+            Assert.Null(CaptureEngine.GetReplayEpochStatus(out _, out _));
+            Assert.Equal(0L, CaptureEngine.GetStats().BufferBytes);
+            Assert.False(CaptureEngine.HasVideoOutput());
+        }
+        finally { CaptureEngine.Stop(); }
+    }
+
+    private static string RequireOwnedWindowWorktree()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "QuickClip.slnx"))) root = root.Parent;
+        Assert.NotNull(root);
+        Assert.True(OwnedUtilityFixtureScope.Contained(Path.GetTempPath(), root.FullName),
+            "Owned HWND qualification requires a worktree-local temporary directory.");
+        return root.FullName;
+    }
+
+    private static WindowOwner GetOwnedWindowOwner(TestWindow window)
+    {
+        uint thread = OwnedWindowThread(window.Handle, out uint pid);
+        Assert.NotEqual(0u, thread);
+        Assert.Equal((uint)Environment.ProcessId, pid);
+        var owner = new WindowOwner(window.Handle, thread, pid, ProcessScan.StartTime(pid));
+        Assert.True(owner.Started > 0 && GameDetector.IsCurrent(owner));
+        return owner;
+    }
+
+    private static async Task StartOwnedWindowAsync(WindowOwner owner, MonitorInfo display, bool testRefusals = false)
+    {
+        Assert.Equal(display.DeviceName, Monitors.ForWindow(owner));
+        Assert.False(string.IsNullOrWhiteSpace(display.CaptureIdentity));
+        var encoder = RecordingPresets.DefaultEncoder(await VideoEncoders.GetAvailableAsync());
+        Assert.NotNull(encoder);
+        CaptureEngine.StartResult Start(WindowOwner source, string displayIdentity) => CaptureEngine.StartWithStatus(
+            display.DeviceName, "", 30, 320, 240, encoder.Id, 2000, 192, 8, false, false, false, [], false, [],
+            new() { Backend = CaptureEngine.MonitorBackend.GameWindowGraphics, Diagnostics = 1 }, displayIdentity, source, null);
+        if (testRefusals)
+        {
+            foreach (var (source, displayId) in new[]
+            {
+                (owner with { Started = owner.Started + 1 }, display.CaptureIdentity!),
+                (owner with { ThreadId = owner.ThreadId + 1 }, display.CaptureIdentity!),
+                (owner, "mismatched-owned-fixture-display")
+            })
+            {
+                var refused = Start(source, displayId);
+                Assert.NotNull(refused.Error);
+                Assert.False(refused.WindowUnavailable);
+                Assert.Equal(0, CaptureEngine.GetStats().Running);
+            }
+        }
+        Assert.Equal(new CaptureEngine.StartResult(null), Start(owner, display.CaptureIdentity!));
+    }
+
+    private static async Task<CaptureEngine.ReplayPosition> WaitForOwnedWindowFrameAsync(
+        CaptureEngine.ReplayPosition? before = null, long minimumAdvanceUs = 0)
+    {
+        long deadline = Environment.TickCount64 + 7_000;
+        while (Environment.TickCount64 < deadline)
+        {
+            Assert.Equal(CaptureEngine.VideoLoss.None, CaptureEngine.VideoSourceLoss());
+            if (CaptureEngine.GetReplayEpochStatus(out _, out _) is { } frame && frame.Sequence > 0)
+            {
+                if (before is not { } prior) return frame;
+                Assert.Equal((prior.Session, prior.Source), (frame.Session, frame.Source));
+                if (frame.Sequence > prior.Sequence && frame.FrameUs - prior.FrameUs >= minimumAdvanceUs) return frame;
+            }
+            await Task.Delay(100);
+        }
+        throw new TimeoutException("Owned WGC replay did not deliver advancing frames within seven seconds.");
+    }
+
+    private static void PlaceOwnedWindow(TestWindow window, int x, int y, int width, int height)
+    {
+        var previous = SetThreadDpiAwarenessContext(new IntPtr(-4)); // Per-monitor aware v2, physical coordinates
+        Assert.NotEqual(IntPtr.Zero, previous);
+        try
+        {
+            const uint NoZOrderOrActivation = 0x0014;
+            Assert.True(SetWindowPos(window.Handle, IntPtr.Zero, x, y, width, height, NoZOrderOrActivation));
+            Assert.True(GetWindowRect(window.Handle, out var bounds));
+            Assert.Equal((x, y, width, height), (bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top));
+        }
+        finally { SetThreadDpiAwarenessContext(previous); }
     }
 
     private static string RequireOwnedWindowOutput(string? target, string evidence)
@@ -620,10 +755,25 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowThreadProcessId")]
     private static extern uint OwnedWindowThread(IntPtr hwnd, out uint pid);
 
-    private static async Task<(double U, double V)> AverageChroma(string clip)
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct OwnedWindowRect { public int Left, Top, Right, Bottom; }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hwnd, out OwnedWindowRect rect);
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, in int value, int size);
+
+    private static async Task<(double U, double V)> AverageChroma(string clip, string prefix = "")
     {
         var (code, _, err) = await Proc.RunAsync(Deps.FFmpeg!,
-            ["-hide_banner", "-nostdin", "-i", clip, "-vf", "signalstats,metadata=mode=print", "-f", "null", "-"]);
+            ["-hide_banner", "-nostdin", "-i", clip, "-vf", prefix + "signalstats,metadata=mode=print", "-f", "null", "-"]);
         Assert.True(code == 0, err);
         double Average(string key) => System.Text.RegularExpressions.Regex.Matches(err, $@"lavfi\.signalstats\.{key}=([\d.]+)")
             .Select(m => double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)).DefaultIfEmpty(0).Average();
@@ -668,8 +818,14 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
     private sealed class TestWindow : IDisposable
     {
         private readonly System.Windows.Threading.Dispatcher _dispatcher;
+        private readonly System.Windows.Window _window;
 
-        private TestWindow(System.Windows.Threading.Dispatcher dispatcher, IntPtr handle) => (_dispatcher, Handle) = (dispatcher, handle);
+        private TestWindow(System.Windows.Window window)
+        {
+            _window = window;
+            _dispatcher = window.Dispatcher;
+            Handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        }
 
         public IntPtr Handle { get; }
 
@@ -688,13 +844,15 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
                 int n = 0;
                 CompositionTarget.Rendering += (_, _) => window.Background = brushes[n++ & 1];
                 window.Show();
-                ready.SetResult(new TestWindow(System.Windows.Threading.Dispatcher.CurrentDispatcher, new System.Windows.Interop.WindowInteropHelper(window).Handle));
+                ready.SetResult(new TestWindow(window));
                 System.Windows.Threading.Dispatcher.Run();
             }) { IsBackground = true };
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
             return ready.Task.GetAwaiter().GetResult();
         }
+
+        public void Change(Action<System.Windows.Window> change) => _dispatcher.Invoke(() => change(_window));
 
         public void Dispose() => _dispatcher.InvokeShutdown();
     }

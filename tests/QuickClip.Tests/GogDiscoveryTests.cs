@@ -7,7 +7,7 @@ public sealed class GogDiscoveryTests : IDisposable
     private readonly DirectoryInfo _fixture = Directory.CreateTempSubdirectory("quickclip-gog-");
 
     [Fact]
-    public async Task Opt_in_discovers_base_products_once_and_never_executes_files()
+    public async Task Store_enable_with_auto_scan_off_requires_explicit_scan_and_never_executes_files()
     {
         string game = Install("Moon");
         string exe = Path.Combine(game, "Moon.exe");
@@ -29,6 +29,11 @@ public sealed class GogDiscoveryTests : IDisposable
         coordinator.Start();
         state = state with { DiscoverGog = true };
         await coordinator.SettingsChangedAsync();
+        Assert.Equal(0, reads);
+        Assert.Empty(GameCatalogRuntime.Rows(state));
+        await coordinator.RequestAsync(); // periodic/ordinary request must also respect opt-out
+        Assert.Equal(0, reads);
+        await coordinator.RequestAsync(manual: true, sourceKey: new CatalogScope(CatalogSource.Gog).Key);
 
         var row = Assert.Single(GameCatalogRuntime.Rows(state));
         Assert.Equal("gog:7001", row.Id);

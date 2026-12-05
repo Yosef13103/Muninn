@@ -36,6 +36,25 @@ public sealed class DiscordGroupPolicyTests
     }
 
     [Fact]
+    public void Minimized_discord_after_game_handoff_waits_until_a_selected_window_is_drawable()
+    {
+        var main=Window(1);var popout=Window(2);
+        var policy=new DiscordGroupPolicy();
+        var sample=Probe(main,popout) with { MainCandidates=[main],Visible=[main,popout] };
+        var group=policy.Decide(true,DiscordCaptureMode.WhileOpen,true,false,false,ActivityState.Unknown,
+            sample,true,_=>true);
+        Assert.Equal(DiscordGroupStatus.Eligible,group.Status);
+        Assert.False(DiscordGroupPolicy.CanStartWithDrawable(group,_=>false));
+        Assert.True(DiscordGroupPolicy.CanStartWithDrawable(group,w=>w==main));
+        Assert.True(DiscordGroupPolicy.CanStartWithDrawable(group,w=>w==popout));
+        Assert.False(DiscordGroupPolicy.CanStartWithDrawable(
+            new(DiscordGroupStatus.Eligible,[],PlaceholderOnly:true),_=>true));
+        Assert.False(DiscordGroupPolicy.CanStartWithDrawable(new(DiscordGroupStatus.Waiting,[main]),_=>true));
+        var mainOnly=DiscordGroupPolicy.ApplySelection(group,DiscordCompositionOptions.Default with {DiscordIncludePopouts=false});
+        Assert.False(DiscordGroupPolicy.CanStartWithDrawable(mainOnly,w=>w==popout));
+    }
+
+    [Fact]
     public void Hidden_unseen_or_ambiguously_classified_windows_do_not_choose_a_main()
     {
         var policy = new DiscordGroupPolicy();

@@ -131,6 +131,7 @@ internal static unsafe partial class Program
     {
         try
         {
+            if ((File.GetAttributes(runtime) & FileAttributes.ReparsePoint) != 0) return "failed trial-reparse";
             var expected=TrialPins.Select(p=>p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             // Enumerate without following reparse points; reject any unexpected path.
             var dirs=new Stack<string>();

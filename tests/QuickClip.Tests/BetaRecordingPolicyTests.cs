@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using QuickClip.Recording;
-using QuickClip.Recording.Obs;
 using QuickClip.Shell;
 using Backend = QuickClip.Recording.CaptureEngine.MonitorBackend;
 
@@ -66,33 +65,6 @@ public sealed class BetaRecordingPolicyTests
         Assert.Equal("permission revoked", result.Error);
     }
 
-    [Theory]
-    [InlineData(true, true, 2)]
-    [InlineData(true, false, 1)]
-    [InlineData(false, true, 1)]
-    public void Ordinary_auto_skips_blocked_obs_and_only_uses_dxgi_after_definite_window_refusal(bool refused, bool grant, int count)
-    {
-        var calls = new List<Backend>();
-        var result = ObsAutomaticAdmission.Start(true, () => null,
-            () => new(ObsAutomaticDecisionKind.Unavailable, ObsAutomaticAdmission.TransportRefusal),
-            _ => throw new InvalidOperationException("OBS must stay blocked"),
-            () => grant ? null : "display not allowed",
-            method =>
-            {
-                calls.Add(method);
-                return method == Backend.GameWindowGraphics ? new("window failed", WindowUnavailable: refused) : default;
-            });
-        Assert.Equal(count, calls.Count);
-        Assert.Equal(Backend.GameWindowGraphics, calls[0]);
-        if (count == 2)
-        {
-            Assert.Equal(Backend.GameDisplayFallback, calls[1]);
-            Assert.Null(result.Error);
-        }
-        else Assert.NotNull(result.Error);
-        Assert.False(ObsAutomaticAdmission.OrdinaryTransportAvailable);
-    }
-
     [Fact]
     public void Explicit_dxgi_requires_individual_permission_and_never_falls_back()
     {
@@ -110,7 +82,7 @@ public sealed class BetaRecordingPolicyTests
     }
 
     [Fact]
-    public void Quality_recommendation_is_capability_based_atomic_and_off_only()
+    public void Quality_recommendation_is_capability_based_atomic_and_allowed_while_armed_without_capture()
     {
         var settings = new AppSettings { RecordingEnabled = false, RecordResolution = 2160, RecordFps = 60,
             RecordQuality = RecordingQuality.Ultra, RecordEncoder = "", CaptureCursor = false };
@@ -127,6 +99,7 @@ public sealed class BetaRecordingPolicyTests
         Assert.False(Recorder.ChangeRecommendedQuality(settings, before, recommended with { Fps = 60 }, caps, false, Persist).Accepted);
         Assert.False(Recorder.ChangeRecommendedQuality(settings, before, recommended, caps, false, _ => false).Accepted);
         Assert.Equal(before, RecordingQualityPreferences.Read(settings));
+        settings.RecordingEnabled = true; // armed but not capturing
         Assert.True(Recorder.ChangeRecommendedQuality(settings, before, recommended, caps, false, Persist).Accepted);
         Assert.Equal(recommended, RecordingQualityPreferences.Read(AppSettings.Parse(settings.ToJson())));
         Assert.False(settings.CaptureCursor);

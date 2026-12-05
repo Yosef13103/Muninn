@@ -427,17 +427,92 @@ internal sealed partial class NativeSettingsView
         var host = App.Host!;
         bool Admitted() => NativeWindow.LiveRecorderAllowed && ReferenceEquals(App.Host, host) &&
             IsLoaded && IsVisible && Window.GetWindow(this) is NativeWindow;
-        var panel = CreateRecordingFolderControls(Admitted, () => settings.ClipsFolder,
+        var keep = new System.Windows.Controls.CheckBox { Content="Keep previous folder in Gallery when changing location",
+            IsChecked=true, Margin=new Thickness(0,4,0,8) };
+        AutomationProperties.SetAutomationId(keep,"KeepPreviousRecordingFolder");
+        var sources = new StackPanel { Margin=new Thickness(0,8,0,0) };
+        var sourceStatus=RecordingStatus("RetainedRecordingFolderResult");
+        var wrapper=new StackPanel();
+        var diskWarning=Note("This destination is backed by hard disks. Saving and combining clips may take longer, especially during other disk activity.");
+        AutomationProperties.SetAutomationId(diskWarning,"RecordingDestinationHddWarning");
+        diskWarning.SetResourceReference(TextBlock.ForegroundProperty,"Warn");
+        diskWarning.Visibility=Visibility.Collapsed;
+        CancellationTokenSource? diskProbe=null;
+        async Task RefreshDiskWarningAsync()
+        {
+            diskProbe?.Cancel();
+            var probe=new CancellationTokenSource();diskProbe=probe;
+            diskWarning.Visibility=Visibility.Collapsed;
+            string destination=settings.ClipsFolder;
+            try
+            {
+                bool confirmed=await QuickClip.Library.RecordingDestinationMedia.IsConfirmedHddAsync(destination,probe.Token);
+                if(ReferenceEquals(diskProbe,probe)&&!probe.IsCancellationRequested&&wrapper.IsLoaded&&Admitted()&&
+                    QuickClip.Library.SavedRecordingFolders.Paths.Equals(destination,settings.ClipsFolder))
+                    diskWarning.Visibility=confirmed?Visibility.Visible:Visibility.Collapsed;
+            }
+            catch(OperationCanceledException){}
+            finally{if(ReferenceEquals(diskProbe,probe))diskProbe=null;probe.Dispose();}
+        }
+        wrapper.Loaded+=async(_,_)=>await RefreshDiskWarningAsync();
+        wrapper.Unloaded+=(_,_)=>diskProbe?.Cancel();
+        bool sourceBusy=false,keepConfirmed=true;
+        void RefreshSources()
+        {
+            sources.Children.Clear();
+            var roots=QuickClip.Library.SavedRecordingFolders.Additional(settings);
+            sources.Children.Add(Note(roots.Length==0?"No additional Gallery folders.":"Additional Gallery folders"));
+            foreach(var source in roots)
+            {
+                var item=new DockPanel { Margin=new Thickness(0,4,0,4), LastChildFill=true };
+                var remove=ActionButton("Remove from Gallery","RemoveRecordingFolder:"+source);
+                DockPanel.SetDock(remove,Dock.Right);item.Children.Add(remove);
+                var pathLabel=Note(source);pathLabel.TextWrapping=TextWrapping.Wrap;item.Children.Add(pathLabel);
+                remove.Click+=async(_,_)=>{
+                    if(sourceBusy||!Admitted()||!sources.IsEnabled||Window.GetWindow(this) is not NativeWindow owner)return;
+                    sourceBusy=true;wrapper.IsEnabled=false;
+                    var expected=settings.ClipsFolder;
+                    try
+                    {
+                        if(!await owner.ConfirmOperationOverlayAsync("Remove Gallery folder?",
+                            $"Stop showing recordings from this folder:\n{source}\n\nFiles remain on disk. Nothing is deleted.",
+                            "Remove from Gallery",warning:false,confirmId:"ConfirmRemoveRecordingFolder"))return;
+                        if(!Admitted())return;
+                        bool accepted=await host.RequestRemoveRecordingSourceAsync(expected,source);
+                        sourceStatus.Text=accepted?"Folder removed from Gallery. Media was not deleted.":"Folder removal not confirmed.";
+                        sourceStatus.SetResourceReference(TextBlock.ForegroundProperty,accepted?"Ok":"Err");
+                        if(accepted){RefreshSources();owner.RequestRecorderLibraryRefresh();}
+                    }
+                    catch(Exception ex)
+                    {
+                        Log.Failure(DiagnosticCategory.Settings,"Additional Gallery folder removal failed",ex);
+                        sourceStatus.Text="Could not remove the Gallery folder.";
+                        sourceStatus.SetResourceReference(TextBlock.ForegroundProperty,"Err");
+                    }
+                    finally{sourceBusy=false;wrapper.IsEnabled=true;}
+                };
+                sources.Children.Add(item);
+            }
+        }
+        var panel = CreateRecordingFolderControls(()=>Admitted()&&!sourceBusy, () => settings.ClipsFolder,
             original => Admitted() && Window.GetWindow(this) is NativeWindow pickerOwner
                 ? ChooseRecordingFolderAsync(pickerOwner, original)
                 : Task.FromResult<string?>(null),
-            async folder => Admitted() && Window.GetWindow(this) is NativeWindow window &&
-                await window.ConfirmOperationOverlayAsync("Change recordings location?",
-                    $"New clips will use this folder:\n{folder}\n\nExisting recordings stay in place and the previous folder remains a Gallery source.",
-                    "Change and keep old folder", warning: true, confirmId: "ConfirmRecordingFolderChange"),
-            host.RequestRecordingFolderAsync,
-            () => { if (Admitted() && Window.GetWindow(this) is NativeWindow window) window.RequestRecorderLibraryRefresh(); });
-        Row(group, "Clips", "Choose a local writable recording destination. Existing media is never moved.", panel);
+            async folder =>
+            {
+                keepConfirmed=keep.IsChecked==true;
+                return Admitted() && Window.GetWindow(this) is NativeWindow window &&
+                    await window.ConfirmOperationOverlayAsync("Change recordings location?",
+                        $"New clips will use this folder:\n{folder}\n\nExisting recordings stay in place. "+
+                        (keepConfirmed?"The previous folder remains a Gallery source.":"The previous folder will no longer appear in Gallery."),
+                        keepConfirmed?"Change and keep old folder":"Change without old folder", warning:true,confirmId:"ConfirmRecordingFolderChange");
+            },
+            (expected,folder)=>host.RequestRecordingFolderAsync(expected,folder,keepConfirmed),
+            () => {RefreshSources();_=RefreshDiskWarningAsync();if (Admitted() && Window.GetWindow(this) is NativeWindow window) window.RequestRecorderLibraryRefresh();},
+            busy=>{keep.IsEnabled=!busy;sources.IsEnabled=!busy;});
+        wrapper.Children.Add(keep);wrapper.Children.Add(panel);wrapper.Children.Add(diskWarning);wrapper.Children.Add(sources);wrapper.Children.Add(sourceStatus);
+        RefreshSources();
+        Row(group, "Clips", "Choose a local writable recording destination. Existing media is never moved.", wrapper);
     }
 
     // Use the native Explorer folder picker owned by Muninn. Yield before opening
@@ -497,7 +572,7 @@ internal sealed partial class NativeSettingsView
     // The same controls run with the admitted host or disposable test delegates.
     internal FrameworkElement CreateRecordingFolderControls(Func<bool> admitted, Func<string> readFolder,
         Func<string, Task<string?>> pickFolder, Func<string, Task<bool>> confirm, Func<string, string, Task<bool>> save,
-        Action refreshLibrary)
+        Action refreshLibrary, Action<bool>? onBusy = null)
     {
         var panel = new StackPanel { MinWidth = 240 };
         var location = Note(readFolder());
@@ -511,6 +586,7 @@ internal sealed partial class NativeSettingsView
             if (busy || !admitted()) return;
             busy = true;
             choose.IsEnabled = false;
+            onBusy?.Invoke(true);
             status.Text = "Choosing folder...";
             status.SetResourceReference(TextBlock.ForegroundProperty,"Fg2");
             try
@@ -550,6 +626,7 @@ internal sealed partial class NativeSettingsView
             {
                 busy = false;
                 choose.IsEnabled = true;
+                onBusy?.Invoke(false);
             }
         };
         return panel;

@@ -25,7 +25,16 @@ internal sealed class AppSettings
     public string Encoder { get; set; } = "";                    // the last one picked, used for the original's codec
     public double TargetSizeMB { get; set; } = 25;
     public int AudioBitrate { get; set; } = 192;
-    public bool MergeAudio { get; set; }                         // no longer remembered: the editor always starts unmerged
+    public bool MergeAudio { get; set; }                         // legacy editor state; not a native export default
+    // Default ordinary native export behaviour; Share and reversible replacement retain their own contracts.
+    public bool NativeExportMixAudio { get; set; } = true;
+    internal const string ExportNothing = "Nothing", ExportReveal = "Show in folder", ExportCopy = "Copy to clipboard";
+    private string _nativeAfterExport = ExportNothing;
+    public string NativeAfterExport
+    {
+        get => _nativeAfterExport;
+        set => _nativeAfterExport = value is ExportReveal or ExportCopy ? value : ExportNothing;
+    }
     public bool Loop { get; set; } = !AppProfile.IsPersonal;
     // Personal: start the verified Editor preview after a Gallery open (owner preference, opt-out).
     public bool NativeDenseLayout { get; set; }
@@ -88,6 +97,9 @@ internal sealed class AppSettings
             if (!value) Interlocked.Increment(ref _recordingDisableRevision);
         }
     }
+    // Legacy eligibility alone is not consent to automatically record a desktop.
+    public string PersistentDesktopDisplay { get; set; } = "";
+    internal bool PersistentDesktopEnabled => !string.IsNullOrWhiteSpace(PersistentDesktopDisplay);
     internal bool AllowsManualDesktop(int revision) =>
         RecordingEnabled && DesktopCaptureEnabled && revision == RecordingDisableRevision;
     public int GalleryThumbnailWidth { get; set; } = 440; // Ctrl+wheel in Gallery: 180–800 WPF pixels
@@ -101,17 +113,31 @@ internal sealed class AppSettings
     public string RecordEncoder { get; set; } = "";             // empty = newest GPU codec available
     public CaptureEngine.MonitorBackend CaptureBackend { get; set; }
     public AutomaticGameCaptureSource AutomaticGameCaptureSource { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonConverter(typeof(AutomaticObsFallbackConverter))]
+    public AutomaticObsFallback? AutomaticObsFallback { get; set; }
     public string? Windows10GameDisplayIdentity { get; set; }
     public CaptureEngine.NvencSpeed NvencPreset { get; set; } = AppProfile.IsPersonal
         ? CaptureEngine.NvencSpeed.FastestP2 : CaptureEngine.NvencSpeed.BalancedP4;
     public bool RecordingDiagnostics { get; set; }
     public int BufferSeconds { get; set; } = 60;
+    public bool SuspendMinimizedGames { get; set; } = true;
+    public bool LinkMinimizedTimeoutToReplay { get; set; } = true;
+    public int MinimizedGameTimeoutSeconds { get; set; } = 60;
     internal const int MinimumCombinedReplaySeconds = 30;
     internal const int MaximumCombinedReplaySecondsLimit = 3600;
     internal const int DefaultCombinedReplaySeconds = 600;
 
     [JsonConverter(typeof(ReplayOverlapModeConverter))]
     public ReplayOverlapMode OverlapMode { get; set; } = ReplayOverlapMode.Separate;
+
+    // Independent of Recently Deleted. Missing/unknown values always keep originals.
+    private int _combinedOriginalRetentionDays = -1;
+    public int CombinedOriginalRetentionDays
+    {
+        get => _combinedOriginalRetentionDays;
+        set => _combinedOriginalRetentionDays = value is -1 or 0 or 1 or 7 or 30 ? value : -1;
+    }
 
     private int _maximumCombinedReplaySeconds = DefaultCombinedReplaySeconds;
     public int MaximumCombinedReplaySeconds
@@ -136,6 +162,7 @@ internal sealed class AppSettings
     // Explicit opt-in for the Windows 10 experimental cloaked DWM mirror.
     // Does not alter standard WGC or Windows 11 capture.
     public bool DiscordCloakedMirror { get; set; }
+    public bool DiscordBorderChoiceMade { get; set; }
     public Recording.Companion.DiscordCaptureMode DiscordCaptureMode { get; set; } =
         Recording.Companion.DiscordCaptureMode.DuringCalls;
 
@@ -338,7 +365,7 @@ internal sealed class AppSettings
         if (AppProfile.IsPersonal)
         {
             var active = Themes.ThemeResources.ReadSaved(settings.CustomThemeJson);
-            if (active != null && !active.ReadabilityWarnings().Any())
+            if (active is { CanApply: true })
                 settings.CustomThemeJson = Themes.SavedThemes.Encode(active);
             settings.SavedCustomThemes = Themes.SavedThemes.Normalize(settings.SavedCustomThemes, settings.CustomThemeJson);
         }
@@ -437,23 +464,51 @@ internal sealed class AppSettings
             writer.WriteStringValue(Enum.GetName(value) ?? nameof(ReplayOverlapMode.Separate));
     }
 
+    internal sealed class AutomaticObsFallbackConverter : JsonConverter<AutomaticObsFallback?>
+    {
+        public override bool HandleNull => true;
+
+        public override AutomaticObsFallback? Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+        {
+            // Missing remains null. An explicit invalid value must never activate the legacy route.
+            if (reader.TokenType == JsonTokenType.String && reader.GetString() is { } text)
+            {
+                if (text.Equals(nameof(Recording.AutomaticObsFallback.None), StringComparison.OrdinalIgnoreCase))
+                    return Recording.AutomaticObsFallback.None;
+                if (text.Equals(nameof(Recording.AutomaticObsFallback.GameWindow), StringComparison.OrdinalIgnoreCase))
+                    return Recording.AutomaticObsFallback.GameWindow;
+                if (text.Equals(nameof(Recording.AutomaticObsFallback.WholeDisplay), StringComparison.OrdinalIgnoreCase))
+                    return Recording.AutomaticObsFallback.WholeDisplay;
+            }
+            if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int number) && number is >= 0 and <= 2)
+                return (Recording.AutomaticObsFallback)number;
+            reader.Skip();
+            return Recording.AutomaticObsFallback.Unknown;
+        }
+
+        public override void Write(Utf8JsonWriter writer, AutomaticObsFallback? value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(value is { } selected ? Enum.GetName(selected) ?? "Unknown" : "Unknown");
+    }
+
     /// <summary>Debug runs that point QuickClip at test folders must not overwrite the real settings.</summary>
     internal static bool SaveDisabled { get; set; }
 
     public void Save() => TrySave();
 
-    internal bool TrySave(bool? recordingEnabled = null, CameraOptions? camera = null, AudioRoutingPreferences? audioRouting = null, RecordingEncoderPreferences? encoder = null, bool? recordingDiagnostics = null, Shell.RecordingStartupPreferences? startup = null, bool? desktopCaptureEnabled = null, RecordingQualityPreferences? recommendedQuality = null)
+    internal bool TrySave(bool? recordingEnabled = null, CameraOptions? camera = null, AudioRoutingPreferences? audioRouting = null, RecordingEncoderPreferences? encoder = null, bool? recordingDiagnostics = null, Shell.RecordingStartupPreferences? startup = null, bool? desktopCaptureEnabled = null, RecordingQualityPreferences? recommendedQuality = null, AutomaticObsFallback? automaticObsFallback = null, string? persistentDesktopDisplay = null)
     {
         if (SaveDisabled)
         {
             if (recordingEnabled is { } inMemory) RecordingEnabled = inMemory;
             if (desktopCaptureEnabled is { } desktopInMemory) DesktopCaptureEnabled = desktopInMemory;
+            if (persistentDesktopDisplay != null) PersistentDesktopDisplay = persistentDesktopDisplay;
             if (camera != null) Camera = camera;
             audioRouting?.Write(this);
             encoder?.Write(this);
             if (recordingDiagnostics is { } diagnostics) RecordingDiagnostics = diagnostics;
             startup?.Write(this);
             recommendedQuality?.Write(this);
+            if (automaticObsFallback is { } fallback) AutomaticObsFallback = fallback;
             return true;
         }
         string? staged = null;
@@ -463,26 +518,30 @@ internal sealed class AppSettings
             lock (JsonOptions)
             {
                 staged = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                var snapshot = recordingEnabled.HasValue || camera != null || audioRouting != null || encoder != null || recordingDiagnostics.HasValue || startup != null || desktopCaptureEnabled.HasValue || recommendedQuality != null ? (AppSettings)MemberwiseClone() : this;
+                var snapshot = recordingEnabled.HasValue || camera != null || audioRouting != null || encoder != null || recordingDiagnostics.HasValue || startup != null || desktopCaptureEnabled.HasValue || recommendedQuality != null || automaticObsFallback.HasValue || persistentDesktopDisplay != null ? (AppSettings)MemberwiseClone() : this;
                 if (recordingEnabled is { } enabled) snapshot.RecordingEnabled = enabled;
                 if (desktopCaptureEnabled is { } desktop) snapshot.DesktopCaptureEnabled = desktop;
+                if (persistentDesktopDisplay != null) snapshot.PersistentDesktopDisplay = persistentDesktopDisplay;
                 if (camera != null) snapshot.Camera = camera;
                 audioRouting?.Write(snapshot);
                 encoder?.Write(snapshot);
                 if (recordingDiagnostics is { } diagnostics) snapshot.RecordingDiagnostics = diagnostics;
                 startup?.Write(snapshot);
                 recommendedQuality?.Write(snapshot);
+                if (automaticObsFallback is { } fallback) snapshot.AutomaticObsFallback = fallback;
                 File.WriteAllText(staged, snapshot.ToJson());
                 File.Move(staged, FilePath, overwrite: true);
                 staged = null;
                 if (recordingEnabled is { } committed) RecordingEnabled = committed;
                 if (desktopCaptureEnabled is { } desktopCommitted) DesktopCaptureEnabled = desktopCommitted;
+                if (persistentDesktopDisplay != null) PersistentDesktopDisplay = persistentDesktopDisplay;
                 if (camera != null) Camera = camera;
                 audioRouting?.Write(this);
                 encoder?.Write(this);
                 if (recordingDiagnostics is { } committedDiagnostics) RecordingDiagnostics = committedDiagnostics;
                 startup?.Write(this);
                 recommendedQuality?.Write(this);
+                if (automaticObsFallback is { } committedFallback) AutomaticObsFallback = committedFallback;
             }
             return true;
         }

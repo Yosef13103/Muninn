@@ -8,10 +8,19 @@ namespace QuickClip.Library;
 internal sealed partial class LibraryIndex
 {
     private Task<T> RunReplayStorageChange<T>(CancellationToken token,
-        Func<ReplayStorageJournal, CancellationToken, T> operation) =>
+        Func<ReplayStorageJournal, CancellationToken, T> operation, Func<string>? failureStage = null) =>
         Run(token, cancellation =>
         {
-            try { return operation(new(_database), cancellation); }
+            try { return operation(NewReplayJournal(), cancellation); }
+            catch (Exception ex) when (failureStage != null && ex is not OperationCanceledException)
+            {
+                string code = ex is SqliteException sqlite
+                    ? $"SQLite {sqlite.SqliteErrorCode}/{sqlite.SqliteExtendedErrorCode}"
+                    : $"0x{ex.HResult:X8}";
+                Log.Essential(DiagnosticCategory.Library,
+                    $"Combined replay transaction failed during {failureStage()} ({ex.GetType().Name}, {code}).");
+                throw;
+            }
             finally { RecoverReplayStorageAfterMutation(); }
         });
 
@@ -115,10 +124,10 @@ internal sealed partial class LibraryIndex
                 WHERE c.id=$id AND r.availability=0;
                 """, ("$id", Id(clipId))) as string
                 ?? throw new LibraryConflictException("The Gallery location is unavailable.");
-            return ReplayStorageJournal.PrepareDirectory(root);
+            return ReplayStorageJournal.PrepareManagedDirectory(root);
         });
 
-    internal bool ReplayStoragePending => new ReplayStorageJournal(_database).Pending;
+    internal bool ReplayStoragePending => NewReplayJournal().Pending;
 
     internal Task<string> NextCombinedReplayPathAsync(string folder, CancellationToken token) =>
         Run(token, cancellation =>
@@ -139,14 +148,14 @@ internal sealed partial class LibraryIndex
     internal Task<Dictionary<string, MediaSource>> ReadRetainedReplayInputsAsync(Guid predecessor, CancellationToken token) =>
         Run(token, _ =>
         {
-            var journal = new ReplayStorageJournal(_database);
+            var journal = NewReplayJournal();
             journal.RecoverIfPending();
             using var db = _database.Open();
             using var command = Command(db, null, """
                 SELECT c.path,k.retained_path,m.created_ticks,m.modified_ticks,m.bytes,m.file_id
                 FROM replay_union_members m JOIN replay_unions u ON u.clip_id=m.union_id
                     JOIN clips c ON c.id=m.clip_id JOIN replay_retained_media k ON k.clip_id=c.id
-                WHERE u.active=1 AND u.clip_id=$id AND c.file_id=m.file_id AND c.created_ticks=m.created_ticks
+                WHERE u.active=1 AND u.cleanup_started=0 AND u.clip_id=$id AND c.file_id=m.file_id AND c.created_ticks=m.created_ticks
                     AND c.modified_ticks=m.modified_ticks AND c.bytes=m.bytes;
                 """, ("$id", Id(predecessor)));
             using var rows = command.ExecuteReader();
@@ -197,7 +206,7 @@ internal sealed partial class LibraryIndex
 
     private void RecoverReplayStorageAfterMutation()
     {
-        try { new ReplayStorageJournal(_database).RecoverIfPending(); }
+        try { NewReplayJournal().RecoverIfPending(); }
         catch (Exception ex) when (LibraryFiles.IsAccessError(ex) ||
             ex is ExportException or LibraryConflictException or SqliteException or System.Text.Json.JsonException)
         {

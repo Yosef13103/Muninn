@@ -22,10 +22,12 @@ public sealed class NativeOwnerFeedbackTests
     [InlineData(86399,"23 hours ago",true)]
     [InlineData(86400,"yesterday",false)]
     [InlineData(172800,"2 days ago",false)]
-    public void Relative_age_and_badge_use_file_creation_time(int seconds,string expected,bool fresh)
+    public void Relative_age_uses_capture_time_and_badge_uses_file_creation_time(int seconds,string expected,bool fresh)
     {
         var now=new DateTime(2026,11,28,10,0,0,DateTimeKind.Utc);
-        var clip=new ClipDto("id","title","Game","2001-01-01T00:00:00Z",2,100,false,false,[],null){FileCreatedAtUtc=now.AddSeconds(-seconds)};
+        var captured=new DateTimeOffset(now.AddSeconds(-seconds));
+        var clip=new ClipDto("id","title","Game",captured.ToString("O"),2,100,false,false,[],null){FileCreatedAtUtc=now.AddSeconds(-seconds),CaptureInstant=captured};
+        Assert.Equal(expected,NativeWindow.GalleryAge(clip with {FileCreatedAtUtc=now.AddDays(-9)},now));
         Assert.Equal(expected,NativeWindow.GalleryAge(clip,now));
         Assert.Equal(fresh,NativeWindow.GalleryIsNew(clip,now));
         Assert.False(NativeWindow.GalleryIsNew(clip with {FileCreatedAtUtc=default},now));

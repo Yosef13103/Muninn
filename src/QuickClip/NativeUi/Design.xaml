@@ -14,6 +14,10 @@
     <SolidColorBrush x:Key="Frame"   Color="#0E0E10"/>
     <SolidColorBrush x:Key="Side"    Color="#131315"/>
     <SolidColorBrush x:Key="Panel"   Color="#19191C"/>
+    <SolidColorBrush x:Key="WorkspaceSharedPaint" Color="Transparent"/>
+    <SolidColorBrush x:Key="WorkspaceCanvas" Color="#19191C"/>
+    <SolidColorBrush x:Key="WorkspaceSidebar" Color="#131315"/>
+    <SolidColorBrush x:Key="WorkspaceDrawer" Color="#131315"/>
     <SolidColorBrush x:Key="Raised"  Color="#212125"/>
     <SolidColorBrush x:Key="Raised2" Color="#28282D"/>
     <SolidColorBrush x:Key="Press"   Color="#303036"/>

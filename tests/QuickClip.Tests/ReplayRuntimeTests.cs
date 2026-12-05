@@ -249,6 +249,58 @@ public sealed class ReplayRuntimeTests
         Assert.Equal(42, await request);
     }
 
+    [Fact]
+    public async Task Save_gate_captures_admitted_boundary_on_caller_before_dispatch_and_never_for_duplicates()
+    {
+        var gate = new ReplaySaveGate();
+        int requestThread = Environment.CurrentManagedThreadId;
+        int captured = 0;
+        int endpoint = 17;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var running = gate.RunAsync<int>(async () =>
+        {
+            await release.Task;
+            return captured;
+        }, CancellationToken.None, admit: () =>
+        {
+            Assert.Equal(requestThread, Environment.CurrentManagedThreadId);
+            captured = endpoint;
+            return true;
+        });
+        Assert.Equal(17, captured);
+        endpoint = 42;
+        Assert.Null(await gate.RunAsync<int>(() => throw new InvalidOperationException("Duplicate dispatched"),
+            CancellationToken.None, admit: () => throw new InvalidOperationException("Duplicate admitted")));
+        release.SetResult();
+        Assert.Equal(17, await running);
+        Assert.Null(await gate.RunAsync<int>(() => throw new InvalidOperationException("Refused dispatched"),
+            CancellationToken.None, admit: () => false));
+        Assert.Equal(42, await gate.RunAsync(() => Task.FromResult<int?>(42), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Retained_gate_serializes_one_pending_request_without_recapturing_its_endpoint()
+    {
+        var gate = new ReplaySaveGate();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int accepted = 0, rejected = 0;
+        var first = gate.RunRetainedAsync<int>(async () => { await release.Task; return 17; },
+            CancellationToken.None, () => accepted++, () => rejected++);
+        int endpoint = 42;
+        var retained = endpoint;
+        var second = gate.RunRetainedAsync<int>(() => Task.FromResult<int?>(retained),
+            CancellationToken.None, () => accepted++, () => rejected++);
+        endpoint = 99;
+        Assert.Equal(2, accepted);
+        Assert.Null(await gate.RunRetainedAsync<int>(() => throw new InvalidOperationException(),
+            CancellationToken.None, () => accepted++, () => rejected++));
+        Assert.Equal(1, rejected);
+        release.SetResult();
+        Assert.Equal(17, await first);
+        Assert.Equal(42, await second);
+        await gate.WhenIdleAsync();
+    }
+
     private const long Second = 1_000_000;
     private static TestFrame Frame(int seconds, bool key = true, long source = 1, bool clear = false) =>
         new() { TimeUs = seconds * Second, Source = source, Key = key ? 1 : 0, ClearBefore = clear ? 1 : 0 };

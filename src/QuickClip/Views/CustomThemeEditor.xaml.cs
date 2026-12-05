@@ -1,9 +1,9 @@
 using System.ComponentModel;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Interop;
+using System.Windows.Input;
+using QuickClip.NativeUi;
 using System.Windows.Media;
 using Microsoft.Win32;
 using QuickClip.Themes;
@@ -17,7 +17,6 @@ public partial class CustomThemeEditor : UserControl
     private readonly Dictionary<ThemeColor, ThemeGradient> _disabledGradients = [];
     private readonly ThemeResources _previewResources = new();
     private static readonly string[] StopNames = Enumerable.Range(1, ThemeGradient.MaxStops).Select(i => $"Stop {i}").ToArray();
-    private readonly int[] _customSwatches = new int[16];
     private bool _updating;
     private bool _initialized;
     internal event Action? Saved;
@@ -111,7 +110,7 @@ public partial class CustomThemeEditor : UserControl
         if (!TryNumber(PositionBox, min, max, out int position)) return $"Enter a whole stop position from {min} to {max}%.";
         if (!TryNumber(OpacityBox, 0, 100, out int opacity)) return "Enter a whole stop opacity from 0 to 100%.";
         if (!ThemePalette.TryParseColor(StopHexBox.Text, out var stopColor)) return "Enter a stop color in #RRGGBB format.";
-        gradient = new ThemeGradient(angle, stops.SetItem(index, new(position, stopColor, opacity)));
+        gradient = current with { Angle=angle, Stops=stops.SetItem(index, new(position, stopColor, opacity)) };
         return null;
     }
 
@@ -221,7 +220,8 @@ public partial class CustomThemeEditor : UserControl
             position = left + largestGap / 2;
         }
         var adjacent = stops[Math.Max(0, insertion - 1)];
-        _gradients[role] = gradient with { Stops = stops.Insert(insertion, adjacent with { Position = position }) };
+        var order=Enumerable.Range(0,stops.Length).ToList();order.Insert(insertion,-1);
+        _gradients[role] = gradient.WithStops(stops.Insert(insertion, adjacent with { Position = position }),order);
         RefreshRole(insertion);
         StopPicker.Focus();
     }
@@ -231,7 +231,7 @@ public partial class CustomThemeEditor : UserControl
         if (!RemoveStopButton.IsEnabled || ColorPicker.SelectedItem is not ThemeColor role || StopPicker.SelectedIndex < 0) return;
         var gradient = _gradients[role];
         var stops = gradient.Stops.RemoveAt(StopPicker.SelectedIndex);
-        _gradients[role] = gradient with { Stops = stops };
+        _gradients[role] = gradient.WithStops(stops,Enumerable.Range(0,gradient.Stops.Length).Where(i=>i!=StopPicker.SelectedIndex).ToArray());
         RefreshRole(Math.Min(StopPicker.SelectedIndex, stops.Length - 1));
         StopPicker.Focus();
     }
@@ -247,25 +247,64 @@ public partial class CustomThemeEditor : UserControl
 
     private void Restore_Click(object sender, RoutedEventArgs e) => LoadDraft(DefaultTheme());
 
-    private void PickColor_Click(object sender, RoutedEventArgs e)
+    private async void PickColor_Click(object sender, RoutedEventArgs e)
     {
-        var window = Window.GetWindow(this);
-        if (window == null || ColorPicker.SelectedItem is not ThemeColor role) return;
+        if (ColorEditorHost.Content != null || ColorPicker.SelectedItem is not ThemeColor role) return;
         bool stop = ReferenceEquals(sender, PickStopColorButton);
-        var value = stop ? _gradients[role].Stops[StopPicker.SelectedIndex].Color : _draft[role];
-        var pin = GCHandle.Alloc(_customSwatches, GCHandleType.Pinned);
+        int index = StopPicker.SelectedIndex;
+        _gradients.TryGetValue(role, out var gradient);
+        if (stop && (gradient == null || index < 0 || index >= gradient.Stops.Length)) return;
+        var initial = stop ? new ThemePickedColor(gradient!.Stops[index].Color, gradient.Stops[index].Opacity) :
+            new ThemePickedColor(_draft[role], 100);
+        var session = new NativeOverlaySession();
+        var picker = new NativeThemeColorEditor(initial, stop, _draft[role], session);
+        foreach (var (key, brush) in NativeThemePreferences.BrushesFor(Draft, SystemParameters.HighContrast))
+            picker.Resources[key] = brush;
+        picker.Resources["PrimaryButton"] = new Style(typeof(Button));
+        picker.Changed += value =>
+        {
+            var palette = new Dictionary<ThemeColor,Color>(_draft);
+            var gradients = new Dictionary<ThemeColor,ThemeGradient>(_gradients);
+            if (stop) gradients[role] = gradient! with { Stops = gradient!.Stops.SetItem(index, new(gradient.Stops[index].Position,value.Color,value.Opacity)) };
+            else palette[role] = value.Color;
+            _previewResources.ApplyPreview(Preview.Resources,new ThemeDocument(NameBox.Text,palette){Gradients=gradients},SystemParameters.HighContrast);
+        };
+        picker.PreviewKeyDown += (_, args) => { if (args.Key == Key.Escape) { args.Handled=true; session.RequestDismiss(false); } };
+        RoutedEventHandler unload = (_, _) => session.RequestDismiss(false);
+        Unloaded += unload;
+        ColorEditorHost.Content=picker;
+        ColorEditorHost.Visibility=Visibility.Visible;
+        AuthoringBody.IsEnabled=false;
+        picker.BringIntoView();
+        session.InitialFocus?.Focus();
         try
         {
-            var picker = new ChooseColor
+            if (await session.Completion == true && picker.Valid && IsLoaded)
             {
-                Size = Marshal.SizeOf<ChooseColor>(), Owner = new WindowInteropHelper(window).Handle,
-                RgbResult = value.R | value.G << 8 | value.B << 16, CustomColors = pin.AddrOfPinnedObject(),
-                Flags = 3, // CC_RGBINIT | CC_FULLOPEN
-            };
-            if (ChooseColorDialog(ref picker))
-                (stop ? StopHexBox : HexBox).Text = ThemePalette.Hex(Color.FromRgb((byte)picker.RgbResult, (byte)(picker.RgbResult >> 8), (byte)(picker.RgbResult >> 16)));
+                var value=picker.Candidate;
+                _updating=true;
+                try
+                {
+                    (stop ? StopHexBox : HexBox).Text=ThemePalette.Hex(value.Color);
+                    if(stop) OpacityBox.Text=value.Opacity.ToString(CultureInfo.InvariantCulture);
+                }
+                finally { _updating=false; }
+                if(ReadInputs(out var color,out var updated)==null)
+                {
+                    _draft[role]=color;
+                    if(updated!=null)_gradients[role]=updated;
+                }
+            }
         }
-        finally { pin.Free(); }
+        finally
+        {
+            Unloaded-=unload;
+            ColorEditorHost.Content=null;
+            ColorEditorHost.Visibility=Visibility.Collapsed;
+            AuthoringBody.IsEnabled=true;
+            UpdatePreview();
+            if(sender is Control control && IsLoaded)control.Focus();
+        }
     }
 
     private void Save_Click(object sender, RoutedEventArgs e)
@@ -382,18 +421,4 @@ public partial class CustomThemeEditor : UserControl
         }
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ChooseColor
-    {
-        public int Size;
-        public IntPtr Owner, Instance;
-        public int RgbResult;
-        public IntPtr CustomColors;
-        public int Flags;
-        public IntPtr CustomData, Hook, Template;
-    }
-
-    [DllImport("comdlg32.dll", EntryPoint = "ChooseColorW")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ChooseColorDialog(ref ChooseColor color);
 }

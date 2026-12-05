@@ -6,7 +6,10 @@ using System.Text.Json;
 
 namespace QuickClip.Updates;
 
-public sealed record ReleaseAsset(string Url, long Size, string? Sha256);
+public sealed record ReleaseAsset(string Url, long Size, string? Sha256)
+{
+    internal string? ApiUrl { get; init; }
+}
 
 /// <summary>A GitHub release: <paramref name="Setup"/> updates installed copies, <paramref name="Portable"/> unzipped ones.</summary>
 public sealed record ReleaseInfo(AppVersion Version, string Tag, string Name, string PageUrl, ReleaseAsset? Setup, ReleaseAsset? Portable);
@@ -14,7 +17,7 @@ public sealed record ReleaseInfo(AppVersion Version, string Tag, string Name, st
 /// <summary>Checks the GitHub repository for newer releases and installs them in place.</summary>
 internal static class Updater
 {
-    public static string Repository => AppProfile.IsPersonal ? "Yosef13103/QuickClip" : "swiiftex/QuickClip";
+    public static string Repository => AppProfile.IsPersonal ? MuninnReleaseFeed.Repository : "swiiftex/QuickClip";
     public static string ReleasesPage => $"https://github.com/{Repository}/releases";
     /// <summary>
     /// Muninn has no verified private release feed or authentication yet, so it never checks or downloads updates,
@@ -66,7 +69,7 @@ internal static class Updater
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             string json = await GetReleasesJsonAsync(cts.Token);
-            Available = AppProfile.IsPersonal ? PickPersonalUpdate(json, AppVersion.Current) : PickUpdate(json, AppVersion.Current, Channel == Nightly);
+            Available = AppProfile.IsPersonal ? MuninnReleaseFeed.Pick(json, AppVersion.Current) : PickUpdate(json, AppVersion.Current, Channel == Nightly);
             LastError = null;
             if (Available != null) Log.Event(DiagnosticCategory.Updater, "Stable update available");
             else Log.Event(DiagnosticCategory.Updater, "No update available");
@@ -90,6 +93,8 @@ internal static class Updater
     internal static async Task<string> GetReleasesJsonAsync(CancellationToken ct)
     {
         EnsureEnabled();
+        if (AppProfile.IsPersonal)
+            throw new InvalidOperationException("The Muninn release authorization provider is not configured.");
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Repository}/releases?per_page=30");
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
         using var response = await Http.SendAsync(request, ct);
@@ -183,20 +188,19 @@ internal static class Updater
     internal static bool HasPersonalPackagePin(long size, string? hash) =>
         size > 0 && size <= 2L * 1024 * 1024 * 1024 && hash is { Length: 64 } && hash.All(Uri.IsHexDigit);
 
-    internal static async Task<string> DownloadPersonalAsync(ReleaseInfo release, IProgress<double> progress, CancellationToken ct)
+    internal static async Task<string> DownloadPersonalAsync(ReleaseInfo release, IProgress<double> progress, CancellationToken ct,
+        string? accessToken = null)
     {
         EnsureEnabled();
-        if (!AppProfile.IsPersonal || !TryPersonalVersion(release.Tag, out var version) ||
-            version != release.Version || !(version > AppVersion.Current))
-            throw new InvalidOperationException("Invalid Personal update.");
+        if (!AppProfile.IsPersonal || !(release.Version > AppVersion.Current) || string.IsNullOrWhiteSpace(accessToken))
+            throw new InvalidOperationException("Muninn release authorization is unavailable.");
         bool installed = IsPersonalInstalledCopy;
-        string name = $"QuickClip-Personal-{version}" + (installed ? "-setup.exe" : "-win-x64.zip");
-        var asset = installed ? release.Setup : release.Portable;
-        if (asset == null || asset.Url != $"https://github.com/{PersonalRepository}/releases/download/{release.Tag}/{name}" ||
-            !HasPersonalPackagePin(asset.Size, asset.Sha256))
-            throw new InvalidOperationException("No verified Personal package is available. Open the release page instead.");
+        if (!MuninnReleaseFeed.Pinned(release, installed))
+            throw new InvalidOperationException("No verified Muninn package is available.");
         string work = PersonalInstaller.CreateStagingDirectory();
-        return await StagePersonalDownloadAsync(Http, asset, Path.Combine(work, name), progress, ct);
+        using var feed = new MuninnReleaseFeed();
+        return await feed.StageAsync(release, AppVersion.Current, installed, accessToken,
+            Path.Combine(work, MuninnReleaseFeed.Name(release.Version, installed)), progress, ct);
     }
 
     internal static async Task<string> StagePersonalDownloadAsync(HttpClient client, ReleaseAsset asset, string complete,
@@ -218,7 +222,7 @@ internal static class Updater
     }
 
     internal static bool CanDownloadPersonal(ReleaseInfo release) => IsEnabled && AppProfile.IsPersonal &&
-        (IsPersonalInstalledCopy ? release.Setup : release.Portable) is { Sha256.Length: 64 };
+        MuninnReleaseFeed.Pinned(release, IsPersonalInstalledCopy);
 
     internal static bool IsPersonalInstalledCopy => AppProfile.IsPersonal &&
         Shell.Startup.MatchesInstallation(Environment.ProcessPath, Shell.Startup.ReadPersonalExecutable());

@@ -98,6 +98,11 @@ internal sealed class MpvPlayer : IDisposable
         SetOption("hr-seek", "yes");
         SetOption("hr-seek-framedrop", "no");
         SetOption("audio-display", "no");
+        // A fresh player's 100% means unity digital gain. Keep ReplayGain
+        // tags in imported/older recordings from changing the listening level.
+        // Deliberate per-track and master edits still use the existing controls.
+        SetOption("volume", "100");
+        SetOption("replaygain", "no");
         SetOption("osc", "no");
         SetOption("osd-bar", "no");
         SetOption("osd-on-seek", "no");

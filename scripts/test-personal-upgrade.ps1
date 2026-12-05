@@ -1,9 +1,17 @@
-# Exercise the real Inno scripts and update worker with tiny disposable packages.
+# Exercise Muninn's actual Inno scripts and worker with tiny disposable packages.
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$AcceptedInstallerAppId)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Run this fixture only on a disposable GitHub-hosted runner.'
 }
-if (Test-Path 'HKCU:\Software\QuickClip Personal\Install') { throw 'The fixture requires a clean user profile.' }
+# This is a hosted-only fixture admission, never a production packaging switch.
+# Supply the exact AppId only after the owner has accepted the installer identity.
+if ($AcceptedInstallerAppId -cne '{6E0B7C3A-52D8-4B1F-9A64-C3F18D2E75B9}') { throw 'Explicit Muninn installer identity acceptance is required.' }
+if ((Test-Path 'HKCU:\Software\Muninn\Install') -or
+    (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E0B7C3A-52D8-4B1F-9A64-C3F18D2E75B9}_is1') -or
+    (Test-Path 'HKCU:\Software\QuickClip Personal\Install') -or
+    (Get-Process Muninn,QuickClip -ErrorAction SilentlyContinue)) { throw 'The fixture requires a clean user profile.' }
 
 $repo = Split-Path -Parent $PSScriptRoot
 $scratch = Join-Path $env:RUNNER_TEMP ('quickclip-upgrade-' + [Guid]::NewGuid().ToString('N'))
@@ -17,8 +25,8 @@ $drive = $letter + ':'
 subst.exe $drive $scratch
 if ($LASTEXITCODE) { throw 'Could not create the alternate fixture drive.' }
 
-$destination = "$drive\Games With Spaces\QuickClip Personal"
-$exe = Join-Path $destination 'QuickClip.exe'
+$destination = "$drive\Games With Spaces\Muninn"
+$exe = Join-Path $destination 'Muninn.exe'
 $env:QC_UPGRADE_STARTED = Join-Path $scratch 'started'
 $env:QC_UPGRADE_RELEASE = Join-Path $scratch 'release'
 $worker = $parent = $null
@@ -32,7 +40,7 @@ using System;
 using System.IO;
 using System.Reflection;
 using System.Threading;
-[assembly: AssemblyProduct("QuickClip Personal")]
+[assembly: AssemblyProduct("Muninn")]
 [assembly: AssemblyFileVersion("$Version.0")]
 public static class PackageFixture {
     public static int Main(string[] args) {
@@ -52,12 +60,12 @@ public static class PackageFixture {
     }
 }
 "@ | Set-Content -LiteralPath $source -Encoding utf8
-    & (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:winexe "/out:$payload\QuickClip.exe" $source
+    & (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:winexe "/out:$payload\Muninn.exe" $source
     if ($LASTEXITCODE) { throw 'Compiling the disposable application failed.' }
     $owned = if ($Version -eq '1.0.0') { 'old.dll' } else { 'new.dll' }
     Set-Content -LiteralPath (Join-Path $payload $owned) -Value $Version
-    Set-Content -LiteralPath (Join-Path $payload 'quickclip-install-files.txt') -Value @('QuickClip.exe', $owned)
-    & (Join-Path $repo 'deps\innosetup\ISCC.exe') /Q "/DAppVersion=$Version" "/DNumericVersion=$Version.0" "/DDisplayVersion=$Version" "/DSourceDir=$payload" "/DOutputDir=$Out" (Join-Path $repo 'installer\QuickClip.Personal.iss')
+    Set-Content -LiteralPath (Join-Path $payload 'quickclip-install-files.txt') -Value @('Muninn.exe', $owned)
+    & (Join-Path $repo 'deps\innosetup\ISCC.exe') /Q /DMuninnInstallerAccepted "/DAppVersion=$Version" "/DNumericVersion=$Version.0" "/DDisplayVersion=$Version" "/DSourceDir=$payload" "/DOutputDir=$Out" (Join-Path $repo 'installer\QuickClip.Personal.iss')
     if ($LASTEXITCODE) { throw 'Compiling the disposable setup failed.' }
 }
 
@@ -72,7 +80,7 @@ function Wait-ForFile([string]$Path, [Diagnostics.Process]$Process) {
 try {
     New-FixtureSetup '1.0.0' $scratch
     New-FixtureSetup '1.0.1' $work
-    $oldSetup = Join-Path $scratch 'QuickClip-Personal-1.0.0-setup.exe'
+    $oldSetup = Join-Path $scratch 'Muninn-1.0.0-setup.exe'
     $setupArgs = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="{0}"' -f $destination
     $old = Start-Process -FilePath $oldSetup -ArgumentList $setupArgs -Wait -PassThru
     if ($old.ExitCode -ne 0) { throw "Fresh fixture setup failed ($($old.ExitCode))." }
@@ -80,7 +88,7 @@ try {
 
     $wrongRoot = "$drive\wrong-destination"
     $badArgs = '/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /QCUPDATE=1.0.0 /DIR="{0}"' -f $wrongRoot
-    $package = Join-Path $work 'QuickClip-Personal-1.0.1-setup.exe'
+    $package = Join-Path $work 'Muninn-1.0.1-setup.exe'
     $bad = Start-Process -FilePath $package -ArgumentList $badArgs -Wait -PassThru
     if ($bad.ExitCode -eq 0 -or (Test-Path -LiteralPath $wrongRoot)) { throw 'Setup accepted a different destination.' }
 
@@ -118,18 +126,18 @@ try {
     while (!(Test-Path -LiteralPath $env:QC_UPGRADE_STARTED) -and [DateTime]::UtcNow -lt $until) {
         Start-Sleep -Milliseconds 100
     }
-    $registration = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{90FB3786-4F27-41D1-B7D6-44E671DE28CA}_is1'
+    $registration = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E0B7C3A-52D8-4B1F-9A64-C3F18D2E75B9}_is1'
     if ((Get-Content -LiteralPath $env:QC_UPGRADE_STARTED) -ne '1.0.1' -or
         (Get-Content -LiteralPath (Join-Path $destination 'new.dll')) -ne '1.0.1' -or
         (Test-Path -LiteralPath (Join-Path $destination 'old.dll')) -or
         (Test-Path -LiteralPath (Join-Path $updates 'pending')) -or
-        (Get-ItemProperty -LiteralPath 'HKCU:\Software\QuickClip Personal\Install').Executable -ne $exe -or
+        (Get-ItemProperty -LiteralPath 'HKCU:\Software\Muninn\Install').Executable -ne $exe -or
         $registration.InstallLocation -ne ($destination + '\') -or $registration.DisplayVersion -ne '1.0.1' -or
         (Get-Acl -LiteralPath $destination).Sddl -ne $destinationAcl -or
         (Get-FileHash -LiteralPath $sentinel).Hash -ne $sentinelHash) {
         throw 'Upgrade did not preserve the destination and registration or did not restart.'
     }
-    Wait-Process -Name QuickClip -Timeout 10 -ErrorAction SilentlyContinue
+    Wait-Process -Name Muninn -Timeout 10 -ErrorAction SilentlyContinue
     Write-Host "PASS: approved upgrade waited for exit, upgraded on $drive, and restarted."
 }
 catch {

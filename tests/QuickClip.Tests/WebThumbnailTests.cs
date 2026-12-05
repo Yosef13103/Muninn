@@ -1,5 +1,6 @@
 using QuickClip.Gallery;
 using QuickClip.Media;
+using QuickClip.Recording;
 using QuickClip.Web;
 
 namespace QuickClip.Tests;
@@ -85,10 +86,23 @@ public sealed class WebThumbnailTests(MediaFixture media)
     {
         using var fixture = new SharedPlaybackFixture();
         var shared = await fixture.CreateAsync("thumbnail");
-        var library = Library(shared.Clip, fixture.Root, 1.5);
+        var first = SharedReplayManifest.Read(shared.Clip);
+        string secondPath = Path.Combine(SharedReplayManifest.Pool(fixture.Root), "later.mkv");
+        File.Copy(shared.Source, secondPath);
+        var secondStamp = MediaSource.Capture(secondPath).Stamp;
+        var second = new SharedReplayManifest.Slice(Guid.NewGuid(), Path.GetRelativePath(fixture.Root, secondPath),
+            secondStamp.Identity!, secondStamp.Created, secondStamp.Modified, secondStamp.Bytes,
+            1_500_000, 3_000_000, 1_500_000, 3_000_000, 160, 90);
+        var joined = first with { Id = Guid.NewGuid(), LastUs = second.LastUs, Slices = [first.Slices[0], second] };
+        string clip = joined.Publish(fixture.Root, "thumbnail-joined");
+        var library = Library(clip, fixture.Root, joined.Duration);
         var card = await Card(library);
-        Assert.NotNull(await library.ThumbnailAsync(card.Id, 480, CancellationToken.None));
-        File.Move(shared.Source, shared.Source + ".parked");
+        var bytes = await library.ThumbnailAsync(card.Id, 480, CancellationToken.None);
+        Assert.NotNull(bytes);
+        Assert.Equal(bytes, await library.ThumbnailAsync(card.Id, 480, CancellationToken.None));
+
+        // The poster seek falls in the first slice. The other source must still be verified on a cache hit.
+        File.Move(secondPath, secondPath + ".parked");
         Assert.Null(await library.ThumbnailAsync(card.Id, 480, CancellationToken.None));
     }
 

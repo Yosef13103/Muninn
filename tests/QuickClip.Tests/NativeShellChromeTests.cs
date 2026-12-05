@@ -1,6 +1,7 @@
 using QuickClip.NativeUi;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shell;
@@ -13,18 +14,18 @@ namespace QuickClip.Tests;
 public sealed class NativeShellChromeTests
 {
     [Theory]
-    [InlineData(1440,316,150,true,460)]
-    [InlineData(1100,100,150,true,460)]
-    [InlineData(900,100,150,true,460)]
+    [InlineData(1440,316,150,true,320)]
+    [InlineData(1100,100,150,true,320)]
+    [InlineData(900,100,150,true,320)]
     [InlineData(500,100,150,true,250)]
     [InlineData(200,100,150,true,0)]
-    public void Search_geometry_is_centred_clamped_and_bounded(double width,double left,double right,bool gallery,double field)
+    public void Search_geometry_is_left_aligned_clamped_and_bounded(double width,double left,double right,bool gallery,double field)
     {
         var g=NativeWindow.ComputeSearchGeometry(width,left,right,gallery);
         Assert.Equal(field,g.Field);
-        Assert.True(g.LaneLeft>=left-.001);
+        Assert.Equal(left,g.LaneLeft);
         Assert.True(g.LaneLeft+g.Field<=Math.Max(left+g.Field,width-right)+.001);
-        Assert.Equal(g.Field>=330,g.KeyVisible);
+        Assert.Equal(g.Field>=240,g.KeyVisible);
         Assert.Equal(g.Field>=90,g.LaneVisible);
         Assert.False(NativeWindow.ComputeSearchGeometry(width,left,right,false).LaneVisible);
         // Pure function: repeated evaluation is stable (no drift across unminimize).
@@ -118,7 +119,10 @@ public sealed class NativeShellChromeTests
             var original=actions.Children.Cast<UIElement>().ToArray();
             var originalBrand=brand.Children.Cast<UIElement>().ToArray();
             var save=Find(actions,"SaveClip");
-            var state=actions.Children.OfType<Border>().Single();
+            var state=Assert.Single(actions.Children.OfType<NativeCaptureStatus>());
+            var labels=((StackPanel)state.Child).Children.OfType<TextBlock>().ToArray();
+            var resources=Assert.Single(labels,label=>AutomationProperties.GetAutomationId(label)=="LiveResources");
+            var status=Assert.Single(labels,label=>!ReferenceEquals(label,resources));
             var measure=new[]{1440d,1235,1265,1429,1431,1110,1099,950,949,900,901,1101,1450,1920};
             foreach(var scale in new[]{1d,1.15,1.3})
             foreach(var logical in measure.Concat(measure.Reverse()))
@@ -140,9 +144,11 @@ public sealed class NativeShellChromeTests
                     Assert.True(s.Right<=a.Left-10,$"Search overlaps actions: {available}, {s}, {a}");
                     Assert.InRange(s.Width,89,461);
                 }
-                Assert.Equal(available>1100,((StackPanel)state.Child).Children.OfType<TextBlock>().Single().Visibility==Visibility.Visible);
+                Assert.Equal(available>1100,status.Visibility==Visibility.Visible);
+                Assert.Equal(Visibility.Collapsed,resources.Visibility);
+                Assert.Equal(labels,((StackPanel)state.Child).Children.OfType<TextBlock>().ToArray());
                 Assert.Equal(available>1100,((StackPanel)save.Content).Children.OfType<TextBlock>().Single().Visibility==Visibility.Visible);
-                Assert.Same(save,Find(actions,"SaveClip"));Assert.Same(state,actions.Children.OfType<Border>().Single());
+                Assert.Same(save,Find(actions,"SaveClip"));Assert.Same(state,Assert.Single(actions.Children.OfType<NativeCaptureStatus>()));
                 Assert.Equal(original,actions.Children.Cast<UIElement>().ToArray());
                 Assert.Equal(originalBrand,brand.Children.Cast<UIElement>().ToArray());
                 Assert.Equal("retained query",search.Text);

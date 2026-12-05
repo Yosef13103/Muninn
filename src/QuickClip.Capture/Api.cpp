@@ -1,5 +1,6 @@
 // C API used by the QuickClip app (see QuickClip/Recording/CaptureEngine.cs).
 #include "Engine.h"
+#include "ObsTransportLease.h"
 #include "CameraCapture.h"
 #include "CameraOverlay.h"
 #include "GroupCapture.h"
@@ -16,8 +17,20 @@ namespace
     typedef void(__stdcall* LogCallback)(qc::LogCategory, qc::LogSeverity, const char*, int);
     std::atomic<LogCallback> g_log{ nullptr };
 
+    using ObsNtCapability = std::shared_ptr<qc::ObsTransportLease>;
     std::shared_mutex g_engineLock;   // Save holds it shared; start/stop exclusively
     std::unique_ptr<qc::Engine> g_engine;
+    std::mutex g_settingsCameraLock;
+    std::unique_ptr<qc::CameraCapture> g_settingsCamera;
+    int64_t g_settingsCameraToken = 0;
+
+    // Called with the exclusive engine lock: recording always takes priority.
+    void DrainSettingsCamera()
+    {
+        std::lock_guard guard(g_settingsCameraLock);
+        g_settingsCameraToken = 0;
+        g_settingsCamera.reset();
+    }
     std::mutex g_micTestLock;
     std::unique_ptr<qc::AudioSource> g_micTest;
     int64_t g_micTestToken = 0;
@@ -83,8 +96,7 @@ namespace
     int StartEngine(const QcConfig& config, bool endpointMode, const QcEndpointTrack* endpoints, int count, wchar_t* error, int length,
         QcVideoOptions video = {}, const wchar_t* displayIdentity = nullptr, const QcGameWindow* game = nullptr,
         const QcGameWindow* companion = nullptr, int companionCount = 0, HWND companionMain = nullptr,
-        const QcDiscordConfig* discord = nullptr, uint32_t obsTexture = 0, DWORD obsPid = 0,
-        const wchar_t* obsRevoked = nullptr, const wchar_t* const* obsDisplays = nullptr, int obsDisplayCount = 0)
+        const QcDiscordConfig* discord = nullptr, ObsNtCapability obsLease = {})
     {
         // Refuse invalid duration before touching any running graph.
         if (config.bufferSeconds < 1 || config.bufferSeconds > 300)
@@ -98,15 +110,26 @@ namespace
             return 0;
         }
         std::unique_lock guard(g_engineLock);
+        if (obsLease && !obsLease->Current())
+        {
+            CopyError("OBS NT texture authorization was revoked.", error, length);
+            return 0;
+        }
+        DrainSettingsCamera();
         DrainMicrophoneTest();
         g_engine.reset();
         try
         {
-            auto engine = std::make_unique<qc::Engine>(config, endpointMode, endpoints, count, video, displayIdentity, game, companion, companionCount, companionMain, discord, obsTexture, obsPid, obsRevoked, obsDisplays, obsDisplayCount);
+            auto engine = std::make_unique<qc::Engine>(config, endpointMode, endpoints, count, video, displayIdentity, game, companion, companionCount, companionMain, discord, obsLease);
             std::string message;
             bool windowUnavailable = false;
             if (engine->Start(message, windowUnavailable))
             {
+                if (obsLease && engine->VideoSourceLost())
+                {
+                    CopyError("OBS NT texture authorization was revoked.", error, length);
+                    return 0;
+                }
                 g_engine = std::move(engine);
                 return 1;
             }
@@ -213,6 +236,52 @@ extern "C"
         catch (...) { return 0; }
     }
 
+    // A separate, video-only lease. Never creates a recording engine.
+    __declspec(dllexport) int qc_begin_settings_camera(int64_t token, const wchar_t* device)
+    {
+        if (token <= 0 || !device || !*device) return 0;
+        try
+        {
+            std::shared_lock engine(g_engineLock, std::try_to_lock);
+            if (!engine) return -1;
+            if (g_engine) return 0;
+            std::lock_guard guard(g_settingsCameraLock);
+            if (g_settingsCamera) return -1;
+            auto camera = std::make_unique<qc::CameraCapture>(false);
+            auto result = camera->Configure(device, true, true, {0, 0, 1, 1, 0, 0});
+            if (result == qc::CameraConfiguration::Applied)
+            {
+                g_settingsCameraToken = token;
+                g_settingsCamera = std::move(camera);
+            }
+            return static_cast<int>(result);
+        }
+        catch (...) { return 0; }
+    }
+
+    __declspec(dllexport) int qc_read_settings_camera(int64_t token, uint8_t* destination, int capacity, int* info)
+    {
+        try
+        {
+            std::lock_guard guard(g_settingsCameraLock);
+            if (!g_settingsCamera || token != g_settingsCameraToken) return 0;
+            return static_cast<int>(g_settingsCamera->ReadPreview(destination, capacity, info, false));
+        }
+        catch (...) { return 2; }
+    }
+
+    __declspec(dllexport) void qc_end_settings_camera(int64_t token)
+    {
+        try
+        {
+            std::lock_guard guard(g_settingsCameraLock);
+            if (token != g_settingsCameraToken) return;
+            g_settingsCameraToken = 0;
+            g_settingsCamera.reset();
+        }
+        catch (...) {}
+    }
+
     __declspec(dllexport) int qc_open_recording_preview(int64_t token)
     {
         try { std::shared_lock guard(g_engineLock,std::try_to_lock); return !guard ? -1 : g_engine ? g_engine->OpenRecordingPreview(token) : 0; }
@@ -247,6 +316,7 @@ extern "C"
             if (test == 1) return qc::CameraOverlay::TestGeometry();
             if (test == 2) return qc::CameraOverlay::TestGpu();
             if (test == 3) return qc::CameraCapture::TestRevocation();
+            if (test == 4) return qc::CameraCapture::TestSettingsLifecycle();
         }
         catch (...) {}
         return 0;
@@ -544,8 +614,7 @@ extern "C"
 
     static int StartFixedSource(const QcConfig* config, const QcEndpointTrack* endpoints, int count,
         const QcVideoOptions* video, const wchar_t* displayIdentity, const QcGameWindow* game, wchar_t* error, int errorLength,
-        uint32_t obsTexture = 0, DWORD obsPid = 0, const wchar_t* obsRevoked = nullptr,
-        const wchar_t* const* obsDisplays = nullptr, int obsDisplayCount = 0)
+        ObsNtCapability obsLease = {})
     {
         if (!config || !video || count < -1 || count > 16 || (count > 0 && !endpoints) ||
             video->backend < 0 || video->backend == 5 || video->backend > ObsGameBackend ||
@@ -570,25 +639,13 @@ extern "C"
                 }
         }
         const bool obs = video->backend == ObsGameBackend;
-        if (obs != (obsTexture != 0 && obsPid != 0 && obsRevoked && *obsRevoked) ||
-            (obs && (config->outWidth < 16 || config->outHeight < 16 ||
-                     config->outWidth > 8192 || config->outHeight > 4320 ||
-                     (config->outWidth & 7) || (config->outHeight & 1))))
+        if (obs != static_cast<bool>(obsLease) ||
+            (obs && (!game || !obsLease->Matches(*game, config->monitorDevice, displayIdentity,
+                config->outWidth, config->outHeight) || !obsLease->Current())))
         {
-            CopyError("Invalid OBS game texture authorization.",error,errorLength);
+            CopyError("Invalid OBS NT texture authorization.", error, errorLength);
             return 0;
         }
-        if (obs && (!obsDisplays || obsDisplayCount < 1 || obsDisplayCount > 64))
-        {
-            CopyError("OBS game capture needs authorized displays.", error, errorLength);
-            return 0;
-        }
-        for (int i = 0; obs && i < obsDisplayCount * 2; ++i)
-            if (!obsDisplays[i] || !*obsDisplays[i] || wcsnlen_s(obsDisplays[i], 32768) >= 32768)
-            {
-                CopyError("Invalid OBS display grant.", error, errorLength);
-                return 0;
-            }
         const bool requiresGame = video->backend == GameWindowGraphicsBackend || video->backend == GameDisplayFallbackBackend || obs;
         if (video->backend == GameWindowGraphicsBackend && (config->outWidth < 16 || config->outHeight < 16))
         {
@@ -606,8 +663,15 @@ extern "C"
             CopyError("The game window and its authorized display could not be verified.", error, errorLength);
             return 0;
         }
-        return StartEngine(*config, count >= 0, endpoints, std::max(0, count), error, errorLength, *video, displayIdentity, game,
-            nullptr,0,nullptr,nullptr,obsTexture,obsPid,obsRevoked,obsDisplays,obsDisplayCount);
+        if (obs && !obsLease->Claim())
+        {
+            CopyError("OBS NT texture authorization was revoked or already used.", error, errorLength);
+            return 0;
+        }
+        const int result = StartEngine(*config, count >= 0, endpoints, std::max(0, count), error, errorLength,
+            *video, displayIdentity, game, nullptr, 0, nullptr, nullptr, obsLease);
+        if (obs && result <= 0) obsLease->Revoke();
+        return result;
     }
 
     __declspec(dllexport) int qc_start_with_source(const QcConfig* config, const QcEndpointTrack* endpoints, int count,
@@ -616,17 +680,133 @@ extern "C"
         return StartFixedSource(config,endpoints,count,video,displayIdentity,game,error,errorLength);
     }
 
-    __declspec(dllexport) int qc_start_obs_game_v2(const QcConfig* config, const QcEndpointTrack* endpoints, int count,
+    // Private, in-process broker ABI. The caller owns the opaque capability until release.
+    __declspec(dllexport) void* qc_obs_nt_create_v1(HANDLE, HANDLE, HANDLE,
+        const qc::ObsNtGrantV1*, const wchar_t*, const wchar_t*)
+    {
+        // The original signature carries neither revocation nor a capture timestamp.
+        return nullptr;
+    }
+
+    __declspec(dllexport) void* qc_obs_nt_create_v2(HANDLE producer, HANDLE source, HANDLE resource,
+        HANDLE revoked, const qc::ObsNtGrantV1* grant, const wchar_t* displayDevice,
+        const wchar_t* displayIdentity, uint64_t captured)
+    {
+        if (!grant || !displayDevice || !*displayDevice || !displayIdentity || !*displayIdentity ||
+            wcsnlen_s(displayDevice, 32768) >= 32768 || wcsnlen_s(displayIdentity, 32768) >= 32768 ||
+            !qc::ValidObsNtSize(grant->width, grant->height)) return nullptr;
+        try
+        {
+            auto lease = std::make_shared<qc::ObsTransportLease>(producer, source, resource, revoked,
+                *grant, displayDevice, displayIdentity, captured);
+            if (!lease->Current()) return nullptr;
+            return new ObsNtCapability(std::move(lease));
+        }
+        catch (...) { return nullptr; }
+    }
+
+    __declspec(dllexport) void* qc_obs_nt_create_v3(HANDLE producer, HANDLE source, HANDLE resource,
+        HANDLE revoked, const qc::ObsNtGrantV1* grant, const wchar_t* displayDevice,
+        const wchar_t* displayIdentity, uint64_t captured, const wchar_t* const* displays, int displayCount)
+    {
+        if (!grant || !displayDevice || !*displayDevice || !displayIdentity || !*displayIdentity ||
+            wcsnlen_s(displayDevice, 32768) >= 32768 || wcsnlen_s(displayIdentity, 32768) >= 32768 ||
+            !qc::ValidObsNtSize(grant->width, grant->height) || !displays || displayCount < 1 || displayCount > 64)
+            return nullptr;
+        try
+        {
+            auto lease = std::make_shared<qc::ObsTransportLease>(producer, source, resource, revoked,
+                *grant, displayDevice, displayIdentity, captured, displays, displayCount);
+            if (!lease->Current()) return nullptr;
+            return new ObsNtCapability(std::move(lease));
+        }
+        catch (...) { return nullptr; }
+    }
+
+    __declspec(dllexport) int qc_obs_nt_refresh_v2(ObsNtCapability* capability, uint64_t captured)
+    {
+        return capability && (*capability)->Refresh(captured);
+    }
+
+    __declspec(dllexport) void qc_obs_nt_revoke_v1(ObsNtCapability* capability)
+    {
+        if (capability) (*capability)->Revoke();
+    }
+
+    __declspec(dllexport) void qc_obs_nt_release_v1(ObsNtCapability* capability)
+    {
+        qc_obs_nt_revoke_v1(capability);
+        delete capability;
+    }
+
+    __declspec(dllexport) int qc_start_obs_nt_v1(const QcConfig* config, const QcEndpointTrack* endpoints, int count,
         const QcVideoOptions* video, const wchar_t* displayIdentity, const QcGameWindow* game,
-        uint32_t obsTexture, DWORD obsPid, const wchar_t* obsRevoked,
-        const wchar_t* const* obsDisplays, int obsDisplayCount, wchar_t* error, int errorLength)
+        const ObsNtCapability* capability, wchar_t* error, int errorLength)
+    {
+        if (!capability || !video || video->backend != ObsGameBackend)
+        {
+            CopyError("OBS NT capture requires a private broker capability.", error, errorLength);
+            return 0;
+        }
+        return StartFixedSource(config, endpoints, count, video, displayIdentity, game, error, errorLength, *capability);
+    }
+
+    // Legacy callers cannot pin the producer with this PID-only signature.
+    __declspec(dllexport) int qc_start_obs_game_v2(const QcConfig*, const QcEndpointTrack*, int,
+        const QcVideoOptions* video, const wchar_t*, const QcGameWindow*, uint32_t, DWORD, const wchar_t*,
+        const wchar_t* const*, int, wchar_t* error, int errorLength)
     {
         if (!video || video->backend!=ObsGameBackend)
         {
             CopyError("OBS game backend required.",error,errorLength);
             return 0;
         }
-        return StartFixedSource(config,endpoints,count,video,displayIdentity,game,error,errorLength,obsTexture,obsPid,obsRevoked,obsDisplays,obsDisplayCount);
+        CopyError("OBS native transport unavailable: contained producer and exact-source NT handle admission required.",
+            error, errorLength);
+        return 0;
+    }
+
+    __declspec(dllexport) int qc_obs_display_adapter(const wchar_t* device)
+    {
+        return qc::Engine::DisplayAdapterIndex(device);
+    }
+
+    __declspec(dllexport) int qc_start_obs_game_v3(const QcConfig* config, const QcEndpointTrack* endpoints,
+        int count, const QcVideoOptions* video, const wchar_t* displayIdentity, const QcGameWindow* game,
+        uint32_t texture, HANDLE host, uint64_t hostCreated, HANDLE revoked,
+        const wchar_t* const* displays, int displayCount, wchar_t* error, int errorLength)
+    {
+        if (!config || !video || video->backend != ObsGameBackend || !game || !game->handle ||
+            !config->monitorDevice || !*config->monitorDevice || !displayIdentity || !*displayIdentity ||
+            !texture || texture == UINT32_MAX || !host || host == INVALID_HANDLE_VALUE ||
+            !displays || displayCount < 1 || displayCount > 64 ||
+            !qc::ValidObsNtSize(config->outWidth, config->outHeight))
+        {
+            CopyError("Invalid bundled OBS game capture scope.", error, errorLength);
+            return 0;
+        }
+        const HANDLE source = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, game->process);
+        if (!source)
+        {
+            CopyError("The authorized OBS game process is unavailable.", error, errorLength);
+            return 0;
+        }
+        ObsNtCapability lease;
+        try
+        {
+            const qc::ObsNtGrantV1 grant{GetProcessId(host), hostCreated, *game, {},
+                static_cast<UINT>(config->outWidth), static_cast<UINT>(config->outHeight)};
+            lease = std::make_shared<qc::ObsTransportLease>(host, source, revoked, grant, texture,
+                config->monitorDevice, displayIdentity, displays, displayCount);
+        }
+        catch (...) {}
+        CloseHandle(source);
+        if (!lease || !lease->Current())
+        {
+            CopyError("The OBS game source or host authorization expired.", error, errorLength);
+            return 0;
+        }
+        return StartFixedSource(config, endpoints, count, video, displayIdentity, game, error, errorLength, lease);
     }
 
 
@@ -734,6 +914,7 @@ extern "C"
     __declspec(dllexport) void qc_stop()
     {
         std::unique_lock guard(g_engineLock);
+        DrainSettingsCamera();
         DrainMicrophoneTest();
         g_engine.reset();
     }
@@ -867,6 +1048,50 @@ extern "C"
         return g_engine && g_engine->HasVideoOutput();
     }
 
+    __declspec(dllexport) int qc_test_obs_nt_descriptor_v1()
+    {
+        const LUID adapter{17, -4};
+        if (!qc::SameObsAdapter(adapter, {17, -4}) || qc::SameObsAdapter(adapter, {18, -4}) ||
+            qc::SameObsAdapter(adapter, {17, -3})) return 0;
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = 320;
+        desc.Height = 180;
+        desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+        const auto valid = [](const D3D11_TEXTURE2D_DESC& d) { return qc::ValidObsNtTexture(d, 320, 180); };
+        if (!valid(desc) || qc::ValidObsNtTexture(desc, 328, 180) || qc::ValidObsNtTexture(desc, 320, 182))
+            return 0;
+        auto obs = desc;
+        obs.MiscFlags = D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+        obs.Format = DXGI_FORMAT_B8G8R8A8_TYPELESS;
+        if (!qc::ValidObsTexture(obs, 320, 180, false) || valid(obs) ||
+            qc::ValidObsTexture(desc, 320, 180, false)) return 0;
+        obs.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+        if (qc::ValidObsTexture(obs, 320, 180, false)) return 0;
+        auto wrong = desc;
+        wrong.Format = DXGI_FORMAT_B8G8R8A8_TYPELESS;
+        if (valid(wrong)) return 0;
+        wrong = desc; wrong.SampleDesc.Count = 2;
+        if (valid(wrong)) return 0;
+        wrong = desc; wrong.SampleDesc.Quality = 1;
+        if (valid(wrong)) return 0;
+        wrong = desc; wrong.ArraySize = 2;
+        if (valid(wrong)) return 0;
+        wrong = desc; wrong.MipLevels = 2;
+        if (valid(wrong)) return 0;
+        wrong = desc; wrong.Usage = D3D11_USAGE_STAGING;
+        if (valid(wrong)) return 0;
+        wrong = desc; wrong.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (valid(wrong)) return 0;
+        wrong = desc; wrong.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        if (valid(wrong)) return 0;
+        wrong = desc; wrong.MiscFlags = D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+        return !valid(wrong);
+    }
+
     __declspec(dllexport) int qc_test_authorized_video_invalidation(int stall)
     {
         return qc::Engine::TestAuthorizedVideoInvalidation(3, stall != 0);
@@ -903,6 +1128,17 @@ extern "C"
         if (!g_engine || !position || !sourceStartUs || g_engine->VideoSourceLost()) return 0;
         g_engine->GetReplayPosition(*position, sourceStartUs);
         return *sourceStartUs >= 0;
+    }
+
+    // Absolute QPC microseconds sampled by the managed request caller. Never
+    // substitute the time after engine/video-lock acquisition.
+    __declspec(dllexport) int qc_get_replay_epoch_position_at(int64_t requestClockUs, QcReplayPosition* position, int64_t* sourceStartUs)
+    {
+        std::shared_lock guard(g_engineLock);
+        if (!g_engine || !position || !sourceStartUs || requestClockUs < 0 ||
+            requestClockUs > qc::NowUs() || g_engine->VideoSourceLost()) return 0;
+        g_engine->GetReplayPosition(*position, sourceStartUs, nullptr, requestClockUs);
+        return position->eventUs >= 0 && *sourceStartUs >= 0 && position->sequence > 0;
     }
 
     __declspec(dllexport) int qc_get_replay_epoch_status(QcReplayPosition* position, int64_t* sourceStartUs, int64_t* retainedStartUs)

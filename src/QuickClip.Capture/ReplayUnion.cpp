@@ -327,8 +327,10 @@ namespace
     // encoded bytes, so leaving it out cannot change the combined replay.
     void Combine(const wchar_t* const* media, const wchar_t* const* proofs, int count, int covered,
         int64_t epoch, int64_t fromUs, int64_t toUs, const wchar_t* destination,
-        int64_t& decodeStartUs, Cancel cancelled)
+        int64_t& decodeStartUs, Cancel cancelled, bool verifyCompleteOriginal = false)
     {
+        Require(!verifyCompleteOriginal || (count == 1 && covered == 0),
+            "Standalone remux proof verification requires one complete original.");
         Require(media && proofs && count > 0 && count <= 128 && covered >= 0 && covered < count && epoch > 0 &&
             fromUs >= 0 && toUs > fromUs && toUs <= MaxTimelineUs &&
             toUs - fromUs <= 3'600'000'000LL && (destination || count == 1), "Invalid replay union bounds.");
@@ -343,6 +345,14 @@ namespace
             auto proof = ReadProof(proofs[i], remaining);
             Require(proof.header.epoch == epoch && (sources.empty() ||
                 proof.header.session == sources.front().proof.header.session), "The capture session or source changed.");
+            if (verifyCompleteOriginal)
+            {
+                int64_t lastVideo = -1;
+                for (const auto& p : proof.packets)
+                    if (p.stream == 0) lastVideo = std::max(lastVideo, p.timeUs);
+                Require(proof.header.startUs == fromUs && lastVideo == toUs,
+                    "Standalone remux verification requires the complete recorded video interval.");
+            }
             for (const auto& p : proof.packets)
                 if (p.stream == 0 && p.key && p.timeUs <= fromUs) startUs = std::max(startUs, p.timeUs);
             sources.push_back({ media[i], std::move(proof) });
@@ -427,10 +437,26 @@ namespace
             else
             {
                 const auto& previous = stream.rbegin()->second.timing;
-                Require(s == 0 ? timing.sequence == previous.sequence + 1 &&
-                    timing.timeUs - previous.timeUs <= 250'000 :
-                    timing.dts - previous.dts == previous.duration,
-                    "A stream has missing original packet or audio sample coverage.");
+                // Keep the original acceptance conditions, but distinguish
+                // missing packets from a recorded stall in the video clock.
+                // A playable MKV with an intact sequence can still fail the
+                // coverage contract for an exact replay union/proof remux.
+                if (s == 0)
+                {
+                    Require(timing.sequence == previous.sequence + 1,
+                        "Video packet sequence is discontinuous in the original replay.");
+                    // A recorded stall in an otherwise consecutive original
+                    // may be representable without modifying the media. Only
+                    // the dedicated complete-original remux verifier can allow
+                    // it, and the packed output (if needed for AAC) must still
+                    // pass exact timestamp and payload validation. Never grant
+                    // this exception to replay overlap, even a one-file union.
+                    Require(verifyCompleteOriginal || timing.timeUs - previous.timeUs <= 250'000,
+                        "Original video timeline has a gap longer than 250 ms. The MKV is preserved.");
+                }
+                else
+                    Require(timing.dts - previous.dts == previous.duration,
+                        "Original audio sample timeline is discontinuous. The MKV is preserved.");
             }
             Require((s == 0 || timing.duration == AacFrameSamples) && !HasDiscardPadding(timing.skipSamples),
                 "Original AAC frame length or discard padding cannot be joined safely.");
@@ -749,6 +775,30 @@ extern "C" __declspec(dllexport) int qc_combine_shared_replay(
 {
     return qc_combine_shared_replay_with_covered(media, proofs, count, 0, epoch, fromUs, toUs,
         destination, decodeStartUs, cancelled, error, errorLength);
+}
+
+// Dedicated full-original proof entry point for verified standalone remux.
+// The caller separately validates the actual staged MP4 against all source
+// packets and decoded audio. The optional private packed file verifies AAC
+// decoder history with exactly the original timeline and encoded data.
+extern "C" __declspec(dllexport) int qc_verify_complete_replay_for_remux(
+    const wchar_t* media, const wchar_t* proof, int64_t epoch, int64_t fromUs, int64_t toUs,
+    const wchar_t* destination, int64_t* decodeStartUs, Cancel cancelled, wchar_t* error, int errorLength)
+{
+    if (!decodeStartUs) return 0;
+    const wchar_t* sources[] = { media };
+    const wchar_t* proofs[] = { proof };
+    try
+    {
+        Combine(sources, proofs, 1, 0, epoch, fromUs, toUs, destination,
+            *decodeStartUs, cancelled, true);
+        return 1;
+    }
+    catch (const std::exception& ex)
+    {
+        if (error && errorLength > 0) wcsncpy_s(error, errorLength, qc::Widen(ex.what()).c_str(), _TRUNCATE);
+        return 0;
+    }
 }
 
 // Generated-media fixture. Exercise the same PacketRing snapshot, Matroska

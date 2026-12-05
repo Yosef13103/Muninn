@@ -91,6 +91,23 @@ internal sealed partial class NativeTrashJournal(string directory,Func<string,st
         catch(Exception ex)when(LibraryFiles.IsAccessError(ex)||ex is JsonException or ArgumentException or NotSupportedException)
         {return null;}
     }
+    internal bool HasFolderMoveDependency(Guid clipId, string source, string destination)
+    {
+        var state = LibraryFiles.InspectPath(directory, true);
+        if (state == ClipAvailability.Missing) return false;
+        if (state != ClipAvailability.Available) return true;
+        foreach (string file in Directory.EnumerateFiles(directory, "*.json"))
+        {
+            if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out var id) || Read(id) is not { } receipt)
+                return true;
+            if (!Marked(receipt, "done") && !Marked(receipt, "purged") &&
+                (receipt.IndexId == clipId || SavedRecordingFolders.Paths.Equals(receipt.Original, source) ||
+                 SavedRecordingFolders.Paths.Equals(receipt.Original, destination)))
+                return true;
+        }
+        return false;
+    }
+
     private void Write(Receipt r)
     {
         if(!Valid(r))throw new ExportException("Invalid trash receipt.");
@@ -222,14 +239,17 @@ internal sealed partial class NativeTrashJournal(string directory,Func<string,st
     internal (MediaSource Source,Receipt Receipt) RetainedSource(Guid id,Func<string,bool> allowed)
     {
         var r=Read(id);
-        if(r==null||Marked(r,"done")||Marked(r,"purged")||Marked(r,"purging")||!allowed(r.Original))
+        if(r==null||Marked(r,"done")||Marked(r,"purged")||Marked(r,"purging")||Marked(r,"restoring")||!allowed(r.Original))
             throw new ExportException("Retained clip is unavailable.");
         if(r.ReplayId!=null||SharedReplayManifest.IsManifest(r.Original))
             RequireSharedPreviewRoot(r);
-        if(Match(r.Retained,r.Before) is not {} stamp)
+        if(!RetainedStorageValid(r)||Match(r.Retained,r.Before) is not {} stamp)
             throw new ExportException("Retained clip is unavailable.");
         return (new MediaSource(r.Retained,stamp),r);
     }
+    private bool RetainedStorageValid(Receipt r)=>!r.Managed||
+        (SavedRecordingFolders.Paths.Equals(libraryRoot(r.Original),r.AreaRoot)&&
+        ManagedLibraryArea.Open(r.AreaRoot!,r.AreaName!)?.Id==r.AreaId);
     internal Entry[] Inventory(Func<string,bool> allowed,CancellationToken token,int retentionDays=TrashRetentionPolicy.DefaultDays,DateTimeOffset? now=null)
     {
         var state=LibraryFiles.InspectPath(directory,true);
@@ -255,7 +275,7 @@ internal sealed partial class NativeTrashJournal(string directory,Func<string,st
                 CanPurge=purgeBlock==null,PurgeBlockReason=purgeBlock,
                 Game=r.Details.Game,Favorite=r.Details.IsFavorite,Tags=r.Details.Tags.ToArray(),DurationSeconds=r.Details.RecordedDurationSeconds,
                 AccountingSource=eligible&&retained is {} verified?new MediaSource(r.Retained,verified):null,
-                CanPlay=eligible&&retained!=null&&!Marked(r,"purging")&&
+                CanPlay=eligible&&retained!=null&&!Marked(r,"purging")&&!Marked(r,"restoring")&&RetainedStorageValid(r)&&
                     (r.ReplayId==null?!SharedReplayManifest.IsManifest(r.Original):CanPreviewRetainedReplay(r.Id,allowed,token))
             });
         }

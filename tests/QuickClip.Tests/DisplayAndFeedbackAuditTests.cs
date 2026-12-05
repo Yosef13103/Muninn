@@ -23,12 +23,12 @@ public sealed class DisplayAndFeedbackAuditTests
     {
         var settings = new AppSettings { RecordingEnabled = true };
         int revision = settings.RecordingDisableRevision;
-        Assert.Same(A, AppHost.ResolveManualTarget(settings, [A]));
+        Assert.Null(AppHost.ResolveManualTarget(settings, [A]));
         Assert.False(AppHost.CanRequestManualDisplay(settings, A, revision));
 
         CaptureSourcePolicy.SetDisplayPermission(settings, A.CaptureIdentity!, true);
         Assert.True(AppHost.CanRequestManualDisplay(settings, AppHost.ResolveManualTarget(settings, [A]), revision));
-        Assert.Null(AppHost.ResolveManualTarget(settings, [A, B]));
+        Assert.Same(A, AppHost.ResolveManualTarget(settings, [A, B]));
         Assert.Null(AppHost.ResolveManualTarget(settings, [A with { CaptureIdentity = null }]));
         Assert.Null(AppHost.ResolveManualTarget(settings, []));
         Assert.Equal("", settings.RecordMonitor);
@@ -44,7 +44,7 @@ public sealed class DisplayAndFeedbackAuditTests
         Assert.Same(renamed, AppHost.ResolveManualTarget(settings, [renamed]));
         Assert.Null(AppHost.ResolveManualTarget(settings, [renamed, B]));
         settings.RecordMonitorIdentity = null;
-        Assert.Null(AppHost.ResolveManualTarget(settings, [A])); // Legacy GDI name only.
+        Assert.Same(A, AppHost.ResolveManualTarget(settings, [A])); // Individual grant, never inferred from legacy GDI name.
 
         settings.RecordingEnabled = false;
         Assert.False(AppHost.CanRequestManualDisplay(settings, A, revision));
@@ -60,9 +60,11 @@ public sealed class DisplayAndFeedbackAuditTests
     {
         var settings = new AppSettings { RecordingEnabled = true, AllowRecordingDisplaysByDefault = true };
         var selected = AppHost.ResolveManualTarget(settings, [A]);
-        Assert.Same(A, selected); // Candidate for presentation, not a consent grant.
+        Assert.Null(selected);
         Assert.False(AppHost.CanRequestManualDisplay(settings, selected, settings.RecordingDisableRevision));
         CaptureSourcePolicy.SetDisplayPermission(settings, A.CaptureIdentity!, true);
+        selected = AppHost.ResolveManualTarget(settings, [A]);
+        Assert.Same(A, selected);
         Assert.True(AppHost.CanRequestManualDisplay(settings, selected, settings.RecordingDisableRevision));
         settings.AllowedRecordingDisplays = [];
         Assert.False(CaptureSourcePolicy.TrySelectManualTarget(settings, A, _ => true));
@@ -152,40 +154,163 @@ public sealed class DisplayAndFeedbackAuditTests
         if (!AppProfile.IsPersonal) return Task.CompletedTask;
         var settings = AppSettings.Current;
         var before = DisplaySettings(settings);
+        var desktop = settings.DesktopCaptureEnabled;
+        var backend = settings.CaptureBackend;
         try
         {
             SetFixtureDisplays(settings);
             settings.RecordingEnabled = true;
+            settings.DesktopCaptureEnabled = true;
+            settings.CaptureBackend = CaptureEngine.MonitorBackend.Automatic;
             var view = new SettingsView();
-            RefreshChoices(view, A);
-            Assert.True(view.ManualDesktopButton.IsEnabled);
-            Assert.False(view.ManualDesktopButton.IsChecked);
-            RefreshChoices(view, A with { }); // New instances returned by Refresh displays.
-            Assert.True(view.ManualDesktopButton.IsEnabled);
-            Assert.Equal("", settings.RecordMonitor);
-            Assert.Null(settings.RecordMonitorIdentity);
 
-            RefreshChoices(view, A, B);
-            Assert.False(view.ManualDesktopButton.IsEnabled);
-            RefreshChoices(view, A with { CaptureIdentity = null });
-            Assert.False(view.ManualDesktopButton.IsEnabled);
-            RefreshChoices(view, B);
-            Assert.False(view.ManualDesktopButton.IsEnabled);
+            void Check(MonitorInfo? expected, bool canStart, params MonitorInfo[] connected)
+            {
+                RefreshChoices(view, connected);
+                Assert.Equal(canStart, view.ManualDesktopButton.IsEnabled);
+                Assert.False(view.ManualDesktopButton.IsChecked);
+                Assert.Equal(expected, AppHost.ResolveManualTarget(settings, connected));
+                var (choices, selected) = QuickClip.NativeUi.NativeSettingsView.ManualTargetChoices(settings, connected);
+                if (expected == null) Assert.Equal(-1, selected);
+                else
+                {
+                    Assert.Equal(expected.CaptureIdentity, choices[selected].Identity);
+                    Assert.True(choices[selected].Selectable);
+                    Assert.True(CaptureSourcePolicy.HasExplicitDisplayPermission(settings, expected.CaptureIdentity!));
+                }
+                var admission = ManualDesktopAdmission.Inspect(settings, true, true, () => connected);
+                Assert.Equal(canStart, ManualDesktopStatus.Project(settings, admission, null, false).CanStart);
+                if (canStart)
+                {
+                    Assert.Equal(ManualDesktopAvailability.Eligible, admission.Availability);
+                    Assert.Equal(expected, admission.Target);
+                    var intent = AppHost.ManualDesktopIntent.Capture(settings)! with
+                    {
+                        PinnedTarget = admission.Target!.CaptureIdentity
+                    };
+                    Assert.True(Recorder.CanAdmitManualDisplay(settings, expected!.CaptureIdentity!,
+                        expected.DeviceName, intent.Revision, intent, connected));
+                    Assert.False(Recorder.CanAdmitManualDisplay(settings, B.CaptureIdentity!,
+                        B.DeviceName, intent.Revision, intent, connected));
+                }
+                else
+                {
+                    Assert.NotEqual(ManualDesktopAvailability.Eligible, admission.Availability);
+                    Assert.Null(admission.Target);
+                }
+                Assert.False(CaptureSourcePolicy.HasExplicitDisplayPermission(settings, B.CaptureIdentity!));
+            }
+
+            Check(A, true, A);
+            Check(A, true, A with { });
+            Check(A, true, A, B); // Adding an unauthorized display cannot suppress A.
+            Assert.True(CardControl<RadioButton>(view, A).IsChecked);
+            Assert.False(CardControl<RadioButton>(view, B).IsChecked);
+            Assert.False(CardControl<RadioButton>(view, B).IsEnabled);
+            Assert.Equal("", settings.RecordMonitor);
+            Assert.Null(settings.RecordMonitorIdentity); // Refresh itself is not a save.
+            Check(null, false, A with { CaptureIdentity = null });
+            Check(null, false, B);
+            Check(null, false);
+            Check(null, false, A, A with { DeviceName = B.DeviceName });
+            Check(null, false, A, B with { DeviceName = A.DeviceName });
             settings.RecordMonitor = A.DeviceName;
             settings.RecordMonitorIdentity = "stale";
-            RefreshChoices(view, A);
-            Assert.False(view.ManualDesktopButton.IsEnabled);
-            Assert.Equal(Visibility.Visible, view.SelectSingleDisplayButton.Visibility);
+            Check(A, true, A);
+            Assert.Equal(Visibility.Collapsed, view.SelectSingleDisplayButton.Visibility);
+            Assert.Equal("stale", settings.RecordMonitorIdentity);
+            settings.RecordMonitorIdentity = B.CaptureIdentity;
+            Check(A, true, A, B); // Connected but unauthorized saved preference.
             settings.RecordMonitorIdentity = A.CaptureIdentity;
-            RefreshChoices(view, A, B);
-            Assert.True(view.ManualDesktopButton.IsEnabled);
+            Check(A, true, B, A);
             settings.RecordingEnabled = false;
-            RefreshChoices(view, A);
-            Assert.False(view.ManualDesktopButton.IsEnabled);
+            Check(A, false, A);
+            settings.RecordingEnabled = true;
+            settings.DesktopCaptureEnabled = false;
+            Check(A, false, A);
+            settings.DesktopCaptureEnabled = true;
+            Assert.True(Recorder.TrySetConnectedDisplayPermission(settings, A.CaptureIdentity!, false, [A, B], _ => true));
+            Check(null, false, A, B);
+            Assert.Empty(settings.AllowedRecordingDisplays);
         }
-        finally { RestoreDisplaySettings(settings, before); }
+        finally
+        {
+            RestoreDisplaySettings(settings, before);
+            settings.DesktopCaptureEnabled = desktop;
+            settings.CaptureBackend = backend;
+        }
         return Task.CompletedTask;
     });
+
+    [Fact]
+    public void Fallback_persistence_is_transactional_and_queued_start_cannot_retarget()
+    {
+        var settings = new AppSettings
+        {
+            RecordingEnabled = true, DesktopCaptureEnabled = true,
+            CaptureBackend = CaptureEngine.MonitorBackend.Automatic,
+            AllowRecordingDisplaysByDefault = false, AllowedRecordingDisplays = [A.CaptureIdentity!, B.CaptureIdentity!],
+            RecordMonitor = B.DeviceName, RecordMonitorIdentity = "stale"
+        };
+        var admission = ManualDesktopAdmission.Inspect(settings, true, true, () => [A, B]);
+        Assert.Same(A, admission.Target);
+        var intent = AppHost.ManualDesktopIntent.Capture(settings)! with { PinnedTarget = admission.Target!.CaptureIdentity };
+        bool Admit(AppHost.ManualDesktopIntent captured, MonitorInfo target, params MonitorInfo[] connected) =>
+            Recorder.CanAdmitManualDisplay(settings, target.CaptureIdentity!, target.DeviceName,
+                captured.Revision, captured, connected);
+
+        Assert.True(Admit(intent, A, A, B));
+        Assert.False(Admit(intent, B, B)); // B is authorized, but was not pinned at the start click.
+        Assert.False(Admit(intent, A, B));
+        Assert.False(Admit(intent, A, A with { CaptureIdentity = null }));
+        Assert.False(Admit(intent, A, A, A with { DeviceName = B.DeviceName }));
+        Assert.False(Admit(intent, A, A, B with { DeviceName = A.DeviceName }));
+
+        int policyRevision = settings.ManualDesktopPolicyRevision;
+        Assert.False(CaptureSourcePolicy.TryNormalizeManualDefault(settings, [A, B], _ => false));
+        Assert.Throws<IOException>(() => CaptureSourcePolicy.TryNormalizeManualDefault(settings, [A, B], _ => throw new IOException()));
+        Assert.Equal("stale", settings.RecordMonitorIdentity);
+        Assert.Equal(B.DeviceName, settings.RecordMonitor);
+        Assert.Equal(policyRevision, settings.ManualDesktopPolicyRevision);
+        Assert.True(Admit(intent, A, A, B));
+
+        string? saved = null;
+        bool Persist(AppSettings s) { saved = s.ToJson(); return true; }
+        Assert.True(CaptureSourcePolicy.TryNormalizeManualDefault(settings, [A, B], Persist));
+        var reopened = AppSettings.Parse(saved!);
+        Assert.Equal(A.CaptureIdentity, reopened.RecordMonitorIdentity);
+        Assert.Equal(A.DeviceName, reopened.RecordMonitor);
+        Assert.Equal(new[] { A.CaptureIdentity!, B.CaptureIdentity! }, reopened.AllowedRecordingDisplays);
+        Assert.False(Admit(intent, A, A, B)); // Committed migration invalidates old intent.
+
+        var pinnedA = AppHost.ManualDesktopIntent.Capture(settings)! with { PinnedTarget = A.CaptureIdentity };
+        Assert.True(Admit(pinnedA, A, A, B));
+        Assert.False(Admit(pinnedA, B, B)); // Even authorized B cannot inherit A's queued start.
+        policyRevision = settings.ManualDesktopPolicyRevision;
+        Assert.False(Recorder.TrySetConnectedDisplayPermission(settings, A.CaptureIdentity!, false, [A, B], _ => false));
+        Assert.Throws<IOException>(() => Recorder.TrySetConnectedDisplayPermission(settings, A.CaptureIdentity!, false, [A, B], _ => throw new IOException()));
+        Assert.Equal(A.CaptureIdentity, settings.RecordMonitorIdentity);
+        Assert.Equal(A.DeviceName, settings.RecordMonitor);
+        Assert.Equal(policyRevision, settings.ManualDesktopPolicyRevision);
+        Assert.True(Admit(pinnedA, A, A, B));
+        Assert.True(Recorder.TrySetConnectedDisplayPermission(settings, A.CaptureIdentity!, false, [A, B], Persist));
+        reopened = AppSettings.Parse(saved!);
+        Assert.Equal(B.CaptureIdentity, reopened.RecordMonitorIdentity);
+        Assert.Equal(B.DeviceName, reopened.RecordMonitor);
+        Assert.Equal(new[] { B.CaptureIdentity! }, reopened.AllowedRecordingDisplays);
+        Assert.False(Admit(pinnedA, A, A, B));
+        Assert.False(Admit(pinnedA, B, A, B));
+        Assert.True(Recorder.TrySetConnectedDisplayPermission(settings, A.CaptureIdentity!, true, [A, B], Persist));
+        Assert.False(Admit(pinnedA, A, A, B));
+        Assert.Same(B, AppHost.ResolveManualTarget(settings, [A, B]));
+        var fresh = AppHost.ManualDesktopIntent.Capture(settings)! with { PinnedTarget = B.CaptureIdentity };
+        Assert.True(Admit(fresh, B, A, B));
+        settings.RecordingEnabled = false;
+        Assert.False(Admit(fresh, B, A, B));
+        Assert.Null(AppHost.ManualDesktopIntent.Capture(settings));
+        settings.RecordingEnabled = true;
+        Assert.False(Admit(fresh, B, A, B));
+    }
 
     [Theory]
     [InlineData(true)]
@@ -455,5 +580,61 @@ public sealed class DisplayAndFeedbackAuditTests
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         await completion.Task.WaitAsync(TimeSpan.FromSeconds(15));
+    }
+}
+
+[Collection("Exclusive routing settings file")]
+public sealed class DisplayDefaultDiskPersistenceTests
+{
+    [Fact]
+    public void Fallback_default_and_permission_commit_together_on_disk_and_rollback_on_denied_replace()
+    {
+        // Same isolated-profile guard as V22DesktopContractTests; never write owner settings.
+        string path = Path.GetFullPath(AppSettings.FilePath);
+        Assert.StartsWith(Path.GetFullPath(Path.GetTempPath()), path, StringComparison.OrdinalIgnoreCase);
+        Assert.False(AppProfile.UsesDefaultDataRoot);
+        var previous = File.Exists(path) ? File.ReadAllBytes(path) : null;
+        bool saveDisabled = AppSettings.SaveDisabled;
+        var a = new MonitorInfo("DISPLAY1", "Main fixture", 0, 0, 1920, 1080) { CaptureIdentity = "fixture-a" };
+        var b = a with { DeviceName = "DISPLAY2", Left = 1920, CaptureIdentity = "fixture-b" };
+        var s = new AppSettings { RecordingEnabled = false, AllowRecordingDisplaysByDefault = false,
+            AllowedRecordingDisplays = [a.CaptureIdentity!, b.CaptureIdentity!] };
+        try
+        {
+            AppSettings.SaveDisabled = false;
+            Assert.True(s.TrySave()); // Actual null-preference file.
+            s = AppSettings.Parse(File.ReadAllText(path));
+            Assert.Null(s.RecordMonitorIdentity);
+            Assert.True(CaptureSourcePolicy.TryNormalizeManualDefault(s, [b, a], state => state.TrySave()));
+            var reopened = AppSettings.Parse(File.ReadAllText(path));
+            Assert.Equal(a.CaptureIdentity, reopened.RecordMonitorIdentity);
+            Assert.Equal(a.DeviceName, reopened.RecordMonitor);
+            byte[] before = File.ReadAllBytes(path);
+            int revision = s.ManualDesktopPolicyRevision;
+            // Deny deletion/replacement of the existing settings file on Windows.
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                Assert.False(Recorder.TrySetConnectedDisplayPermission(s, a.CaptureIdentity!, false,
+                    [a, b], state => state.TrySave()));
+            Assert.Equal(before, File.ReadAllBytes(path));
+            Assert.Equal(a.CaptureIdentity, s.RecordMonitorIdentity);
+            Assert.Equal(a.DeviceName, s.RecordMonitor);
+            Assert.Equal(new[] { a.CaptureIdentity!, b.CaptureIdentity! }, s.AllowedRecordingDisplays);
+            Assert.Equal(revision, s.ManualDesktopPolicyRevision);
+            Assert.True(Recorder.TrySetConnectedDisplayPermission(s, a.CaptureIdentity!, false,
+                [a, b], state => state.TrySave()));
+            reopened = AppSettings.Parse(File.ReadAllText(path));
+            Assert.Equal(b.CaptureIdentity, reopened.RecordMonitorIdentity);
+            Assert.Equal(b.DeviceName, reopened.RecordMonitor);
+            Assert.Equal(new[] { b.CaptureIdentity! }, reopened.AllowedRecordingDisplays);
+            Assert.False(CaptureSourcePolicy.HasExplicitDisplayPermission(reopened, a.CaptureIdentity!));
+            Assert.Same(b, AppHost.ResolveManualTarget(reopened, [a, b]));
+            Assert.Null(AppHost.ResolveManualTarget(reopened, [a]));
+            Assert.False(reopened.RecordingEnabled);
+        }
+        finally
+        {
+            AppSettings.SaveDisabled = saveDisabled;
+            if (previous == null) File.Delete(path); else File.WriteAllBytes(path, previous);
+        }
     }
 }

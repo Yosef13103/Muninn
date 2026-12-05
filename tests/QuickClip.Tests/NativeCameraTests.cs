@@ -19,7 +19,10 @@ public sealed class NativeCameraTests
     public void Camera_revocation_fences_submission_and_open_with_bounded_worker_shutdown() => Check(3);
 
     [Fact]
-    public void Camera_cannot_be_opened_or_previewed_without_a_recording_engine_session()
+    public void Settings_camera_reader_disconnect_does_not_reopen_without_explicit_request() => Check(4);
+
+    [Fact]
+    public void Recording_camera_api_still_cannot_open_without_a_recording_engine_session()
     {
         Assert.True(CaptureEngine.IsAvailable);
         CaptureEngine.Initialize();

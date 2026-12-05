@@ -182,6 +182,7 @@ namespace qc
         int64_t composedAt = 0;
         int canvasWidth = 0, canvasHeight = 0;
         Reader read;
+        bool retry = true;
 
         bool Current(uint64_t expected) const { return !stopped && !blocked && active && revision == expected; }
         HRESULT Open(uint64_t expected, const auto& create)
@@ -373,8 +374,8 @@ namespace qc
             (layout.crop == 0 || layout.crop == 1) && (layout.mirror == 0 || layout.mirror == 1);
     }
 
-    CameraCapture::CameraCapture() : CameraCapture(State::Read) {}
-    CameraCapture::CameraCapture(Reader read) : state_(std::make_shared<State>()) { state_->read = std::move(read); }
+    CameraCapture::CameraCapture(bool retry) : CameraCapture(State::Read, retry) {}
+    CameraCapture::CameraCapture(Reader read, bool retry) : state_(std::make_shared<State>()) { state_->read = std::move(read); state_->retry = retry; }
     CameraCapture::~CameraCapture() { Stop(); }
 
     CameraConfiguration CameraCapture::ConfirmInactive()
@@ -436,6 +437,7 @@ namespace qc
         auto& state = *state_;
         if (state.stopped.exchange(true)) return;
         Revoke();
+        state.changed.notify_all();
         if (thread_.joinable())
         {
             if (WaitForSingleObject(thread_.native_handle(), static_cast<DWORD>(WorkerStopWait.count())) == WAIT_OBJECT_0)
@@ -466,7 +468,8 @@ namespace qc
                 state->Clear();
                 state->failed = true;
                 state->changed.notify_all();
-                state->changed.wait_for(lock, RetryDelay, [&] { return !state->Current(revision); });
+                if (!state->retry) state->changed.wait(lock, [&] { return !state->Current(revision); });
+                else state->changed.wait_for(lock, RetryDelay, [&] { return !state->Current(revision); });
             }
         }
     }
@@ -489,22 +492,26 @@ namespace qc
         state_->canvasHeight = height;
     }
 
-    CameraPreviewStatus CameraCapture::ReadPreview(uint8_t* destination, int capacity, int* info)
+    CameraPreviewStatus CameraCapture::ReadPreview(uint8_t* destination, int capacity, int* info, bool requireComposition)
     {
         if (state_->blocked) return CameraPreviewStatus::Inactive;
-        std::unique_lock lock(state_->mutex, std::try_to_lock);
+        std::unique_lock lock(state_->mutex, std::defer_lock);
+        // A preview tick can repeatedly land during encoder submission. Give
+        // explicit frame reads a short window without blocking status polling.
+        if (destination) lock.try_lock_for(2ms);
+        else lock.try_lock();
         if (!lock) return CameraPreviewStatus::Waiting;
         if (state_->blocked || !state_->active) return CameraPreviewStatus::Inactive;
         const auto now = NowUs();
         const auto* pixels = state_->At(now);
-        if (pixels && state_->compositionFailed) return CameraPreviewStatus::Unsupported;
-        if (!pixels || !state_->composedAt || now - state_->composedAt > SampleTimeout.count() * 1000)
+        if (requireComposition && pixels && state_->compositionFailed) return CameraPreviewStatus::Unsupported;
+        if (!pixels || (requireComposition && (!state_->composedAt || now - state_->composedAt > SampleTimeout.count() * 1000)))
             return !pixels && state_->failed ? CameraPreviewStatus::Unavailable : CameraPreviewStatus::Waiting;
         if (info)
         {
             info[0] = info[1] = 0;
-            info[2] = state_->canvasWidth;
-            info[3] = state_->canvasHeight;
+            info[2] = requireComposition ? state_->canvasWidth : 0;
+            info[3] = requireComposition ? state_->canvasHeight : 0;
         }
         if (destination && info)
         {
@@ -522,6 +529,15 @@ namespace qc
                 }
                 info[0] = width;
                 info[1] = height;
+                // Keep the four-slot ABI. New callers reserve a format trailer
+                // after the maximum preview image, outside the bitmap payload.
+                constexpr int formatOffset = limit * limit * 4;
+                constexpr int trailerBytes = 2 * static_cast<int>(sizeof(int));
+                if (capacity >= formatOffset + trailerBytes)
+                {
+                    std::memcpy(destination + formatOffset, &pixels->width, sizeof(int));
+                    std::memcpy(destination + formatOffset + sizeof(int), &pixels->height, sizeof(int));
+                }
             }
         }
         return CameraPreviewStatus::Live;
@@ -592,6 +608,9 @@ namespace qc
             camera.ReportComposition(false, 640, 360);
         }
         if (camera.ReadPreview(preview, sizeof preview, info) != CameraPreviewStatus::Unsupported) return false;
+        // A Settings-only frame needs no encoder/composition and reports no output canvas.
+        if (camera.ReadPreview(preview, sizeof preview, info, false) != CameraPreviewStatus::Live ||
+            info[0] != 1 || info[1] != 1 || info[2] || info[3] || preview[0] != 21) return false;
         {
             std::lock_guard lock(state.mutex);
             camera.ReportComposition(true, 640, 360);
@@ -599,6 +618,22 @@ namespace qc
         if (camera.ReadPreview(preview, sizeof preview, info) != CameraPreviewStatus::Live ||
             preview[0] != 21 || preview[3] != 24 ||
             info[0] != 1 || info[1] != 1 || info[2] != 640 || info[3] != 360) return false;
+        {
+            constexpr int payload = 320 * 320 * 4;
+            std::vector<uint8_t> withFormat(payload + 2 * sizeof(int));
+            {
+                std::lock_guard lock(state.mutex);
+                state.pixels = {641, 360, NowUs(), std::vector<uint8_t>(641 * 360 * 4, 42)};
+                camera.ReportComposition(true, 640, 360);
+            }
+            int formatWidth = 0, formatHeight = 0;
+            if (camera.ReadPreview(withFormat.data(), static_cast<int>(withFormat.size()), info) !=
+                CameraPreviewStatus::Live) return false;
+            std::memcpy(&formatWidth, withFormat.data() + payload, sizeof(int));
+            std::memcpy(&formatHeight, withFormat.data() + payload + sizeof(int), sizeof(int));
+            if (info[0] != 320 || info[1] != 179 || formatWidth != 641 || formatHeight != 360 ||
+                withFormat.front() != 42) return false;
+        }
         if (camera.Configure(L"first", true, false, layout) != Result::Applied || hasFrame(firstTime) ||
             camera.ReadPreview(nullptr, 0, nullptr) != CameraPreviewStatus::Inactive ||
             !waitFor(1, 1) || camera.Configure(L"first", true, true, layout) != Result::Applied || !waitFor(2, 1)) return false;
@@ -638,6 +673,43 @@ namespace qc
         return CopyRows(padded + 8, -8, padded, sizeof padded, bottomUp) &&
             bottomUp.bgra == std::vector<uint8_t>{5, 6, 7, 8, 1, 2, 3, 4} &&
             !CopyRows(padded, -8, padded, sizeof padded, bottomUp);
+    }
+
+    // No real source or recording graph. Exercise the standalone reader policy,
+    // including disconnect, lack of automatic reconnect, and explicit teardown.
+    bool CameraCapture::TestSettingsLifecycle()
+    {
+        auto opens = std::make_shared<std::atomic<int>>(0);
+        auto disconnect = std::make_shared<std::atomic<bool>>(false);
+        CameraCapture preview([opens, disconnect](const std::shared_ptr<State>& state, uint64_t revision, const std::wstring& id) {
+            std::unique_lock lock(state->mutex);
+            if (id != L"selected" || !state->Current(revision)) return;
+            ++*opens;
+            state->Publish(revision, {2, 1, NowUs(), {1,2,3,4,5,6,7,8}});
+            state->changed.notify_all();
+            state->changed.wait_for(lock, 5s, [&] { return *disconnect || !state->Current(revision); });
+        }, false);
+        auto& state = *preview.state_;
+        if (preview.Configure(L"selected", true, true, {0,0,1,1,0,0}) != CameraConfiguration::Applied) return false;
+        {
+            std::unique_lock lock(state.mutex);
+            if (!state.changed.wait_for(lock, 5s, [&] { return *opens == 1; })) return false;
+        }
+        uint8_t bytes[8]{};
+        int info[4]{};
+        if (preview.ReadPreview(bytes, sizeof bytes, info, false) != CameraPreviewStatus::Live ||
+            info[0] != 2 || info[1] != 1 || info[2] != 0 || info[3] != 0 || bytes[4] != 5) return false;
+        {
+            std::unique_lock lock(state.mutex);
+            *disconnect = true;
+            state.changed.notify_all();
+            if (!state.changed.wait_for(lock, 5s, [&] { return state.failed; })) return false;
+            if (state.changed.wait_for(lock, RetryDelay + 200ms, [&] { return *opens > 1; })) return false;
+        }
+        if (preview.ReadPreview(nullptr, 0, nullptr, false) != CameraPreviewStatus::Unavailable) return false;
+        preview.Stop();
+        return *opens == 1 && !preview.thread_.joinable() &&
+            preview.ReadPreview(nullptr, 0, nullptr, false) == CameraPreviewStatus::Inactive;
     }
 
     bool CameraCapture::TestRevocation()

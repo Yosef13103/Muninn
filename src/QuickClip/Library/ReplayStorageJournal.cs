@@ -8,12 +8,14 @@ namespace QuickClip.Library;
 /// <summary>One durable rename intent per library, serialized by the SQLite writer.
 /// The catalog commit is the decision point. If it didn't commit, replay the inverse
 /// moves in reverse order. Neither recovery nor retention expires media.</summary>
-internal sealed class ReplayStorageJournal(LibraryDatabase database)
+internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.ReplaySegmentCatalog? folderMoveCatalog = null)
 {
     internal const string Folder = ".muninn-retained";
     internal sealed record Move(string Root, MediaSource Source, string Destination, string? Sha256 = null);
     internal sealed record RemuxDecision(Guid OperationId, ClipDetails Details, bool Restore = false);
-    internal sealed record Intent(Guid ResultId, bool ActiveAfter, Move[] Moves, RemuxDecision? Remux = null);
+    internal sealed record FolderMoveDecision(Guid ClipId, ClipDetails Details, Guid? ReplaySourceId, RemuxFolderBinding? Remux = null, MediaSource? LegacyProof = null);
+    internal sealed record Intent(Guid ResultId, bool ActiveAfter, Move[] Moves, RemuxDecision? Remux = null,
+        FolderMoveDecision[]? FolderMoves = null);
     private string PathName => database.PathName + ".replay-storage.json";
     internal bool Pending => LibraryFiles.InspectPath(PathName, false) != ClipAvailability.Missing;
     // One app process owns the profile. Fence scans that observed temporary
@@ -45,33 +47,54 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database)
     /// destructive-path guards recognize retained media by that component. Paths
     /// already recorded are never reallocated or relocated.
     /// </summary>
+    internal static string PrepareManagedDirectory(string root) =>
+        ManagedLibraryArea.Ensure(root).PrepareDirectory(Folder);
+
     internal static string AllocateManaged(string root, string original) =>
-        Path.Combine(ManagedLibraryArea.Ensure(root).PrepareDirectory(Folder),
+        Path.Combine(PrepareManagedDirectory(root),
             Guid.NewGuid().ToString("N") + Path.GetExtension(original));
 
-    internal void Apply(Intent intent, CancellationToken token)
+    internal static Move[] PlacementMoves(Intent intent) =>
+        intent.FolderMoves == null ? intent.Moves :
+        intent.Moves.SelectMany((m, i) => intent.FolderMoves[i].LegacyProof is { } proof
+            ? new[] { m, new Move(m.Root, proof, Recording.SharedReplayStore.ProofPath(m.Destination)) }
+            : new[] { m }).ToArray();
+
+    internal void Apply(Intent intent, CancellationToken token, Action<string>? describeStage = null)
     {
+        describeStage?.Invoke("validating the journal intent");
         if (!Valid(intent) || Pending) throw new IOException("Replay storage has an unresolved transaction.");
         // New media enters a managed folder only while its marker proves ownership. Returning
         // media to its recorded original path does not depend on the marker.
-        foreach (var move in intent.Moves)
+        var placements = PlacementMoves(intent);
+        foreach (var move in placements)
+        {
             RequireManagedDestination(move.Root, move.Destination);
+            RequireManagedDestination(move.Root, move.Source.Path);
+        }
+        describeStage?.Invoke("flushing and publishing the journal intent");
         string staging = PathName + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        byte[] receiptBytes = JsonSerializer.SerializeToUtf8Bytes(intent);
+        if (receiptBytes.Length > 1024 * 1024) throw new IOException("Replay storage intent exceeds the recovery size limit.");
         using (var file = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
-            JsonSerializer.Serialize(file, intent);
+            file.Write(receiptBytes);
             file.Flush(flushToDisk: true);
         }
         Interlocked.Increment(ref ScanFence);
         File.Move(staging, PathName);
-        foreach (var move in intent.Moves)
+        for (int index = 0; index < placements.Length; index++)
         {
+            var move = placements[index];
+            describeStage?.Invoke($"placing media {index + 1}/{placements.Length}");
             token.ThrowIfCancellationRequested();
             // Forward placement requires both the exact source and a vacant destination.
             RequireManagedDestination(move.Root, move.Destination);
+            RequireManagedDestination(move.Root, move.Source.Path);
             move.Source.Verify();
             if (LibraryFiles.InspectPath(move.Destination, false) != ClipAvailability.Missing ||
-                !LibraryFiles.TryPlaceReplayMedia(move.Source.Path, move.Destination, move.Source.Stamp, sha256: move.Sha256, token: token))
+                !LibraryFiles.TryPlaceReplayMedia(move.Source.Path, move.Destination, move.Source.Stamp, sha256: move.Sha256, token: token,
+                    folderMoveRoot: intent.FolderMoves == null || !LibraryFiles.EligibleFile(move.Source.Path) ? null : move.Root))
                 throw new IOException("A replay media file is locked, shared, or its destination is occupied.");
         }
     }
@@ -96,7 +119,56 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database)
         }
         if (intent == null || !Valid(intent)) throw new IOException("Replay storage receipt is invalid.");
         bool committed;
-        if (intent.Remux is { Restore: true } restore)
+        if (intent.FolderMoves is { } folderMoves)
+        {
+            int placed = 0;
+            for (int i = 0; i < folderMoves.Length; i++)
+            {
+                var move = intent.Moves[i];
+                var entry = folderMoves[i];
+                var stamp = move.Source.Stamp;
+                string? path = Scalar(db, transaction, """
+                    SELECT c.path FROM clips c JOIN roots r ON r.id=c.root_id
+                    WHERE c.id=$id AND r.path=$root AND c.file_id=$identity
+                    AND c.created_ticks=$created AND c.modified_ticks=$modified AND c.bytes=$bytes;
+                    """, ("$id", entry.ClipId.ToString("N")), ("$root", move.Root), ("$identity", stamp.Identity),
+                    ("$created", stamp.Created), ("$modified", stamp.Modified), ("$bytes", stamp.Bytes)) as string;
+                if (SavedRecordingFolders.Paths.Equals(path, move.Destination)) placed++;
+                else if (!SavedRecordingFolders.Paths.Equals(path, move.Source.Path))
+                    throw new LibraryConflictException("Folder move catalog decision could not be verified.");
+            }
+            if (placed != 0 && placed != folderMoves.Length)
+                throw new LibraryConflictException("Folder move catalog decision is inconsistent.");
+            committed = placed == folderMoves.Length;
+            if (committed)
+            {
+                using var verified = MediaSource.HoldVerifiedReads(PlacementMoves(intent).Select(m => m.Source with { Path = m.Destination }));
+                var rebind = new List<(Guid? Id, MediaSource Source, string Destination, string? Physical, MediaSource? LegacyProof)>();
+                for (int i = 0; i < folderMoves.Length; i++)
+                {
+                    var move = intent.Moves[i]; var entry = folderMoves[i];
+                    rebind.Add((entry.ReplaySourceId, move.Source, move.Destination, null, entry.LegacyProof));
+                    if (entry.Remux is { } remux)
+                    {
+                        if (Scalar(db, transaction, """
+                            SELECT 1 FROM remux_retained_media m WHERE m.operation_id=$op AND m.clip_id=$id
+                            AND m.original_path=$original AND m.output_path=$output AND m.retained_path=$retained
+                            AND m.original_stamp=$stamp AND m.original_sha256=$hash AND m.output_sha256=$outputHash
+                            AND NOT EXISTS(SELECT 1 FROM remux_restores s WHERE s.operation_id=m.operation_id);
+                            """, ("$op",remux.Operation.ToString("N")),("$id",entry.ClipId.ToString("N")),
+                            ("$original",remux.Destination),("$output",move.Destination),("$retained",remux.Retained.Path),
+                            ("$stamp",JsonSerializer.Serialize(remux.Original.Stamp)),("$hash",remux.OriginalHash),
+                            ("$outputHash",remux.OutputHash)) == null)
+                            throw new LibraryConflictException("Committed remux folder binding changed.");
+                        rebind.Add((remux.ReplaySourceId, remux.Original, remux.Destination, remux.Retained.Path, null));
+                    }
+                }
+                (folderMoveCatalog ?? Recording.ReplaySegmentCatalog.Current).FinishFolderMoves(rebind);
+                for (int i = 0; i < folderMoves.Length; i++)
+                    ClipDetailsStore.Write(intent.Moves[i].Destination, folderMoves[i].Details);
+            }
+        }
+        else if (intent.Remux is { Restore: true } restore)
         {
             var mp4=intent.Moves[0]; var mkv=intent.Moves[1];
             committed = Scalar(db,transaction,"SELECT 1 FROM remux_restores WHERE operation_id=$op;",
@@ -169,13 +241,16 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database)
         // deleting that scratch and retiring the receipt.
         Move? abandoned = !committed && intent.ActiveAfter &&
             intent.Moves.LastOrDefault() is { } publish &&
-            IsLegacy(publish.Root, publish.Source.Path) &&
-            Path.GetFileName(publish.Source.Path).StartsWith(".quickclip-tmp-", StringComparison.OrdinalIgnoreCase)
+            IsPublicationScratch(publish.Root, publish.Source.Path)
             ? publish : null;
         if (!committed)
         {
             Interlocked.Increment(ref ScanFence);
-            foreach (var move in intent.Moves.Reverse())
+            if (intent.FolderMoves is { } rollbackEntries)
+                foreach (var entry in rollbackEntries)
+                    if (entry.LegacyProof is { } proof)
+                        (folderMoveCatalog ?? Recording.ReplaySegmentCatalog.Current).VerifyUncommittedFolderProof(entry.ReplaySourceId!.Value, proof);
+            foreach (var move in PlacementMoves(intent).Reverse())
             {
                 string original = move.Source.Path;
                 var expected = move.Source.Stamp;
@@ -198,26 +273,58 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database)
                 // its managed ownership. Leave the verified media and receipt for recovery.
                 RequireManagedDestination(move.Root, original);
                 string from = originalState == ClipAvailability.Missing ? move.Destination : original;
-                if (!LibraryFiles.TryPlaceReplayMedia(from, original, expected, recovering: true, sha256: move.Sha256))
+                if (!LibraryFiles.TryPlaceReplayMedia(from, original, expected, recovering: true, sha256: move.Sha256,
+                    folderMoveRoot: intent.FolderMoves == null || !LibraryFiles.EligibleFile(move.Source.Path) ? null : move.Root))
                     throw new LibraryConflictException("Replay storage recovery needs the original file paths to be available. Media is retained.");
             }
         }
-        if (abandoned != null &&
-            LibraryFiles.InspectPath(abandoned.Source.Path, false) != ClipAvailability.Missing &&
-            !LibraryFiles.TryDeleteVerified(abandoned.Source.Path, abandoned.Source.Stamp, requireSingleLink: true))
-            throw new IOException("Could not remove the abandoned replay staging file; recovery remains pending.");
+        if (abandoned != null && LibraryFiles.InspectPath(abandoned.Source.Path, false) != ClipAvailability.Missing)
+        {
+            RequireManagedDestination(abandoned.Root, abandoned.Source.Path);
+            if (!LibraryFiles.TryDeleteVerified(abandoned.Source.Path, abandoned.Source.Stamp, requireSingleLink: true))
+                throw new IOException("Could not remove the abandoned replay staging file; recovery remains pending.");
+        }
         if (!LibraryFiles.TryDeleteVerified(receipt.Path, receipt.Stamp, requireSingleLink: true))
             throw new IOException("Could not retire the replay storage receipt.");
     }
 
-    private static bool Valid(Intent intent) =>
+    private static bool Valid(Intent intent) => intent.FolderMoves != null ? ValidFolderMoves(intent) :
         intent.ResultId != Guid.Empty && intent.Moves is { Length: > 0 and <= ReplayOverlapLimit } &&
-        intent.Moves.All(move => move?.Source?.Stamp.Identity != null &&
-            ValidPath(move.Root, move.Source.Path) && ValidPath(move.Root, move.Destination) &&
-            IsInternal(move.Root, move.Source.Path) != IsInternal(move.Root, move.Destination) &&
-            // Publication scratch never lives in managed storage; only Undo moves media out of it.
-            (!intent.ActiveAfter || ManagedAreaName(move.Root, move.Source.Path) == null)) &&
+        intent.Moves.Select((move, index) => (move, index)).All(item => item.move?.Source?.Stamp.Identity != null &&
+            ValidPath(item.move.Root, item.move.Source.Path) && ValidPath(item.move.Root, item.move.Destination) &&
+            IsInternal(item.move.Root, item.move.Source.Path) != IsInternal(item.move.Root, item.move.Destination) &&
+            // Only the final publication move may consume an exact managed scratch.
+            // Managed retained originals may be moved out only by Undo/restore.
+            ManagedScratchAreaName(item.move.Root, item.move.Destination) == null &&
+            (ManagedScratchAreaName(item.move.Root, item.move.Source.Path) == null ||
+                intent.ActiveAfter && item.index == intent.Moves.Length - 1) &&
+            (!intent.ActiveAfter || ManagedAreaName(item.move.Root, item.move.Source.Path) == null)) &&
         (intent.Remux == null || ValidRemux(intent));
+
+    private static bool ValidFolderMoves(Intent intent) =>
+        intent.ResultId != Guid.Empty && !intent.ActiveAfter && intent.Remux == null &&
+        intent.Moves is { Length: > 0 and <= 64 } && intent.FolderMoves is { } entries &&
+        entries.Length == intent.Moves.Length && entries.All(e => e != null && e.ClipId != Guid.Empty && e.Details != null) &&
+        entries.Select(e => e.ClipId).Distinct().Count() == entries.Length &&
+        entries.Select((e,i)=>(e,i)).All(x => x.e.Remux is not { } r ||
+            (r.Operation != Guid.Empty && r.Original.Stamp == r.Retained.Stamp &&
+             r.Original.Stamp.Identity != null && ValidPath(intent.Moves[x.i].Root,r.Original.Path) &&
+             ValidPath(intent.Moves[x.i].Root,r.Destination) &&
+             IsRecordedRetentionPath(intent.Moves[x.i].Root,r.Retained.Path) &&
+             SavedRecordingFolders.Paths.Equals(Path.ChangeExtension(r.Original.Path,".mp4"),intent.Moves[x.i].Source.Path) &&
+             SavedRecordingFolders.Paths.Equals(Path.ChangeExtension(r.Destination,".mp4"),intent.Moves[x.i].Destination) &&
+             Path.GetExtension(r.Original.Path).Equals(".mkv",StringComparison.OrdinalIgnoreCase))) &&
+        intent.Moves.All(m => m.Source.Stamp.Identity != null && ValidPath(m.Root, m.Source.Path) &&
+            ValidPath(m.Root, m.Destination) && !IsInternal(m.Root, m.Source.Path) && !IsInternal(m.Root, m.Destination) &&
+            SavedRecordingFolders.Paths.Equals(Path.GetFileName(m.Source.Path), Path.GetFileName(m.Destination))) &&
+        entries.Select((e,i)=>(e,i)).All(x => x.e.LegacyProof is not { } proof ||
+            (x.e.ReplaySourceId is Guid id && id != Guid.Empty && x.e.Remux == null &&
+             proof.Stamp.Identity != null && proof.Stamp.Identity != intent.Moves[x.i].Source.Stamp.Identity &&
+             Path.GetExtension(intent.Moves[x.i].Source.Path).Equals(".mkv", StringComparison.OrdinalIgnoreCase) &&
+             SavedRecordingFolders.Paths.Equals(proof.Path, Recording.SharedReplayStore.ProofPath(intent.Moves[x.i].Source.Path)))) &&
+        PlacementMoves(intent).SelectMany(m => new[] { m.Source.Path, m.Destination })
+            .Distinct(SavedRecordingFolders.Paths).Count() == 2 * PlacementMoves(intent).Length &&
+        PlacementMoves(intent).Select(m => m.Source.Stamp.Identity).Distinct().Count() == PlacementMoves(intent).Length;
 
     private static bool ValidRemux(Intent intent) =>
         intent.Remux is { Restore: true } ? ValidRemuxRestore(intent) :
@@ -225,7 +332,7 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database)
         operation != Guid.Empty && intent.Moves is [var original, var output] &&
         SavedRecordingFolders.Paths.Equals(original.Root, output.Root) &&
         !IsInternal(original.Root, original.Source.Path) && IsRecordedRetentionPath(original.Root, original.Destination) &&
-        IsLegacy(output.Root, output.Source.Path) && !IsInternal(output.Root, output.Destination) &&
+        IsPublicationScratch(output.Root, output.Source.Path) && !IsInternal(output.Root, output.Destination) &&
         Path.GetExtension(original.Source.Path).Equals(".mkv", StringComparison.OrdinalIgnoreCase) &&
         SavedRecordingFolders.Paths.Equals(Path.ChangeExtension(original.Source.Path, ".mp4"), output.Destination) &&
         Path.GetFileName(output.Source.Path).StartsWith(".quickclip-tmp-", StringComparison.OrdinalIgnoreCase) &&
@@ -259,14 +366,34 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database)
         (IsLegacy(root, path) && LibraryFiles.EligibleFile(Path.GetFileName(path)) ||
             ManagedAreaName(root, path) != null);
 
-    private static void RequireManagedDestination(string root, string path)
+    internal static void RequireManagedDestination(string root, string path)
     {
-        if (ManagedAreaName(root, path) is { } area && ManagedLibraryArea.Open(root, area) == null)
+        if ((ManagedAreaName(root, path) ?? ManagedScratchAreaName(root, path)) is { } area && ManagedLibraryArea.Open(root, area) == null)
             throw new IOException("Managed library folder ownership changed.");
     }
 
     private static bool IsInternal(string root, string path) =>
-        IsLegacy(root, path) || ManagedAreaName(root, path) != null;
+        IsLegacy(root, path) || ManagedAreaName(root, path) != null || ManagedScratchAreaName(root, path) != null;
+
+    private const string ScratchPrefix = ".quickclip-tmp-";
+
+    private static bool IsPublicationScratch(string root, string path) =>
+        ManagedScratchAreaName(root, path) != null ||
+        IsLegacy(root, path) && Path.GetFileName(path).StartsWith(ScratchPrefix, StringComparison.OrdinalIgnoreCase);
+
+    // Unlike a retained-media GUID name, this is a short-lived MP4 that may only
+    // be consumed by the final publication move. It is never a retained original.
+    private static string? ManagedScratchAreaName(string root, string path)
+    {
+        string? storage = Path.GetDirectoryName(path);
+        string? name = Path.GetFileName(Path.GetDirectoryName(storage));
+        string stem = Path.GetFileNameWithoutExtension(path);
+        return ManagedLibraryArea.IsCandidateName(name) &&
+            SavedRecordingFolders.Paths.Equals(storage, Path.Combine(root, name!, Folder)) &&
+            Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase) &&
+            stem.StartsWith(ScratchPrefix, StringComparison.OrdinalIgnoreCase) &&
+            Guid.TryParseExact(stem[ScratchPrefix.Length..], "N", out _) ? name : null;
+    }
 
     private static bool IsLegacy(string root, string path) =>
         SavedRecordingFolders.Paths.Equals(Path.GetDirectoryName(path), Path.Combine(root, Folder));

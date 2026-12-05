@@ -10,8 +10,6 @@ internal sealed class NativeMediaActionStrip : StackPanel
     private readonly LayoutMotion motion=new();
     private readonly Border reveal;
     private readonly StackPanel export;
-    private bool editor;
-    private double target;
     internal Button Share { get; }
     internal double RevealWidth=>reveal.Width;
     internal NativeMediaActionStrip(Button share,StackPanel export)
@@ -25,15 +23,17 @@ internal sealed class NativeMediaActionStrip : StackPanel
     }
     internal void SetEditor(bool value,bool animate)
     {
-        // Measure at natural width, independent of the current reveal clip.
+        // Reserve the real hit target before measuring; never depend on a
+        // render callback to reach nonzero width after entering the editor.
+        motion.Cancel(reveal);
+        reveal.Visibility=value?Visibility.Visible:Visibility.Collapsed;
         export.Width=double.NaN;
+        export.InvalidateMeasure();
         export.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
         double natural=export.DesiredSize.Width;
         export.Width=natural;
         double next=value?natural+8:0;
-        bool changed=editor!=value;
-        if(!changed&&Math.Abs(target-next)<.5)return;
-        editor=value;target=next;
+        // Reconcile repeated mode entry as well as transitions.
         Share.SetResourceReference(StyleProperty,value?"StandardButton":"PrimaryButton");
         if(!value&&export.IsKeyboardFocusWithin)Share.Focus();
         reveal.Visibility=Visibility.Visible;
@@ -42,9 +42,9 @@ internal sealed class NativeMediaActionStrip : StackPanel
         // Left spacing is inside the clip, so it participates in the reveal.
         reveal.Padding=new Thickness(8,0,0,0);
         void Finish(){reveal.Width=next;reveal.Visibility=value?Visibility.Visible:Visibility.Collapsed;}
-        if(animate&&changed&&IsLoaded)
-            motion.Animate(reveal,reveal.Width,next,w=>reveal.Width=w,Finish);
-        else{motion.Cancel(reveal);Finish();}
+        // Width is committed with mode state; animation must not hide an action.
+        Finish();
+        InvalidateMeasure();
     }
     internal void Complete()=>motion.Complete();
 }

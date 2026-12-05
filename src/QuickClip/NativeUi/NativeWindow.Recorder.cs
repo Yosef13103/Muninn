@@ -12,6 +12,7 @@ namespace QuickClip.NativeUi;
 
 public partial class NativeWindow
 {
+    private Shell.RecordingBadge? windowRecordingBadge;
     private NativeCaptureStatus? capturePill;
     private Grid? captureMark;
     private ProgressBar? captureFill;
@@ -58,7 +59,7 @@ public partial class NativeWindow
         if (state.Mode == RecordingMode.Unavailable || state.Error != null)
             return new("Can't record", "Err", ReplayMark.Warning, false);
         if (!state.Running)
-            return new("Waiting for game", "Fg3", ReplayMark.Hollow, false);
+            return new("Waiting for source", "Warn", ReplayMark.Hollow, false);
 
         if (facts.SaveCancelled)
             return new("Save cancelled", "Fg2", ReplayMark.Paused, state.ReadyEpoch.HasValue);
@@ -68,7 +69,7 @@ public partial class NativeWindow
         if (state.ReadyEpoch.HasValue && !(IsKnownSeconds(facts.AvailableSeconds) &&
             facts.TargetSeconds is > 0 && facts.AvailableSeconds < facts.TargetSeconds))
             return new(IsKnownSeconds(facts.AvailableSeconds)
-                ? $"Ready last {facts.AvailableSeconds:0.#} s" : "Ready",
+                ? facts.TargetSeconds is > 0 ? $"Ready · {facts.TargetSeconds:0.#} s target" : $"Ready last {facts.AvailableSeconds:0.#} s" : "Ready",
                 "Ok", ReplayMark.Ready, true);
 
         if (IsKnownSeconds(facts.AvailableSeconds) &&
@@ -184,6 +185,25 @@ public partial class NativeWindow
         bool allowed=LiveRecorderAllowed;
         var state=allowed?Recorder.Instance.State:new RecorderState(false,null,"",[],[]);
         bool enabled=AppSettings.Current.RecordingEnabled;
+        if(allowed)
+        {
+            var badge=Shell.RecordingStatusIcon.From(enabled,state);
+            if(windowRecordingBadge!=badge)
+            {
+                windowRecordingBadge=badge;
+                if(Shell.RecordingStatusIcon.StatusIcon(badge) is {} icon)Icon=icon;
+                TaskbarItemInfo??=new System.Windows.Shell.TaskbarItemInfo();
+                TaskbarItemInfo.Overlay=null;
+                TaskbarItemInfo.Description=badge switch
+                {
+                    Shell.RecordingBadge.Game=>"Recording a game",
+                    Shell.RecordingBadge.Desktop=>"Recording the desktop",
+                    Shell.RecordingBadge.Companion=>"Recording a companion app",
+                    Shell.RecordingBadge.Standby=>"Instant replay on standby",
+                    _=>"Recording off"
+                };
+            }
+        }
         var recorder=allowed?Recorder.Instance:null;
         var sample=recorder?.BufferStatus;
         if(sample?.ReadyEpoch!=state.ReadyEpoch)sample=null;
@@ -210,18 +230,19 @@ public partial class NativeWindow
         capturePill.UpdateDescription(description);
         bool previewAllowed=allowed&&AppSettings.Current.RecordingEnabled&&state.Running&&
             state.Mode is not (RecordingMode.Recovering or RecordingMode.Unavailable)&&state.Error==null;
-        capturePill.SetPreviewAction(allowed?ToggleRecordingPreview:null,allowed?HoverRecordingPreview:null);
+        capturePill.SetPreviewAction(allowed?ToggleRecordingPreview:null);
         if(!allowed || recordingPreview!=null && recordingPreviewFrames!=previewAllowed)RetireRecordingPreview();
         recordingPreview?.RefreshPresentation();
         UpdateReplayVisual(view,allowed&&enabled?facts.Source:ReplaySource.Unknown);
         captureSave.IsEnabled=view.CanSave;captureSave.ToolTip=allowed?view.CanSave?"Save the available replay buffer":description:"Recording disabled in native qualification";
     }
     private void ToggleRecordingPreview()=>ShowRecordingPreview(toggle:true);
-    private void HoverRecordingPreview()=>ShowRecordingPreview(toggle:false);
+
     private bool recordingPreviewFrames;
     private void ShowRecordingPreview(bool toggle)
     {
         if(closed||capturePill==null||!LiveRecorderAllowed||modalDepth>0||transition)return;
+        CloseActivityHistory(restoreFocus:false);
         var host=App.Host!;
         var state=Recorder.Instance.State;
         bool frames=AppSettings.Current.RecordingEnabled&&state.Running&&state.Error==null&&
@@ -234,7 +255,7 @@ public partial class NativeWindow
                 (!frames||(AppSettings.Current.RecordingEnabled&&Recorder.Instance.IsRunning&&Recorder.Instance.State.Error==null))&&
                 modalDepth==0&&fullscreen==null&&TitleBar.IsVisible&&
                 (recordingPreview?.IsPinned==true||page==recordingPreviewPage&&!transition),
-            showFrames:frames,readManual:host.ReadManualDesktopStatusAsync,requestManual:host.RequestManualDesktopAsync,
+            showFrames:frames,readManual:host.ReadPersistentDesktopStatusAsync,requestManual:host.RequestPersistentDesktopAsync,
             readStatus:()=>replayPopoverSnapshot,command:PerformReplayPopoverActionAsync,openSettings:OpenPopoverSettings,
             readEpoch:()=>Recorder.Instance.Feedback?.Epoch);
         if(toggle)recordingPreview.Toggle();else recordingPreview.Open();
@@ -250,10 +271,10 @@ public partial class NativeWindow
         recorderViewStarted=true;captureTimer.Tick+=CaptureTick;captureTimer.Start();
         UpdateCaptureChrome();
     }
-    private void CaptureTick(object? sender,EventArgs e)=>UpdateCaptureChrome();
+    private void CaptureTick(object? sender,EventArgs e){UpdateCaptureChrome();PollLiveResources();}
     private void StopRecorderView()
     {
-        captureTimer.Stop();captureTimer.Tick-=CaptureTick;
+        captureTimer.Stop();captureTimer.Tick-=CaptureTick;StopLiveResources();
         RetireRecordingPreview();capturePill?.SetPreviewAction(null);
         recorderViewStarted=false;
         if(captureMark!=null)
@@ -308,12 +329,10 @@ public partial class NativeWindow
             bool affected=clips.Any(c=>SavedRecordingFolders.Paths.Equals(c.Path,source.Path)||c.Stamp==source.Stamp);
             if(!affected&&SharedReplayManifest.IsManifest(source.Path))
                 affected=await Task.Run(()=>ReplayOverlapService.IsReplayAlias(source,clips,token),token);
-            if(!affected)return true;
-            // Do not discard drafts to release a clip. The backend still
-            // independently verifies exclusive ownership before publication.
-            if(!await LeaveMediaAsync())return false;
-            await ReturnToLibraryAsync();Notify("Closed clip preview to combine overlapping saves.");
-            return true;
+            // An automatic job is not permission to close an active player or editor.
+            // Affected viewers retain their leases; the consolidator must defer the group.
+            // The backend still independently verifies exclusive ownership at commit.
+            return !affected;
         }
         catch(OperationCanceledException){throw;}
         catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Native viewer release failed",ex);return false;}

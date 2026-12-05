@@ -10,15 +10,39 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
     private readonly IntPtr _obs;
     private readonly ObsGameScene _scene;
     private readonly IntPtr _hwnd;
+    private readonly ObsSceneNtPublisher? _nt;
+    private readonly ObsHookTarget? _hook;
+    private readonly EventWaitHandle? _revoked;
+    private readonly TaskCompletionSource<bool> _firstGameFrame = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly delegate* unmanaged[Cdecl]<IntPtr, IntPtr> _textureObject;
     private ObsGamePlaceholder? _placeholder;
     private bool _hadGameFrame;
+    private long _gameSignalAt;
     private readonly uint _width, _height;
     private IntPtr _texture, _render, _callbackParam;
     private GCHandle _self;
     private bool _registered, _first = true, _disposed;
     private volatile bool _failed;
+    // Fixed startup-stage codes only; never export target metadata or pixels.
+    private int _startupStage;
+    private enum FrameStage { NoCallback, AdmissionLost, Minimized, SourceSizeZero, MainTextureMissing, WrongCanvas, CopyFailed, Published }
+    private void StartupStage(FrameStage stage)
+    {
+        if (!_hadGameFrame) Volatile.Write(ref _startupStage, (int)stage);
+    }
+    internal string StartupStageCode => ((FrameStage)Volatile.Read(ref _startupStage)) switch
+    {
+        FrameStage.AdmissionLost => "admission-lost",
+        FrameStage.Minimized => "minimized",
+        FrameStage.SourceSizeZero => "source-size-zero",
+        FrameStage.MainTextureMissing => "main-texture-missing",
+        FrameStage.WrongCanvas => "wrong-canvas",
+        FrameStage.CopyFailed => "copy-failed",
+        FrameStage.Published => "published",
+        _ => "no-callback",
+    };
     internal uint Handle { get; private set; }
-    internal bool IsValid => !_failed && !_disposed;
+    internal bool IsValid => !_failed && !_disposed && (_nt?.IsValid ?? true);
     private readonly delegate* unmanaged[Cdecl]<IntPtr> _mainTexture;
     private readonly delegate* unmanaged[Cdecl]<IntPtr, int> _format;
     private readonly delegate* unmanaged[Cdecl]<IntPtr, uint> _texWidth, _texHeight;
@@ -39,9 +63,13 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
 
     private IntPtr Export(string name) => NativeLibrary.GetExport(_obs, name);
 
-    internal ObsSharedFrame(IntPtr obs, ObsGameScene scene, uint width, uint height, IntPtr hwnd)
+    internal ObsSharedFrame(IntPtr obs, ObsGameScene scene, uint width, uint height, IntPtr hwnd,
+        ObsSceneNtPublisher? nt = null, ObsHookTarget? hook = null, EventWaitHandle? revoked = null)
     {
-        (_obs, _scene, _width, _height, _hwnd) = (obs, scene, width, height, hwnd);
+        (_obs, _scene, _width, _height, _hwnd, _nt) = (obs, scene, width, height, hwnd, nt);
+        _hook = hook;
+        _revoked = revoked;
+        if (nt is not null) _textureObject = (delegate* unmanaged[Cdecl]<IntPtr, IntPtr>)Export("gs_texture_get_obj");
         _mainTexture = (delegate* unmanaged[Cdecl]<IntPtr>)Export("obs_get_main_texture");
         _format = (delegate* unmanaged[Cdecl]<IntPtr,int>)Export("gs_texture_get_color_format");
         _texWidth = (delegate* unmanaged[Cdecl]<IntPtr,uint>)Export("gs_texture_get_width");
@@ -65,13 +93,16 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
             Graphics(() =>
             {
                 _texture = ((delegate* unmanaged[Cdecl]<uint,uint,int,uint,IntPtr,uint,IntPtr>)Export("gs_texture_create"))
-                    (width,height,5,1,IntPtr.Zero,(1u<<2)|(1u<<6)); // GS_BGRA, render target, keyed shared
+                    (width,height,5,1,IntPtr.Zero,(1u<<2)|(nt is null ? (1u<<6) : 0u)); // Stable BGRA render target; NT path has no KMT slot
                 _render = ((delegate* unmanaged[Cdecl]<int,int,IntPtr>)Export("gs_texrender_create"))(5,0);
                 if (_texture == IntPtr.Zero || _render == IntPtr.Zero)
                     throw new InvalidOperationException("OBS shared texture allocation failed");
                 _placeholder=new ObsGamePlaceholder(obs);
-                Handle = ((delegate* unmanaged[Cdecl]<IntPtr,uint>)Export("gs_texture_get_shared_handle"))(_texture);
-                if (Handle is 0 or uint.MaxValue) throw new InvalidOperationException("OBS shared texture export failed");
+                if (nt is null)
+                {
+                    Handle = ((delegate* unmanaged[Cdecl]<IntPtr,uint>)Export("gs_texture_get_shared_handle"))(_texture);
+                    if (Handle is 0 or uint.MaxValue) throw new InvalidOperationException("OBS shared texture export failed");
+                }
             });
             _self = GCHandle.Alloc(this);
             _callbackParam = GCHandle.ToIntPtr(_self);
@@ -86,24 +117,44 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
     {
         var self = (ObsSharedFrame)GCHandle.FromIntPtr(param).Target!;
         try { self.Publish(); }
-        catch { self._failed = true; }
+        catch { self.Fail(); }
+    }
+
+    internal bool WaitForGameFrame(TimeSpan timeout) =>
+        _firstGameFrame.Task.Wait(timeout) && _firstGameFrame.Task.Result;
+
+    private void Fail()
+    {
+        _failed = true;
+        _revoked?.Set();
+        _firstGameFrame.TrySetResult(false);
+        _nt?.Fail();
     }
 
     private void Publish()
     {
         if (_failed || _disposed) return;
+        if (!_scene.IsValid) { StartupStage(FrameStage.AdmissionLost); Fail(); return; }
         bool minimized=IsIconic(_hwnd);
         var main = _mainTexture();
-        bool placeholder=minimized || _scene.Size is (0, _) or (_, 0) || main==IntPtr.Zero;
+        bool noSize = !minimized && (_scene.Size is (0, _) or (_, 0));
+        bool placeholder = minimized || noSize || main == IntPtr.Zero;
+        if (!_hadGameFrame)
+            StartupStage(minimized ? FrameStage.Minimized : noSize ? FrameStage.SourceSizeZero :
+                main == IntPtr.Zero ? FrameStage.MainTextureMissing : FrameStage.CopyFailed);
         // Do not report a successful first hook merely by producing a placeholder.
         if (placeholder && !_hadGameFrame) return;
-        if (!placeholder && (_texWidth(main) != _width || _texHeight(main) != _height)) { _failed = true; return; }
+        long now = Environment.TickCount64;
+        if (!placeholder || minimized) _gameSignalAt = now;
+        if (placeholder && !minimized && now - _gameSignalAt >= 5_000) { Fail(); return; }
+        if (!placeholder && (_texWidth(main) != _width || _texHeight(main) != _height)) { StartupStage(FrameStage.WrongCanvas); Fail(); return; }
         // Creation holds key zero. Later publications are strictly non-blocking.
-        if (!_first && _acquire(_texture,0,0) != 0) return;
+        if (_nt is null && !_first && _acquire(_texture,0,0) != 0) return;
         _first = false;
         bool copied = false;
         try
         {
+            uint map = placeholder ? 0 : _hook?.VerifyGpuSurface() ?? 0;
             if (!placeholder && _format(main) == 5) { _copy(_texture,main); copied = true; }
             else
             {
@@ -125,12 +176,25 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
                 }
             }
             _flush();
-            if(copied && !placeholder)_hadGameFrame=true;
+            if (copied && !_scene.IsValid) copied = false;
+            if (copied && map != 0 && _hook!.VerifyGpuSurface() != map) copied = false;
+            if (copied && _nt is not null) copied = _nt.Publish(_textureObject(_texture));
+        }
+        catch
+        {
+            copied = false;
+            throw;
         }
         finally
         {
             // Do not publish a failed render. Mark the entire lease unusable.
-            if (_release(_texture,copied?1UL:0UL)!=0 || !copied) _failed=true;
+            if ((_nt is null && _release(_texture,copied?1UL:0UL)!=0) || !copied) Fail();
+            else if (!placeholder && !_hadGameFrame)
+            {
+                StartupStage(FrameStage.Published);
+                _hadGameFrame = true;
+                _firstGameFrame.TrySetResult(true);
+            }
         }
     }
 
@@ -152,9 +216,10 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
             ((delegate* unmanaged[Cdecl]<delegate* unmanaged[Cdecl]<IntPtr,void>,IntPtr,void>)Export("obs_remove_main_rendered_callback"))(&OnRendered,_callbackParam);
             _registered=false;
         }
-        if (_self.IsAllocated) _self.Free();
         Graphics(() =>
         {
+            _nt?.Dispose();
+            if (_self.IsAllocated) _self.Free();
             _placeholder?.Dispose(); _placeholder=null;
             if (_render != IntPtr.Zero) ((delegate* unmanaged[Cdecl]<IntPtr,void>)Export("gs_texrender_destroy"))(_render);
             if (_texture != IntPtr.Zero) ((delegate* unmanaged[Cdecl]<IntPtr,void>)Export("gs_texture_destroy"))(_texture);

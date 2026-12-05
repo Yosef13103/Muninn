@@ -29,6 +29,21 @@ public sealed class NativeRecorderSettingsWave2Tests
     }
 
     [Fact]
+    public void Native_export_audio_default_round_trips_without_legacy_editor_state()
+    {
+        var settings=AppSettings.Parse("{}");
+        Assert.True(settings.NativeExportMixAudio);
+        settings.NativeExportMixAudio=false;
+        settings.NativeAfterExport=AppSettings.ExportCopy;
+        settings.MergeAudio=true;
+        var restored=AppSettings.Parse(settings.ToJson());
+        Assert.False(restored.NativeExportMixAudio);
+        Assert.Equal(AppSettings.ExportCopy,restored.NativeAfterExport);
+        restored.NativeAfterExport="invalid";
+        Assert.Equal(AppSettings.ExportNothing,restored.NativeAfterExport);
+    }
+
+    [Fact]
     public void Display_grant_revalidates_identity_and_revocation_works_after_disconnect()
     {
         var settings = new AppSettings { AllowRecordingDisplaysByDefault = false };
@@ -127,7 +142,8 @@ public sealed class NativeRecorderSettingsWave2Tests
             ClipSound = true, ClipEvents = new(Saved: false, GameStarted: false) };
         var saved = ClipFeedback.From(s, ClipEvent.Saved, "fixture");
         Assert.Null(saved.BannerOverlay);
-        Assert.NotNull(saved.ImageOverlay);
+        Assert.Null(saved.ImageOverlay);
+        Assert.NotNull(ClipFeedback.From(s, ClipEvent.SaveAccepted, "fixture").ImageOverlay);
         Assert.Null(ClipFeedback.From(s, ClipEvent.GameStarted, "fixture").BannerOverlay);
         Assert.NotNull(ClipFeedback.From(s, ClipEvent.DesktopStarted, "fixture").BannerOverlay);
     }

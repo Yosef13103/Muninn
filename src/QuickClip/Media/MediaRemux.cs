@@ -179,15 +179,19 @@ internal static class MediaRemux
     // replacement, not the intermediate staged file. The callback owns the
     // exclusive library/journal reservation after queue read handles are released.
     internal static async Task<MediaJobView> ReplaceOneAsync(Candidate candidate,string sourceSha256,MediaJobs jobs,
-        Func<StagedRemux,CancellationToken,Task<string>> commit,CancellationToken ct)
+        Func<StagedRemux,MediaJobContext,CancellationToken,Task<string>> commit,CancellationToken ct)
     {
         StagedRemux? staged=null;
+        MediaJobContext? publication=null;
+        string sourceDirectory = Path.GetDirectoryName(candidate.Source.Path)!;
         try
         {
             var submission=jobs.Submit(new MediaJobRequest("Remux "+Path.GetFileName(candidate.Source.Path),false,
                 [candidate.Source],candidate.Destination,async (job,token)=>
                 {
-                    using var source=candidate.Source.OpenVerified();
+                    publication=job;
+                    await ReplayDiskAdmission.Current.WaitForBackgroundAsync(sourceDirectory, "remux", token).ConfigureAwait(false);
+                    using var source=candidate.Source.OpenVerified(sequential: true);
                     if(!LibraryFiles.HasSingleLink(source) || LibraryFiles.HashMedia(source,token)!=sourceSha256)
                         throw new ExportException("The original bytes changed since remux planning.");
                     staged=await ProduceStageAsync(candidate,job,token).ConfigureAwait(false);
@@ -197,14 +201,15 @@ internal static class MediaRemux
                     ActivityName="Remuxing clip",AllowRetry=false,CommitWithOwnReservation=true,
                     Replace=async (_,token)=>
                     {
-                        try { return await commit(staged??throw new ExportException("Verified remux staging failed."),token).ConfigureAwait(false); }
+                        await ReplayDiskAdmission.Current.WaitForBackgroundAsync(sourceDirectory, "remux commit", token).ConfigureAwait(false);
+                        try { return await commit(staged??throw new ExportException("Verified remux staging failed."),
+                            publication??throw new ExportException("Remux publication context is unavailable."),token).ConfigureAwait(false); }
                         catch(LibraryConflictException ex){throw new ExportException(ex.Message);}
                     },
                     Cleanup=()=>staged?.Dispose()
                 });
             using var cancellation=ct.Register(()=>jobs.Cancel(submission.Id));
             var completed=await submission.Completion.ConfigureAwait(false);
-            if(completed.State==MediaJobState.Cancelled)ct.ThrowIfCancellationRequested();
             return completed;
         }
         finally { staged?.Dispose(); }

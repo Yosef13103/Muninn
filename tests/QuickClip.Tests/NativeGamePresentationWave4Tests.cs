@@ -94,13 +94,13 @@ public sealed class NativeGamePresentationWave4Tests
         // Apps cards 520x78 at y 82/170, discovery row at 292, table at 380 (canonical 122/210/332/420 page y).
         var discord=Bounds(Find<Border>(view,"DiscordAppCard"),view);
         Near(268,discord.X,0.5,"discord x");Near(82,discord.Y,1,"discord y");Near(520,discord.Width,0.5,"discord width");Near(78,discord.Height,0.5,"discord height");
-        Near(170,Bounds(Find<Border>(view,"DesktopAppCard"),view).Y,1,"desktop y");
+        Assert.DoesNotContain(Descendants<Border>(view),card=>AutomationProperties.GetAutomationId(card)=="DesktopAppCard");
         var discovery=Bounds(Find<Border>(view,"GameDiscoveryBar"),view);
-        Near(292,discovery.Y,1,"discovery y");Near(732,discovery.Width,0.5,"discovery width");Near(78,discovery.Height,0.5,"discovery height");
+        Near(204,discovery.Y,1,"discovery y after desktop moved to Settings");Near(732,discovery.Width,0.5,"discovery width");Near(78,discovery.Height,0.5,"discovery height");
         var search=Bounds(Find<TextBox>(view,"GameSearch"),view);
         Near(240,search.Width,0.5,"search width");Near(28,search.Height,0.5,"search height");Near(discovery.Right-14,search.Right,1,"search right padding");
         var table=Bounds(Find<Border>(view,"GameTable"),view);
-        Near(268,table.X,0.5,"table x");Near(732,table.Width,0.5,"table width");Near(discovery.Bottom+10,table.Y,0.5,"table follows discovery");Near(380,table.Y,1,"table y");
+        Near(268,table.X,0.5,"table x");Near(732,table.Width,0.5,"table width");Near(discovery.Bottom+10,table.Y,0.5,"table follows discovery");Near(292,table.Y,1,"table y after desktop moved to Settings");
         var head=Bounds(Find<Border>(view,"GameTableHeader"),view);
         Near(32,head.Height,0.5,"head height");Near(table.Y,head.Y,0.5,"head at table top");
         var first=Container(list,0);var row=Bounds(first,view);
@@ -108,7 +108,7 @@ public sealed class NativeGamePresentationWave4Tests
         Near(48,Bounds(Container(list,1),view).Height,0.5,"second row height");
         // Approved V2.2 .gtr.g22, 708 inner DIP: fixed 32/120/72/20 + six 10 gaps.
         // Remaining 404 DIP divided 1.4:.8:1 -> 176.75/101/126.25.
-        foreach(var (label,x) in new[]{("Name",322d),("Found via",508.75),("Profile",619.75),("Status",756d),("Record",886d)})
+        foreach(var (label,x) in new[]{("Name",322d),("Source",508.75),("Profile",619.75),("Status",756d),("Record",886d)})
             Near(x,Bounds(HeaderText(view,label),view).X,1,label+" head x");
         Near(322,Bounds(Named<TextBlock>(first,"GameName"),view).X,1,"name cell x");
         Near(508.75,Bounds(Named<TextBlock>(first,"ProviderColumn"),view).X,1,"found via cell x");
@@ -266,7 +266,7 @@ public sealed class NativeGamePresentationWave4Tests
         var list=Find<ListBox>(view,"GameList");var first=Container(list,0);
         Assert.Equal(Visibility.Collapsed,Named<TextBlock>(first,"ProviderColumn").Visibility);
         Assert.Equal(Visibility.Collapsed,Named<TextBlock>(first,"RecordingColumn").Visibility);
-        Assert.Equal(Visibility.Collapsed,HeaderText(view,"Found via").Visibility);
+        Assert.Equal(Visibility.Collapsed,HeaderText(view,"Source").Visibility);
         Near(616,Bounds(Named<ContentControl>(first,"StatusPill"),view).X,1,"compact status x");
         Near(616,Bounds(HeaderText(view,"Status"),view).X,1,"compact status head x");
         Near(746,Bounds(Named<NativeGamesView.SwitchButton>(first,"GameRowRecord:a"),view).X,1,"compact record x");
@@ -442,7 +442,7 @@ public sealed class NativeGamePresentationWave4Tests
         var first=Container(list,0);
         Assert.Equal("Alpha Arena, Ready",AutomationProperties.GetName(first));
         Assert.Equal("Alpha Arena, Ready",UIElementAutomationPeer.CreatePeerForElement(first).GetName());
-        Assert.Contains("Found via Steam",AutomationProperties.GetHelpText(first));
+        Assert.Contains("Source: Steam",AutomationProperties.GetHelpText(first));
         Assert.Equal("GameRow:a",AutomationProperties.GetAutomationId(first));
         // Record switch stays an invokable Button and reports its real state through the Toggle pattern.
         var record=Find<Button>(view,"ToggleCapture");

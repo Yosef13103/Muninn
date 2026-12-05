@@ -16,15 +16,23 @@ internal sealed class NativeOverlaySession
 {
     private readonly TaskCompletionSource<bool?> completion=new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal Task<bool?> Completion=>completion.Task;
+    private readonly TaskCompletionSource dismissed=new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal Task Dismissed=>dismissed.Task;
+    internal void MarkDismissed()=>dismissed.TrySetResult();
+    internal Func<bool>? AllowQuitDismiss{get;set;}
+    internal bool RequestQuitDismiss()=>!Busy&&(AllowQuitDismiss??AllowOutsideDismiss)?.Invoke()==true&&RequestDismiss(false);
     internal FrameworkElement? InitialFocus{get;set;}
     internal bool Busy{get;set;}
     internal Func<bool>? AllowOutsideDismiss{get;set;}
+    // Optional dialog-local guard, including Cancel and Escape dismissal.
+    internal Func<bool>? AllowDismiss{get;set;}
     // Callers opt in without changing existing local dialog content contracts.
     internal FrameworkElement? FixedHeader{get;set;}
     internal FrameworkElement? FixedActions{get;set;}
+    internal Action<Border>? StyleCard{get;set;}
     internal bool RequestDismiss(bool outside)
     {
-        if(Busy||outside&&AllowOutsideDismiss?.Invoke()!=true)return false;
+        if(Busy||outside&&AllowOutsideDismiss?.Invoke()!=true||AllowDismiss?.Invoke()==false)return false;
         return completion.TrySetResult(false);
     }
     internal void Complete()=>completion.TrySetResult(true);
@@ -121,6 +129,7 @@ public partial class NativeWindow
         card.HorizontalAlignment=HorizontalAlignment.Stretch;card.VerticalAlignment=VerticalAlignment.Center;
         card.BorderThickness=new Thickness(1);Res(card,Border.BorderBrushProperty,"Line2");
         card.Padding=new Thickness(23,19,23,17);card.Focusable=true;
+        overlay.StyleCard?.Invoke(card);
         Auto(card,"InWindowDialog",title);
         KeyboardNavigation.SetTabNavigation(card,KeyboardNavigationMode.Cycle);
         KeyboardNavigation.SetControlTabNavigation(card,KeyboardNavigationMode.Cycle);
@@ -191,7 +200,7 @@ public partial class NativeWindow
             if(card.RenderTransform is TranslateTransform move)move.BeginAnimation(TranslateTransform.YProperty,null);
             Root.Children.Remove(layer);
             foreach(var sibling in siblings)sibling.Element.SetCurrentValue(IsEnabledProperty,sibling.Enabled);
-            activeOverlay=null;modalDepth--;QueueMediaLayout();
+            activeOverlay=null;modalDepth--;overlay.MarkDismissed();QueueMediaLayout();
             if(!closed)_=Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(()=>{
                 if(closed||activeOverlay!=null||modalDepth!=0||revision!=overlayFocusRevision||
                     page!=previousPage||!ReferenceEquals(previousWorkspace,OtherWorkspace.Content))return;

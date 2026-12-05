@@ -215,13 +215,15 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
         foreach (var occupant in occupants) occupant.Verify();
     }
 
-    [Fact]
-    public async Task Standard_union_rolls_back_a_failed_registration_and_repeats_after_undo()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Standard_union_rolls_back_a_failed_registration_and_repeats_after_undo(bool changeDestination)
     {
-        string root = Directory.CreateDirectory(media.Out("standard-rollback-gallery")).FullName;
+        string root = Directory.CreateDirectory(media.Out($"standard-rollback-gallery-{changeDestination}")).FullName;
         string directory = Directory.CreateDirectory(Path.Combine(root, "Fixture")).FullName;
-        var catalog = new ReplaySegmentCatalog(media.Out("standard-rollback-sources.sqlite3"));
-        var (master, _) = await GenerateAsync("standard-rollback-master", audio: true);
+        var catalog = new ReplaySegmentCatalog(media.Out($"standard-rollback-sources.sqlite3-{changeDestination}"));
+        var (master, _) = await GenerateAsync($"standard-rollback-master-{changeDestination}", audio: true);
         var session = Guid.NewGuid();
         var gate = new object();
         string Save(string name, long first, long last)
@@ -237,15 +239,25 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
             return published;
         }
 
-        string[] originals = [Save("replay", 1, 4_043_000),Save("replay", 2_043_000, 6_043_000), Save("replay", 3_043_000, 7_043_000)];
+        string[] originals = [Save("replay", 1, 4_043_000), Save("replay", 2_043_000, 6_043_000)];
+        if (!changeDestination) originals = [.. originals, Save("replay", 3_043_000, 7_043_000)];
         var stamps = originals.Select(MediaSource.Capture).ToArray();
         var hashes = originals.Select(path => SHA256.HashData(File.ReadAllBytes(path))).ToArray();
-        string libraryPath = media.Out("standard-rollback-library.sqlite3");
+        string libraryPath = media.Out($"standard-rollback-library.sqlite3-{changeDestination}");
         LibraryIndex Reopen() => new(libraryPath, Path.Combine(AppProfile.LocalDirectory, "clip-details"));
         var index = Reopen();
         var settings = new AppSettings { ClipsFolder = root };
         var rootId = await index.RegisterRootAsync(root);
         await index.ReconcileAsync(rootId);
+        if (changeDestination)
+        {
+            string active = Directory.CreateDirectory(media.Out($"standard-rollback-active-{changeDestination}")).FullName;
+            var change = SavedRecordingFolders.PlanChange(settings, active);
+            settings.ClipsFolder = change.Destination;
+            settings.AdditionalClipSources = change.Sources;
+            await index.RegisterRootAsync(active);
+            Assert.Equal([root], SavedRecordingFolders.Additional(settings));
+        }
         var service = new ReplayOverlapService(index, catalog);
         string[] Combined() => Directory.EnumerateFiles(directory, "Combined replay*.mp4").ToArray();
         string[] PublicMedia() => Directory.EnumerateFiles(directory).Where(ClipLibrary.IsClipFile).Order().ToArray();
@@ -261,7 +273,7 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
         var failure = await Assert.ThrowsAsync<LibraryConflictException>(() => service.CombineAsync(group, settings, 60, default));
         Assert.Contains("Nothing changed", failure.Message);
         Assert.Empty(Combined());
-        Assert.Equal(3, (await index.ReadGalleryAsync(rootId, null)).Count);
+        Assert.Equal(originals.Length, (await index.ReadGalleryAsync(rootId, null)).Count);
         foreach (var original in stamps) original.Verify();
 
         group = Assert.Single(await service.FindAsync(originals, default));
@@ -318,10 +330,10 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
 
         // A changed original identity is rejected before any output is written.
         group = Assert.Single(await service.FindAsync(originals, default));
-        File.SetLastWriteTimeUtc(originals[2], File.GetLastWriteTimeUtc(originals[2]).AddSeconds(1));
+        File.SetLastWriteTimeUtc(originals[^1], File.GetLastWriteTimeUtc(originals[^1]).AddSeconds(1));
         await Assert.ThrowsAsync<LibraryConflictException>(() => service.CombineAsync(group, settings, 60, default));
         Assert.Empty(Combined());
-        File.SetLastWriteTimeUtc(originals[2], new DateTime(stamps[2].Stamp.Modified, DateTimeKind.Utc));
+        File.SetLastWriteTimeUtc(originals[^1], new DateTime(stamps[^1].Stamp.Modified, DateTimeKind.Utc));
         await index.ReconcileAsync(rootId);
 
         // Repeated combine after Undo preserves both exact originals and prior outputs.
@@ -338,8 +350,8 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
             Assert.Equal([combined.Path], ClipLibrary.Scan(root).Select(clip => clip.Path));
             await Assert.ThrowsAsync<ArgumentException>(() => index.RegisterRootAsync(storage));
             Assert.NotNull(ManagedLibraryArea.Open(root, ManagedLibraryArea.PreferredName));
-            Assert.Empty(Directory.GetFiles(Path.Combine(root, ReplayStorageJournal.Folder), "*.mkv"));
-            Assert.Equal(3, Retained().Length);
+            Assert.False(Directory.Exists(Path.Combine(root, ReplayStorageJournal.Folder)));
+            Assert.Equal(originals.Length, Retained().Length);
             for (int i = 0; i < stamps.Length; i++)
             {
                 var retained = Assert.Single(Retained(), path => MediaSource.Capture(path).Stamp == stamps[i].Stamp);
@@ -368,7 +380,7 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
             var foreign = MediaSource.Capture(originals[1]);
             await Assert.ThrowsAsync<LibraryConflictException>(() => index.UndoReplayUnionAsync(settings, default));
             foreign.Verify();
-            Assert.Equal(3, Retained().Length);
+            Assert.Equal(originals.Length, Retained().Length);
             File.Delete(foreign.Path);
             // A path-only lease on a vacant restore target still owns that path.
             using (Assert.IsAssignableFrom<IDisposable>(MediaOwnership.Current.TryAcquirePlayback(
@@ -390,6 +402,7 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
         Assert.True(retiredResults.ToHashSet().SetEquals(
             Directory.GetFiles(storage, "*.mp4").Select(path => MediaSource.Capture(path).Stamp)));
         foreach (var original in stamps) original.Verify();
+        if (changeDestination) Assert.Empty(Directory.EnumerateFileSystemEntries(settings.ClipsFolder));
     }
 
     [Fact]
@@ -676,7 +689,7 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
         // Disjoint saves still leave a gap; a shortfall of a whole frame is missing audio.
         var gap = Assert.Throws<ExportException>(() => ReplayOverlapService.VerifyOrPack([clips[0], clips[^1]],
             [proofs[0], proofs[^1]], 17, 0, 8_500_000, media.Out($"{name}-gap.mp4"), default));
-        Assert.Contains("missing", gap.Message);
+        Assert.Equal("Original audio sample timeline is discontinuous. The MKV is preserved.", gap.Message);
         string shortClip = media.Out($"{name}-short.mkv");
         Snapshot(master, shortClip, 4_000_000, 8_500_000, audioEndUs: 8_500_000 - 21_334);
         var shortfall = Assert.Throws<ExportException>(() => ReplayOverlapService.VerifyOrPack([.. clips[..^1], shortClip],
@@ -813,6 +826,56 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
         Assert.Equal(17, info.Audio.Count);
         Assert.Equal("QuickClip Full Mix", info.Audio[0].Title);
         Assert.Equal("Endpoint 16", info.Audio[^1].Title);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Standalone_original_proof_preserves_recorded_video_stall_but_union_and_incomplete_proofs_refuse(bool audio)
+    {
+        string name=audio?"stall-audio":"stall-video";
+        string master=media.Out(name+"-master.mp4");
+        var args=new List<string>{"-f","lavfi","-i","testsrc2=size=96x64:rate=30:duration=3"};
+        if(audio)args.AddRange(["-f","lavfi","-i","sine=frequency=439:sample_rate=48000:duration=3"]);
+        args.AddRange(["-map","0:v","-vf","select=not(between(t\\,0.9\\,1.5))","-fps_mode","vfr",
+            "-c:v","libx264","-g","30","-sc_threshold","0","-bf","0","-threads","2","-video_track_timescale","30"]);
+        if(audio)args.AddRange(["-map","1:a","-c:a","aac","-aac_pns","0","-metadata:s:a:0","handler_name=Desktop"]);
+        args.Add(master);await MediaFixture.Run(args.ToArray());
+        string source=media.Out(name+".mkv");var span=Snapshot(master,source,0,2_966_667);
+        string proof=SharedReplayStore.ProofPath(source);
+        string originalHash=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(source)));
+        byte[] proofBytes=File.ReadAllBytes(proof);
+        string proofHash=Convert.ToHexString(SHA256.HashData(proofBytes));
+        var union=Assert.Throws<ExportException>(()=>ReplayOverlapService.VerifyOrPack([source],[proof],17,
+            span.First,span.Last,media.Out(name+"-union.mp4"),default));
+        Assert.Contains("video timeline has a gap",union.Message);
+        string packed=media.Out(name+"-standalone.mp4");
+        Assert.Equal(span.First,ReplayOverlapService.VerifyCompleteOriginalForRemux(source,proof,17,
+            span.First,span.Last,packed,default));
+        // The dedicated native path validates exact packet timestamps and
+        // payloads in the packed MP4. Also compare decoded video to the master.
+        Assert.Equal(await FrameHashesAsync(master),await FrameHashesAsync(packed));
+        Assert.Throws<ExportException>(()=>ReplayOverlapService.VerifyCompleteOriginalForRemux(source,proof,17,
+            span.First,span.Last-1,media.Out(name+"-partial.mp4"),default));
+        int streams=BinaryPrimitives.ReadInt32LittleEndian(proofBytes.AsSpan(32));
+        int packets=BinaryPrimitives.ReadInt32LittleEndian(proofBytes.AsSpan(36));
+        int ordinal=0;
+        for(int i=0;i<packets;i++)
+        {
+            int at=40+8*streams+64*i;
+            if(BinaryPrimitives.ReadInt32LittleEndian(proofBytes.AsSpan(at+40))!=0)continue;
+            if(++ordinal!=2)continue;
+            long sequence=BinaryPrimitives.ReadInt64LittleEndian(proofBytes.AsSpan(at+8));
+            BinaryPrimitives.WriteInt64LittleEndian(proofBytes.AsSpan(at+8),sequence+1);
+            break;
+        }
+        Assert.Equal(2,ordinal);
+        string invalid=media.Out(name+"-invalid-proof.bin");File.WriteAllBytes(invalid,proofBytes);
+        var missing=Assert.Throws<ExportException>(()=>ReplayOverlapService.VerifyCompleteOriginalForRemux(source,invalid,17,
+            span.First,span.Last,media.Out(name+"-missing.mp4"),default));
+        Assert.Contains("Video packet sequence is discontinuous",missing.Message);
+        Assert.Equal(originalHash,Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(source))));
+        Assert.Equal(proofHash,Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(proof))));
     }
 
     [Fact]

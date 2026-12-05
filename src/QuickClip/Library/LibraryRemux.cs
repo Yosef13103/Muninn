@@ -16,11 +16,35 @@ internal sealed partial class LibraryIndex
     }
     internal sealed record RemuxProofAdmission(ReplaySegmentCatalog.PacketSource Packets, long LastFrameUs);
     internal sealed record RemuxPlan(RemuxCandidate[] Eligible, MediaRemux.Rejected[] Rejected);
+    internal enum RemuxStatus { Completed, Failed, Blocked, Cancelled, NotStarted, Rejected, OutputUnavailable }
     internal sealed record RemuxResult(Guid ClipId, string Source, string? Output, string? Error)
     {
+        internal RemuxStatus Status { get; init; } = RemuxStatus.Failed;
+        internal string? Warning { get; init; }
+        internal string Destination { get; init; } = Path.ChangeExtension(Source, ".mp4");
         internal bool RecoveryPending { get; init; }
+        // A durable replacement can complete even when its output cannot be
+        // verified afterwards. Refresh the index without advertising success.
+        internal bool IndexChanged => Status is RemuxStatus.Completed or RemuxStatus.OutputUnavailable || RecoveryPending;
     }
-    internal bool RemuxRecoveryPending => new ReplayStorageJournal(_database).Pending;
+
+    internal static RemuxResult RemuxJobResult(RemuxCandidate item, MediaJobView job)
+    {
+        bool completed = job.State == MediaJobState.Completed;
+        bool verified = completed && job.VerifiedOutput is { Stamp.Identity: not null } output &&
+            SavedRecordingFolders.Paths.Equals(output.Path, item.Media.Destination) &&
+            SavedRecordingFolders.Paths.Equals(job.Output, output.Path);
+        return new(item.ClipId, item.Media.Source.Path, verified ? job.VerifiedOutput!.Path : null,
+            verified ? null : job.Message ?? (completed ? "The committed MP4 is unavailable for verification. Refresh Gallery and check storage recovery before another conversion." :
+                job.State == MediaJobState.Cancelled ? "Conversion cancelled." : "Remux did not complete."))
+        {
+            Destination = item.Media.Destination,
+            Warning = verified ? job.Message : null,
+            Status = verified ? RemuxStatus.Completed : completed ? RemuxStatus.OutputUnavailable :
+                job.State == MediaJobState.Cancelled ? RemuxStatus.Cancelled : RemuxStatus.Failed
+        };
+    }
+    internal bool RemuxRecoveryPending => NewReplayJournal().Pending;
 
     internal async Task<RemuxPlan> PlanRemuxAsync(ReplaySegmentCatalog catalog, Func<AppSettings> settings,
         IReadOnlyCollection<Guid>? selection, CancellationToken token, MediaSource? exactSource = null, bool countOnly = false)
@@ -40,6 +64,9 @@ internal sealed partial class LibraryIndex
                     row.Stamp.Length, row.Identity));
                 if (exactSource != null && source != exactSource)
                     throw new LibraryConflictException("The published recording changed.");
+                if (!countOnly)
+                    await ReplayDiskAdmission.Current.WaitForBackgroundAsync(Path.GetDirectoryName(source.Path)!,
+                        "remux planning", token).ConfigureAwait(false);
                 var proof = await Task.Run(() => ReadRemuxProofAdmission(catalog, source, token), token).ConfigureAwait(false);
                 await Run(token, _ =>
                 {
@@ -52,7 +79,7 @@ internal sealed partial class LibraryIndex
                 rejected.AddRange(plan.Rejected);
                 if (plan.Eligible.SingleOrDefault() is not { } media) continue;
                 if (media.Source != source) throw new LibraryConflictException("The indexed source changed.");
-                using var handle = source.OpenVerified();
+                using var handle = source.OpenVerified(sequential: !countOnly);
                 if (!LibraryFiles.HasSingleLink(handle)) throw new LibraryConflictException("The source has another hard link.");
                 // A count is a preliminary eligibility estimate, not a replacement authorization.
                 // The actual action always captures hashes and verifies its own fresh plan.
@@ -70,31 +97,48 @@ internal sealed partial class LibraryIndex
     internal async IAsyncEnumerable<RemuxResult> RemuxBatchAsync(RemuxPlan plan, ReplaySegmentCatalog catalog,
         Func<AppSettings> settings, MediaJobs jobs, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
     {
+        string? stopped = null;
         foreach (var item in plan.Eligible)
         {
-            token.ThrowIfCancellationRequested();
+            if (stopped != null || token.IsCancellationRequested)
+            {
+                yield return new(item.ClipId, item.Media.Source.Path, null, stopped ?? "Batch cancelled before this conversion started.")
+                { Destination = item.Media.Destination, Status = RemuxStatus.NotStarted };
+                continue;
+            }
             RemuxResult result;
+            bool jobStarted = false;
             try
             {
+                if (RemuxRecoveryPending)
+                    throw new LibraryConflictException("Storage recovery is pending; resolve it before remuxing.");
                 await Run(token, _ =>
                 {
                     using var db = _database.Open();
                     using var tx = db.BeginTransaction(deferred: true);
                     return RequireRemuxRow(db, tx, item.ClipId, item.Revision, item.Media.Source, catalog, settings(), item.Proof);
                 }).ConfigureAwait(false);
+                jobStarted = true;
                 var completed=await MediaRemux.ReplaceOneAsync(item.Media,item.SourceSha256,jobs,
-                    (stage,ct)=>CommitRemuxAsync(item,stage,catalog,settings,ct),token).ConfigureAwait(false);
-                result=new(item.ClipId,item.Media.Source.Path,
-                    completed.State==MediaJobState.Completed?completed.Output:null,
-                    completed.State==MediaJobState.Completed?completed.Message:completed.Message??"Remux did not complete.");
+                    (stage,job,ct)=>CommitRemuxAsync(item,stage,catalog,settings,ct,publication:job),token).ConfigureAwait(false);
+                result = RemuxJobResult(item, completed);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                result = new(item.ClipId, item.Media.Source.Path, null,
+                    jobStarted ? "Conversion cancelled." : "Batch cancelled before this conversion started.")
+                { Destination = item.Media.Destination, Status = jobStarted ? RemuxStatus.Cancelled : RemuxStatus.NotStarted };
             }
             catch (Exception ex) when (RemuxFailure(ex))
             {
-                result = new(item.ClipId, item.Media.Source.Path, null, ex.Message);
+                result = new(item.ClipId, item.Media.Source.Path, null, ex.Message)
+                { Destination = item.Media.Destination, Status = ex is LibraryConflictException ? RemuxStatus.Blocked : RemuxStatus.Failed };
             }
             result = result with { RecoveryPending = RemuxRecoveryPending };
             yield return result;
-            if (result.RecoveryPending) yield break;
+            if (result.RecoveryPending) stopped = "Storage recovery is pending; this conversion was not started.";
+            else if (result.Status == RemuxStatus.Cancelled) stopped = "Batch stopped after cancellation; this conversion was not started.";
+            else if (result.Status == RemuxStatus.OutputUnavailable) stopped = "A committed output could not be verified; refresh Gallery and check storage recovery before continuing.";
         }
     }
 
@@ -110,7 +154,8 @@ internal sealed partial class LibraryIndex
         if (!await IndexFreshRecordingForRemuxAsync(root, media, details, token).ConfigureAwait(false)) return null;
         var plan = await PlanRemuxAsync(catalog, settings, null, token, media).ConfigureAwait(false);
         if (plan.Eligible.Length == 0)
-            return plan.Rejected.Length == 0 ? null : new(Guid.Empty, media.Path, null, plan.Rejected[0].Reason);
+            return plan.Rejected.Length == 0 ? null : new(Guid.Empty, media.Path, null,
+                string.Join(Environment.NewLine, plan.Rejected.Select(item => item.Reason))) { Status = RemuxStatus.Rejected };
         await foreach (var result in RemuxBatchAsync(plan, catalog, settings, jobs, token).ConfigureAwait(false))
             return result;
         return null;

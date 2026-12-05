@@ -4,16 +4,18 @@ namespace QuickClip.Library;
 
 internal sealed class LibraryDatabase
 {
-    internal const int SchemaVersion = 15;
+    internal const int SchemaVersion = 17;
     private const int ApplicationId = 0x51434C49; // QCLI
     private readonly string _connectionString;
     private readonly object _initializationGate = new();
     private bool _openedOnce;
+    private readonly bool _preserveUpgradeBackup;
 
-    public LibraryDatabase(string path)
+    public LibraryDatabase(string path, bool preserveUpgradeBackup = false)
     {
         if (!Path.IsPathFullyQualified(path)) throw new ArgumentException("Use an absolute database path.", nameof(path));
         PathName = Path.GetFullPath(path);
+        _preserveUpgradeBackup = preserveUpgradeBackup;
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = PathName, Mode = SqliteOpenMode.ReadWriteCreate, ForeignKeys = true,
@@ -43,7 +45,12 @@ internal sealed class LibraryDatabase
         try
         {
             connection.Open();
-            if (ReadVersion(connection, null) != SchemaVersion) Initialize(connection);
+            int version = ReadVersion(connection, null);
+            if (version != SchemaVersion)
+            {
+                if (_preserveUpgradeBackup && version > 0) PreserveBeforeUpgrade(connection, version);
+                Initialize(connection);
+            }
             if (!string.Equals(Scalar(connection, null, "PRAGMA journal_mode;") as string, "wal", StringComparison.OrdinalIgnoreCase) &&
                 !string.Equals(Scalar(connection, null, "PRAGMA journal_mode=WAL;") as string, "wal", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The library database could not enable WAL mode.");
@@ -54,6 +61,36 @@ internal sealed class LibraryDatabase
             connection.Dispose();
             throw;
         }
+    }
+
+    // Keep a WAL-inclusive SQLite snapshot, not a raw copy of the main file.
+    // Publish only a verified, flushed snapshot. Never overwrite earlier backups.
+    // This is a recovery artifact, not permission to downgrade a live profile
+    // after its recordings or journals have changed.
+    private void PreserveBeforeUpgrade(SqliteConnection source, int version)
+    {
+        string parent = Path.GetDirectoryName(PathName)!;
+        using var directory = LibraryFiles.OpenSafeDirectory(parent);
+        string name = $"{Path.GetFileName(PathName)}.pre-v{SchemaVersion}-from-v{version}-{Guid.NewGuid():N}.sqlite3";
+        string backup = Path.Combine(parent, name);
+        string partial = backup + ".partial";
+        using (new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+        using (var destination = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = partial, Mode = SqliteOpenMode.ReadWrite, Pooling = false, DefaultTimeout = 5
+        }.ToString()))
+        {
+            destination.Open();
+            source.BackupDatabase(destination);
+            if (ReadVersion(destination, null) != version ||
+                !string.Equals(Scalar(destination, null, "PRAGMA quick_check;") as string, "ok", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The pre-upgrade library backup could not be verified.");
+            if (!string.Equals(Scalar(destination, null, "PRAGMA journal_mode=DELETE;") as string, "delete", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The pre-upgrade backup could not be made self-contained.");
+        }
+        using (var file = new FileStream(partial, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            file.Flush(flushToDisk: true);
+        File.Move(partial, backup);
     }
 
     private static int ReadVersion(SqliteConnection connection, SqliteTransaction? transaction)
@@ -250,6 +287,32 @@ internal sealed class LibraryDatabase
                         output_retained_path TEXT NOT NULL UNIQUE COLLATE NOCASE
                     ) WITHOUT ROWID;
                     PRAGMA user_version=15;
+                    """);
+                version = 15;
+            }
+            if (version == 15)
+            {
+                // No existing combination becomes eligible for destructive expiry on upgrade.
+                Execute(connection, transaction, """
+                    ALTER TABLE replay_unions ADD COLUMN cleanup_eligible INTEGER NOT NULL DEFAULT 0 CHECK(cleanup_eligible IN (0,1));
+                    ALTER TABLE replay_unions ADD COLUMN cleanup_started INTEGER NOT NULL DEFAULT 0 CHECK(cleanup_started IN (0,1));
+                    ALTER TABLE replay_unions ADD COLUMN cleanup_complete INTEGER NOT NULL DEFAULT 0 CHECK(cleanup_complete IN (0,1));
+                    PRAGMA user_version=16;
+                    """);
+                version = 16;
+            }
+            if (version == 16)
+            {
+                Execute(connection, transaction, """
+                    CREATE TABLE physical_folder_tags(
+                        clip_id TEXT PRIMARY KEY REFERENCES clips(id) ON DELETE CASCADE,
+                        base_directory TEXT NOT NULL,
+                        folder_relative TEXT,
+                        current_path TEXT NOT NULL,
+                        undo_folder TEXT,
+                        can_undo INTEGER NOT NULL DEFAULT 0 CHECK(can_undo IN (0,1))
+                    ) WITHOUT ROWID;
+                    PRAGMA user_version=17;
                     """);
             }
             transaction.Commit();

@@ -63,17 +63,22 @@ public sealed class DisplaySelectionTests
             {
                 var monitor = Display(@"\\.\DISPLAY7", "fixture");
                 string number = SettingsView.DisplayNumber(monitor.DeviceName, 1);
-                var view = Assert.IsType<Viewbox>(QuickClip.NativeUi.NativeSettingsView.DisplayIllustration(monitor, number, true, false));
-                var grid = Assert.IsType<Grid>(view.Child);
-                var screen = Assert.IsType<Border>(grid.Children[0]);
+                var view = Assert.IsType<Viewbox>(QuickClip.NativeUi.NativeSettingsView.DisplayIllustration(monitor, number, true, out var screen));
+                Assert.True(view.MaxHeight > 66);
+                Assert.True(screen.Height > SettingsView.ScreenIllustrationSize(monitor).Height);
                 Assert.Equal(monitor.Width / (double)monitor.Height, screen.Width / screen.Height, 7);
                 Assert.Equal("7", Assert.IsType<TextBlock>(screen.Child).Text);
-                var selected = Assert.IsType<Viewbox>(QuickClip.NativeUi.NativeSettingsView.DisplayIllustration(monitor, number, true, true));
-                var outline = Assert.Single(Assert.IsType<Grid>(selected.Child).Children.OfType<System.Windows.Shapes.Rectangle>());
-                Assert.Equal(2, outline.StrokeDashArray.Count);
-                Assert.False(outline.IsHitTestVisible);
-                var denied = Assert.IsType<Viewbox>(QuickClip.NativeUi.NativeSettingsView.DisplayIllustration(monitor, number, false, true));
-                Assert.Empty(Assert.IsType<Grid>(denied.Child).Children.OfType<System.Windows.Shapes.Rectangle>());
+                var neutral = System.Windows.Media.Brushes.Gray;
+                var tint = System.Windows.Media.Brushes.Plum;
+                var allowed = System.Windows.Media.Brushes.Purple;
+                screen.Resources["Sunken"] = neutral;
+                screen.Resources["Accent"] = tint;
+                screen.Resources["AccentLine"] = allowed;
+                Assert.Same(neutral, screen.Background);
+                QuickClip.NativeUi.NativeSettingsView.SetDisplayFaceDefault(screen, true);
+                Assert.Same(tint, screen.Background);
+                Assert.Same(allowed, screen.BorderBrush);
+                Assert.Same(screen, Assert.IsType<StackPanel>(view.Child).Children[0]);
                 result.SetResult(true);
             }
             catch (Exception ex) { result.SetException(ex); }

@@ -173,7 +173,7 @@ internal sealed class NativeTimeline : FrameworkElement
         {
             int row=0;
             while(Enumerable.Range(0,i).Any(j=>rows[j]==row&&
-                ranges[i].Start<ranges[j].End&&ranges[j].Start<ranges[i].End))row++;
+                ranges[i].Start<ranges[j].End-1e-9&&ranges[j].Start<ranges[i].End-1e-9))row++;
             rows[i]=row;
         }
         return rows;
@@ -181,10 +181,17 @@ internal sealed class NativeTimeline : FrameworkElement
     private static int RowCount(int[] rows)=>rows.Length==0?0:rows.Max()+1;
     internal static double HeightForParts(IReadOnlyList<MediaRange> ranges)=>HeightForRanges(RowCount(IndicatorRows(ranges)));
     private int[] stripRows=[];
-    private int StripCount=>model.IndependentParts?model.Ranges.Length:0;
+    private int StripCount=>model.IndependentParts?model.VisualRanges.Count:0;
     private int StripLaneCount=>RowCount(stripRows);
     private double StripBottom=>IndicatorTop+StripLaneCount*IndicatorPitch(StripLaneCount);
-    private void UpdateStripRows()=>stripRows=model.IndependentParts?IndicatorRows(model.Ranges):[];
+    private void UpdateStripRows()=>stripRows=model.IndependentParts?IndicatorRows(model.VisualRanges):[];
+    private void UpdatePreviewGeometry()
+    {
+        UpdateStripRows();
+        double height=HeightForRanges(StripLaneCount);
+        if(Height!=height)Height=height;
+        InvalidateVisual();
+    }
 
     private Strip GetStrip(int index,MediaRange range,double width)
     {
@@ -216,10 +223,7 @@ internal sealed class NativeTimeline : FrameworkElement
         new FrameworkPropertyMetadata(0d,FrameworkPropertyMetadataOptions.AffectsRender));
     private void ModelChanged()
     {
-        // Keep row identities stable during a captured drag; repack committed parts.
-        UpdateStripRows();
-        double height=HeightForRanges(StripLaneCount);
-        if(Height!=height)Height=height;
+        UpdatePreviewGeometry();
         if(highlighted!=model.Selected)
         {
             highlighted=model.Selected;
@@ -250,7 +254,10 @@ internal sealed class NativeTimeline : FrameworkElement
         UpdateStripRows();Height=HeightForRanges(StripLaneCount);Focusable=true;FocusVisualStyle=null;ClipToBounds=true;SnapsToDevicePixels=true;Cursor=Cursors.Hand;
         AutomationProperties.SetAutomationId(this,"NativeTimeline");
         AutomationProperties.SetName(this,"Timeline: drag to scrub, drag a range edge to trim, Shift+drag to move the selected part, Ctrl+wheel to zoom, right-click for part actions");
-        highlighted=model.Selected;model.Changed+=ModelChanged;model.PositionChanged+=DrawPlayhead;model.RangePreviewChanged+=InvalidateVisual;
+        // Both rulers repack the live working intervals, including crossing and
+        // leaving overlap, before the gesture commits. Capture remains bound to
+        // the original part index and horizontal pointer delta, not its row.
+        highlighted=model.Selected;model.Changed+=ModelChanged;model.PositionChanged+=DrawPlayhead;model.RangePreviewChanged+=UpdatePreviewGeometry;
     }
     internal bool Gesturing=>gesture!=Gesture.None;
     protected override AutomationPeer OnCreateAutomationPeer()=>new TimelinePeer(this);

@@ -32,10 +32,12 @@ internal sealed class AppHost : IDisposable
     private DispatcherTimer? _nativeReconfigureTimer;
     private Task _nativeReconfigureTask=Task.CompletedTask;
     private Task _autoRemuxTail=Task.CompletedTask;
+    private Task _combinedCleanupTail=Task.CompletedTask;
     private readonly CancellationTokenSource _autoRemuxStop=new();
     private int _autoRemuxPending;
     private bool _recorderCommandsClosing;
     private bool _sourceBalloonShown;
+    private long? _activityBalloonId;
     private string? _lastSourceGuidance;
     private bool _updateBalloonShown;   // the last notification was about an update
     private AppVersion? _notifiedVersion;
@@ -86,6 +88,8 @@ internal sealed class AppHost : IDisposable
         var recorder = Recorder.Instance;
         _replayEnabled = AppSettings.Current.RecordingEnabled;
         recorder.ReplaySaved += OnReplaySaved;
+        recorder.ReplayPublished += OnReplayPublished;
+        recorder.SaveAccepted += OnSaveAccepted;
         ReplayAutoConsolidation.Current.ReleaseViewersAsync = ReleaseReplayViewersAsync;
         ReplayAutoConsolidation.Current.Combined += OnAutomaticReplayCombined;
         recorder.SaveFailed += OnSaveFailed;
@@ -94,15 +98,20 @@ internal sealed class AppHost : IDisposable
         {
             // Startup is an admitted recorder operation, drained before shutdown.
             _nativeReconfigureTask = ApplyNativeSettingsAfterAsync(Task.CompletedTask);
-            if (AppProfile.IsPersonal) GameCatalogRuntime.Discovery.Start();
+            if (AppProfile.IsPersonal)
+            {
+                Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnManualDefaultTopologyChanged;
+                _ = RefreshManualDefaultAsync();
+                GameCatalogRuntime.Discovery.Start();
+            }
         }
         // The isolated web preview must not register global shortcuts, run
         // update checks or clean shared media while an owner tests its UI.
         if (_readOnlyPreview) return;
 
         _shareCleanupTimer = new DispatcherTimer(TimeSpan.FromHours(1), DispatcherPriority.Background,
-            (_, _) => ClipSharing.CleanupExpired(), _dispatcher);
-        _dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ClipSharing.CleanupExpired));
+            (_, _) => RunLibraryMaintenance(), _dispatcher);
+        _dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(RunLibraryMaintenance));
         if (!Updater.IsEnabled) return;
         // Look for a new release shortly after start (not during it), then once a day while running.
         _updateTimer = new DispatcherTimer(TimeSpan.FromSeconds(20), DispatcherPriority.Background, async (_, _) =>
@@ -114,11 +123,11 @@ internal sealed class AppHost : IDisposable
 
     private async Task CheckForUpdateAsync()
     {
-        var release = await Updater.CheckAsync();
+        var release = await Updater.CheckAsync(); var activityId=Application.Current is App { NativeProduction: true }?NativeUi.ShellActivityHistory.Current.ObserveUpdate(release?.Version.ToString(),Updater.LastError):null;
         if (release == null || release.Version == _notifiedVersion) return;
         _notifiedVersion = release.Version;
         Notify("Update available", $"QuickClip {release.Version.Display} is ready to install. Click to see what's new.");
-        _updateBalloonShown = true;
+        _updateBalloonShown = true; _activityBalloonId=activityId;
     }
 
     private void RegisterHotkey()
@@ -173,6 +182,7 @@ internal sealed class AppHost : IDisposable
     public void Notify(string title, string text, bool warning = false)
     {
         _updateBalloonShown = _sourceBalloonShown = false;
+        _activityBalloonId = null;
         var data = NewIconData();
         data.uFlags = NIF_INFO;
         data.szInfoTitle = Truncate(title, 63);
@@ -203,8 +213,23 @@ internal sealed class AppHost : IDisposable
         var settings = AppSettings.Current;
         if (_window != null && settings.ClipNotificationsEnabled && settings.ClipWindowsNotification &&
             settings.ClipEvents.Saved)
-            Notify("Clips combined", "Use Undo combine in Gallery to restore the originals.");
+            Notify("Clips combined", "Review the combined clip in Gallery for available recovery actions.");
     });
+
+    private void OnSaveAccepted(int seconds)
+    {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        _dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_window == null || _readOnlyPreview) return;
+            var message = $"Request accepted. Saving the last {seconds} s of available replay.";
+            var activityId = Application.Current is App { NativeProduction: true }
+                ? NativeUi.ShellActivityHistory.Current.RecordRecorderEvent("Saving clip", message, false) : (long?)null;
+            ShowClipFeedback(ClipEvent.SaveAccepted, message, activityId: activityId);
+            if (AppSettings.Current.RecordingDiagnostics)
+                Log.Event(DiagnosticCategory.Capture, FormattableString.Invariant($"Save acceptance UI dispatch: {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms."));
+        }), DispatcherPriority.Normal);
+    }
 
     private void OnReplaySaved(ReplaySaveReceipt receipt) => _dispatcher.BeginInvoke(() =>
     {
@@ -215,6 +240,15 @@ internal sealed class AppHost : IDisposable
                 System.IO.Path.GetExtension(receipt.Path).Equals(".mkv", StringComparison.OrdinalIgnoreCase))
                 QueueAutomaticRemux(receipt);
         }
+    });
+
+    private void OnReplayPublished(ReplaySaveReceipt receipt)
+    {
+        long queued = System.Diagnostics.Stopwatch.GetTimestamp();
+        _dispatcher.BeginInvoke(() =>
+        {
+        if (_window == null || _readOnlyPreview) return;
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         string source = receipt.DiscordWindowSource ? receipt.SourceDescription : receipt.GameContext is { Length: > 0 } ? $"Game · {receipt.SourceDescription}" :
             receipt.DesktopSource != null ? $"Desktop · {receipt.SourceDescription}" : receipt.SourceDescription;
         string label = AppProfile.IsPersonal
@@ -229,8 +263,12 @@ internal sealed class AppHost : IDisposable
             receipt.VideoOutput is { Width: > 0, Height: > 0 } video ? $"{video.Width} × {video.Height}" : null,
             receipt.VideoOutput?.AverageFps is > 0 and var fps && double.IsFinite(fps) ? $"{fps:0.##} FPS" : null,
             HotkeyActive ? $"Save clip · {new Hotkey(AppSettings.Current.HotkeyModifiers, AppSettings.Current.HotkeyKey)}" : null);
-        ShowClipFeedback(ClipEvent.Saved, message, details);
-    });
+        var activityId = Application.Current is App { NativeProduction: true } ? NativeUi.ShellActivityHistory.Current.RecordSaved(receipt) : (long?)null;
+        ShowClipFeedback(ClipEvent.Saved, message, details, activityId);
+        if (AppSettings.Current.RecordingDiagnostics)
+            Log.Event(DiagnosticCategory.Capture, FormattableString.Invariant($"Durable feedback: dispatcher {System.Diagnostics.Stopwatch.GetElapsedTime(queued, started).TotalMilliseconds:F0} ms, delivery {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms."));
+        });
+    }
 
     // This host outlives the native window. The sidecar is durable before
     // ReplaySaved, so serialize repair with an in-flight index scan even
@@ -270,17 +308,21 @@ internal sealed class AppHost : IDisposable
     {
         try
         {
+            long queued = System.Diagnostics.Stopwatch.GetTimestamp();
             await prior;
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
             var token=_autoRemuxStop.Token;
             if (!RecorderCommandsAllowed || token.IsCancellationRequested) return;
             var result=await Task.Run(()=>Library.PersonalLibrary.Current.RemuxFreshRecordingAsync(receipt,token),token);
-            if (result?.Output is { } output)
+            if (AppSettings.Current.RecordingDiagnostics)
+                Log.Event(DiagnosticCategory.Library, FormattableString.Invariant($"Automatic remux: queue {System.Diagnostics.Stopwatch.GetElapsedTime(queued, started).TotalMilliseconds:F0} ms, processing {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms."));
+            if (result?.IndexChanged == true)
             {
                 if (_window != null && Application.Current.MainWindow is NativeUi.NativeWindow native)
-                    native.QueueRecordedLibraryPublication(output);
+                    native.QueueRecordedLibraryPublication(result.Output ?? result.Source);
             }
-            else if (result?.Error is { } error)
-                NotifySource("MKV retained",error);
+            if (result?.Error is { } error)
+                NotifySource("MP4 conversion needs attention",error);
         }
         catch (OperationCanceledException) when (_autoRemuxStop.IsCancellationRequested) { }
         catch (Exception ex)
@@ -352,15 +394,16 @@ internal sealed class AppHost : IDisposable
             !string.IsNullOrWhiteSpace(state.Error), state.Running && state.ReadyEpoch.HasValue);
         if (alert == CaptureAlertKind.None || _window == null) return;
         bool interrupted = alert == CaptureAlertKind.Interrupted;
-        string title = interrupted ? "QuickClip recording interrupted" : "QuickClip recording restored";
+        string title = interrupted ? $"{AppProfile.Name} recording interrupted" : $"{AppProfile.Name} recording restored";
         string message = interrupted
             ? state.Mode == RecordingMode.Recovering
-                ? "Capture has not recovered. QuickClip is retrying automatically. The old replay buffer was cleared. " + state.Error
-                : "QuickClip cannot record the authorized source. Check Recording settings. " + state.Error
+                ? $"Capture has not recovered. {AppProfile.Name} is retrying automatically. The old replay buffer was cleared. " + state.Error
+                : $"{AppProfile.Name} cannot record the authorized source. Check Recording settings. " + state.Error
             : "Capture resumed on an authorized display with a fresh replay buffer.";
 
         var channels = CriticalCaptureChannels(AppSettings.Current);
-        if (channels.Windows) Notify(title, message, warning: interrupted);
+        var activityId = Application.Current is App { NativeProduction: true } ? NativeUi.ShellActivityHistory.Current.RecordRecorderEvent(title,message,interrupted) : (long?)null;
+        if (channels.Windows) { Notify(title, message, warning: interrupted); _activityBalloonId=activityId; }
         if (channels.Overlay)
         {
             // A serious warning must stay readable even when the normal clip style is
@@ -385,10 +428,16 @@ internal sealed class AppHost : IDisposable
 
     private static string? SourceGuidance(string? error) => AppProfile.IsPersonal ? error : null;
 
+    internal static bool SourceWindowsNotificationAllowed(bool personal, AppSettings settings) =>
+        !personal || settings.ClipWindowsNotification;
+
     private void NotifySource(string title, string message)
     {
+        var activityId = Application.Current is App { NativeProduction: true } ? NativeUi.ShellActivityHistory.Current.RecordRecorderEvent(title,message,title != "Manual default changed") : (long?)null;
+        if (!SourceWindowsNotificationAllowed(AppProfile.IsPersonal, AppSettings.Current)) return;
         Notify(title, message);
         _sourceBalloonShown = true;
+        _activityBalloonId = activityId;
     }
 
     internal static bool SuppressIdleClipWarning(bool isPersonal, bool notifyWhenInactive, RecordingMode mode) =>
@@ -397,7 +446,11 @@ internal sealed class AppHost : IDisposable
     private void OnSaveFailed(ReplaySaveFailure failure)
     {
         var kind = failure.Inactive ? ClipEvent.Inactive : ClipEvent.Failed;
-        _dispatcher.BeginInvoke(() => ShowClipFeedback(kind, failure.Message));
+        _dispatcher.BeginInvoke(() =>
+        {
+            var activityId = Application.Current is App { NativeProduction: true } ? NativeUi.ShellActivityHistory.Current.RecordSaveFailed(failure) : null;
+            ShowClipFeedback(kind, failure.Message, activityId: activityId);
+        });
     }
 
     internal static bool TryAnnounceGame(ReadyCapture? current, ref long? lastEpoch)
@@ -411,7 +464,7 @@ internal sealed class AppHost : IDisposable
     internal string RecordingIndicatorStatus => _recordingIndicator.Status;
     internal string PreviewRecordingIndicator(bool warning = false) => _recordingIndicator.Preview(warning);
 
-    private void ShowClipFeedback(ClipEvent kind, string message, ClipNotificationDetails? details = null)
+    private void ShowClipFeedback(ClipEvent kind, string message, ClipNotificationDetails? details = null, long? activityId = null)
     {
         if (_window == null)
         {
@@ -431,13 +484,13 @@ internal sealed class AppHost : IDisposable
             if (feedback.Windows) Log.Event(DiagnosticCategory.General, "Saved notification Windows channel selected");
         }
         if (feedback.Sound) _ = PlaySavedFeedbackAsync(settings.ClipSoundOutputId, settings.ClipSoundVolume, settings.ClipSoundFilePath);
-        if (feedback.Windows) Notify(feedback.Title, feedback.Message);
+        if (feedback.Windows) { Notify(feedback.Title, feedback.Message); _activityBalloonId=activityId; }
         if (feedback.BannerOverlay is { } banner)
             _ = ShowOverlayAsync(banner, feedback.Title, feedback.Success, details,
                 details == null ? feedback.Message : null, saved: kind == ClipEvent.Saved, eventKind: kind);
         if (feedback.ImageOverlay is { } image)
             _ = ShowOverlayAsync(image, feedback.Title, feedback.Success, details,
-                saved: true, imageChannel: true);
+                saved: false, imageChannel: true);
     }
 
     private static async Task PlaySavedFeedbackAsync(string? endpoint, int volume, string? customPath)
@@ -461,7 +514,7 @@ internal sealed class AppHost : IDisposable
         var banner = critical ? CriticalCaptureChannels(settings).Overlay :
             bannerEvent is { } kind ? ClipFeedback.From(settings, kind, "").BannerOverlay != null :
             settings.ClipNotificationsEnabled && settings.ClipOverlay?.Enabled == true;
-        return (banner, ClipFeedback.From(settings, ClipEvent.Saved, "").ImageOverlay != null);
+        return (banner, ClipFeedback.From(settings, ClipEvent.SaveAccepted, "").ImageOverlay != null);
     }
 
     internal void RefreshClipFeedbackPreferences()
@@ -497,8 +550,8 @@ internal sealed class AppHost : IDisposable
         var feedback = ClipFeedback.From(AppSettings.Current, ClipEvent.Saved, "Example clip");
         if (feedback.BannerOverlay is { } saved)
             _ = ShowOverlayAsync(saved, "Clip saved", true, details, saved: true);
-        if (feedback.ImageOverlay is { } celebration)
-            _ = ShowOverlayAsync(celebration, "Clip saved", true, details, saved: true, imageChannel: true);
+        if (ClipFeedback.From(AppSettings.Current, ClipEvent.SaveAccepted, "").ImageOverlay is { } celebration)
+            _ = ShowOverlayAsync(celebration, "Saving clip", true, details, saved: false, imageChannel: true);
         // Settings preview must never emit a real Windows notification.
         // For Windows-only preference, show a clearly synthetic local overlay instead.
         if (feedback.Windows && feedback.BannerOverlay == null && feedback.ImageOverlay == null)
@@ -545,7 +598,7 @@ internal sealed class AppHost : IDisposable
         if (AppProfile.IsPersonal)
         {
             var badge = RecordingStatusIcon.From(AppSettings.Current.RecordingEnabled, r.State);
-            if (badge != RecordingBadge.Off && !_statusIcons.ContainsKey(badge))
+            if (!_statusIcons.ContainsKey(badge))
                 _statusIcons[badge] = RecordingStatusIcon.MakeTrayIcon(_icon, badge);
             var icon = _statusIcons.GetValueOrDefault(badge);
             data.hIcon = icon != IntPtr.Zero ? icon : _icon;
@@ -582,6 +635,7 @@ internal sealed class AppHost : IDisposable
     {
         if (msg == WM_HOTKEY)
         {
+            long receivedTick = System.Diagnostics.Stopwatch.GetTimestamp();
             int id = wParam.ToInt32();
             var command = (RecordingCommand)(id & 0xFF);
             var chord = lParam.ToInt32();
@@ -591,7 +645,7 @@ internal sealed class AppHost : IDisposable
             {
                 if (_captureHotkey is { } capture) capture(key);
                 else if (RecordingHotkeys.CanDispatch(command, AppSettings.Current, AppProfile.IsPersonal, Recorder.Instance.IsRunning))
-                    RunRecordingCommand(command);
+                    RunRecordingCommand(command, receivedTick);
                 handled = true;
             }
         }
@@ -605,7 +659,13 @@ internal sealed class AppHost : IDisposable
                     QueueTrayOpen();
                     break;
                 case 0x0405: // NIN_BALLOONUSERCLICK
-                    if (_sourceBalloonShown) RecordingSettingsRequested?.Invoke();
+                    if (_activityBalloonId is long activityId)
+                    {
+                        OpenRequested?.Invoke();
+                        if(Application.Current.MainWindow is NativeUi.NativeWindow native)
+                            _dispatcher.BeginInvoke(new Action(()=>native.RevealActivity(activityId)),DispatcherPriority.ApplicationIdle);
+                    }
+                    else if (_sourceBalloonShown) RecordingSettingsRequested?.Invoke();
                     else if (_updateBalloonShown) UpdateRequested?.Invoke();
                     else OpenRequested?.Invoke();
                     break;
@@ -664,16 +724,15 @@ internal sealed class AppHost : IDisposable
             () => RunRecordingCommand(RecordingCommand.ToggleMaster)));
         if (AppProfile.IsPersonal)
         {
-            bool manualRequested = recorder.ManualDesktopRequested;
-            menu.Items.Add(Item(manualRequested ? "Stop manual desktop capture" : "Start manual desktop capture…",
-                () => SetManualDesktop(recorder, start: !manualRequested),
-                enabled: manualRequested || (s.RecordingEnabled && s.DesktopCaptureEnabled)));
-            if (manualRequested)
+            bool desktopRequested = s.PersistentDesktopEnabled || recorder.ManualDesktopRequested;
+            menu.Items.Add(Item(desktopRequested ? "Stop desktop recording" : "Start desktop recording",
+                () => SetManualDesktop(recorder, start: !desktopRequested)));
+            if (desktopRequested)
             {
                 menu.Items.Add(Item("Switch to next authorized display", () => RunRecordingCommand(RecordingCommand.SwitchMonitor)));
                 var authorize = new MenuItem { Header = "Switch desktop display…" };
                 foreach (var monitor in Monitors.List().Where(m => m.CaptureIdentity is { } identity &&
-                    CaptureSourcePolicy.AllowsRecordingDisplay(AppSettings.Current, identity)))
+                    CaptureSourcePolicy.HasExplicitDisplayPermission(AppSettings.Current, identity)))
                     authorize.Items.Add(Item(monitor.Label, () => SwitchManualDisplay(recorder, monitor)));
                 authorize.IsEnabled = authorize.Items.Count > 0;
                 menu.Items.Add(authorize);
@@ -685,7 +744,7 @@ internal sealed class AppHost : IDisposable
         menu.IsOpen = true;
     }
 
-    private void RunRecordingCommand(RecordingCommand command)
+    private void RunRecordingCommand(RecordingCommand command, long? receivedTick = null)
     {
         if (!RecorderCommandsAllowed) return;
         var recorder = Recorder.Instance;
@@ -693,7 +752,7 @@ internal sealed class AppHost : IDisposable
         switch (command)
         {
             case RecordingCommand.SaveClip:
-                _ = RequestSaveClipAsync();
+                _ = RequestSaveClipAsync(receivedTick);
                 break;
             case RecordingCommand.ToggleMaster when AppProfile.IsPersonal:
                 _ = ToggleRecordingMasterAsync(recorder);
@@ -704,7 +763,7 @@ internal sealed class AppHost : IDisposable
                 _ = recorder.ApplySettingsAsync();
                 break;
             case RecordingCommand.ToggleDesktop when AppProfile.IsPersonal:
-                SetManualDesktop(recorder, start: !recorder.ManualDesktopRequested);
+                SetManualDesktop(recorder, start: !(settings.PersistentDesktopEnabled || recorder.ManualDesktopRequested));
                 break;
             case RecordingCommand.SwitchMonitor when AppProfile.IsPersonal:
                 _ = SwitchMonitorAsync(recorder);
@@ -718,7 +777,18 @@ internal sealed class AppHost : IDisposable
         }
     }
 
-    internal async Task CancelRecorderReconfigureAsync(){_recorderCommandsClosing=true;_captureHotkey=null;_nativeReconfigureTimer?.Stop();_autoRemuxStop.Cancel();await _nativeReconfigureTask;await _autoRemuxTail;}
+    private void RunLibraryMaintenance()
+    {
+        ClipSharing.CleanupExpired();
+        if (_readOnlyPreview || AppSettings.SaveDisabled || _recorderCommandsClosing ||
+            !Library.PersonalLibrary.Enabled || AppSettings.Current.CombinedOriginalRetentionDays < 0 ||
+            Recorder.Instance.IsRunning || !ReplayAutoConsolidation.Current.WhenIdle().IsCompleted ||
+            !_combinedCleanupTail.IsCompleted) return;
+        _combinedCleanupTail = Library.PersonalLibrary.Current.ReplayOverlaps.CleanupDueAsync(
+            AppSettings.Current, _autoRemuxStop.Token);
+    }
+
+    internal async Task CancelRecorderReconfigureAsync(){_recorderCommandsClosing=true;_captureHotkey=null;_nativeReconfigureTimer?.Stop();_autoRemuxStop.Cancel();await _nativeReconfigureTask;await _autoRemuxTail;await _combinedCleanupTail;}
     internal void ScheduleRecorderReconfigure()
     {
         if(!RecorderCommandsAllowed)return;
@@ -906,6 +976,31 @@ internal sealed class AppHost : IDisposable
         return Recorder.Instance.ReadCamera(pixels, info);
     }
 
+    internal long BeginSettingsCameraPreview(CameraOptions expected)
+    {
+        _dispatcher.VerifyAccess();
+        return RecorderCommandsAllowed ? Recorder.Instance.BeginSettingsCamera(expected) : 0;
+    }
+
+    internal void EndSettingsCameraPreview(long token)
+    {
+        _dispatcher.VerifyAccess();
+        Recorder.Instance.EndSettingsCamera(token);
+    }
+
+    internal CaptureEngine.CameraPreview ReadSettingsCameraPreview(long token, byte[] pixels, int[] info)
+    {
+        _dispatcher.VerifyAccess();
+        if (!RecorderCommandsAllowed)
+        {
+            Recorder.Instance.EndSettingsCamera(token);
+            return new(CameraStatus.Off);
+        }
+        if (pixels.Length < CaptureEngine.CameraPreviewCapacity || info.Length < 4)
+            throw new ArgumentException("Use the bounded camera preview buffer and four metadata slots.");
+        return Recorder.Instance.ReadSettingsCamera(token, pixels, info);
+    }
+
     internal async Task<RecordingPreferenceResult> RequestRecommendedQualityAsync(RecordingQualityPreferences expected, RecordingQualityPreferences requested)
     {
         RecordingPreferenceResult? result = null;
@@ -943,14 +1038,42 @@ internal sealed class AppHost : IDisposable
 
     internal Task<bool> RequestDisplayPermissionAsync(string identity, bool allow) =>
         QueueRecorderSetting(() => Recorder.Instance.SetDisplayPermissionAsync(identity, allow));
-    internal Task<bool> RequestManualTargetAsync(string? identity) =>
-        QueueRecorderSetting(() => Recorder.Instance.SelectManualTargetAsync(identity));
+    private void OnManualDefaultTopologyChanged(object? sender, EventArgs e) =>
+        _dispatcher.BeginInvoke(new Action(() => _ = RefreshManualDefaultAsync()));
+
+    private async Task RefreshManualDefaultAsync()
+    {
+        if (!RecorderCommandsAllowed || !AppProfile.IsPersonal ||
+            (AppSettings.Current.AllowedRecordingDisplays?.Length ?? 0) == 0) return;
+        string? previous = null;
+        string? replacement = null;
+        bool accepted = await QueueRecorderSetting(async () =>
+        {
+            previous = AppSettings.Current.RecordMonitorIdentity;
+            bool saved = await Recorder.Instance.SelectManualTargetAsync(null);
+            if (saved && !StringComparer.OrdinalIgnoreCase.Equals(previous, AppSettings.Current.RecordMonitorIdentity))
+                replacement = AppSettings.Current.RecordMonitor;
+            return saved;
+        });
+        if (accepted && replacement != null && RecorderCommandsAllowed)
+            NotifySource("Manual default changed", "Future manual capture will use " + replacement + ". Display permissions are unchanged.");
+    }
+
+    internal Task<bool> RequestManualTargetAsync(string? identity)
+    {
+        var settings = AppSettings.Current;
+        int policy = settings.ManualDesktopPolicyRevision, revision = settings.RecordingDisableRevision;
+        string expected = settings.PersistentDesktopDisplay;
+        return QueueRecorderSetting(() => Recorder.Instance.SelectManualTargetAsync(identity, policy, revision, expected));
+    }
     internal Task<bool> RequestManualCaptureMethodAsync(CaptureEngine.MonitorBackend method) =>
         QueueRecorderSetting(() => Recorder.Instance.SetManualCaptureMethodAsync(method));
     internal Task<bool> RequestExplicitDisplayPermissionsAsync() =>
         QueueRecorderSetting(() => Recorder.Instance.RequireExplicitDisplayPermissionsAsync());
     internal Task<bool> RequestGameCaptureSourceAsync(AutomaticGameCaptureSource source, string? identity = null) =>
         QueueRecorderSetting(() => Recorder.Instance.SetGameCaptureSourceAsync(source, identity));
+    internal Task<bool> RequestAutomaticObsFallbackAsync(AutomaticObsFallback fallback) =>
+        QueueRecorderSetting(() => Recorder.Instance.SetAutomaticObsFallbackAsync(fallback));
 
     internal bool RecorderCommandsAllowed=>!_recorderCommandsClosing&&!_readOnlyPreview&&!AppSettings.SaveDisabled&&!App.IsQuittingForUpdate;
     internal Task<bool> RequestManualDiscordAsync(bool requested) => QueueRecorderSetting(async () =>
@@ -968,8 +1091,11 @@ internal sealed class AppHost : IDisposable
         QueueRecorderSetting(() => Recorder.Instance.SetDiscordPolicyAsync(enabled, mode, edition));
     internal Task<bool> RequestDiscordConfigurationAsync(Recording.DiscordConfiguration expected, Recording.DiscordConfiguration requested) =>
         QueueRecorderSetting(() => Recorder.Instance.SetDiscordConfigurationAsync(requested, expected));
-    internal Task<bool> RequestRecordingFolderAsync(string expected, string folder) =>
-        QueueRecorderSetting(() => Recorder.Instance.SetRecordingFolderAsync(expected, folder));
+    internal Task<bool> RequestRecordingFolderAsync(string expected, string folder, bool keepPrevious = true) =>
+        QueueRecorderSetting(() => Recorder.Instance.SetRecordingFolderAsync(expected, folder, keepPrevious));
+
+    internal Task<bool> RequestRemoveRecordingSourceAsync(string expected, string source) =>
+        QueueRecorderSetting(() => Recorder.Instance.RemoveRecordingSourceAsync(expected, source));
 
     internal Task<bool> RequestBeginSetupReviewAsync() =>
         QueueRecorderSetting(() => Recorder.Instance.BeginSetupReviewAsync());
@@ -987,6 +1113,27 @@ internal sealed class AppHost : IDisposable
 
     internal Task<bool> RequestRecordingEnabledAsync(bool enabled) =>
         QueueRecorderSetting(() => Recorder.Instance.ChangeRecordingEnabledAsync(enabled));
+
+    internal Task<bool> RequestPersistentDesktopAsync(bool enabled)
+    {
+        _dispatcher.VerifyAccess();
+        if (!RecorderCommandsAllowed || !AppProfile.IsPersonal) return Task.FromResult(false);
+        var settings = AppSettings.Current;
+        int policyRevision = settings.ManualDesktopPolicyRevision, disableRevision = settings.RecordingDisableRevision;
+        var identity = enabled ? CaptureSourcePolicy.ResolveManualDefault(settings, Monitors.List())?.CaptureIdentity : null;
+        if (enabled && identity == null) return Task.FromResult(false);
+        return QueueRecorderSetting(() => Recorder.Instance.SetPersistentDesktopAsync(enabled, identity, policyRevision, disableRevision));
+    }
+
+    internal async Task<ManualDesktopStatus> ReadPersistentDesktopStatusAsync()
+    {
+        _dispatcher.VerifyAccess();
+        ManualDesktopStatus Unavailable() => ManualDesktopStatus.ProjectPersistent(AppSettings.Current,
+            false, false, () => [], null, false);
+        if (!RecorderCommandsAllowed || !AppProfile.IsPersonal) return Unavailable();
+        var status = await Task.Run(() => Recorder.Instance.ReadPersistentDesktopStatus());
+        return RecorderCommandsAllowed ? status : Unavailable();
+    }
 
     internal Task<bool> RequestDesktopCaptureEnabledAsync(bool enabled) =>
         QueueRecorderSetting(() => Recorder.Instance.SetDesktopCaptureEnabledAsync(enabled));
@@ -1024,7 +1171,10 @@ internal sealed class AppHost : IDisposable
         var admission = ManualDesktopAdmission.Inspect(settings, true, CaptureEngine.IsAvailable, Monitors.List);
         if (admission.Availability != ManualDesktopAvailability.Eligible ||
             admission.Target is not { CaptureIdentity: { } identity } selected ||
-            !intent.IsCurrent(settings) || !intent.AllowsTarget(identity)) return Task.FromResult(false);
+            !intent.IsCurrent(settings) || !intent.ExplicitGrants.Contains(identity, StringComparer.OrdinalIgnoreCase)) return Task.FromResult(false);
+        // Freeze the eligible fallback at the actual start click. The queued
+        // command cannot retarget to another screen after topology/consent changes.
+        intent = intent with { PinnedTarget = identity };
         long sequence = recorder.ReserveManualRequest();
         return QueueRecorderSetting(() => recorder.SetManualDesktopAsync(sequence,
             identity, intent.Revision, expectedDevice: selected.DeviceName, intent: intent));
@@ -1045,11 +1195,15 @@ internal sealed class AppHost : IDisposable
             string.Equals(Device, settings.RecordMonitor, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(Identity, settings.RecordMonitorIdentity, StringComparison.OrdinalIgnoreCase);
 
-        internal bool AllowsTarget(string identity) => !string.IsNullOrWhiteSpace(Identity)
-            ? string.Equals(Identity, identity, StringComparison.OrdinalIgnoreCase)
-            : ExplicitGrants.Contains(identity, StringComparer.OrdinalIgnoreCase);
+        internal string? PinnedTarget { get; init; }
+
+        internal bool AllowsTarget(string identity) =>
+            ExplicitGrants.Contains(identity, StringComparer.OrdinalIgnoreCase) &&
+            (PinnedTarget is { } pinned
+                ? string.Equals(pinned, identity, StringComparison.OrdinalIgnoreCase)
+                : string.IsNullOrWhiteSpace(Identity) || string.Equals(Identity, identity, StringComparison.OrdinalIgnoreCase));
     }
-    internal Task<SavedClip?> RequestSaveClipAsync()=>RecorderCommandsAllowed?Recorder.Instance.SaveClipAsync():Task.FromResult<SavedClip?>(null);
+    internal Task<SavedClip?> RequestSaveClipAsync(long? receivedTick = null)=>RecorderCommandsAllowed?Recorder.Instance.SaveClipAsync(receivedTick):Task.FromResult<SavedClip?>(null);
 
     private async Task ToggleRecordingMasterAsync(Recorder recorder)
     {
@@ -1059,8 +1213,17 @@ internal sealed class AppHost : IDisposable
 
     private async Task SwitchMonitorAsync(Recorder recorder)
     {
-        if (!await QueueRecorderSetting(() => recorder.CycleManualDisplayAsync()))
-            NotifySource("No other authorized display", "Choose another connected display in the manual desktop capture tray menu.");
+        var settings = AppSettings.Current;
+        if (settings.PersistentDesktopEnabled)
+        {
+            var displays = Monitors.List();
+            var allowed = displays.Where(d => d.CaptureIdentity is { } id && CaptureSourcePolicy.HasExplicitDisplayPermission(settings, id))
+                .Select(d => d.CaptureIdentity!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var next = CaptureSourcePolicy.NextAuthorizedDisplay(displays, allowed, settings.PersistentDesktopDisplay);
+            if (next != null && await RequestManualTargetAsync(next)) return;
+        }
+        else if (recorder.ManualDesktopRequested && await QueueRecorderSetting(() => recorder.CycleManualDisplayAsync())) return;
+        NotifySource("No other allowed display", "Allow another connected display in Desktop Capture first.");
     }
 
     internal void SetManualDesktop(Recorder recorder, bool start) => _ = ApplyManualDesktopCommandAsync(start);
@@ -1068,8 +1231,8 @@ internal sealed class AppHost : IDisposable
     private async Task ApplyManualDesktopCommandAsync(bool start)
     {
         if (!RecorderCommandsAllowed) return;
-        if (await RequestManualDesktopAsync(start) || !RecorderCommandsAllowed) return;
-        var status = await ReadManualDesktopStatusAsync();
+        if (await RequestPersistentDesktopAsync(start) || !RecorderCommandsAllowed) return;
+        var status = await ReadPersistentDesktopStatusAsync();
         if (!RecorderCommandsAllowed) return;
         NotifySource("Desktop capture request rejected", status.Reason ??
             "The display or recording permission changed. Choose an allowed display and try again.");
@@ -1079,11 +1242,7 @@ internal sealed class AppHost : IDisposable
 
     internal static MonitorInfo? ResolveManualTarget(AppSettings settings, IReadOnlyList<MonitorInfo> connected)
     {
-        // A single physical display needs no redundant manual-target picker.
-        // This does not grant permission; RequestManualDisplay checks it separately.
-        if (!HasManualTargetPreference(settings) && connected.Count == 1)
-            return Monitors.FindPhysicalDisplay(connected, connected[0].CaptureIdentity);
-        return CaptureSourcePolicy.StoredManualTarget(settings, connected);
+        return CaptureSourcePolicy.ResolveManualDefault(settings, connected);
     }
 
     internal static bool HasManualTargetPreference(AppSettings settings) =>
@@ -1106,7 +1265,16 @@ internal sealed class AppHost : IDisposable
             NotifySource("Display changed", "Open the tray menu again to select a connected display.");
             return;
         }
-        RequestManualDisplay(recorder, connected, revision, onlyIfActive: true);
+        if (AppSettings.Current.PersistentDesktopEnabled)
+            _ = SelectPersistentDisplayAsync(connected);
+        else
+            RequestManualDisplay(recorder, connected, revision, onlyIfActive: true);
+    }
+
+    private async Task SelectPersistentDisplayAsync(MonitorInfo selected)
+    {
+        if (selected.CaptureIdentity is not { } identity || !await RequestManualTargetAsync(identity))
+            NotifySource("Display not changed", "Allow recording on the display and try again.");
     }
 
     // The deliberate switch or display selection grants only this physical target
@@ -1144,6 +1312,7 @@ internal sealed class AppHost : IDisposable
 
     public void Dispose()
     {
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnManualDefaultTopologyChanged;
         _trayOpen?.Abort();
         _trayOpen = null;
         if (AppProfile.IsPersonal) GameCatalogRuntime.Discovery.Dispose();
@@ -1151,6 +1320,8 @@ internal sealed class AppHost : IDisposable
         _shareCleanupTimer?.Stop();
         _captureAlertTimer?.Stop();
         Recorder.Instance.ReplaySaved -= OnReplaySaved;
+        Recorder.Instance.ReplayPublished -= OnReplayPublished;
+        Recorder.Instance.SaveAccepted -= OnSaveAccepted;
         ReplayAutoConsolidation.Current.ReleaseViewersAsync = null;
         ReplayAutoConsolidation.Current.Combined -= OnAutomaticReplayCombined;
         Recorder.Instance.SaveFailed -= OnSaveFailed;

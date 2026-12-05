@@ -1,45 +1,13 @@
 using System.IO;
 using System.Text;
-using System.Runtime.InteropServices;
-using System.Windows.Interop;
+using System.Text.Json;
+using System.Net;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
 using QuickClip.Themes;
 
 namespace QuickClip.NativeUi;
-
-// Same Windows color chooser contract as the legacy theme designer. No HWND is created by this helper.
-internal static class NativeThemeColorPicker
-{
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ChooseColor
-    {
-        public int Size;
-        public IntPtr Owner,Instance;
-        public int RgbResult;
-        public IntPtr CustomColors;
-        public int Flags;
-        public IntPtr CustomData,Hook,Template;
-    }
-    [DllImport("comdlg32.dll",EntryPoint="ChooseColorW")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ChooseColorDialog(ref ChooseColor color);
-    internal static Color? Pick(Window? owner,Color current)
-    {
-        if(owner is null||!owner.IsVisible)return null;
-        var hwnd=new WindowInteropHelper(owner).Handle;
-        if(hwnd==IntPtr.Zero)return null;
-        var swatches=new int[16];Array.Fill(swatches,0xFFFFFF);
-        var pin=GCHandle.Alloc(swatches,GCHandleType.Pinned);
-        try
-        {
-            var picker=new ChooseColor{Size=Marshal.SizeOf<ChooseColor>(),Owner=hwnd,
-                RgbResult=current.R|(current.G<<8)|(current.B<<16),CustomColors=pin.AddrOfPinnedObject(),Flags=3};
-            return ChooseColorDialog(ref picker)?Color.FromRgb((byte)picker.RgbResult,(byte)(picker.RgbResult>>8),(byte)(picker.RgbResult>>16)):null;
-        }
-        finally{pin.Free();}
-    }
-}
 
 /// <summary>Native adapter for the original versioned theme document and saved library.</summary>
 internal static class NativeThemePreferences
@@ -54,18 +22,130 @@ internal static class NativeThemePreferences
 
     internal static string GenerationPrompt => BuildGenerationPrompt("");
 
-    internal static string BuildGenerationPrompt(string aesthetic) =>
-        $"Requested aesthetic:\n{(string.IsNullOrWhiteSpace(aesthetic) ? "[Describe your desired theme here]" : aesthetic.Trim())}\n\n" +
-        "Generate a QuickClip/Muninn custom theme as JSON only. Use this exact version-2 structure and every color role. " +
-        "Change the name and opaque #RRGGBB colors to suit the requested aesthetic. Name: 1 to 48 characters after trimming, without control characters. " +
-        "Use exact case-sensitive keys; no unknown or duplicate keys. UTF-8, maximum 8192 bytes. PrimaryText and SecondaryText must contrast at least 4.5:1 " +
-        "against Background, Surface, ElevatedSurface, Sidebar, Selection and OverlayBackground. Accent, Success, Warning and Danger " +
-        "must contrast at least 3:1 against Surface; Warning needs 4.5:1 on ElevatedSurface and OverlayBackground. " +
-        "Keep gradients empty for a simple theme. Optional gradients only on Background, Surface, ElevatedSurface and Sidebar: " +
-        "each has integer angle 0 to 359 and 2 to 6 stops with strictly increasing integer position 0 to 100, opaque color, integer opacity 0 to 100. " +
-        "Across composited gradient stops and interpolation require 4.5:1 for PrimaryText, SecondaryText and Warning; " +
-        "3:1 for Accent, AccentHover, Success and Danger. Return no Markdown.\n" +
-        SavedThemes.Encode(new ThemeDocument("My theme", ThemePalette.Get(ThemeChoice.Dark)));
+    internal static string BuildGenerationPrompt(string aesthetic)
+    {
+        static string Roles(IEnumerable<ThemeColor> roles) => string.Join(", ", roles);
+        string textContrast = ThemePalette.TextContrastMinimum.ToString(CultureInfo.InvariantCulture);
+        string signalContrast = ThemePalette.SignalContrastMinimum.ToString(CultureInfo.InvariantCulture);
+        var palette = ThemePalette.Get(ThemeChoice.Dark);
+        var template = new ThemeDocument("My theme", palette)
+        {
+            Gradients = new Dictionary<ThemeColor, ThemeGradient>
+            {
+                [ThemeColor.Background] = new(45, [new(0, palette[ThemeColor.Background], 100),
+                    new(100, Colors.Black, 25)])
+            }
+        };
+        return $"Requested aesthetic:\n{(string.IsNullOrWhiteSpace(aesthetic) ? "[Describe your desired theme here]" : aesthetic.Trim())}\n\n" +
+        $"Generate a Muninn custom theme conforming exactly to schema version {ThemeDocument.Version}. " +
+        "Provide BOTH a downloadable UTF-8 .json file when supported AND the same complete raw JSON in a copyable fenced json code block. " +
+        "The file must contain only the JSON object; the code block must contain exactly the same object. " +
+        "No explanatory prose, comments, trailing commas, HTML entities, escaped Markdown or backslashes before line endings inside the JSON. " +
+        "Use ordinary JSON double quotes and normal line breaks, not a JSON-encoded string. " +
+        $"Use the exact case-sensitive structure below, all {ThemePalette.Colors.Length} color roles, opaque #RRGGBB values, and no unknown or duplicate keys. " +
+        $"Name: 1 to {ThemeDocument.MaxNameLength} characters after trimming, without control characters. UTF-8, maximum {ThemeDocument.MaxBytes} bytes, maximum JSON depth {ThemeDocument.MaxJsonDepth}. " +
+        $"{Roles(ThemePalette.TextRoles)} must each contrast at least {textContrast}:1 against each of {Roles(ThemePalette.TextSurfaces)}. " +
+        $"{Roles(ThemePalette.SurfaceSignals)} must each contrast at least {signalContrast}:1 against Surface. " +
+        $"Warning needs {textContrast}:1 on {Roles(ThemeDocument.WarningSurfaces)} without a gradient. " +
+        "The gradients object is required; use an empty object for a simple theme. Optional gradient entries only on " +
+        $"{string.Join(", ", ThemePalette.Colors.Where(ThemeGradient.Supports))}: each has integer angle 0 to {ThemeGradient.MaxAngle} and " +
+        $"{ThemeGradient.MinStops} to {ThemeGradient.MaxStops} stops, each with exactly position, color, opacity; strictly increasing integer position 0 to 100, opaque #RRGGBB color, integer opacity 0 to 100. " +
+        $"Across the entire composited gradient require {textContrast}:1 for {Roles(ThemeDocument.GradientTextRoles)} and {signalContrast}:1 for {Roles(ThemeDocument.GradientSignalRoles)}. " +
+        "Composite each stop over its role's base color using opacity, then interpolate in linear light; use WCAG relative luminance and contrast. Base colors must also satisfy the rules above. " +
+        "Validate the completed JSON before returning it. The serializer-generated template below demonstrates one optional gradient; remove that entry if a solid theme is wanted. Adapt the aesthetic:\n" +
+        SavedThemes.Encode(template);
+    }
+
+    // Recovery is draft-only and deliberately does not relax ThemeDocument.Read.
+    internal const int MaxClipboardCharacters = ThemeDocument.MaxBytes * 8;
+
+    internal static ThemeDocument RecoverDraft(string text, out bool recovered)
+    {
+        recovered = false;
+        if (text.Length > MaxClipboardCharacters)
+            throw new InvalidDataException("Clipboard text is too large. Import a theme JSON file of 8 KiB or less.");
+        try { return Parse(text); }
+        catch (InvalidDataException original)
+        {
+            string candidate = text.Trim().TrimStart('\uFEFF').Trim();
+            // Unwrap only an entire fenced block, never extract JSON from prose.
+            if (candidate.StartsWith("```json\r\n", StringComparison.OrdinalIgnoreCase) ||
+                candidate.StartsWith("```json\n", StringComparison.OrdinalIgnoreCase) ||
+                candidate.StartsWith("```\r\n", StringComparison.Ordinal) ||
+                candidate.StartsWith("```\n", StringComparison.Ordinal))
+            {
+                int firstLine = candidate.IndexOf('\n');
+                int lastLine = candidate.LastIndexOf('\n');
+                if (lastLine <= firstLine || candidate[(lastLine + 1)..] != "```") throw original;
+                candidate = candidate[(firstLine + 1)..lastLine].Trim();
+            }
+            // A complete JSON-encoded string is reversible. Do not reinterpret a
+            // syntactically valid object with bad schema values as transport damage.
+            try
+            {
+                using var json = JsonDocument.Parse(candidate);
+                if (json.RootElement.ValueKind == JsonValueKind.String)
+                    candidate = json.RootElement.GetString() ?? "";
+                else if (candidate == text.Trim())
+                    throw original;
+            }
+            catch (JsonException) { }
+
+            // A completely entity-escaped JSON object has no literal quote delimiters.
+            // Decode a single layer only, never HTML markup or partially encoded string values.
+            if (!candidate.Contains('"') && candidate.Contains('&'))
+            {
+                string decoded = WebUtility.HtmlDecode(candidate).Trim();
+                if (decoded.StartsWith('{') && decoded.EndsWith('}') && decoded.Contains('"'))
+                    candidate = decoded;
+            }
+
+            // Only repair formatting outside quoted JSON strings. Literal entity
+            // text and valid escapes in names/values must survive unchanged.
+            var cleaned = new StringBuilder(candidate.Length);
+            bool quoted = false, escaped = false;
+            for (int i = 0; i < candidate.Length; i++)
+            {
+                char c = candidate[i];
+                if (quoted)
+                {
+                    cleaned.Append(c);
+                    if (escaped) escaped = false;
+                    else if (c == '\\') escaped = true;
+                    else if (c == '"') quoted = false;
+                    continue;
+                }
+                if (c == '"') { quoted = true; cleaned.Append(c); continue; }
+                if (c == '\\' && i + 1 < candidate.Length && candidate[i + 1] is '\r' or '\n')
+                    continue;
+                if (c == '&')
+                {
+                    int end = candidate.IndexOf(';', i + 1, Math.Min(12, candidate.Length - i - 1));
+                    if (end > i && end - i <= 12)
+                    {
+                        string decoded = WebUtility.HtmlDecode(candidate[i..(end + 1)]);
+                        if (decoded.Length == 1 && decoded[0] is ' ' or '\t' or '\r' or '\n' or '\u00A0')
+                        {
+                            cleaned.Append(' '); i = end; continue;
+                        }
+                    }
+                }
+                cleaned.Append(c);
+            }
+            string normalized = cleaned.ToString();
+            if (normalized == text) throw original;
+            try
+            {
+                var document = Parse(normalized);
+                recovered = true;
+                return document;
+            }
+            catch (InvalidDataException ex)
+            {
+                throw new InvalidDataException(ex.Message + " Could not recover a valid theme. Try the .json file or manually select and copy the JSON code block.", ex);
+            }
+        }
+    }
 
     internal static void Export(string path, ThemeDocument document)
     {
@@ -152,7 +232,7 @@ internal static class NativeThemePreferences
                 ThemeColor.AccentHover or ThemeColor.Success or ThemeColor.Warning or ThemeColor.Danger => SystemColors.WindowTextColor,
                 ThemeColor.Disabled => SystemColors.GrayTextColor,
                 _ => SystemColors.WindowColor
-            } : p[role];
+            } : theme.ColorFor(role);
         Brush Solid(ThemeColor role) => ThemeResources.Frozen(ColorFor(role));
         Brush Surface(ThemeColor role) => !highContrast && theme.Gradients.TryGetValue(role, out var gradient)
             ? gradient.CreateBrush(p[role]) : Solid(role);
@@ -162,10 +242,20 @@ internal static class NativeThemePreferences
         var hover = ColorFor(ThemeColor.AccentHover);
         // Native button templates share OnAccent for all interaction states.
         if (ThemePalette.Contrast(hover, ink) < 4.5) hover = accent;
+        bool shared = theme.SharedBackgroundSidebar && !highContrast;
+        bool continuous = shared && theme.HeaderPaint != ThemeHeaderPaint.Independent;
+        bool legacy = theme.HeaderPaint == ThemeHeaderPaint.Legacy;
+        var side = Surface(ThemeColor.Sidebar);
+        var panel = Surface(ThemeColor.Surface);
         return new()
         {
-            ["Frame"] = Surface(ThemeColor.Background), ["Side"] = Surface(ThemeColor.Sidebar),
-            ["Panel"] = Surface(ThemeColor.Surface), ["Raised"] = Surface(ThemeColor.ElevatedSurface),
+            ["Frame"] = Surface(theme.HeaderSource), ["Side"] = side,
+            ["Panel"] = panel, ["Raised"] = Surface(ThemeColor.ElevatedSurface),
+            // The window root paints Frame once. Only the adjoining workspace surfaces reveal it.
+            ["WorkspaceSharedPaint"] = shared && !continuous ? Surface(ThemeColor.Background) : Brushes.Transparent,
+            ["WorkspaceCanvas"] = shared ? Brushes.Transparent : legacy ? panel : Surface(ThemeColor.Background),
+            ["WorkspaceSidebar"] = shared ? Brushes.Transparent : side,
+            ["WorkspaceDrawer"] = shared ? Solid(ThemeColor.Sidebar) : side,
             ["Raised2"] = Solid(ThemeColor.Selection), ["Press"] = Solid(ThemeColor.Selection),
             ["Sunken"] = Solid(ThemeColor.Background), ["Skel"] = Solid(ThemeColor.ElevatedSurface),
             ["Line"] = Solid(ThemeColor.Border), ["Line2"] = Solid(ThemeColor.Border),
@@ -175,6 +265,7 @@ internal static class NativeThemePreferences
             ["AccentPressed"] = ThemeResources.Frozen(hover), ["AccentLine"] = Solid(ThemeColor.Accent),
             ["AccentTint"] = Solid(ThemeColor.Selection), ["OnAccent"] = On(ColorFor(ThemeColor.Accent)),
             ["Ok"] = Solid(ThemeColor.Success), ["Warn"] = Solid(ThemeColor.Warning), ["Err"] = Solid(ThemeColor.Danger),
+            ["OverlayBackground"] = Surface(ThemeColor.OverlayBackground), ["Disabled"] = Solid(ThemeColor.Disabled),
             ["Viewer"] = Brushes.Black, ["DialogScrim"] = ThemeResources.Frozen(Color.FromArgb(153, 0, 0, 0))
         };
     }

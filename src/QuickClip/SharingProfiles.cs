@@ -5,9 +5,10 @@ using QuickClip.Media;
 
 namespace QuickClip;
 
-internal sealed record SharingProfile(Guid Id, string Name, double LimitMB)
+internal sealed record SharingProfile(Guid Id, string Name, double LimitMB, ShareDestination Destination = ShareDestination.Local)
 {
-    public override string ToString() => $"{Name} · {LimitMB:0.######} MB";
+    [JsonIgnore] internal ShareFraming Framing {get;init;}
+    public override string ToString() => $"{Name} · {LimitMB:0.######} MB{(Destination==ShareDestination.Local?"":" - "+ShareDestinations.Label(Destination))}";
 }
 
 internal static class SharingProfiles
@@ -27,17 +28,54 @@ internal static class SharingProfiles
         var ids = new HashSet<Guid>();
         var profiles = (settings.ShareProfiles ?? []).Where(profile =>
             profile != null && profile.Id != Guid.Empty && ValidName(profile.Name) &&
-            TargetSizeExport.IsValidLimit(profile.LimitMB) && !names.Contains(profile.Name.Trim()) && ids.Add(profile.Id) &&
+            TargetSizeExport.IsValidLimit(profile.LimitMB) && Enum.IsDefined(profile.Destination) && !names.Contains(profile.Name.Trim()) && ids.Add(profile.Id) &&
             names.Add(profile.Name.Trim())).Take(MaxProfiles)
             .Select(profile => profile with { Name = profile.Name.Trim() }).ToArray();
-        return profiles.Length != 0 ? profiles :
-            [new(MigratedId, "Default", TargetSizeExport.IsValidLimit(settings.ShareSizeMB) ? settings.ShareSizeMB : ShareCopy.LimitMB)];
+        return profiles.Length != 0 ? profiles : [LocalFallback(settings)];
     }
 
-    internal static SharingProfile Default(AppSettings settings)
+    private static SharingProfile LocalFallback(AppSettings settings) =>
+        new(MigratedId, "Default", TargetSizeExport.IsValidLimit(settings.ShareSizeMB) ? settings.ShareSizeMB : ShareCopy.LimitMB);
+
+    // Absence of an explicit default is meaningful. Never substitute the first custom
+    // profile (and potentially its external destination) for a missing selection.
+    internal static Guid? SelectedDefaultId(AppSettings settings) =>
+        Guid.TryParse(settings.DefaultShareProfile, out var id) && Get(settings).Any(p => p.Id == id) ? id : null;
+
+    internal static SharingProfile Default(AppSettings settings) =>
+        SelectedDefaultId(settings) is Guid id ? Get(settings).Single(p => p.Id == id) : LocalFallback(settings);
+
+    // Project the legacy independent default into the native priority list.
+    // No write on load: the next explicit edit persists the canonical order.
+    internal static SharingProfile[] GetPriorityOrder(AppSettings settings)
     {
-        var profiles = Get(settings);
-        return Guid.TryParse(settings.DefaultShareProfile, out var id) ? profiles.FirstOrDefault(p => p.Id == id) ?? profiles[0] : profiles[0];
+        var rows = Get(settings);
+        var id = SelectedDefaultId(settings);
+        return rows.OrderByDescending(row => row.Id == id).ToArray();
+    }
+
+    internal static bool TryReorder(AppSettings settings, IReadOnlyList<SharingProfile> rows, Func<AppSettings,bool>? save = null)
+    {
+        var prior=GetPriorityOrder(settings);
+        if (rows.Count!=prior.Length || !rows.OrderBy(p=>p.Id).SequenceEqual(prior.OrderBy(p=>p.Id))) return false;
+        var selected=SelectedDefaultId(settings);
+        if(selected.HasValue && rows[0].Id!=selected) return false;
+        return TrySave(settings,rows,selected,save);
+    }
+
+    internal static bool TrySavePriority(AppSettings settings, IReadOnlyList<SharingProfile> rows,
+        Func<AppSettings, bool>? save = null)
+    {
+        if (rows.Count == 0) return false;
+        return TrySave(settings, rows, rows[0].Id, save);
+    }
+
+    // Ordinary CRUD and reordering without a selected default cannot assign one.
+    internal static bool TrySaveRows(AppSettings settings, IReadOnlyList<SharingProfile> rows,
+        Func<AppSettings, bool>? save = null)
+    {
+        var id = SelectedDefaultId(settings);
+        return TrySave(settings, rows, rows.Any(row => row.Id == id) ? id : null, save);
     }
 
     internal static bool TryUpsert(AppSettings settings,Guid? id,string name,double limit,Func<AppSettings,bool>? save=null)
@@ -48,37 +86,41 @@ internal static class SharingProfiles
         if(!ValidName(name)||!TargetSizeExport.IsValidLimit(limit)||
             rows.Any(p=>p.Id!=id&&string.Equals(p.Name,name,StringComparison.OrdinalIgnoreCase))||
             (id.HasValue?index<0:rows.Count>=MaxProfiles))return false;
-        var profile=new SharingProfile(id??Guid.NewGuid(),name,limit);
-        var defaultId=Default(settings).Id;
+        var profile=new SharingProfile(id??Guid.NewGuid(),name,limit,index>=0?rows[index].Destination:ShareDestination.Local);
         if(index<0)rows.Add(profile);else rows[index]=profile;
-        return TrySave(settings,rows,defaultId,save);
+        return TrySaveRows(settings,rows,save);
     }
 
     internal static bool TryDelete(AppSettings settings,Guid id,Func<AppSettings,bool>? save=null)
     {
         var rows=Get(settings).ToList();
         if(rows.Count<=1||rows.RemoveAll(p=>p.Id==id)!=1)return false;
-        var defaultId=Default(settings).Id;
-        return TrySave(settings,rows,defaultId==id?rows[0].Id:defaultId,save);
+        return TrySaveRows(settings,rows,save);
     }
 
     internal static bool TryMove(AppSettings settings,Guid id,int delta,Func<AppSettings,bool>? save=null)
     {
         var rows=Get(settings).ToList();int from=rows.FindIndex(p=>p.Id==id),to=from+delta;
         if(from<0||delta is not (-1 or 1)||to<0||to>=rows.Count)return false;
-        var defaultId=Default(settings).Id;
         var row=rows[from];rows.RemoveAt(from);rows.Insert(to,row);
-        return TrySave(settings,rows,defaultId,save);
+        return TrySaveRows(settings,rows,save);
     }
 
-    internal static bool TrySave(AppSettings settings, IReadOnlyList<SharingProfile> profiles, Guid defaultId,Func<AppSettings,bool>? save=null)
+    internal static bool TrySave(AppSettings settings, IReadOnlyList<SharingProfile> profiles, Guid? defaultId,Func<AppSettings,bool>? save=null)
     {
+        if (profiles.Count is < 1 or > MaxProfiles ||
+            profiles.Any(row => row.Id == Guid.Empty || !ValidName(row.Name) ||
+                !TargetSizeExport.IsValidLimit(row.LimitMB) || !Enum.IsDefined(row.Destination)) ||
+            profiles.Select(row => row.Id).Distinct().Count() != profiles.Count ||
+            profiles.Select(row => row.Name.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != profiles.Count ||
+            (defaultId.HasValue && !profiles.Any(row => row.Id == defaultId)))
+            return false;
         var oldProfiles = settings.ShareProfiles;
         string? oldId = settings.DefaultShareProfile;
         double oldLimit = settings.ShareSizeMB;
         settings.ShareProfiles = profiles.ToArray();
-        settings.DefaultShareProfile = defaultId.ToString();
-        settings.ShareSizeMB = Default(settings).LimitMB;
+        settings.DefaultShareProfile = defaultId?.ToString();
+        if (defaultId.HasValue) settings.ShareSizeMB = Default(settings).LimitMB;
         try { if (save?.Invoke(settings) ?? settings.TrySave()) return true; }
         catch { settings.ShareProfiles=oldProfiles;settings.DefaultShareProfile=oldId;settings.ShareSizeMB=oldLimit;throw; }
         settings.ShareProfiles = oldProfiles;
@@ -103,7 +145,11 @@ internal static class SharingProfiles
                     entry.TryGetProperty(nameof(SharingProfile.Id), out var id) && id.ValueKind == JsonValueKind.String && id.TryGetGuid(out var key) &&
                     entry.TryGetProperty(nameof(SharingProfile.Name), out var name) && name.ValueKind == JsonValueKind.String &&
                     entry.TryGetProperty(nameof(SharingProfile.LimitMB), out var mb) && mb.ValueKind == JsonValueKind.Number && mb.TryGetDouble(out var size))
-                    profiles.Add(new(key, name.GetString()!, size));
+                    {
+                    var destination=ShareDestination.Local;
+                    if(entry.TryGetProperty(nameof(SharingProfile.Destination),out var d)&&d.ValueKind==JsonValueKind.Number&&d.TryGetInt32(out int n)&&Enum.IsDefined((ShareDestination)n))destination=(ShareDestination)n;
+                    profiles.Add(new(key, name.GetString()!, size,destination));
+                    }
             }
             return profiles.ToArray();
         }

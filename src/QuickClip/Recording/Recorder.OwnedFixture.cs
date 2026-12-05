@@ -79,7 +79,7 @@ internal sealed class OwnedUtilityFixtureScope
     internal static bool ExactTarget(UtilityTarget expected, UtilityTarget? actual) =>
         actual != null && expected == actual;
 
-    internal bool Current(AppSettings settings)
+    internal bool Current(AppSettings settings) => fence.CheckCurrent(() =>
     {
         try
         {
@@ -93,10 +93,12 @@ internal sealed class OwnedUtilityFixtureScope
                 string.Equals(Monitors.ForWindow(Target.Owner), Target.Display.Device, StringComparison.OrdinalIgnoreCase) &&
                 Monitors.FindPhysicalDisplay(Monitors.List(), Target.Display.Identity) is { } display &&
                 string.Equals(display.DeviceName, Target.Display.Device, StringComparison.OrdinalIgnoreCase) &&
-                GameDetector.WindowSize(Target.Owner.Handle) is (>= 16 and <= 1280, >= 16 and <= 720);
+                GameDetector.WindowSize(Target.Owner.Handle) is (>= 16 and <= 1280, >= 16 and <= 720) &&
+                !cancellation.IsCancellationRequested && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(45) &&
+                LeaseCurrent(runtimeLease, workspace);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }
-    }
+    });
 
     internal static bool MatchesNativeTarget(UtilityTarget target, CaptureEngine.MonitorBackend backend,
         string? device, string? identity, WindowOwner? owner, bool utility, bool companion) =>
@@ -184,6 +186,20 @@ internal sealed class OwnedFixtureFence
     internal bool Revoked => (Volatile.Read(ref state) & 2) != 0;
     internal bool TryBegin() => Interlocked.CompareExchange(ref state, 1, 0) == 0;
     internal void Revoke() => Interlocked.Or(ref state, 2);
+
+    // A failed observation terminates this one-shot capability, including
+    // failure during a save check. A later valid observation cannot revive it.
+    internal bool CheckCurrent(Func<bool> verify)
+    {
+        if (Revoked) return false;
+        if (!verify())
+        {
+            Revoke();
+            return false;
+        }
+        // Cancellation/revocation can race the trusted isolation callback.
+        return !Revoked;
+    }
 }
 
 internal sealed partial class Recorder

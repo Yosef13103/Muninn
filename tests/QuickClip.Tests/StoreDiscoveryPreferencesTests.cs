@@ -8,6 +8,26 @@ namespace QuickClip.Tests;
 public sealed class StoreDiscoveryPreferencesTests
 {
     [Fact]
+    public void Scan_opt_out_preserves_effective_store_grants_and_explicit_capture_evidence()
+    {
+        var scope = new CatalogScope(CatalogSource.Steam);
+        var exe = @"C:\Fixture\Game\game.exe";
+        var entry = new CatalogEntry("steam:42","Fixture",CatalogSource.Steam,[@"C:\Fixture\Game"],[exe],new(Inclusion:CatalogInclusion.Include)) { RendererExecutables=[exe] };
+        var request = new CatalogRequest();
+        var state = new GameCatalogSettings{AutoScan=true, Request=request, SourceClaims=[new(scope,new([entry],[],1,false,default),true,CatalogScope.Signature(scope.Request(request)))]};
+        var off = StoreDiscoveryPreferences.SetAutoScan(state,false);
+        Assert.False(off.AutoScan);
+        Assert.Equal(CatalogScope.Enabled(state).Select(x=>x.Key).Order(),CatalogScope.Enabled(off).Select(x=>x.Key).Order());
+        Assert.Equal(CatalogMatchKind.Game,new GameCatalogIndexCache().Get(off).Match(exe,true).Kind);
+        var reopened=AppSettings.Parse(new AppSettings{Games=off}.ToJson()).Games;
+        Assert.False(reopened.AutoScan);
+        Assert.Equal(CatalogMatchKind.Game,new GameCatalogIndexCache().Get(reopened).Match(exe,true).Kind);
+        var disabled=StoreDiscoveryPreferences.Set(reopened,CatalogSource.Steam,false);
+        Assert.NotEqual(CatalogMatchKind.Game,new GameCatalogIndexCache().Get(disabled).Match(exe,true).Kind);
+        Assert.Contains(StoreDiscoveryPreferences.DisplayRows(disabled),x=>x.Id==entry.Id&&x.IsUnverified);
+    }
+
+    [Fact]
     public async Task Batch_commit_preserves_cached_catalogue_manual_roots_and_indexed_media_and_roundtrips()
     {
         var scratch=Directory.CreateTempSubdirectory("msd-");

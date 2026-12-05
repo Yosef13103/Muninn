@@ -433,13 +433,8 @@ public partial class NativeWindow
             {
                 Notify("Qualification informational toast");await Task.Delay(150,token);
                 Assert(ReferenceEquals(player,beforeToastPlayer)&&ReferenceEquals(surface,beforeToastSurface)&&lastRect==beforeToastRect&&surfaceState?.Visible==true,"Informational toast preserves the same native video surface");
-                Assert(Toast.Visibility==Visibility.Visible||mediaToast?.IsOpen==true,"Informational notification actually visible in a non-video lane or independent popup");
-                if(Toast.Visibility==Visibility.Visible&&watch?.VideoSlot is {} toastSlot)
-                {
-                    var toastRect=Toast.TransformToAncestor(Workspace).TransformBounds(new Rect(0,0,Toast.ActualWidth,Toast.ActualHeight));
-                    var videoRect=toastSlot.TransformToAncestor(Workspace).TransformBounds(new Rect(0,0,toastSlot.ActualWidth,toastSlot.ActualHeight));
-                    Assert(!toastRect.IntersectsWith(videoRect),"In-window toast does not intersect native video slot");
-                }
+                Assert(Toast.Visibility==Visibility.Collapsed&&activityPopup?.IsOpen!=true,"Informational notification never opens a popup");
+                Assert(ShellActivityHistory.Current.Snapshot().Any(e=>e.Title=="Qualification informational toast"),"Informational notification retained in activity history");
                 Notify("Qualification replacement toast");await Task.Delay(100,token);
                 Assert(ReferenceEquals(player,beforeToastPlayer)&&ReferenceEquals(surface,beforeToastSurface)&&lastRect==beforeToastRect&&surfaceState?.Visible==true,"Replacing toast preserves live native surface");
                 HideToast();await Task.Delay(100,token);
@@ -815,6 +810,11 @@ public partial class NativeWindow
                 Assert(error<=12&&wrongError>error+5,"Decoded crop agrees with source coordinates and discriminates wrong origin "+name);
                 return actual;
             }
+            // Opening an editor now honors the saved autoplay preference. The
+            // first-frame comparison requires an explicit paused zero cursor.
+            RunCommand(PlaybackAction.Pause);OnScrub(0,true);
+            await Wait(()=>settleTarget==null&&playback?.Paused==true&&player!.TryReadSettledPosition(importedClip.Id,out double at)&&Math.Abs(at)<.04,
+                "Crop qualification establishes paused first frame");
             Assert(edit!.SetRange(0,0,Math.Min(2,info!.Duration)),"Precision range set");
             var crop=new EditCrop(0,0,Math.Max(2,info.Width/4*2),Math.Max(2,info.Height/4*2));
             Assert(edit.SetCrop(crop),"Native editor authoritative crop set");
@@ -937,14 +937,46 @@ public partial class NativeWindow
             Render("settings-hotkeys-chrome");
             Radio(OtherWorkspace,"SettingsCategory:storage")!.IsChecked=true;UpdateLayout();
             var storageButton=FindVisual<Button>(OtherWorkspace,"MeasureStorage");
-            Assert(storageButton is {IsEnabled:true},"Real storage measurement action exposed");
+            Assert(storageButton!=null,"Real storage measurement action exposed");
+            string StorageText(string id)=>FindVisual<TextBlock>(OtherWorkspace,id)?.Text??"";
+            // Storage now starts an actual measurement on entry. Wait for
+            // that operation before issuing an explicit refresh; never infer
+            // completion from an obsolete summary label or a mounted control.
+            await Wait(()=>storageButton!.IsEnabled&&StorageText("StorageUsageResult")=="Measurement up to date.",
+                "Automatic storage measurement completes in actual Settings",45);
             storageButton!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Wait(()=>storageButton.IsEnabled&&HasText(OtherWorkspace,"Unique verified total:"),"Storage measurement completes in actual Settings");
+            await Wait(()=>storageButton.IsEnabled&&StorageText("StorageUsageResult")=="Measurement up to date.",
+                "Storage refresh completes in actual Settings",45);
             var usage=await session.StorageUsageAsync(token);
-            var expectedPool=Directory.EnumerateFiles(Path.Combine(AppSettings.Current.ClipsFolder,".quickclip-sources"),"*",SearchOption.AllDirectories).Sum(p=>new FileInfo(p).Length);
-            Assert(usage.PoolBytes==expectedPool&&usage.PoolFiles>0&&!usage.Partial,"Shared pool exact verified fixture bytes");
-            Assert(usage.UniqueBytes==usage.IndexedBytes+usage.PoolBytes&&usage.IndexedFiles==total,"Unique indexed and pool fixture totals");
+            var indexedPaths=await session.Library.StoragePathsAsync(token);
+            var poolPaths=Directory.EnumerateFiles(Path.Combine(AppSettings.Current.ClipsFolder,".quickclip-sources"),"*",SearchOption.AllDirectories).ToArray();
+            // These are synthetic, pinned fixture files. Independently read
+            // their lengths and physical identity rather than trusting a sum
+            // of the service's category totals (the two sets may overlap).
+            (string Identity,long Created,long Bytes) Stamp(string path)
+            {
+                using var handle=QuickClip.Library.LibraryFiles.OpenMedia(path);
+                var stamp=QuickClip.Library.LibraryFiles.ReadStamp(handle);
+                if(stamp.Identity==null)throw new InvalidOperationException("Storage fixture identity unavailable.");
+                return(stamp.Identity,stamp.Created,stamp.Bytes);
+            }
+            var indexedStamps=indexedPaths.Distinct(StringComparer.OrdinalIgnoreCase).Select(Stamp).ToArray();
+            var poolStamps=poolPaths.Distinct(StringComparer.OrdinalIgnoreCase).Select(Stamp).ToArray();
+            long UniqueLength(IEnumerable<(string Identity,long Created,long Bytes)> stamps)=>
+                stamps.DistinctBy(s=>(s.Identity,s.Created)).Sum(s=>s.Bytes);
+            Assert(usage.PoolBytes==UniqueLength(poolStamps)&&usage.PoolFiles==poolStamps.Length&&usage.PoolFiles>0&&!usage.Partial,
+                "Shared pool exact verified fixture bytes");
+            Assert(usage.IndexedBytes==UniqueLength(indexedStamps)&&usage.IndexedFiles==indexedStamps.Length&&usage.IndexedFiles==total,
+                "Indexed fixture file count and identity-deduplicated bytes");
+            Assert(usage.UniqueBytes==UniqueLength(indexedStamps.Concat(poolStamps)),"Unique indexed and pool fixture totals");
             Assert(usage.RecoveryBytes==(await session.RetainedAsync(token)).Sum(r=>r.RetainedBytes)&&usage.RecoveryBytes>0,"Replacement retention accounted separately");
+            foreach(var (id,value) in new[]{("StorageUnique",usage.UniqueBytes),("StorageIndexed",usage.IndexedBytes),
+                ("StoragePool",usage.PoolBytes),("StorageRecovery",usage.RecoveryBytes),("StorageTrash",usage.TrashRetainedBytes)})
+                Assert(StorageText(id)==Fmt.Size(value),"Actual Settings storage card: "+id);
+            Assert(StorageText("StorageIndexed:Detail")== $"{usage.IndexedFiles:N0} files"&&
+                StorageText("StoragePool:Detail")== $"{usage.PoolFiles:N0} files","Actual Settings storage file counts");
+            Assert(FindVisual<TextBlock>(OtherWorkspace,"StorageUsagePartial") is {Visibility:Visibility.Collapsed},
+                "Complete storage fixture has no partial warning");
             records.Add(new{storage=usage});Render("settings-storage-usage");
 
             Radio(OtherWorkspace,"SettingsCategory:general")!.IsChecked=true;UpdateLayout();

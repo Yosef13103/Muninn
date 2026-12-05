@@ -24,8 +24,8 @@ internal sealed partial class NativeSettingsView
     private readonly List<Action> presentation = new();
 
     /// <summary>Categories laid out as V2.1 cards with the heading inside the card.</summary>
-    private static bool Carded(string key) => key is "notifications" or "recording" or "quality" or "capture" or "camera"
-        or "audio" or "hotkeys" or "storage" or "sharing" or "appearance" or "general" or "diagnostics";
+    private static bool Carded(string key) => key is "notifications" or "recording" or "desktop" or "quality" or "capture" or "camera"
+        or "audio" or "hotkeys" or "storage" or "sharing" or "appearance" or "general" or "status" or "diagnostics";
 
     private void RefreshPresentation()
     {
@@ -507,6 +507,9 @@ internal sealed class NativeSettingsTickPanel : Panel
 internal sealed class NativeSettingsScene : Panel
 {
     private double aspect = 16d / 9;
+    internal CameraCanvas? PixelCanvas { get; set; }
+    internal CameraCanvas? PixelEnvelope { get; set; }
+    internal Size CanvasSize { get; private set; }
     internal double SceneHeight { get; init; } = 176;
     internal double Aspect
     {
@@ -521,8 +524,14 @@ internal sealed class NativeSettingsScene : Panel
     internal static void SetPlace(UIElement element, Rect place) => element.SetValue(PlaceProperty, place);
     internal static Rect GetPlace(UIElement element) => (Rect)element.GetValue(PlaceProperty);
 
-    private Size Fit(double width)
+    private Size Fit(double width, double availableHeight = double.PositiveInfinity)
     {
+        if (PixelCanvas is { } pixels && PixelEnvelope is { } envelope)
+        {
+            double heightLimit = Math.Min(SceneHeight, availableHeight);
+            double scale = Math.Min(width / envelope.Width, heightLimit / envelope.Height);
+            return new Size(pixels.Width * scale, pixels.Height * scale);
+        }
         double height = double.IsFinite(width) ? Math.Min(SceneHeight, width / aspect) : SceneHeight;
         return new Size(height * aspect, height);
     }
@@ -535,17 +544,20 @@ internal sealed class NativeSettingsScene : Panel
             var place = GetPlace(child);
             child.Measure(new Size(scene.Width * place.Width, scene.Height * place.Height));
         }
-        return scene;
+        return PixelEnvelope is { } envelope && PixelCanvas is { } pixels
+            ? new Size(scene.Width * envelope.Width / pixels.Width, scene.Height * envelope.Height / pixels.Height) : scene;
     }
 
     protected override Size ArrangeOverride(Size final)
     {
-        var scene = Fit(final.Width);
+        var scene = Fit(final.Width, final.Height);
+        CanvasSize = scene;
         double left = Math.Max(0, (final.Width - scene.Width) / 2);
+        double top = PixelCanvas != null ? Math.Max(0, (final.Height - scene.Height) / 2) : 0;
         foreach (UIElement child in InternalChildren)
         {
             var place = GetPlace(child);
-            child.Arrange(new Rect(left + place.X * scene.Width, place.Y * scene.Height,
+            child.Arrange(new Rect(left + place.X * scene.Width, top + place.Y * scene.Height,
                 place.Width * scene.Width, place.Height * scene.Height));
         }
         return final;
@@ -745,9 +757,21 @@ internal sealed class NativeCameraSample : Border
     private readonly Grid frame = new() { ClipToBounds = true };
     private readonly Viewbox subject;
     private readonly FrameworkElement figure = CameraFigure();
-    private readonly System.Windows.Controls.Image picture = new();
+    private readonly System.Windows.Controls.Image picture = new() { Stretch = Stretch.Fill };
+    private ImageSource? illustrationPicture, livePicture;
+    private int liveWidth, liveHeight;
+    internal bool LockAspect { get; set; }
     private readonly Thumb move = Handle("CameraPipMove", "Move camera overlay", System.Windows.Media.Brushes.Transparent);
-    private readonly Thumb resize = Handle("CameraPipResize", "Resize camera overlay", System.Windows.Media.Brushes.White);
+    private readonly Thumb resize = Handle("CameraPipResize", "Resize top-left corner", System.Windows.Media.Brushes.White);
+    private readonly List<(Thumb Thumb, int X, int Y)> resizeHandles = new();
+    private CameraCanvas displayedCanvas = CameraCanvas.Reference;
+    private int handleX, handleY;
+    private Point pointer;
+    private Vector accumulated;
+    private Size dragCanvasSize;
+    private ModifierKeys dragModifiers;
+    private CameraOptions? segmentStart;
+    private Thumb? activeHandle;
     private readonly TextBlock tag = new() { FontSize = 11, Foreground = System.Windows.Media.Brushes.White };
     private CameraOptions shown = new();
     private CameraCanvas canvas = CameraCanvas.Reference;
@@ -788,7 +812,23 @@ internal sealed class NativeCameraSample : Border
         });
         move.Cursor = System.Windows.Input.Cursors.SizeAll;
         frame.Children.Add(move);
-        frame.Children.Add(resize);
+        foreach (int y in new[] { -1, 0, 1 })
+        foreach (int x in new[] { -1, 0, 1 })
+        {
+            if (x == 0 && y == 0) continue;
+            var handle = x == -1 && y == -1 ? resize :
+                Handle($"CameraPipResize:{x}:{y}", $"Resize camera { (y < 0 ? "top" : y > 0 ? "bottom" : "") } { (x < 0 ? "left" : x > 0 ? "right" : "") }", System.Windows.Media.Brushes.White);
+            handle.HorizontalAlignment = x < 0 ? HorizontalAlignment.Left : x > 0 ? HorizontalAlignment.Right : HorizontalAlignment.Center;
+            handle.VerticalAlignment = y < 0 ? VerticalAlignment.Top : y > 0 ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+            handle.Cursor = x == 0 ? Cursors.SizeNS : y == 0 ? Cursors.SizeWE : x == y ? Cursors.SizeNWSE : Cursors.SizeNESW;
+            resizeHandles.Add((handle, x, y));
+            frame.Children.Add(handle);
+        }
+        frame.SizeChanged += (_, e) =>
+        {
+            double side = Math.Min(12, Math.Min(e.NewSize.Width, e.NewSize.Height) / 3);
+            foreach (var (handle, _, _) in resizeHandles) handle.Width = handle.Height = Math.Max(0, side);
+        };
         scene.Children.Add(frame);
         var edge = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), IsHitTestVisible = false };
         edge.SetResourceReference(BorderBrushProperty, "Line2");
@@ -796,14 +836,20 @@ internal sealed class NativeCameraSample : Border
         scene.SizeChanged += (_, e) => scene.Clip = new RectangleGeometry(new Rect(e.NewSize), 9, 9);
         Child = scene;
 
-        foreach (var handle in new[] { move, resize })
+        foreach (var (handle, hx, hy) in resizeHandles.Append((move, 0, 0)))
         {
-            bool sizing = handle == resize;
+            bool sizing = handle != move;
             AutomationProperties.SetHelpText(handle, sizing
-                ? "Drag, or use the arrow keys to resize by 1 pixel. Shift moves 10 pixels."
+                ? "Drag corners proportionally; Shift frees corners, Alt scales from center. Side handles change one axis. Double-click restores native camera size when a live format is available."
                 : "Drag, or use the arrow keys to move by 1 pixel. Shift moves 10 pixels.");
-            handle.DragStarted += (_, _) => Begin(sizing);
-            handle.DragDelta += (_, e) => Drag(e.HorizontalChange, e.VerticalChange);
+            handle.DragStarted += (_, _) => Begin(handle, hx, hy);
+            handle.DragDelta += (_, e) => Drag(handle, e.HorizontalChange, e.VerticalChange, Keyboard.Modifiers);
+            handle.PreviewMouseLeftButtonDown += (_, e) =>
+            {
+                if (!sizing || e.ClickCount != 2) return;
+                e.Handled = true;
+                if (!ResetNatural()) NativeFormatUnavailable?.Invoke();
+            };
             handle.DragCompleted += (_, e) => End(e.Canceled);
             handle.PreviewKeyDown += (_, e) =>
             {
@@ -815,13 +861,14 @@ internal sealed class NativeCameraSample : Border
                 if ((x, y) == (0, 0)) return;
                 e.Handled = true;
                 int step = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 10 : 1;
-                Nudge(sizing, x * step, y * step);
+                Nudge(sizing, x * step, y * step, hx, hy);
             };
         }
     }
 
     /// <summary>A finished drag or nudge.</summary>
     internal event Action<CameraOptions>? Proposed;
+    internal event Action? NativeFormatUnavailable;
     /// <summary>The rectangle under the pointer, for live pixel readouts. Nothing is written.</summary>
     internal event Action<CameraOptions>? Dragging;
 
@@ -829,7 +876,8 @@ internal sealed class NativeCameraSample : Border
     internal bool IsResizing => resizing;
     internal Rect Placement => NativeSettingsScene.GetPlace(frame);
     internal double PreviewAspect => scene.Aspect;
-    internal bool HasPicture => picture.Source != null;
+    internal bool HasPicture => illustrationPicture != null;
+    internal Size CanvasRenderSize => scene.CanvasSize;
     internal string Caption
     {
         get => AutomationProperties.GetHelpText(this);
@@ -842,20 +890,29 @@ internal sealed class NativeCameraSample : Border
         set
         {
             if (!value) CancelDrag();
-            editable = move.IsEnabled = resize.IsEnabled = value;
-            resize.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            editable = move.IsEnabled = value;
+            foreach (var (handle, _, _) in resizeHandles)
+            {
+                handle.IsEnabled = value;
+                handle.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            }
         }
     }
 
-    internal void Show(CameraOptions options, CameraCanvas recording, CameraAnchor from, double previewAspect, string label)
+    internal void Show(CameraOptions options, CameraCanvas recording, CameraAnchor from, double previewAspect, string label, CameraCanvas? displayed = null, CameraCanvas? envelope = null)
     {
         // A preference changed under the pointer: the drag no longer describes what is saved.
-        if (dragStart != null && options != dragStart) CancelDrag();
+        var nextDisplayed = displayed ?? recording;
+        if (dragStart != null && (options != dragStart || canvas != recording || displayedCanvas != nextDisplayed)) CancelDrag();
         shown = options;
         canvas = recording;
+        displayedCanvas = nextDisplayed;
         anchor = from;
         scene.Aspect = previewAspect;
-        scene.MaxWidth = MaxWidth = previewAspect >= 1 ? 460 : 220;
+        scene.PixelCanvas = displayed;
+        scene.PixelEnvelope = envelope;
+        scene.MaxWidth = MaxWidth = 460;
+        scene.InvalidateMeasure();
         tag.Text = label;
         Draw(dragged ?? shown);
         var camera = shown.Normalized();
@@ -865,11 +922,26 @@ internal sealed class NativeCameraSample : Border
 
     internal void SetPicture(ImageSource? source)
     {
-        picture.Source = source;
-        if (source is System.Windows.Media.Imaging.BitmapSource bitmap)
+        illustrationPicture = source;
+        UpdatePicture();
+    }
+
+    internal void SetLivePicture(ImageSource? source, int width, int height)
+    {
+        if (ReferenceEquals(source, livePicture) && width == liveWidth && height == liveHeight) return;
+        livePicture = source;
+        liveWidth = width;
+        liveHeight = height;
+        UpdatePicture();
+    }
+
+    private void UpdatePicture()
+    {
+        picture.Source = livePicture ?? illustrationPicture;
+        if (picture.Source is System.Windows.Media.Imaging.BitmapSource bitmap)
         {
-            picture.Width = bitmap.PixelWidth;
-            picture.Height = bitmap.PixelHeight;
+            picture.Width = livePicture != null && liveWidth > 0 ? liveWidth : bitmap.PixelWidth;
+            picture.Height = livePicture != null && liveHeight > 0 ? liveHeight : bitmap.PixelHeight;
             subject.Child = picture;
         }
         else subject.Child = figure;
@@ -878,9 +950,10 @@ internal sealed class NativeCameraSample : Border
     internal void CancelDrag()
     {
         if (dragStart == null) return;
-        dragStart = dragged = null;
-        move.CancelDrag();
-        resize.CancelDrag();
+        dragStart = dragged = segmentStart = null;
+        var handle = activeHandle;
+        activeHandle = null;
+        handle?.CancelDrag();
         Draw(shown);
         Dragging?.Invoke(shown);
     }
@@ -913,27 +986,71 @@ internal sealed class NativeCameraSample : Border
         return image;
     }
 
-    private void Begin(bool sizing)
+    internal bool ResetNatural()
     {
-        if (!editable) return;
-        resizing = sizing;
-        dragStart = dragged = shown;
-        (sizing ? resize : move).Focus();
+        if (!editable || livePicture == null || liveWidth <= 0 || liveHeight <= 0) return false;
+        CancelDrag();
+        var next = CameraPlacement.NaturalSize(shown, canvas, liveWidth, liveHeight);
+        resizing = true;
+        if (next != shown) Proposed?.Invoke(next);
+        return true;
     }
 
-    // Thumb reports movement relative to where it is now, so each delta applies to the drawn rectangle.
-    private void Drag(double horizontal, double vertical)
+    private void Begin(Thumb handle, int hx, int hy)
     {
-        if (dragged is not { } current || scene.ActualWidth <= 0 || scene.ActualHeight <= 0) return;
-        double dx = horizontal / scene.ActualWidth, dy = vertical / scene.ActualHeight;
+        if (!editable) return;
+        resizing = handle != move;
+        activeHandle = handle;
+        handleX = hx;
+        handleY = hy;
+        dragStart = dragged = segmentStart = shown;
+        dragCanvasSize = scene.CanvasSize;
+        dragModifiers = resizing ? Keyboard.Modifiers & (ModifierKeys.Shift | ModifierKeys.Alt) : ModifierKeys.None;
+        accumulated = new Vector();
+        pointer = handle.IsDragging ? Mouse.GetPosition(scene) : new Point();
+        handle.Focus();
+    }
+
+    // Thumb's own coordinates move with the rectangle. Read the pointer in the stable
+    // scene coordinate system instead, and keep an unsnapped accumulated displacement.
+    private void Drag(Thumb handle, double horizontal, double vertical, ModifierKeys modifiers)
+    {
+        if (activeHandle != handle || dragged is not { } current || segmentStart is not { } start ||
+            dragCanvasSize.Width <= 0 || dragCanvasSize.Height <= 0) return;
+        if (scene.CanvasSize != dragCanvasSize) { CancelDrag(); return; }
+        var delta = new Vector(horizontal, vertical);
+        if (handle.IsDragging)
+        {
+            var now = Mouse.GetPosition(scene);
+            delta = now - pointer;
+            pointer = now;
+        }
+        modifiers = resizing ? modifiers & (ModifierKeys.Shift | ModifierKeys.Alt) : ModifierKeys.None;
+        if (modifiers != dragModifiers)
+        {
+            segmentStart = start = current;
+            accumulated = new Vector();
+            dragModifiers = modifiers;
+        }
+        if (delta.LengthSquared == 0) return;
+        accumulated += delta;
+        double dx = accumulated.X / dragCanvasSize.Width, dy = accumulated.Y / dragCanvasSize.Height;
+        var projected = CameraPlacement.ProjectEditable(start, canvas, displayedCanvas);
         if (resizing)
         {
-            static double Direction(CameraEdge edge) => edge switch { CameraEdge.End => -1, CameraEdge.Center => 2, _ => 1 };
-            dragged = CameraPlacement.SizeTo(current, canvas, anchor,
-                current.Width + dx * Direction(anchor.Horizontal), current.Height + dy * Direction(anchor.Vertical));
+            dragged = CameraPlacement.TransformPreview(start, canvas, displayedCanvas,
+                handleX, handleY, dx, dy, !modifiers.HasFlag(ModifierKeys.Shift),
+                modifiers.HasFlag(ModifierKeys.Alt));
         }
-        else dragged = CameraPlacement.MoveTo(current, canvas, current.X + dx, current.Y + dy,
-            SnapDistance / scene.ActualWidth, SnapDistance / scene.ActualHeight);
+        else
+        {
+            double x = CameraPlacement.MapTravel(projected.X + dx, projected.Width, start.Width);
+            double y = CameraPlacement.MapTravel(projected.Y + dy, projected.Height, start.Height);
+            double sx = projected.Width >= 1 ? 0 : SnapDistance / dragCanvasSize.Width * (1 - start.Width) / (1 - projected.Width);
+            double sy = projected.Height >= 1 ? 0 : SnapDistance / dragCanvasSize.Height * (1 - start.Height) / (1 - projected.Height);
+            dragged = CameraPlacement.MoveTo(start, canvas, projected.Width >= 1 ? start.X : x,
+                projected.Height >= 1 ? start.Y : y, sx, sy);
+        }
         Draw(dragged);
         scene.UpdateLayout();
         Dragging?.Invoke(dragged);
@@ -942,7 +1059,8 @@ internal sealed class NativeCameraSample : Border
     private void End(bool canceled)
     {
         if (dragStart is not { } start || dragged is not { } result) return;
-        dragStart = dragged = null;
+        dragStart = dragged = segmentStart = null;
+        activeHandle = null;
         if (canceled || result == start || !editable)
         {
             Draw(shown);
@@ -951,17 +1069,14 @@ internal sealed class NativeCameraSample : Border
         else Proposed?.Invoke(result);
     }
 
-    private void Nudge(bool sizing, int dx, int dy)
+    private void Nudge(bool sizing, int dx, int dy, int hx, int hy)
     {
         if (!editable || dragStart != null) return;
         CameraOptions next;
         if (sizing)
         {
-            // The same direction as dragging the free corner.
-            int sx = anchor.Horizontal == CameraEdge.End ? -dx : dx, sy = anchor.Vertical == CameraEdge.End ? -dy : dy;
-            next = CameraPlacement.SizeTo(shown, canvas, anchor,
-                sx == 0 ? shown.Width : shown.Width + sx / (double)canvas.Width,
-                sy == 0 ? shown.Height : shown.Height + sy / (double)canvas.Height);
+            next = CameraPlacement.Transform(shown, hx, hy, dx / (double)canvas.Width,
+                dy / (double)canvas.Height, LockAspect, false);
         }
         else
         {
@@ -980,15 +1095,11 @@ internal sealed class NativeCameraSample : Border
 
     private void Draw(CameraOptions options)
     {
-        var camera = options.Normalized();
+        var camera = CameraPlacement.ProjectEditable(options, canvas, displayedCanvas);
         NativeSettingsScene.SetPlace(frame, new Rect(camera.X, camera.Y, camera.Width, camera.Height));
         subject.Stretch = camera.Crop ? Stretch.UniformToFill : Stretch.Uniform;
         subject.RenderTransform = new ScaleTransform(camera.Mirror ? -1 : 1, 1);
-        // The free corner is the one away from the anchored edges.
-        bool left = anchor.Horizontal == CameraEdge.End, top = anchor.Vertical == CameraEdge.End;
-        resize.HorizontalAlignment = left ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        resize.VerticalAlignment = top ? VerticalAlignment.Top : VerticalAlignment.Bottom;
-        resize.Cursor = left == top ? System.Windows.Input.Cursors.SizeNWSE : System.Windows.Input.Cursors.SizeNESW;
+
     }
 
     private static Thumb Handle(string id, string name, System.Windows.Media.Brush fill)

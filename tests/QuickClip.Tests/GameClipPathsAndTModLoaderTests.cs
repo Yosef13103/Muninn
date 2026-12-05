@@ -42,6 +42,54 @@ public sealed class GameClipPathsAndTModLoaderTests
         Assert.Contains(clip, Directory.EnumerateFiles(temp.Path, "*.mp4", options));
     }
 
+    [Fact]
+    public void Save_location_preview_and_reset_preserve_virtual_routes_and_existing_clips()
+    {
+        using var temp = new TemporaryDirectory();
+        const string gameId = "steam:1281930";
+        const string gameName = "tModLoader";
+        var folderId = Guid.NewGuid();
+        var preference = new GameCollectionPreference
+        {
+            Automatic = true,
+            Executables = ImmutableDictionary<string, Guid>.Empty.Add(@"C:\Games\tModLoader.exe", folderId),
+            SaveSubfolder = @"Terraria\tModLoader"
+        };
+        var settings = new AppSettings
+        {
+            ClipsFolder = temp.Path,
+            EnableLibraryIndex = true,
+            RecordingCollections = ImmutableDictionary<string, GameCollectionPreference>.Empty.Add(gameId, preference)
+        };
+        string preview = RecordingCollections.PreviewSaveDirectory(settings, gameName, preference.SaveSubfolder);
+        Assert.Equal(Path.Combine(temp.Path, "Terraria", "tModLoader"), preview);
+        Assert.False(Directory.Exists(preview));
+        Assert.Equal(preview, RecordingCollections.SaveDirectory(settings, gameId,
+            RecordingCollections.DefaultSaveSubfolder(settings, gameName)));
+        string existing = Path.Combine(preview, "existing.mkv");
+        File.WriteAllText(existing, "fixture");
+
+        settings.RecordingCollections = settings.RecordingCollections.SetItem(gameId, preference with { SaveSubfolder = null });
+        var reopened = AppSettings.Parse(settings.ToJson());
+        Assert.Null(reopened.RecordingCollections[gameId].SaveSubfolder);
+        Assert.Equal(folderId, RecordingCollections.Resolve(reopened, gameId, @"C:\Games\tModLoader.exe"));
+        string defaultFolder = RecordingCollections.DefaultSaveSubfolder(reopened, gameName);
+        Assert.Equal(Path.Combine(temp.Path, gameName), RecordingCollections.PreviewSaveDirectory(reopened, gameName, ""));
+        Assert.Equal(Path.Combine(temp.Path, gameName), RecordingCollections.SaveDirectory(reopened, gameId, defaultFolder));
+        Assert.Equal("fixture", File.ReadAllText(existing));
+    }
+
+    [Fact]
+    public void Save_location_preview_rejects_exclusions_and_files_in_the_directory_chain()
+    {
+        using var temp = new TemporaryDirectory();
+        var settings = new AppSettings { ClipsFolder = temp.Path, LibraryExclusions = [@"Terraria\Blocked"] };
+        Assert.Throws<IOException>(() => RecordingCollections.PreviewSaveDirectory(settings, "tModLoader", @"Terraria\Blocked\Calamity"));
+        Assert.False(Directory.Exists(Path.Combine(temp.Path, "Terraria")));
+        File.WriteAllText(Path.Combine(temp.Path, "Terraria"), "fixture");
+        Assert.Throws<IOException>(() => RecordingCollections.PreviewSaveDirectory(settings, "tModLoader", @"Terraria\Calamity"));
+    }
+
     [Theory]
     [InlineData(@"..\outside")]
     [InlineData(@"Terraria\..\outside")]
@@ -69,6 +117,7 @@ public sealed class GameClipPathsAndTModLoaderTests
             RecordingCollections = ImmutableDictionary<string, GameCollectionPreference>.Empty.Add("steam:1281930",
                 new GameCollectionPreference { SaveSubfolder = @"Terraria\tModLoader" })
         };
+        Assert.Throws<IOException>(() => RecordingCollections.PreviewSaveDirectory(settings, "tModLoader", @"Terraria\tModLoader"));
         Assert.Throws<IOException>(() => RecordingCollections.SaveDirectory(settings, "steam:1281930", "tModLoader"));
         Assert.False(Directory.Exists(Path.Combine(external, "tModLoader")));
     }

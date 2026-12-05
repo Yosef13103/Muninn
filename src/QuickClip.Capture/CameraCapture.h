@@ -35,7 +35,7 @@ namespace qc
         static HRESULT Enumerate(QcCameraDeviceCallback callback);
         static bool ValidLayout(const QcCameraLayout& layout);
         static CameraConfiguration ConfirmInactive();
-        CameraCapture();
+        explicit CameraCapture(bool retry = true);
         ~CameraCapture();
         CameraConfiguration Configure(std::wstring device, bool enabled, bool visible, QcCameraLayout layout);
         void Revoke();
@@ -52,14 +52,15 @@ namespace qc
         Frame LockFrame(int64_t captureUs);
         // Call while the submission's Frame lock is held.
         void ReportComposition(bool composed, int width, int height);
-        CameraPreviewStatus ReadPreview(uint8_t* destination, int capacity, int* info);
+        CameraPreviewStatus ReadPreview(uint8_t* destination, int capacity, int* info, bool requireComposition = true);
         static bool TestLifecycle();
+        static bool TestSettingsLifecycle();
         static bool TestRevocation();
 
     private:
         struct State;
         using Reader = std::function<void(const std::shared_ptr<State>&, uint64_t, const std::wstring&)>;
-        explicit CameraCapture(Reader read);
+        explicit CameraCapture(Reader read, bool retry = true);
         std::shared_ptr<State> state_;
         std::thread thread_;
         CameraConfiguration Deactivate();

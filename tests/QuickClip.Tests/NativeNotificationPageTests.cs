@@ -182,18 +182,18 @@ public sealed class NativeNotificationPageTests
     private static readonly string[] Inventory =
     [
         "Clipnotifications", "Windowsnotification", "Showanoticeingame", "PreviewConfiguredSaveFeedback",
-        "Playasound", "Soundvolume", "NotificationSoundSample", "AuditionDefaultSound", "AuditionCustomSound", "TestClipSound",
+        "Playasound", "Soundvolume", "NotificationSoundSample", "AuditionDefaultSound", "AuditionCustomSound",
         "Soundoutput", "Soundoutput:Refresh", "Customsound:Choose", "Customsound:Reset", "Customsound:Status",
         "Notifywhenreplayisenabled", "Notifywhengamerecordingstarts", "Notifywhenclipissaved", "Notifywhendesktoprecordingstarts",
         "Notifywhendesktoprecordingstops", "Notifyoncapturefailure", "Notifywhensaveisinactive",
-        "SettingsUnavailable:Alertmeifrecordingstops", "NotificationProposed:JobAndStorage",
+        "SettingsUnavailable:Alertmeifrecordingstops", "JobStorageBannerPreviews",
         "RecordingHudSample", "SampleHudHealthy", "SampleHudWaiting", "SampleHudQuiet", "SampleHudWarning",
         "SampleHudCameraLive", "SampleHudCameraMissing", "Statusiconopacity", "PreviewRecordingIcons",
         "PreviewCaptureHealthWarning", "Showrecordingstatusicons", "Showmicrophonestatus", "Statusiconplacement",
         "Statusiconplacement:TopLeft", "Statusiconplacement:TopCenter", "Statusiconplacement:TopRight", "Statusiconplacement:MiddleLeft",
         "Statusiconplacement:MiddleRight", "Statusiconplacement:BottomLeft", "Statusiconplacement:BottomCenter",
         "Statusiconplacement:BottomRight", "RecordingIconStatus",
-        "SavedBannerSample", "PlayBannerSample", "BannerSampleMotion", "PreviewCompactBanner", "PreviewSavedBanner",
+        "SavedBannerSample", "LocalBannerAppearance", "LocalImageAppearance", "PlayBannerSample", "PlayImageSample", "BannerSampleMotion", "ImageSampleMotion", "PreviewCompactBanner", "PreviewSavedBanner",
         "Showsavedbannerinrecordings", "Detailedsavedbanner", "Showcliptitle", "Showgame", "Showcapturesource", "Showclipduration",
         "Showresolution", "ShowFPS", "Showsavehotkey", "Bannerplacement", "Bannerplacement:TopLeft", "Bannerplacement:TopCenter",
         "Bannerplacement:TopRight", "Bannerplacement:MiddleLeft", "Bannerplacement:MiddleRight", "Bannerplacement:BottomLeft",
@@ -236,7 +236,7 @@ public sealed class NativeNotificationPageTests
             ("Clip notifications", "Clipnotifications"), ("Windows notification", "Windowsnotification"),
             ("Show a notice in game", "Showanoticeingame"), ("Preview configured save feedback", "PreviewConfiguredSaveFeedback"),
             ("Play a sound", "Playasound"), ("Volume", "Soundvolume"), ("Custom sound", "Customsound:Choose"),
-            ("Sound output", "Soundoutput"), ("Play Muninn default", "AuditionDefaultSound"), ("Test selected sound", "TestClipSound"),
+            ("Sound output", "Soundoutput"), ("Play Muninn default", "AuditionDefaultSound"), ("Play custom sound", "AuditionCustomSound"),
             ("Notify when replay is enabled", "Notifywhenreplayisenabled"), ("Notify when game recording starts", "Notifywhengamerecordingstarts"),
             ("Notify when clip is saved", "Notifywhenclipissaved"), ("Notify when saving fails", "Notifyoncapturefailure"),
             ("Notify when save is inactive", "Notifywhensaveisinactive"), ("Alert me if recording stops", "SettingsUnavailable:Alertmeifrecordingstops"),
@@ -294,6 +294,8 @@ public sealed class NativeNotificationPageTests
             ("sound header", () => Find<ToggleButton>(view, "NotificationSectionSwitch:Sound").IsChecked ^= true, () => settings.ClipSound),
             ("sound row", () => Find<ToggleButton>(view, "SoundSection:Playasound").IsChecked ^= true, () => settings.ClipSound),
             ("volume", () => Find<Slider>(view, "Soundvolume").Value = settings.ClipSoundVolume - 7, () => settings.ClipSoundVolume),
+            ("hud card", () => Find<ToggleButton>(view, "RecordingStatusIconsChannel").IsChecked ^= true,
+                () => (settings.ShowGameRecordingIndicator, settings.AllowRecordingIconsInCapture)),
             ("hud header", () => Find<ToggleButton>(view, "NotificationSectionSwitch:Hud").IsChecked ^= true,
                 () => (settings.ShowGameRecordingIndicator, settings.AllowRecordingIconsInCapture)),
             ("hud", () => Find<ToggleButton>(view, "Showrecordingstatusicons").IsChecked ^= true,
@@ -476,7 +478,7 @@ public sealed class NativeNotificationPageTests
         var view = View(host);
         Open(view);
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-        foreach (string id in new[] { "AuditionDefaultSound", "AuditionCustomSound", "TestClipSound", "PreviewConfiguredSaveFeedback",
+        foreach (string id in new[] { "AuditionDefaultSound", "AuditionCustomSound", "PreviewConfiguredSaveFeedback",
             "PreviewCompactBanner", "PreviewSavedBanner", "PreviewSavedImage", "PreviewRecordingIcons", "PreviewCaptureHealthWarning",
             "PreviewOnDisplay", "Customsound:Choose", "Customimage:Choose", "Customimage:Reset", "Soundoutput:Refresh",
             "Bannerdisplay:Refresh", "Imagedisplay:Refresh" })
@@ -501,7 +503,7 @@ public sealed class NativeNotificationPageTests
         var view = View(host);
         Open(view);
         foreach (string id in new[] { "PreviewConfiguredSaveFeedback", "PreviewCompactBanner", "PreviewSavedBanner",
-            "PreviewSavedImage", "PreviewRecordingIcons", "PreviewCaptureHealthWarning", "AuditionDefaultSound", "TestClipSound" })
+            "PreviewSavedImage", "PreviewRecordingIcons", "PreviewCaptureHealthWarning", "AuditionDefaultSound" })
             Click(view, id);
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         foreach (string call in new[] { "configured", "compact", "saved", "image", "icons False", "icons True", "audition default 100 bundled" })
@@ -520,9 +522,10 @@ public sealed class NativeNotificationPageTests
         Click(view, "PreviewOnDisplay");
         Assert.Equal("event GameStarted", host.Calls[^1]);
         Assert.Equal(calls+1,host.Calls.Count);
-        Find<RadioButton>(view,"NotificationEvent:ProposedLowSpace").IsChecked=true;
-        Assert.False(preview.IsEnabled);
-        Click(view,"PreviewOnDisplay");Assert.Equal(calls+1,host.Calls.Count);
+        var examples=Find<WrapPanel>(view,"JobStorageBannerPreviews");
+        Assert.Equal(6,examples.Children.Count);
+        Assert.All(Walk(examples).OfType<Button>(),b=>Assert.False(b.IsEnabled));
+        Assert.Equal(calls+1,host.Calls.Count);
         Find<RadioButton>(view, "NotificationEvent:ReplayEnabled").IsChecked = true;
         Click(view, "PreviewOnDisplay");
         Assert.Equal("compact", host.Calls[^1]);
@@ -550,12 +553,12 @@ public sealed class NativeNotificationPageTests
         // True proportions: the banner shrinks by stage width over display width.
         Assert.InRange(stage.Layers[0].Scale, .2, .36);
         Assert.Equal(BannerKind.Saved, actual.Banner!.Kind);
-        foreach (var value in Enum.GetValues<BannerKind>())
+        foreach (var value in Enum.GetValues<BannerKind>().Where(v=>v<=BannerKind.Recovered))
         {
             Find<RadioButton>(view, "NotificationEvent:" + value).IsChecked = true;
             Assert.Equal(value, actual.Banner!.Kind);
         }
-        Assert.Contains("Proposed design only", stage.Status);
+        Assert.NotNull(Find<WrapPanel>(view,"JobStorageBannerPreviews"));
         Find<ToggleButton>(view, "Notifywhengamerecordingstarts").IsChecked = false;
         Find<RadioButton>(view, "NotificationEvent:GameStarted").IsChecked = true;
         Assert.Contains("notice is off", stage.Status);
@@ -579,9 +582,10 @@ public sealed class NativeNotificationPageTests
         Assert.Equal(OverlayAnchor.Center, settings.ClipOverlay.Image().Anchor);
         Assert.Null(actual.Banner);
         Assert.IsType<Image>(actual.Content);
-        Assert.Equal("Play sample shows the configured entrance here only.", Text(view, "BannerSampleMotion"));
+        Assert.Contains("Preview only", Text(view, "ImageSampleMotion"));
         Click(view, "PlayImageSample");
-        Assert.Contains(SystemParameters.ClientAreaAnimation ? "this sample only" : "appears immediately", Text(view, "BannerSampleMotion"));
+        Assert.Contains(SystemParameters.ClientAreaAnimation ? "this sample only" : "appears immediately", Text(view, "ImageSampleMotion"));
+        Assert.IsType<Image>(Find<NativeBannerSample>(view, "LocalImageAppearance").Content);
 
         Find<RadioButton>(view, "NotificationLayer:Hud").IsChecked = true;
         Assert.IsType<RecordingHudView>(actual.Content);
@@ -592,7 +596,8 @@ public sealed class NativeNotificationPageTests
         Find<RadioButton>(view, "SampleHudWarning").IsChecked = true;
         Assert.True(((RecordingHudView)actual.Content!).WarningShown);
         Click(view, "PlayBannerSample");
-        Assert.NotNull(actual.Banner);
+        Assert.IsType<RecordingHudView>(actual.Content);
+        Assert.NotNull(Find<NativeBannerSample>(view, "LocalBannerAppearance").Banner);
         Assert.Contains(SystemParameters.ClientAreaAnimation ? "this sample only" : "appears immediately", Text(view, "BannerSampleMotion"));
         return Task.CompletedTask;
     });
@@ -673,8 +678,9 @@ public sealed class NativeNotificationPageTests
         var host=new FakeHost{Picked=fixture.Path};
         var view=View(host);Theme(view,"Dark");Open(view);
         Assert.Contains("Muninn default",Text(view,"Customsound:Status"));
-        Assert.DoesNotContain(Walk(Find<Button>(view,"PlayBannerSample")).OfType<TextBlock>(),t=>t.Text=="Here only");
-        Assert.DoesNotContain(Walk(Find<Button>(view,"PlayImageSample")).OfType<TextBlock>(),t=>t.Text=="Here only");
+        Assert.DoesNotContain(Walk(view).OfType<Button>(), b => AutomationProperties.GetAutomationId(b) == "TestClipSound");
+        Assert.Single(Walk(Find<NativeBannerSample>(view,"LocalBannerAppearance")).OfType<Button>(), b => AutomationProperties.GetAutomationId(b) == "PlayBannerSample");
+        Assert.Single(Walk(Find<NativeBannerSample>(view,"LocalImageAppearance")).OfType<Button>(), b => AutomationProperties.GetAutomationId(b) == "PlayImageSample");
         Click(view,"Customsound:Choose");
         await Until(()=>settings.ClipSoundFilePath==fixture.Path,"sound persisted selection");
         await Until(()=>Text(view,"NotificationSoundSample:Caption").Contains("Selected sound PCM"),"real custom waveform");
@@ -752,7 +758,7 @@ public sealed class NativeNotificationPageTests
                 double width = window - (window <= 950 ? 56 : 68);
                 Arrange(view, width, height - 40);
                 Rect Bounds(FrameworkElement element) => element.TransformToAncestor(page).TransformBounds(new Rect(element.RenderSize));
-                foreach (string id in Inventory.Concat(["NotificationStage", "PreviewOnDisplay", "NotificationEvent:ProposedLowSpace",
+                foreach (string id in Inventory.Concat(["NotificationStage", "PreviewOnDisplay", "JobStorageBannerPreviews",
                     "NotificationSectionSwitch:Banner", "BannerDisplayDrawer", "ImageDisplayDrawer"]))
                 {
                     var element = Find<FrameworkElement>(view, id);

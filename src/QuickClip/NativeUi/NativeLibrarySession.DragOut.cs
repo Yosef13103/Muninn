@@ -19,7 +19,7 @@ internal sealed partial class NativeLibrarySession
             {
                 var (source,_)=await Library.ResolveEditAsync(id,ct);
                 if(SharedReplayManifest.IsManifest(source.Path))
-                    throw new ExportException("Shared recordings need a playable video. Use Prepare for drag-out on the clip, then drag the completed file from Jobs.");
+                    throw new ExportException("Shared recordings need a playable video. Choose Prepare video for dragging on the clip, then drag the completed file from Jobs.");
                 sources.Add(source);
             }
             bool Allowed()=>!NativePreviewGate.Protected&&sources.All(s=>Library.CanEditPath(s.Path));

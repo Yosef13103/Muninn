@@ -33,11 +33,17 @@ internal sealed record LibrarySummaryDto(int Total, bool Available)
     [System.Text.Json.Serialization.JsonIgnore]
     internal NativeGameFacet[] NativeGames { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore]
+    internal NativeGameFacet[] NativeUnfolderedGames { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore]
     internal NativeTagFacet[] NativeTags { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore]
     internal LibraryFolderDto[] NativeGlobalFolders { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore]
     internal NativeDiskFacet[] NativeDiskFolders { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool NativeDiskDiscoveryLimited { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool NativeDiskDiscoveryUnavailable { get; init; }
 }
 internal sealed record AppSnapshotDto(long Revision, string[] Capabilities, RecordingDto Recording, SettingsDto Settings,
     GamesDto Games, LibrarySummaryDto Library);

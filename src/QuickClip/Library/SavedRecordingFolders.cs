@@ -27,14 +27,18 @@ internal static class SavedRecordingFolders
             .Where(root => LibraryFiles.Within(path, root))
             .OrderByDescending(root => root.Length).FirstOrDefault();
 
-    internal static (string Destination, string[] Sources) PlanChange(AppSettings settings, string destination)
+    internal static (string Destination, string[] Sources) PlanChange(AppSettings settings, string destination, bool keepPrevious = true)
     {
         string next = RequireAvailable(destination);
         if (Paths.Equals(next, Normalize(settings.ClipsFolder)))
             return (next, Additional(settings));
-        if (Normalize(settings.ClipsFolder) is not { } previous)
-            throw new ArgumentException("The current destination cannot be retained as a safe Gallery source.");
-        var sources = Additional(settings).Where(path => !Paths.Equals(path, next)).Append(previous).ToArray();
+        var sources = Additional(settings).Where(path => !Paths.Equals(path, next)).ToArray();
+        if (keepPrevious)
+        {
+            if (Normalize(settings.ClipsFolder) is not { } previous)
+                throw new ArgumentException("The current destination cannot be retained as a safe Gallery source.");
+            sources = [.. sources, previous];
+        }
         if (sources.Any(path => Overlaps(path, next)))
             throw new ArgumentException("Choose a destination outside the existing Gallery sources. Nested folders can count the same recordings twice.");
         return (next, sources);

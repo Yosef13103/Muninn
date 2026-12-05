@@ -19,9 +19,10 @@ internal static class SharingDialogs
     {
         var settings = AppSettings.Current;
         var selected = SharingProfiles.Default(settings);
+        var defaultId = SharingProfiles.SelectedDefaultId(settings);
         menu.Clear();
         foreach (var profile in SharingProfiles.Get(settings))
-            Add(menu, profile + (profile.Id == selected.Id ? " (default)" : ""), () => share(profile));
+            Add(menu, profile + (profile.Id == defaultId ? " (default)" : ""), () => share(profile));
         Add(menu, "Custom size…", () =>
         {
             string? text = ModalDialog.Ask(owner, "Custom share size (MB)", Format(selected.LimitMB), "Prepare share", false);
@@ -29,7 +30,7 @@ internal static class SharingDialogs
             if (SharingProfiles.TryLimit(text, out double limit)) share(new(Guid.Empty, "Custom", limit));
             else ModalDialog.Show(owner, "Enter a positive size up to 4000 MB.", "Invalid size");
         });
-        if (shareSaved != null) Add(menu, "Share saved original with default profile", shareSaved);
+        if (shareSaved != null) Add(menu, "Share saved original (default or local fallback)", shareSaved);
         menu.Add(new Separator());
         Add(menu, "Manage sharing profiles…", () => Manage(owner));
     }
@@ -39,7 +40,7 @@ internal static class SharingDialogs
         if (owner?.Content is not Panel) return;
         var settings = AppSettings.Current;
         var profiles = SharingProfiles.Get(settings).ToList();
-        Guid defaultId = SharingProfiles.Default(settings).Id;
+        Guid? defaultId = SharingProfiles.SelectedDefaultId(settings);
         var panel = new StackPanel();
         panel.Children.Add(new TextBlock
         {
@@ -68,6 +69,7 @@ internal static class SharingDialogs
             defaultId = profiles[list.SelectedIndex].Id;
             Refresh(defaultId);
         });
+        Button("Clear default", () => { defaultId = null; Refresh((list.SelectedIndex >= 0 ? profiles[list.SelectedIndex].Id : null)); });
         Button("Up", () => Move(-1));
         Button("Down", () => Move(1));
         Button("Delete", () =>
@@ -76,17 +78,17 @@ internal static class SharingDialogs
             if (index < 0 || profiles.Count <= 1) return;
             bool wasDefault = profiles[index].Id == defaultId;
             profiles.RemoveAt(index);
-            if (wasDefault) defaultId = profiles[0].Id;
+            if (wasDefault) defaultId = null;
             Refresh(profiles[Math.Min(index, profiles.Count - 1)].Id);
         });
         if (ModalDialog.Run(owner, "Sharing profiles", panel, "Save", "Cancel", initialFocus: list) &&
             !SharingProfiles.TrySave(settings, profiles, defaultId))
             ModalDialog.Show(owner, "The profiles could not be saved. Your previous profiles are still active.", "Sharing profiles");
 
-        void Refresh(Guid id)
+        void Refresh(Guid? id)
         {
             list.ItemsSource = profiles.Select(profile => profile + (profile.Id == defaultId ? " (default)" : "")).ToArray();
-            list.SelectedIndex = profiles.FindIndex(profile => profile.Id == id);
+            list.SelectedIndex = Math.Max(0, profiles.FindIndex(profile => profile.Id == id));
         }
         void Move(int offset)
         {
@@ -122,7 +124,7 @@ internal static class SharingDialogs
                 if (SharingProfiles.ValidName(title) && !profiles.Any(other => other.Id != profile?.Id &&
                     string.Equals(other.Name, title, StringComparison.OrdinalIgnoreCase)) &&
                     SharingProfiles.TryLimit(size.Text, out double limit))
-                    return new(profile?.Id ?? Guid.NewGuid(), title, limit);
+                    return new(profile?.Id ?? Guid.NewGuid(), title, limit, profile?.Destination ?? QuickClip.Media.ShareDestination.Local);
                 error.Text = "Enter a unique name and a positive size up to 4000 MB.";
             }
             return null;

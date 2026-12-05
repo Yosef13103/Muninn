@@ -417,7 +417,8 @@ public partial class MainWindow : Window
             if (AppProfile.IsPersonal)
             {
                 TaskbarItemInfo ??= new System.Windows.Shell.TaskbarItemInfo();
-                TaskbarItemInfo.Overlay = RecordingStatusIcon.Overlay(badge);
+                if(RecordingStatusIcon.StatusIcon(badge) is {} icon)Icon=icon;
+                TaskbarItemInfo.Overlay = null;
                 TaskbarItemInfo.Description = badge switch
                 {
                     RecordingBadge.Game => "Recording a game",

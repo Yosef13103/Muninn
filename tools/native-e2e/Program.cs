@@ -171,7 +171,11 @@ internal static class Program
             if(args.SequenceEqual(new[]{"--capture-source-identity-selftest"}))return RuntimeAdmission.CaptureSourceIdentitySelfTest();
             if(args.Length==2&&args[0]=="--owner-visible-pattern")
                 return SyntheticCaptureFixture.OwnerVisiblePattern(int.Parse(args[1],System.Globalization.CultureInfo.InvariantCulture));
-            if(args.Length>0&&args[0]=="--capture-pattern-fixture")throw new InvalidOperationException("Live fixture refused: authenticated isolated desktop/audio broker and production capture seam unavailable; a command-line flag is not authorization.");
+            if(args.Length>0&&args[0]=="--capture-pattern-fixture")throw new InvalidOperationException("Live fixture refused: authenticated isolation is required through the managed broker harness; a command-line flag is not authorization.");
+            if(args.SequenceEqual(new[]{"--owned-window-capture-adapter-selftest"}))return OwnedWindowCaptureAdapterLifetime.SelfTest();
+#if OWNED_WINDOW_CAPTURE_ADAPTER
+            if(args.SequenceEqual(new[]{"--owned-window-capture-admission-selftest"}))return OwnedWindowCaptureAdapterTests.RunAdmissionAsync().GetAwaiter().GetResult();
+#endif
             if(args.SequenceEqual(new[]{"--semantic-plan-selftest"}))return SemanticAgentPlan.SelfTest();
             if(args.SequenceEqual(new[]{"--fixture"}))return Fixture();
             if(args.SequenceEqual(new[]{"--self-test"})){using var lease=RuntimeAdmission.Acquire(false);lease.EndNonAppAdmission();return SelfTest();}

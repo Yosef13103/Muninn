@@ -66,7 +66,7 @@ public partial class NativeWindow
             return;
         }
         if(transition||((page is "Player" or "Editor")&&!await LeaveMediaAsync(rememberEditor:true)))return;
-        LeaveSettingsWorkspace();
+        await DrainTrashWorkspaceAsync();LeaveSettingsWorkspace();
         StopDiscoveryView();queryGeneration++;queryLifetime?.Cancel();
         page=target;
         bool showHeader=target=="Recently Deleted";
@@ -98,6 +98,7 @@ public partial class NativeWindow
                 location: setupStep.HasValue ? null : settingsLocation, setupGuide: setupGuide);
             view.TrashRetentionChanged+=UpdateTrashRail;
             view.AttachUpdateSettings(model.Dense);
+            view.RefreshResourceStatus(lastLiveResources);
             view.WorkspaceSizingChanged=ApplyWorkspaceSizing;
             OtherWorkspace.Content = view;
             if (setupStep is int step) view.SelectSetupStep(step);
@@ -124,15 +125,16 @@ public partial class NativeWindow
                 await ShowNativeWorkspaceAsync("Settings");
                 if(OtherWorkspace.Content is NativeSettingsView settings)settings.SelectUtilityPriorityFromShell();
             });
-            discordView.BindDiscordSettings(async()=>
+            async Task OpenDiscordSettings(bool enable)
             {
                 try
                 {
-                    await NativeDiscordSettings.OpenAsync(this,discordView.DiscordSettingsAnchor);
+                    await NativeDiscordSettings.OpenAsync(this,discordView.DiscordSettingsAnchor,enable);
                     if(ReferenceEquals(gamesView,discordView))await RefreshGamesAsync();
                 }
                 catch(Exception ex){Log.Failure(DiagnosticCategory.General,"Discord settings unavailable",ex);Notify("Discord settings unavailable.");}
-            });
+            }
+            discordView.BindDiscordSettings(async()=>await OpenDiscordSettings(false),async()=>await OpenDiscordSettings(true));
             OtherWorkspace.Content=gamesView;
             if (setupGuide is { OnGamesStep: true })
                 setupGuide.Attach(gamesView.SetupGuideSlot, gamesOnly: true);
@@ -160,7 +162,7 @@ public partial class NativeWindow
             var state=AppSettings.Current.Games??new();
             bool scanning=GameCatalogRuntime.Discovery.IsRunning;
             string status=GameCatalogRuntime.Discovery.Status;
-            if(!scanning)status=(state.AutoScan?"Automatic discovery on. ":"Automatic discovery off. ")+
+            if(!scanning)status=(state.AutoScan?"Automatic discovery on. ":"Automatic discovery off; saved and explicitly enabled store entries remain visible. ")+
                 (string.IsNullOrWhiteSpace(status)?"No scan status.":"Last scan/status: "+status);
             var ignored=(AppSettings.Current.IgnoredGameIssues??[]).ToHashSet(StringComparer.Ordinal);
             var projected=await Task.Run(()=>
@@ -175,7 +177,7 @@ public partial class NativeWindow
                     row.Update(entry,offline.Contains(entry.Id),state.BlockedExecutables,catalog);
                     row.SetUnavailableExecutables(entry.Executables.Where(p=>!File.Exists(p)).ToArray());
                     row.EvaluateIssue(ignored,scanning);
-                    return new NativeGameRow(entry.Id,entry.DisplayName,entry.Source.ToString(),row.Summary,row.CaptureEnabled,row.DetectionReady&&!offline.Contains(entry.Id),row.HasIssue?row.IssueReason:null);
+                    return new NativeGameRow(entry.Id,entry.DisplayName,entry.Source.ToString(),offline.Contains(entry.Id)?"Catalog entry; installation not verified. Refresh the enabled source to verify.":row.Summary,row.CaptureEnabled,row.DetectionReady&&!offline.Contains(entry.Id),row.HasIssue?row.IssueReason:null);
                 }).OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ToArray();
                 return (rows,entries);
             },lifetime.Token);

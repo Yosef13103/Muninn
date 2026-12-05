@@ -54,10 +54,7 @@ internal static partial class RecordingCollections
             catch (ArgumentException) { /* Legacy or corrupted settings cannot redirect writes. */ }
         }
         string root = Path.GetFullPath(settings.ClipsFolder);
-        string result = Path.GetFullPath(Path.Combine(root, relative));
-        if (!CatalogPaths.IsWithin(result, root) || ClipLibrary.IsMomentsPath(result) ||
-            ClipLibrary.IsExcluded(relative, settings.LibraryExclusions) || ManagedLibraryArea.Contains(result))
-            throw new IOException("The clip destination is excluded or outside the approved Clips folder.");
+        string result = ValidatedSavePath(settings, root, relative);
         // Reject existing reparse components, including junctions, before writing through them.
         string current = root;
         var rootState = LibraryFiles.InspectPath(current, directory: true);
@@ -74,6 +71,36 @@ internal static partial class RecordingCollections
         }
         return result;
     }
+
+    // The Games pane previews the same destination rules used for replay publication,
+    // without creating any folders. Missing directories are created on a future save.
+    internal static string PreviewSaveDirectory(AppSettings settings, string gameName, string? requested)
+    {
+        string relative = NormalizeSaveSubfolder(requested) ?? DefaultSaveSubfolder(settings, gameName);
+        string result = ValidatedSavePath(settings, Path.GetFullPath(settings.ClipsFolder), relative);
+        if (LibraryFiles.InspectPath(result, directory: true) == ClipAvailability.Unavailable)
+            throw new IOException("The clip destination includes an unavailable or linked folder.");
+        return result;
+    }
+
+    internal static string DefaultSaveSubfolder(AppSettings settings, string gameName)
+    {
+        string defaultFolder = ClipNaming.SafeComponent(gameName, 64);
+        if (ClipLibrary.IsExcluded(defaultFolder, null) ||
+            ManagedLibraryArea.Contains(Path.Combine(settings.ClipsFolder, defaultFolder))) defaultFolder += " (game)";
+        return defaultFolder;
+    }
+
+    private static string ValidatedSavePath(AppSettings settings, string root, string relative)
+    {
+        string result = Path.GetFullPath(Path.Combine(root, relative));
+        if (string.Equals(result, root, StringComparison.OrdinalIgnoreCase) ||
+            !CatalogPaths.IsWithin(result, root) || ClipLibrary.IsMomentsPath(result) ||
+            ClipLibrary.IsExcluded(relative, settings.LibraryExclusions) || ManagedLibraryArea.Contains(result))
+            throw new IOException("The clip destination is excluded or outside the approved Clips folder.");
+        return result;
+    }
+
     internal static Guid? Resolve(AppSettings settings, string? gameId, string? executable)
     {
         if (!settings.EnableLibraryIndex || !GameRecordingPolicy.IsId(gameId, 256) ||

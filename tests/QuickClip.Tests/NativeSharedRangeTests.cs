@@ -50,6 +50,28 @@ public sealed class NativeSharedRangeTests
     }
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void Sixty_second_target_keeps_true_keyframe_aligned_sixty_one_point_six_second_span(int retained)
+    {
+        CaptureEngine.Initialize();
+        Frame[] frames=[new(1_000_000,1,1,0),new(2_000_000,1,1,0),new(4_000_000,1,1,0),new(63_600_000,1,0,0)];
+        Assert.Equal(1,qc_test_replay_epoch_status(frames,frames.Length,60,63_600_000,retained,
+            out var position,out long epochStart,out long actualStart));
+        Assert.Equal(1_000_000,epochStart);
+        Assert.Equal(2_000_000,actualStart);
+        var status=Assert.IsType<RecordingBufferStatus>(RecordingBufferStatus.Create(7,position,actualStart,60));
+        Assert.Equal(60,status.TargetSeconds);
+        Assert.Equal(TimeSpan.FromSeconds(61.6),status.Available);
+        var state=new RecorderState(true,null,"Fixture",[],[]){Mode=RecordingMode.ManualDesktop,ReadyEpoch=7};
+        var facts=new QuickClip.NativeUi.NativeWindow.ReplayFacts(QuickClip.NativeUi.NativeWindow.ReplaySource.Desktop,status.Available.TotalSeconds,status.TargetSeconds);
+        var chrome=QuickClip.NativeUi.NativeWindow.PresentReplay(true,true,state,false,facts);
+        Assert.True(chrome.CanSave);
+        Assert.Contains("60 s target",chrome.Label);
+        var popup=QuickClip.NativeUi.NativeWindow.PresentReplayPopover(true,true,state,chrome,facts,null,null);
+        Assert.Contains("61.6 s",popup.Description);
+    }
+    [Theory]
     [InlineData(250_001)]
     [InlineData(1_000_000)]
     [InlineData(15_000_000)]

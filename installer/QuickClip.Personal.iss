@@ -1,7 +1,9 @@
 #ifndef AppVersion
   #error Build the installer with scripts\package.ps1 -Personal
 #endif
-; The Muninn installer stays blocked until its identity has been accepted. No script passes this define.
+; The Muninn installer stays blocked until its identity has been accepted.
+; Release packaging does not pass this define. The disposable hosted fixture
+; requires the caller's explicit acceptance of the exact AppId before compiling.
 #ifndef MuninnInstallerAccepted
   #error The Muninn installer is blocked pending acceptance of its product identity.
 #endif

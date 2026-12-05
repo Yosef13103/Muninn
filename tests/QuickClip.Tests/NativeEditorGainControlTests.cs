@@ -53,7 +53,15 @@ public sealed class NativeEditorGainControlTests
         export.Width=32;strip.SetEditor(true,true);Layout();
         Assert.Equal(70,strip.RevealWidth);Assert.True(X(share)>editorX);
         strip.SetEditor(false,false);Layout();Assert.Equal(watchX,X(share));
-        Assert.Equal(0,strip.RevealWidth);Assert.Same(share,strip.Share);strip.Complete();
+        Assert.Equal(0,strip.RevealWidth);Assert.Same(share,strip.Share);
+        for(int i=0;i<12;i++)
+        {
+            strip.SetEditor(true,true);Layout();
+            Assert.Equal(70,strip.RevealWidth);Assert.True(export.ActualWidth>=32);
+            Assert.True(X(export)>=X(share)+share.ActualWidth);
+            strip.SetEditor(false,true);
+        }
+        Layout();Assert.Equal(0,strip.RevealWidth);strip.Complete();
     });
 
     [Fact]

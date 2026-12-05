@@ -14,20 +14,42 @@ public partial class NativeWindow
         {
             var selected=singleId!=null?new[]{singleId}:selection.ToArray();
             var definitions=await session.ReferenceCollectionsAsync(lifetime.Token);
-            await ShowInWindowOverlayAsync("Cross-game collections",620,overlay=>{
+            await ShowInWindowOverlayAsync("Cross-game collections",820,overlay=>{
                 var layout=new LibraryDialogLayout("ReferenceCollections");
                 var body=layout.Body;
-                layout.Header.Children.Add(T("Cross-game collections",18,"Fg1",true));
-                var description=T("Reference existing clips from any game. Game folders, tags, edits and media stay unchanged.",13,"Fg2");
-                description.TextWrapping=TextWrapping.Wrap;body.Children.Add(description);
-                var hint=T("Each action saves immediately. A name you have typed is not saved until Create or Rename.",12,"Fg2");
-                hint.TextWrapping=TextWrapping.Wrap;body.Children.Add(hint);
-                var list=new ListBox{MaxHeight=240,MinHeight=100,DisplayMemberPath="Name",Margin=new Thickness(0,12,0,8),ItemsSource=definitions};
-                Auto(list,"ReferenceCollectionList","Cross-game collections");body.Children.Add(list);
-                var name=new TextBox{MaxLength=64,Margin=new Thickness(0,6,0,6)};Auto(name,"ReferenceCollectionName","Collection name");body.Children.Add(name);
+                var heading=H();Append(heading,Glyph("layers",23,"AccentFg"));Append(heading,T("Cross-game collections",20,"Fg1",true),10);
+                layout.Header.Children.Add(heading);
+                var description=T("Playlists for your clips · any game, no copies",13,"Fg2");
+                description.TextWrapping=TextWrapping.Wrap;description.Margin=new Thickness(0,5,0,0);layout.Header.Children.Add(description);
+                var example=FolderSection(body,"One collection, many games","A clip can appear in several collections. Its original file, game folder and tags stay unchanged.","ReferenceCollectionExample");
+                var examples=new WrapPanel();example.Children.Add(examples);
+                foreach(var game in new[]{"Terraria","Marvel Rivals","Discord"})
+                {
+                    var tile=Surface("Sunken",6);tile.Margin=new Thickness(0,0,6,6);tile.Padding=new Thickness(8,5,8,5);
+                    tile.Child=T(game,12,"Fg1");examples.Children.Add(tile);
+                }
+                var playlist=T("→  Funniest moments",14,"AccentFg",true);playlist.Margin=new Thickness(0,4,0,0);example.Children.Add(playlist);
+                var split=new Grid();split.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+                split.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.35,GridUnitType.Star)});
+                split.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});split.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+                var left=new StackPanel();var right=new StackPanel{Margin=new Thickness(12,0,0,0)};
+                Grid.SetColumn(right,1);split.Children.Add(left);split.Children.Add(right);body.Children.Add(split);
+                split.SizeChanged+=(_,_)=>{
+                    bool narrow=split.ActualWidth<570;Grid.SetColumn(right,narrow?0:1);Grid.SetRow(right,narrow?1:0);
+                    split.ColumnDefinitions[1].Width=narrow?new GridLength(0):new GridLength(1.35,GridUnitType.Star);
+                    right.Margin=narrow?new Thickness(0):new Thickness(12,0,0,0);
+                };
+                var library=FolderSection(left,"Collections",definitions.Length==0?"No collections yet. Create one to group your favorite moments.":"Choose a collection to manage.","ReferenceCollectionListCard");
+                var list=new ListBox{MaxHeight=280,MinHeight=100,DisplayMemberPath="Name",Margin=new Thickness(0,0,0,8),ItemsSource=definitions,
+                    Background=System.Windows.Media.Brushes.Transparent,BorderThickness=new Thickness(0)};
+                if(TryFindResource("MuninnGameRow") is Style rowStyle)list.ItemContainerStyle=rowStyle;
+                Auto(list,"ReferenceCollectionList","Cross-game collections");library.Children.Add(list);
+                var details=FolderSection(right,"Collection details","Create or rename a playlist. Removing a playlist never deletes its clips.","ReferenceCollectionDetailsCard");
+                var name=new TextBox{MaxLength=64,MinHeight=34,Margin=new Thickness(0,0,0,6)};
+                Auto(name,"ReferenceCollectionName","Collection name");FolderField(details,"Collection name",name);
                 var feedback=T("",12,"Fg2");feedback.TextWrapping=TextWrapping.Wrap;layout.Finish(feedback);
-                var actions=new WrapPanel();body.Children.Add(actions);
-                var deleteConfirm=new StackPanel{Visibility=Visibility.Collapsed};body.Children.Add(deleteConfirm);
+                var actions=new WrapPanel();details.Children.Add(actions);
+                var deleteConfirm=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,10,0,0)};details.Children.Add(deleteConfirm);
                 var warning=T("Remove this collection and its references? No media will be deleted.",13,"Fg2");warning.TextWrapping=TextWrapping.Wrap;deleteConfirm.Children.Add(warning);
                 var deleteActions=new WrapPanel();deleteConfirm.Children.Add(deleteActions);
                 LibraryReferenceCollection? Current()=>list.SelectedItem as LibraryReferenceCollection;
@@ -90,8 +112,11 @@ public partial class NativeWindow
                 }
                 if(selected.Length is >0 and <=256)
                 {
-                    Append(actions,Btn($"Add {selected.Length}",async()=>await Assign(true),null,"GhostButton",32,"AddReferenceMembership"),6);
-                    Append(actions,Btn("Remove selected references",async()=>await Assign(false),null,"GhostButton",32,"RemoveReferenceMembership"),6);
+                    var members=FolderSection(right,"Selected clips",$"{selected.Length} selected · add or remove references only","ReferenceCollectionMembershipCard");
+                    var membershipActions=new WrapPanel();members.Children.Add(membershipActions);
+                    Append(membershipActions,Btn($"Add {selected.Length} clips",async()=>await Assign(true),null,"PrimaryButton",34,"AddReferenceMembership"));
+                    Append(membershipActions,Btn("Remove references",async()=>await Assign(false),null,"GhostButton",32,"RemoveReferenceMembership"),6);
+                    // The operation guard also rejects any reentrant click while busy.
                 }
                 updateDismiss=BindLibraryDialogDismiss(overlay,layout,Dirty,ResetDraft,"CloseReferenceCollections",()=>armed!=null);
                 overlay.InitialFocus=name;return layout.Root;

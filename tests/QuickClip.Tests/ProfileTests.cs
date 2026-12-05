@@ -3,6 +3,10 @@ using QuickClip.Updates;
 
 namespace QuickClip.Tests;
 
+[CollectionDefinition("Exclusive profile settings", DisableParallelization = true)]
+public sealed class ExclusiveProfileSettingsCollection { }
+
+[Collection("Exclusive profile settings")]
 public sealed class ProfileTests
 {
     [Fact]

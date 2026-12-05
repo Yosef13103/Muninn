@@ -24,7 +24,7 @@ internal sealed unsafe class ObsGameScene : IObsTargetCapture
     private struct Vec2(float x, float y) { public float X = x, Y = y; }
 
     internal static ObsGameScene Start(IntPtr obs, string selector, uint canvasWidth,
-        uint canvasHeight, Func<bool> stillAdmitted)
+        uint canvasHeight, Func<bool> stillAdmitted, Func<bool> hookFree, bool cursor)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(selector);
         if (canvasWidth == 0 || canvasHeight == 0)
@@ -33,7 +33,7 @@ internal sealed unsafe class ObsGameScene : IObsTargetCapture
         var capture = new ObsGameScene(obs, stillAdmitted);
         try
         {
-            capture.Create(selector, canvasWidth, canvasHeight, stillAdmitted);
+            capture.Create(selector, canvasWidth, canvasHeight, stillAdmitted, hookFree, cursor);
             return capture;
         }
         catch { capture.Dispose(); throw; }
@@ -43,7 +43,7 @@ internal sealed unsafe class ObsGameScene : IObsTargetCapture
         (((delegate* unmanaged[Cdecl]<IntPtr, uint>)Export("obs_source_get_width"))(_source),
          ((delegate* unmanaged[Cdecl]<IntPtr, uint>)Export("obs_source_get_height"))(_source));
 
-    private void Create(string selector, uint w, uint h, Func<bool> stillAdmitted)
+    private void Create(string selector, uint w, uint h, Func<bool> stillAdmitted, Func<bool> hookFree, bool cursor)
     {
         var data = ((delegate* unmanaged[Cdecl]<IntPtr>)Export("obs_data_create"))();
         if (data == IntPtr.Zero) throw new InvalidOperationException("OBS settings creation failed");
@@ -56,7 +56,7 @@ internal sealed unsafe class ObsGameScene : IObsTargetCapture
             SetString("capture_mode", "window");
             SetString("window", selector);
             WithUtf8("priority", k => ((delegate* unmanaged[Cdecl]<IntPtr, IntPtr, long, void>)Export("obs_data_set_int"))(data, k, 1));
-            SetBool("capture_cursor", false);
+            SetBool("capture_cursor", cursor);
             SetBool("capture_audio", false);
             SetBool("capture_overlays", false);
             // Keep stock hook defaults; no protected-process override.
@@ -79,6 +79,7 @@ internal sealed unsafe class ObsGameScene : IObsTargetCapture
         ((delegate* unmanaged[Cdecl]<IntPtr, Vec2*, void>)Export("obs_sceneitem_set_bounds"))(item, &bounds);
         ((delegate* unmanaged[Cdecl]<IntPtr, Vec2*, void>)Export("obs_sceneitem_set_pos"))(item, &pos);
         if (!stillAdmitted()) throw new InvalidOperationException("Target no longer admitted");
+        if (!hookFree()) throw new InvalidOperationException("The OBS game hook is busy.");
         ((delegate* unmanaged[Cdecl]<uint, IntPtr, void>)Export("obs_set_output_source"))(0, SceneSource());
         _attached = true;
     }

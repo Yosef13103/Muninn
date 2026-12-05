@@ -305,7 +305,7 @@ function Invoke-PersonalInstall {
             return
         }
         if ([IO.File]::Exists($pending)) { throw 'An interrupted update needs recovery before another installation.' }
-        if ($plan.Package -cne "QuickClip-Personal-$($plan.Version)-setup.exe" -or
+        if ($plan.Package -cne "Muninn-$($plan.Version)-setup.exe" -or
             $plan.Version -notmatch '^\d+\.\d+\.\d+$' -or $plan.CurrentVersion -notmatch '^\d+\.\d+\.\d+$' -or
             [version]$plan.Version -le [version]$plan.CurrentVersion) { throw 'Invalid Personal upgrade version.' }
         $setup = Join-Path $work $plan.Package

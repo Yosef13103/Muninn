@@ -9,8 +9,17 @@ internal sealed partial class Recorder
         lock (_gate)
         {
             if (!AppProfile.IsPersonal || AppSettings.SaveDisabled) return false;
+            IReadOnlyList<MonitorInfo> connected;
+            try { connected = Monitors.List(); }
+            catch (Exception ex)
+            {
+                // An enumeration failure must never prevent an explicit revoke.
+                Log.Failure(DiagnosticCategory.Settings, "Could not enumerate displays for permission change", ex);
+                if (allow) return false;
+                connected = [];
+            }
             if (!TrySetConnectedDisplayPermission(AppSettings.Current, identity, allow,
-                allow ? Monitors.List() : [], settings => settings.TrySave())) return false;
+                connected, settings => settings.TrySave())) return false;
             ReconcilePersonal();
             if (AppSettings.Current.RecordingEnabled && _poll == null) StartPolling();
         }
@@ -24,19 +33,44 @@ internal sealed partial class Recorder
         if (string.IsNullOrWhiteSpace(identity)) return false;
         // Revocation remains possible after unplugging the display.
         if (allow && Monitors.FindPhysicalDisplay(connected, identity) == null) return false;
-        return TryUpdateDisplayPermission(settings, s => CaptureSourcePolicy.SetDisplayPermission(s, identity, allow), save);
+        return TryUpdateDisplayPermission(settings, s => CaptureSourcePolicy.SetDisplayPermission(s, identity, allow),
+            s => CaptureSourcePolicy.TryNormalizeManualDefault(s, connected, save, persistUnchanged: true));
     }
 
-    internal Task<bool> SelectManualTargetAsync(string? identity) => Task.Run(() =>
+    internal Task<bool> SelectManualTargetAsync(string? identity, int? policyRevision = null,
+        int? disableRevision = null, string? expectedPersistent = null) => Task.Run(() =>
     {
+        bool changedPersistent = false;
         lock (_gate)
         {
             if (!AppProfile.IsPersonal || AppSettings.SaveDisabled) return false;
             var settings = AppSettings.Current;
-            if (identity == null) return CaptureSourcePolicy.TryClearManualTarget(settings, s => s.TrySave());
+            if (identity == null)
+            {
+                // Refreshing the monitor list must never retarget an active preference.
+                if (settings.PersistentDesktopEnabled) return true;
+                return CaptureSourcePolicy.TryNormalizeManualDefault(settings, Monitors.List(), s => s.TrySave());
+            }
+            if ((policyRevision.HasValue && policyRevision != settings.ManualDesktopPolicyRevision) ||
+                (disableRevision.HasValue && disableRevision != settings.RecordingDisableRevision) ||
+                (expectedPersistent != null && !StringComparer.OrdinalIgnoreCase.Equals(expectedPersistent, settings.PersistentDesktopDisplay)))
+                return false;
             if (Monitors.FindPhysicalDisplay(Monitors.List(), identity) is not { } display) return false;
-            return CaptureSourcePolicy.TrySelectManualTarget(settings, display, s => s.TrySave());
+            changedPersistent = settings.PersistentDesktopEnabled;
+            if (!CaptureSourcePolicy.TrySelectManualTarget(settings, display,
+                s => s.TrySave(persistentDesktopDisplay: changedPersistent ? identity : null))) return false;
+            if (changedPersistent)
+            {
+                Interlocked.Increment(ref _manualRequestSequence);
+                settings.InvalidateManualDesktopIntents();
+                _manualDisplay = null;
+                _manualAuthorized.Clear();
+                _gameHandoff.Reset();
+                if (settings.RecordingEnabled) ReconcilePersonal();
+            }
         }
+        StateChanged?.Invoke(State);
+        return true;
     });
 
     internal Task<bool> SetManualCaptureMethodAsync(CaptureEngine.MonitorBackend method) => Task.Run(() =>

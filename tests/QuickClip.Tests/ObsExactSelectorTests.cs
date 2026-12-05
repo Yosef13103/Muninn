@@ -5,9 +5,22 @@ namespace QuickClip.Tests;
 public sealed class ObsExactSelectorTests
 {
     private static string? Encode(string title, string cls, string exe) =>
-        (string?)Assembly.Load("QuickClip.ObsHost").GetType("QuickClip.ObsHost.ObsExactSelector", true)!
+        (string?)Assembly.Load("Muninn.ObsHost").GetType("QuickClip.ObsHost.ObsExactSelector", true)!
             .GetMethod("EncodeSelector", BindingFlags.NonPublic | BindingFlags.Static)!
             .Invoke(null, [title, cls, exe]);
+
+    [Theory]
+    [InlineData("[game-capture: '%s'] attempting to hook process: %s", "attempt")]
+    [InlineData("[game-capture: '%s'] shared texture capture successful", "shared-texture")]
+    [InlineData("[game-capture: '%s'] hook_direct: inject failed: %d", "hook-attach-failed")]
+    [InlineData("[game-capture: 'private title'] attempting to hook process: private.exe", null)]
+    [InlineData("%s", null)]
+    public void Hook_stage_classifies_only_known_format_strings(string format, string? expected)
+    {
+        var method = Assembly.Load("Muninn.ObsHost").GetType("QuickClip.ObsHost.Program", true)!
+            .GetMethod("GameHookStageFromFormat", BindingFlags.NonPublic | BindingFlags.Static)!;
+        Assert.Equal(expected, (string?)method.Invoke(null, [format]));
+    }
 
     [Theory]
     [InlineData("Nidhogg (2026-10-30 21:20) - Steam OK", "YYGameMakerYY", "Nidhogg.exe", "Nidhogg (2026-10-30 21#3A20) - Steam OK:YYGameMakerYY:Nidhogg.exe")]

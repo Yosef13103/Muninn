@@ -13,6 +13,7 @@ namespace MuninnE2E;
 internal sealed class RuntimeAdmission : IDisposable
 {
     internal static bool Parallel { get; private set; }
+    private readonly bool parallelLease;
     private readonly string locks;
     private FileStream? gate, runLease, registration;
     private string? recordPath;
@@ -25,13 +26,15 @@ internal sealed class RuntimeAdmission : IDisposable
     private RuntimeAdmission(bool parallel)
     {
         Parallel=parallel;
+        parallelLease=parallel;
         locks=CandidatePin.Contained(Path.Combine(Core10.Workspace,"4. Shared","Locks"),Core10.Workspace);
     }
-    internal static RuntimeAdmission Acquire(bool parallel)
+    internal static RuntimeAdmission Acquire(bool parallel, CancellationToken cancellation = default)
     {
         var result=new RuntimeAdmission(parallel);
         try{
-            result.gate=result.OpenGate();
+            result.gate=result.OpenGate(cancellation);
+            cancellation.ThrowIfCancellationRequested();
             string path=result.LockPath("native-preview-runtime.lock");
             if(!File.Exists(path))using(File.Open(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){}
             try{result.runLease=File.Open(path,FileMode.Open,parallel?FileAccess.Read:FileAccess.ReadWrite,
@@ -43,11 +46,12 @@ internal sealed class RuntimeAdmission : IDisposable
         }catch{result.Dispose();throw;}
     }
     private string LockPath(string name)=>CandidatePin.Contained(Path.Combine(locks,name),locks,false);
-    private FileStream OpenGate()
+    private FileStream OpenGate(CancellationToken cancellation)
     {
         var path=LockPath("native-preview-admission.lock");
         var clock=Stopwatch.StartNew();
         while(true){
+            cancellation.ThrowIfCancellationRequested();
             try{return File.Open(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
             catch(IOException) when(clock.Elapsed<TimeSpan.FromSeconds(45)){Thread.Sleep(100);}
         }
@@ -91,7 +95,7 @@ internal sealed class RuntimeAdmission : IDisposable
     // Returning it is not permission to capture; keep it held through native cleanup.
     internal FileStream RequireExclusiveCaptureHandle()
     {
-        Check.That(!Parallel&&runLease!=null&&!runLease.SafeFileHandle.IsClosed&&
+        Check.That(!parallelLease&&runLease!=null&&!runLease.SafeFileHandle.IsClosed&&
             !runLease.SafeFileHandle.IsInvalid&&runLease.CanRead&&runLease.CanWrite,
             "Active exclusive runtime handle required");
         return runLease!;

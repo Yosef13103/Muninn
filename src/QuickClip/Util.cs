@@ -52,6 +52,7 @@ internal static class Proc
     public static async Task<(int ExitCode, string StdOut, string StdErr)> RunAsync(string exe, IEnumerable<string> args, CancellationToken ct = default)
     {
         using var p = Process.Start(StartInfo(exe, args)) ?? throw new InvalidOperationException($"Could not start {exe}");
+        using var owned = LiveOwnedProcesses.Track(p);
         using var reg = ct.Register(() => KillQuietly(p));
         var stdout = p.StandardOutput.ReadToEndAsync();
         var stderr = p.StandardError.ReadToEndAsync();

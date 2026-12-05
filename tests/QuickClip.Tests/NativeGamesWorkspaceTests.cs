@@ -61,8 +61,12 @@ public sealed class NativeGamesWorkspaceTests
         Find<Button>(view,"GameFilterall").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Find<TextBox>(view,"GameSearch").Text="Alpha";Assert.Single(list.Items);
         Find<TextBox>(view,"GameSearch").Text="";
-        list.SelectedIndex=0;Arrange(view,1440,900);
+        var headerPanel=Descendants<NativeGamesView.GameTablePanel>(Find<Border>(view,"GameTableHeader")).Single();
+        list.SelectedIndex=0;
+        view.UpdateLayout(); // no artificial window resize after selecting a row
         Assert.Equal("Ranked clips",Find<TextBlock>(view,"GameDetailRecording").Text);
+        foreach(var rowPanel in Descendants<NativeGamesView.GameTablePanel>(list))
+            Assert.Equal(headerPanel.ActualWidth,rowPanel.ActualWidth,1);
         Assert.Contains(Descendants<TextBlock>(list),cell=>AutomationProperties.GetAutomationId(cell)=="RecordingColumn"&&cell.Text=="Quality");
         var assignment=Find<ComboBox>(view,"GameProfileAssignment");
         Assert.DoesNotContain(assignment.Items.OfType<NativeGameProfileChoice>(),choice=>choice.ToString().Contains("fixture-profile",StringComparison.Ordinal));
@@ -316,18 +320,68 @@ public sealed class NativeGamesWorkspaceTests
         if(sidebarWidth==0)Assert.Equal(Visibility.Collapsed,sidebar.Visibility);
         else Assert.InRange(sidebar.ActualWidth,sidebarWidth-1,sidebarWidth+1);
         var first=Find<Border>(view,"DiscordAppCard");
-        var second=Find<Border>(view,"DesktopAppCard");
+        Assert.DoesNotContain(Descendants<Border>(view),card=>AutomationProperties.GetAutomationId(card)=="DesktopAppCard");
         var firstPos=first.TranslatePoint(new Point(),view);
-        var secondPos=second.TranslatePoint(new Point(),view);
         Assert.InRange(firstPos.X,sidebarWidth+19,sidebarWidth+21);
         Assert.InRange(first.ActualWidth,519,521);
-        Assert.InRange(secondPos.X,firstPos.X-1,firstPos.X+1);
-        Assert.InRange(secondPos.Y-firstPos.Y-first.ActualHeight,9,11);
         var detail=Find<Border>(view,"GameDetailsPanel");
         var pos=detail.TranslatePoint(new Point(),view);
         Assert.InRange(pos.X,detailX-1,detailX+1);
         Assert.InRange(pos.Y,52+detailOffset-1,52+detailOffset+1);
         Assert.InRange(detail.ActualWidth,339,341);
+    });
+
+    [Theory]
+    [InlineData(1600)]
+    [InlineData(1372)]
+    [InlineData(1032)]
+    [InlineData(844)]
+    public Task Game_columns_reflow_on_detail_selection_without_outer_resize(double width)=>OnSta(()=>
+    {
+        var view=new NativeGamesView(()=>{},()=>{},()=>{});
+        foreach(var name in new[]{"Design","SettingsControls","GameStatusControls"})
+            view.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/Muninn;component/NativeUi/"+name+".xaml",UriKind.Relative)});
+        view.Bind(new NativeGameBindings(id=>new(id,true,null,[],[],false),
+            _=>Task.FromResult(new NativeGameActionResult(true,"Fixture callback completed")),(_,_)=>Task.FromResult<ImageSource?>(null),()=>false));
+        view.Present([new("a","Alpha Arena","Steam","Verified",true,true,null),
+            new("b","Beta","GOG","Excluded",false,false,null)],"Fixture catalogue",false);
+        Arrange(view,width,1000);
+        var list=Find<ListBox>(view,"GameList");
+        var header=Descendants<NativeGamesView.GameTablePanel>(Find<Border>(view,"GameTableHeader")).Single();
+        void CheckColumns()
+        {
+            view.UpdateLayout();
+            var rows=Descendants<NativeGamesView.GameTablePanel>(list).ToArray();
+            Assert.NotEmpty(rows);
+            foreach(var row in rows)
+            {
+                Assert.Equal(header.Compact,row.Compact);
+                Assert.InRange(Math.Abs(header.ActualWidth-row.ActualWidth),0,1);
+                var headerOrigin=header.TranslatePoint(new Point(),view);
+                var rowOrigin=row.TranslatePoint(new Point(),view);
+                Assert.InRange(Math.Abs(headerOrigin.X-rowOrigin.X),0,1);
+                for(int i=0;i<header.Children.Count;i++)
+                {
+                    var h=header.Children[i];var c=row.Children[i];
+                    Assert.Equal(h.Visibility==Visibility.Collapsed,c.Visibility==Visibility.Collapsed);
+                    if(h.Visibility==Visibility.Collapsed)continue;
+                    var hs=System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot((FrameworkElement)h);
+                    var cs=System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot((FrameworkElement)c);
+                    Assert.InRange(Math.Abs((headerOrigin.X+hs.X)-(rowOrigin.X+cs.X)),0,1);
+                    Assert.InRange(Math.Abs(hs.Width-cs.Width),0,1);
+                }
+            }
+        }
+        CheckColumns();
+        double original=header.ActualWidth;
+        list.SelectedIndex=0;CheckColumns();
+        if(width>=1032)Assert.True(header.ActualWidth<original);
+        list.SelectedIndex=1;CheckColumns();
+        Find<Button>(view,"CloseGameDetails").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        CheckColumns();
+        Assert.InRange(Math.Abs(header.ActualWidth-original),0,1);
+        Arrange(view,width-80,1000);CheckColumns();
+        Arrange(view,width,1000);CheckColumns();
     });
 
     [Fact]

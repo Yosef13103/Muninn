@@ -94,6 +94,62 @@ internal static class SyntheticCaptureFixture
             Draw(dc, ActualWidth, ActualHeight, Phase, sourceCode);
     }
 
+#if OWNED_WINDOW_CAPTURE_ADAPTER
+    // Called by the broker's source executable on its STA, after authentication.
+    internal static int RunBrokerSource(int sourceCode, Action requireCurrent)
+    {
+        if (sourceCode is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(sourceCode));
+        if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
+            throw new InvalidOperationException("Owned pattern source requires an STA.");
+        requireCurrent();
+        var pattern = new OwnerPatternElement(sourceCode);
+        var window = new Window
+        {
+            Title = "Muninn owned synthetic capture source",
+            Width = 640, Height = 360, Content = pattern, Background = Brushes.Black,
+            WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            ShowActivated = false, ShowInTaskbar = true,
+        };
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        bool failed = false;
+        timer.Tick += (_, _) =>
+        {
+            try { requireCurrent(); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                failed = true;
+                window.Close();
+                return;
+            }
+            if (clock.Elapsed >= TimeSpan.FromSeconds(45)) { window.Close(); return; }
+            pattern.Phase = (int)(clock.ElapsedMilliseconds / 100);
+            pattern.InvalidateVisual();
+        };
+        window.Closed += (_, _) =>
+        {
+            timer.Stop();
+            window.Dispatcher.BeginInvokeShutdown(System.Windows.Threading.DispatcherPriority.Normal);
+        };
+        try
+        {
+            window.Show();
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            Console.WriteLine(FormattableString.Invariant($"OWNED_PATTERN_READY {hwnd.ToInt64()}"));
+            Console.Out.Flush();
+            timer.Start();
+            System.Windows.Threading.Dispatcher.Run();
+            return failed ? 1 : 0;
+        }
+        finally
+        {
+            timer.Stop();
+            if (window.IsVisible) window.Close();
+        }
+    }
+#endif
+
     internal static int Calibrate(string directory)
     {
         directory=Path.GetFullPath(directory);

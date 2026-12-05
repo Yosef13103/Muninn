@@ -103,8 +103,12 @@ internal sealed partial class LibraryIndex
 
     internal Task<Guid> PublishReplayUnionAsync(ReplayOverlap.Group selection, SharedReplayManifest manifest,
         MediaSource result, MediaSource playback, CancellationToken token, Action? beforeCommit = null,
-        ReplayOverlapService.Published? previous = null, Action<Action>? commit = null, MediaSource? staged = null) =>
-        RunReplayStorageChange(token, (journal, cancellation) =>
+        ReplayOverlapService.Published? previous = null, Action<Action>? commit = null, MediaSource? staged = null, bool cleanupEligible = false)
+    {
+        string stage = "output validation";
+        return RunReplayStorageChange(token, Publish, () => stage);
+
+        Guid Publish(ReplayStorageJournal journal, CancellationToken cancellation)
         {
             bool standard = selection.Clips[0].IsStandard;
             bool validOutput = standard
@@ -131,28 +135,32 @@ internal sealed partial class LibraryIndex
                     stampOfPlayback != new FileStamp(slice.CreatedTicks, slice.ModifiedTicks, slice.Bytes, slice.Identity))
                     throw new InvalidDataException("Combined clip publication did not match the verified result.");
             }
+            stage = "opening the catalog transaction";
             using var db = _database.Open();
             using var tx = db.BeginTransaction(deferred: false);
+            stage = "recovering earlier journal entries";
             journal.Recover(db, tx);
+            stage = "checking source rows and the output root";
             var first = selection.Clips[0];
             string? predecessor = previous == null ? null : Id(previous.Id);
+            // A deferred extension may add several saves. Require every exact
+            // predecessor member and at least one new input.
             if (previous != null &&
-                (Convert.ToInt64(Scalar(db, tx, """
+                Convert.ToInt64(Scalar(db, tx, """
                     SELECT count(*) FROM replay_unions u JOIN clips c ON c.id=u.clip_id
-                    WHERE u.clip_id=$id AND u.active=1 AND c.hidden=0 AND c.availability=0
+                    WHERE u.clip_id=$id AND u.active=1 AND u.cleanup_started=0 AND c.hidden=0 AND c.availability=0
                         AND c.path=u.result_path AND u.result_path=$path AND c.file_id=$identity
                         AND c.created_ticks=$created AND c.modified_ticks=$modified AND c.bytes=$bytes
                         AND NOT EXISTS(SELECT 1 FROM edit_drafts d WHERE d.file_id=c.file_id
-                            AND d.created_ticks=c.created_ticks AND d.modified_ticks=c.modified_ticks AND d.bytes=c.bytes);
+                            AND d.created_ticks=c.created_ticks AND d.modified_ticks=c.modified_ticks AND d.bytes=c.bytes)
+                        AND (SELECT count(*) FROM replay_union_members WHERE union_id=$id) BETWEEN 2 AND $count-1
+                        AND NOT EXISTS(SELECT 1 FROM replay_union_members m WHERE m.union_id=$id
+                            AND m.clip_id NOT IN (SELECT value FROM json_each($members)));
                     """, ("$id", predecessor), ("$path", previous.Media.Path), ("$identity", previous.Media.Stamp.Identity),
                     ("$created", previous.Media.Stamp.Created), ("$modified", previous.Media.Stamp.Modified),
-                    ("$bytes", previous.Media.Stamp.Bytes))) != 1 ||
-                Convert.ToInt64(Scalar(db, tx, """
-                    SELECT count(*) FROM replay_union_members
-                    WHERE union_id=$id AND clip_id IN (SELECT value FROM json_each($members));
-                    """, ("$id", predecessor), ("$members", System.Text.Json.JsonSerializer.Serialize(
-                        selection.Clips.Select(clip => Id(clip.Row.Details.IndexId ?? Guid.Empty))))))
-                    != selection.Clips.Length - 1))
+                    ("$bytes", previous.Media.Stamp.Bytes), ("$count", selection.Clips.Length),
+                    ("$members", System.Text.Json.JsonSerializer.Serialize(
+                        selection.Clips.Select(clip => Id(clip.Row.Details.IndexId ?? Guid.Empty)))))) != 1)
                 throw new LibraryConflictException("The previous combined replay changed.");
             string? rootId = null;
             foreach (var clip in selection.Clips)
@@ -178,6 +186,7 @@ internal sealed partial class LibraryIndex
                 LibraryFiles.IsExcluded(outputRoot.Directory, result.Path, outputRoot.ExcludedDirectories))
                 throw new LibraryConflictException("The Gallery location is unavailable or excluded.");
 
+            stage = "registering result and membership rows";
             var title = "Combined · " + first.Title;
             if (title.Length > 256) title = title[..256];
             var details = new ClipDetails(first.Row.Details.CapturedAt, first.Row.Details.Game, title)
@@ -195,13 +204,13 @@ internal sealed partial class LibraryIndex
                 ("$root", rootId), ("$path", pathKey))!;
             Execute(db, tx, """
                 INSERT INTO replay_unions(clip_id,result_path,result_identity,result_created,result_modified,result_bytes,
-                    media_path,media_identity,media_created,media_modified,media_bytes,published_ticks,predecessor_id)
-                VALUES($id,$path,$identity,$created,$modified,$bytes,$media,$mediaIdentity,$mediaCreated,$mediaModified,$mediaBytes,$now,$previous);
+                    media_path,media_identity,media_created,media_modified,media_bytes,published_ticks,predecessor_id,cleanup_eligible)
+                VALUES($id,$path,$identity,$created,$modified,$bytes,$media,$mediaIdentity,$mediaCreated,$mediaModified,$mediaBytes,$now,$previous,$eligible);
                 """, ("$id", id), ("$path", result.Path), ("$identity", result.Stamp.Identity),
                 ("$created", result.Stamp.Created), ("$modified", result.Stamp.Modified), ("$bytes", result.Stamp.Bytes),
                 ("$media", playback.Path), ("$mediaIdentity", playback.Stamp.Identity), ("$mediaCreated", playback.Stamp.Created),
                 ("$mediaModified", playback.Stamp.Modified), ("$mediaBytes", playback.Stamp.Bytes),
-                ("$now", DateTime.UtcNow.Ticks), ("$previous", predecessor));
+                ("$now", DateTime.UtcNow.Ticks), ("$previous", predecessor), ("$eligible", cleanupEligible ? 1 : 0));
             var collection = first.Row.Details.Collection?.Id;
             if (previous == null && collection is Guid shared && selection.Clips.All(clip => clip.Row.Details.Collection?.Id == shared))
                 Execute(db, tx, """
@@ -259,14 +268,16 @@ internal sealed partial class LibraryIndex
             List<ReplayStorageJournal.Move> moves = [];
             if (staged != null)
             {
+                stage = "planning original retention";
                 foreach (var clip in selection.Clips)
                     RetainReplayMedia(db, tx, moves, Id(clip.Row.Details.IndexId!.Value), clip.Media);
                 if (previous != null)
                     RetainReplayMedia(db, tx, moves, Id(previous.Id), previous.Media);
                 moves.Add(new(outputRoot.Directory, staged, result.Path));
-                journal.Apply(new(resultId, true, moves.ToArray()), cancellation);
+                journal.Apply(new(resultId, true, moves.ToArray()), cancellation, step => stage = step);
             }
             // Fence scans of every input root as well as the result root.
+            stage = "fencing scans and authorizing commit";
             FenceReplayRoots(db, tx, id);
             beforeCommit?.Invoke();
             if (commit == null) Commit();
@@ -275,11 +286,14 @@ internal sealed partial class LibraryIndex
 
             void Commit()
             {
+                stage = "checking placed media";
                 using var placed = HoldReplayPlacement(moves, cancellation);
                 cancellation.ThrowIfCancellationRequested();
+                stage = "committing the catalog";
                 tx.Commit();
             }
-        });
+        }
+    }
 
     internal Task<bool> UndoReplayUnionAsync(AppSettings settings, CancellationToken token, Guid? resultId = null) =>
         RunReplayStorageChange(token, (journal, cancellation) =>
@@ -289,7 +303,7 @@ internal sealed partial class LibraryIndex
         journal.Recover(db, tx);
         var active = new List<(string Id, string? Predecessor)>();
         using (var unions = Command(db, tx, """
-            SELECT clip_id,predecessor_id FROM replay_unions WHERE active=1 AND ($result IS NULL OR clip_id=$result) ORDER BY published_ticks DESC,clip_id DESC;
+            SELECT clip_id,predecessor_id FROM replay_unions WHERE active=1 AND cleanup_started=0 AND ($result IS NULL OR clip_id=$result) ORDER BY published_ticks DESC,clip_id DESC;
             """, ("$result", resultId?.ToString("N"))))
         using (var reader = unions.ExecuteReader())
             while (reader.Read()) active.Add((reader.GetString(0), ReadText(reader, 1)));

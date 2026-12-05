@@ -82,6 +82,29 @@ public sealed class NativePreviewGateTests : IDisposable
     }
 
     [Fact]
+    public void Verified_volume_paths_remain_inside_the_same_disposable_root()
+    {
+        using var handle = QuickClip.Library.LibraryFiles.OpenSafeDirectory(Media);
+        string stable = QuickClip.Library.LibraryFiles.StablePath(handle);
+        Assert.True(NativePreviewGate.IsContained(stable, Media, true));
+        Assert.False(NativePreviewGate.IsContained(stable, Media, false));
+        string child = Path.Combine(Media, "export");
+        Directory.CreateDirectory(child);
+        string file = Path.Combine(child, ".quickclip-tmp-" + Guid.NewGuid().ToString("N") + ".mp4");
+        string stableFile = Path.Combine(stable, "export", Path.GetFileName(file));
+        Assert.True(NativePreviewGate.IsContained(stableFile, Media, false, true));
+        File.WriteAllText(file,"generated fixture");
+        Assert.True(NativePreviewGate.IsContained(stableFile, Media, false));
+        Assert.False(NativePreviewGate.IsContained(stable + @"\..\other\clip.mp4", Media, false, true));
+        string sibling = Path.Combine(_fixtures, "Media", "sibling");
+        Directory.CreateDirectory(sibling);
+        using var outside = QuickClip.Library.LibraryFiles.OpenSafeDirectory(sibling);
+        Assert.False(NativePreviewGate.IsContained(QuickClip.Library.LibraryFiles.StablePath(outside), Media, true));
+        Assert.False(NativePreviewGate.IsContained(stable + "-other\\clip.mp4", Media, false, true));
+        Assert.False(NativePreviewGate.IsContained(stable + @"\export\file.mp4:stream", Media, false, true));
+    }
+
+    [Fact]
     public async Task Protected_discovery_admission_never_constructs_real_provider_or_sibling_scan()
     {
         var request = new QuickClip.Discovery.CatalogRequest

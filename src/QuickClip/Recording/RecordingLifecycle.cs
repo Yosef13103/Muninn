@@ -2,6 +2,30 @@ namespace QuickClip.Recording;
 
 public enum RecordingMode { Off, Armed, GameTriggered, ManualDesktop, Unavailable, Recovering, Companion, Utility }
 
+// This timer applies only to verified game-window captures that can safely
+// keep running while minimized. It never grants a display or starts a graph.
+internal sealed class MinimizedGameSuspension
+{
+    internal const int MaxCustomSeconds=3600;
+    internal static bool ValidCustomSeconds(int seconds)=>seconds is >=1 and <=MaxCustomSeconds;
+    // Applications, utility rules and Discord have independent capture
+    // policies; the default game timeout never applies to those sources.
+    internal static bool AppliesTo(GameCaptureObservation? game)=>game?.VerifiedTarget!=null;
+    internal static int TimeoutSeconds(AppSettings s)=>s.LinkMinimizedTimeoutToReplay
+        ?Math.Clamp(s.BufferSeconds,1,RecordingPresets.MaxBufferSeconds)
+        :Math.Clamp(s.MinimizedGameTimeoutSeconds,1,MaxCustomSeconds);
+
+    internal WindowOwner? Owner { get; private set; }
+    private long since;
+    internal bool Observe(WindowOwner? owner,bool minimized,bool enabled,long now,int seconds)
+    {
+        if(!enabled||!minimized||owner==null){Reset();return false;}
+        if(Owner!=owner||now<since){Owner=owner;since=now;}
+        return now-since >= (long)Math.Clamp(seconds,1,MaxCustomSeconds)*1000;
+    }
+    internal void Reset(){Owner=null;since=0;}
+}
+
 internal sealed record CaptureDisplay(string Device, string Identity);
 
 internal sealed record CaptureActivation(CaptureDisplay Display, WindowOwner? GameOwner = null, string? GameId = null)
@@ -47,7 +71,7 @@ internal sealed class RecordingLifecycle(Func<CaptureActivation, string?> start,
             if (_lastGame is { } last && Monitors.FindPhysicalDisplay(displays, last.Display.Identity) == null)
                 unavailable = "The game display disconnected. Reconnect it or restart the game to resume capture.";
             else if (CaptureSourcePolicy.ResolveGameDisplay(game, displays, windowDisplay) is not { CaptureIdentity: { } identity } display)
-                unavailable = "QuickClip cannot verify which physical display contains the game.";
+                unavailable = $"{AppProfile.Name} cannot verify which physical display contains the game.";
             else if (!allowsGameDisplay(identity))
             {
                 DisplayDenied = true;

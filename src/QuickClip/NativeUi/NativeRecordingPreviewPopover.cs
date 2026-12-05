@@ -14,15 +14,20 @@ namespace QuickClip.NativeUi;
 
 /// <summary>Bounded renderer for frames supplied by the active capture graph only.
 /// Never opens a camera, display or replay decoder. Clear on every non-live result.</summary>
-internal sealed class NativeRecordingPreviewPanel : StackPanel
+internal sealed class NativeRecordingPreviewPanel : Grid
 {
-    private readonly Image image = new() { Stretch = Stretch.Fill, Visibility = Visibility.Collapsed };
-    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, MaxWidth = 316 };
+    private const double MinPreviewHeight = 180;
+    private const double MaxPreviewSize = 316;
+    private readonly Image image = new() { Stretch = Stretch.Fill, Visibility = Visibility.Collapsed,
+        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, MaxWidth = MaxPreviewSize,
+        TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private WriteableBitmap? bitmap;
     private double aspect;
 
     internal NativeRecordingPreviewPanel()
     {
+        MinHeight = Height = MinPreviewHeight;
         AutomationProperties.SetAutomationId(this, "RecordingPreviewPanel");
         AutomationProperties.SetAutomationId(image, "RecordingPreviewFrame");
         AutomationProperties.SetName(image, "Current recording frame");
@@ -35,13 +40,19 @@ internal sealed class NativeRecordingPreviewPanel : StackPanel
 
     private void FitFrame()
     {
-        // The body may gain a vertical scrollbar in a short window. Fit the
-        // complete source into the remaining width without changing its aspect.
-        double available = Math.Min(316, ActualWidth > 0 ? ActualWidth : 316);
-        double height = Math.Min(316, available / aspect);
-        image.Width = height * aspect;
-        image.Height = height;
-        image.Clip = new RectangleGeometry(new Rect(0, 0, image.Width, image.Height), 8, 8);
+        // Refit only on viewport width or source aspect changes. Keep the
+        // reserved slot height when a sample temporarily has no valid pixels.
+        double available = Math.Min(MaxPreviewSize, ActualWidth > 0 ? ActualWidth : MaxPreviewSize);
+        double height = Math.Min(MaxPreviewSize, available / aspect);
+        double width = height * aspect;
+        if (image.Width != width || image.Height != height)
+        {
+            image.Width = width;
+            image.Height = height;
+            image.Clip = new RectangleGeometry(new Rect(0, 0, width, height), 8, 8);
+        }
+        double slotHeight = Math.Max(MinPreviewHeight, height);
+        if (Height != slotHeight) Height = slotHeight;
     }
 
     internal void Display(RecordingPreviewFrame frame, byte[] pixels, bool admission = false)
@@ -62,15 +73,19 @@ internal sealed class NativeRecordingPreviewPanel : StackPanel
             };
             return;
         }
-        if (bitmap == null || bitmap.PixelWidth != frame.Width || bitmap.PixelHeight != frame.Height)
+        bool replace = bitmap == null || bitmap.PixelWidth != frame.Width || bitmap.PixelHeight != frame.Height;
+        if (replace)
         {
-            Clear();
+            EraseBitmap();
             bitmap = new WriteableBitmap(frame.Width, frame.Height, 96, 96, PixelFormats.Bgr32, null);
         }
-        bitmap.WritePixels(new Int32Rect(0, 0, frame.Width, frame.Height), pixels, frame.Width * 4, 0);
-        aspect = frame.Aspect;
-        FitFrame();
-        image.Source = bitmap;
+        bitmap!.WritePixels(new Int32Rect(0, 0, frame.Width, frame.Height), pixels, frame.Width * 4, 0);
+        if (aspect != frame.Aspect)
+        {
+            aspect = frame.Aspect;
+            FitFrame();
+        }
+        if (replace) image.Source = bitmap;
         image.Visibility = Visibility.Visible;
         status.Text = "Live recording preview";
         status.Visibility=Visibility.Collapsed;
@@ -90,12 +105,16 @@ internal sealed class NativeRecordingPreviewPanel : StackPanel
 
     internal void Clear()
     {
-        aspect = 0;
+        // Erase pixels immediately; keep the geometry, not the old frame.
         image.Source = null;
         image.Visibility = Visibility.Collapsed;
+        EraseBitmap();
+    }
+
+    private void EraseBitmap()
+    {
         if (bitmap != null)
         {
-            // Erase the previous managed display buffer before dropping it.
             var zero = new byte[bitmap.PixelWidth * bitmap.PixelHeight * 4];
             bitmap.WritePixels(new Int32Rect(0, 0, bitmap.PixelWidth, bitmap.PixelHeight), zero, bitmap.PixelWidth * 4, 0);
             bitmap = null;
@@ -112,6 +131,8 @@ internal sealed class NativeRecordingPreviewPopover : IDisposable
     private readonly RecordingPreviewController controller;
     private readonly Func<bool> stillCurrent;
     private readonly Func<bool> surfaceOpen;
+    private readonly bool ownsPopupSurface;
+    private bool suspendedPinned,restoreQueued;
     private readonly Func<long?>? readEpoch;
     private long? admittedEpoch;
     private bool epochBound;
@@ -123,13 +144,14 @@ internal sealed class NativeRecordingPreviewPopover : IDisposable
     private readonly ReplayPopoverBody chrome;
     private readonly DispatcherTimer timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly DispatcherTimer contextTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
-    private readonly DispatcherTimer leaveTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
+
     private byte[]? pixels;
     private bool disposed;
     private readonly bool showFrames;
     private readonly Func<Task<ManualDesktopStatus>>? readManual;
     private readonly Func<bool,Task<bool>>? requestManual;
-    private readonly Button manualAction = new() { Content = "Start desktop recording", IsEnabled = false, MinHeight = 32, Margin = new Thickness(0,0,0,3) };
+    private readonly ToggleButton manualAction = new() { IsEnabled = false, Width = 44, Height = 24 };
+    private readonly Button manualSettings = new() { Content = "Choose recording display", Visibility = Visibility.Collapsed };
     private readonly TextBlock manualReason = new() { TextWrapping = TextWrapping.Wrap, MaxWidth = 316 };
     private bool readingManual, changingManual;
     private long lastManualRead;
@@ -155,11 +177,11 @@ internal sealed class NativeRecordingPreviewPopover : IDisposable
         var header = new DockPanel { MinHeight=26 };
         AutomationProperties.SetAutomationId(pin, "PinRecordingPreview");
         AutomationProperties.SetName(pin, "Pin recording preview");
-        pin.ToolTip = "Keep the preview open when clicking outside Muninn. Click Pin again to unpin; Escape closes.";
+        pin.ToolTip = "Keep the preview open inside Muninn. It hides while Muninn is inactive and restores safely on return.";
         if(owner.TryFindResource("GhostButton") is Style pinStyle)pin.Style=pinStyle;
         var pinGlyph=new VIcon("pin",16);pinGlyph.SetResourceReference(VIcon.InkProperty,"Fg2");pin.Content=pinGlyph;
         pin.Checked += (_, _) => {controller.Pin(true);pinGlyph.SetResourceReference(VIcon.InkProperty,"AccentFg");};
-        pin.Unchecked += (_, _) => { controller.Pin(false);pinGlyph.SetResourceReference(VIcon.InkProperty,"Fg2"); if (popup?.IsOpen == true) { leaveTimer.Stop(); leaveTimer.Start(); } };
+        pin.Unchecked += (_, _) => { controller.Pin(false);pinGlyph.SetResourceReference(VIcon.InkProperty,"Fg2"); };
         var close = new Button { Content=new VIcon("x",16),Width=26,Height=26,MinWidth=0,MinHeight=0,Padding=new Thickness(4),ToolTip="Close recording popover" };
         ((VIcon)close.Content).SetResourceReference(VIcon.InkProperty,"Fg2");
         if(owner.TryFindResource("GhostButton") is Style closeStyle)close.Style=closeStyle;
@@ -179,9 +201,20 @@ internal sealed class NativeRecordingPreviewPopover : IDisposable
             AutomationProperties.SetAutomationId(manualReason,"DesktopCaptureReason");
             AutomationProperties.SetAutomationId(manualAction,"PopoverManualDesktop");
             manualAction.Click += async (_,_) => await ChangeManualAsync();
-            if(owner.TryFindResource("StandardButton") is Style manualStyle)manualAction.Style=manualStyle;
+            manualAction.SetResourceReference(FrameworkElement.StyleProperty, "MuninnSettingsSwitch");
+            AutomationProperties.SetName(manualAction, "Desktop recording");
+            var desktopRow = new DockPanel { Margin = new Thickness(0, 9, 0, 0) };
+            DockPanel.SetDock(manualAction, Dock.Right);
+            desktopRow.Children.Add(manualAction);
+            var desktopLabel = new TextBlock { Text = "Desktop recording", VerticalAlignment = VerticalAlignment.Center };
+            desktopLabel.SetResourceReference(TextBlock.ForegroundProperty, "Fg1");
+            desktopRow.Children.Add(desktopLabel);
+            manualSettings.SetResourceReference(FrameworkElement.StyleProperty, "StandardButton");
+            AutomationProperties.SetAutomationId(manualSettings, "PopoverDesktopSettings");
+            manualSettings.Click += (_, _) => { Close(); openSettings?.Invoke("desktop"); };
+            body.Children.Add(desktopRow);
             body.Children.Add(manualReason);
-            body.Children.Add(manualAction);
+            body.Children.Add(manualSettings);
         }
         // Keep Pin and Close reachable while the long body scrolls. The source
         // preview is still aspect-correct and the action row can wrap.
@@ -200,20 +233,12 @@ internal sealed class NativeRecordingPreviewPopover : IDisposable
         bridge = new Border { Background = Brushes.Transparent, Padding = new Thickness(0, 12, 0, 0), Child = content };
         popup = new Popup { PlacementTarget = anchor, Placement = PlacementMode.Bottom, Child = bridge,
             AllowsTransparency = true, StaysOpen = true, PopupAnimation = PopupAnimation.None };
+        ownsPopupSurface=surfaceOpen==null;
         this.surfaceOpen = surfaceOpen ?? (() => popup.IsOpen);
-        popup.Closed += (_, _) => EndVisible();
+        popup.Closed += (_, _) => {if(!suspendedPinned&&!popup.IsOpen)EndVisible();};
         timer.Tick += (_, _) => Poll();
         contextTimer.Tick += (_, _) => CheckContext();
-        leaveTimer.Tick += (_, _) =>
-        {
-            leaveTimer.Stop();
-            if (!IsPinned && !anchor.IsMouseOver && !bridge.IsMouseOver &&
-                !content.IsKeyboardFocusWithin) Close();
-        };
-        anchor.MouseLeave += PointerLeft;
-        bridge.MouseLeave += PointerLeft;
-        anchor.MouseEnter += PointerEntered;
-        bridge.MouseEnter += PointerEntered;
+
         owner.Deactivated += OwnerDeactivated;
         owner.Activated += OwnerActivated;
         owner.LocationChanged += OwnerLocationChanged;
@@ -228,11 +253,12 @@ internal sealed class NativeRecordingPreviewPopover : IDisposable
     internal void Toggle()
     {
         if (disposed) return;
-        if (popup.IsOpen) { Close(); return; }
+        if (popup.IsOpen||suspendedPinned) { Close(); return; }
         Open();
     }
 
     internal bool IsDisposed => disposed;
+    internal bool IsOpen => popup.IsOpen;
     internal bool IsPinned => controller.Pinned||pin.IsChecked==true;
     internal FrameworkElement PresentationRoot => content;
     private bool EpochMatches() => !showFrames || readEpoch == null || !epochBound || readEpoch() == admittedEpoch;
@@ -246,7 +272,9 @@ internal sealed class NativeRecordingPreviewPopover : IDisposable
     }
     internal void Open()
     {
-        if (disposed || popup.IsOpen || !stillCurrent() || !owner.IsActive) return;
+        if (disposed || popup.IsOpen || !stillCurrent() || !owner.IsActive ||
+            !NativePopupPlacement.TryGetAnchor(owner,anchor,out _)) return;
+        suspendedPinned=false;
         PrepareAdmission();
         if(disposed)return;
         UpdateAvailableHeight();
@@ -271,7 +299,8 @@ internal sealed class NativeRecordingPreviewPopover : IDisposable
         manualStatus = null;
         manualRequestFeedback = null;
         manualAction.IsEnabled = false;
-        manualAction.Content = "Start desktop recording";
+        manualAction.IsChecked = false;
+        manualSettings.Visibility = Visibility.Collapsed;
         manualReason.Text = "Checking desktop capture availability...";
         lastManualRead = 0;
         if (!showFrames)
@@ -316,6 +345,7 @@ internal sealed class NativeRecordingPreviewPopover : IDisposable
     {
         if (disposed) return false;
         if (!stillCurrent() || !EpochMatches()) { Dispose(); return false; }
+        if(suspendedPinned)return false;
         if (!surfaceOpen()) { Close(); return false; }
         RefreshPresentation();
         if(disposed)return false;
@@ -337,8 +367,10 @@ internal sealed class NativeRecordingPreviewPopover : IDisposable
             var state = await readManual();
             if (disposed || generation != manualGeneration || !surfaceOpen() || !stillCurrent()) return;
             manualStatus = state;
-            manualAction.Content = state.CanStop ? "Stop desktop recording" : "Start desktop recording";
+            manualAction.IsChecked = state.Requested;
             manualAction.IsEnabled = state.CanStart || state.CanStop;
+            manualSettings.Visibility = state.Availability is ManualDesktopAvailability.TargetUnavailable or ManualDesktopAvailability.DisplayPermissionRequired
+                or ManualDesktopAvailability.DisplayEnumerationFailed ? Visibility.Visible : Visibility.Collapsed;
             string eligibility = state.Reason ?? (state.Running ? state.ReplayReady ? "Desktop replay ready." : "Desktop replay filling." :
                 "Manual capture target: " + (state.DefaultDisplayLabel ?? "authorized display"));
             manualReason.Text = manualRequestFeedback == null ? eligibility : manualRequestFeedback + " " + eligibility;
@@ -361,9 +393,9 @@ internal sealed class NativeRecordingPreviewPopover : IDisposable
         int generation = manualGeneration;
         try
         {
-            bool accepted = await requestManual(state.CanStart);
+            bool accepted = await requestManual(!state.Requested);
             if (!accepted && !disposed && generation == manualGeneration)
-                manualReason.Text = manualRequestFeedback = "Request rejected. Rechecking recording permission.";
+                manualReason.Text = manualRequestFeedback = "Desktop recording request could not be applied.";
         }
         catch (Exception ex)
         {
@@ -399,11 +431,7 @@ internal sealed class NativeRecordingPreviewPopover : IDisposable
         }
     }
 
-    private void PointerLeft(object sender, MouseEventArgs e)
-    {
-        if (popup.IsOpen && !IsPinned) { leaveTimer.Stop(); leaveTimer.Start(); }
-    }
-    private void PointerEntered(object sender, MouseEventArgs e) => leaveTimer.Stop();
+
     internal void DismissForInAppInteraction()
     {
         if (!disposed && surfaceOpen() && !IsPinned) Close();
@@ -414,18 +442,50 @@ internal sealed class NativeRecordingPreviewPopover : IDisposable
     }
     private void OwnerDeactivated(object? sender, EventArgs e)
     {
-        if(disposed)return;
+        if(disposed||suspendedPinned)return;
         if(!IsPinned||!stillCurrent()||!EpochMatches()){Dispose();return;}
-        // Keep pinned chrome, but retain no live pixels/lease while inactive.
+        // Keep pin intent, never an independent HWND or a live preview lease
+        // while another application owns focus (including screen snipping).
         pin.IsChecked=true;controller.Invalidate();timer.Stop();
         if(pixels!=null)Array.Clear(pixels);pixels=null;
-        panel.ShowPaused();chrome.Frame(new(RecordingPreviewStatus.Ended));contextTimer.Start();
+        panel.ShowPaused();chrome.Frame(new(RecordingPreviewStatus.Ended));
+        if(ownsPopupSurface)
+        {
+            suspendedPinned=true;contextTimer.Stop();lastAnchorPoint=null;
+            popup.IsOpen=false;
+        }
+        else contextTimer.Start();
     }
     private void OwnerActivated(object? sender,EventArgs e)
     {
-        if(disposed||!IsPinned||!showFrames||!surfaceOpen())return;
+        if(disposed||!IsPinned)return;
         if(!stillCurrent()||!EpochMatches()){Dispose();return;}
-        if(controller.Visible||readEpoch!=null&&!admittedEpoch.HasValue)return;
+        if(ownsPopupSurface)
+        {
+            QueuePinnedRestore();
+            return;
+        }
+        ResumePinnedPreview();
+    }
+    private void QueuePinnedRestore()
+    {
+        if(!suspendedPinned||restoreQueued||!owner.IsActive||disposed)return;
+        restoreQueued=true;
+        owner.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
+            restoreQueued=false;
+            if(disposed||!suspendedPinned)return;
+            if(!stillCurrent()||!EpochMatches()){Dispose();return;}
+            if(!NativePopupPlacement.TryGetAnchor(owner,anchor,out var point))return;
+            suspendedPinned=false;lastAnchorPoint=point;lastAnchorSize=anchor.RenderSize;
+            UpdateAvailableHeight();popup.IsOpen=true;ResumePinnedPreview();
+        }));
+    }
+    private void ResumePinnedPreview()
+    {
+        if(disposed||!IsPinned||!surfaceOpen())return;
+        if(!stillCurrent()||!EpochMatches()){Dispose();return;}
+        if(!showFrames){StartVisiblePolling();return;}
+        if(controller.Visible||readEpoch!=null&&!admittedEpoch.HasValue){StartVisiblePolling();return;}
         var result=controller.Open();
         if(!stillCurrent()||!EpochMatches()){Dispose();return;}
         pixels=controller.Visible?new byte[CaptureEngine.RecordingPreviewCapacity]:null;
@@ -453,9 +513,12 @@ internal sealed class NativeRecordingPreviewPopover : IDisposable
     }
     private void Reposition()
     {
-        if(disposed||!popup.IsOpen||!anchor.IsLoaded||!anchor.IsVisible||PresentationSource.FromVisual(anchor)==null)return;
+        if(disposed)return;
+        if(suspendedPinned){QueuePinnedRestore();return;}
+        if(!popup.IsOpen)return;
+        if(!NativePopupPlacement.TryGetAnchor(owner,anchor,out var point)){OwnerDeactivated(owner,EventArgs.Empty);return;}
         UpdateAvailableHeight(); // Even a height-only resize changes the scroll viewport.
-        var point=anchor.PointToScreen(new Point(0,0));var size=anchor.RenderSize;
+        var size=anchor.RenderSize;
         if(lastAnchorPoint==point&&lastAnchorSize==size)return;
         lastAnchorPoint=point;lastAnchorSize=size;
         // WPF Popup does not automatically follow a moving PlacementTarget.
@@ -477,7 +540,7 @@ internal sealed class NativeRecordingPreviewPopover : IDisposable
         manualAction.IsEnabled = false;
         timer.Stop();
         contextTimer.Stop();
-        leaveTimer.Stop();
+
         if (!disposed) controller.Dismiss();
         panel.Clear();
         chrome.Frame(new(RecordingPreviewStatus.Ended));
@@ -487,6 +550,7 @@ internal sealed class NativeRecordingPreviewPopover : IDisposable
     }
     internal void Close()
     {
+        suspendedPinned=false;
         // Clear before the popup's native surface is retired.
         EndVisible();
         if (popup.IsOpen) popup.IsOpen = false;
@@ -498,10 +562,7 @@ internal sealed class NativeRecordingPreviewPopover : IDisposable
         disposed = true;
         Close();
         controller.Dispose();
-        anchor.MouseLeave -= PointerLeft;
-        bridge.MouseLeave -= PointerLeft;
-        anchor.MouseEnter -= PointerEntered;
-        bridge.MouseEnter -= PointerEntered;
+
         owner.Deactivated -= OwnerDeactivated;
         owner.Activated -= OwnerActivated;
         owner.LocationChanged -= OwnerLocationChanged;

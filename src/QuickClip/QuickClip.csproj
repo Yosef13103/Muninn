@@ -36,7 +36,9 @@
     <Resource Include="Assets\QuickClip.ico" />
     <Resource Include="Assets\Muninn.ico" Condition="'$(QuickClipProfile)' == 'Personal'" />
     <EmbeddedResource Include="Assets\Brand\*.png" LogicalName="QuickClip.Brand.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets\Brand\*.ico" LogicalName="QuickClip.Brand.%(Filename)%(Extension)" Condition="'$(QuickClipProfile)' == 'Personal'" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
+    <PackageReference Include="QRCoder" Version="1.9.0" />
     <!-- Offline voice clipping (MIT). Models are not bundled by default; see "Voice models" below. -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.30.0" GeneratePathProperty="true" />
     <!-- Opt-in web UI preview host (BSD-3-Clause). Pinned; runtime is the installed Evergreen WebView2. -->
@@ -89,6 +91,7 @@
   <ItemGroup>
     <None Include="$(MSBuildThisFileDirectory)..\..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(MSBuildThisFileDirectory)..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)..\..\licenses\QRCoder-LICENSE.txt" Link="licenses\QRCoder-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(PkgMicrosoft_ML_OnnxRuntime)\LICENSE" Link="licenses\ONNX-Runtime-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" Condition="'$(PkgMicrosoft_ML_OnnxRuntime)' != ''" />
     <None Include="$(PkgMicrosoft_ML_OnnxRuntime)\ThirdPartyNotices.txt" Link="licenses\ONNX-Runtime-ThirdPartyNotices.txt" CopyToOutputDirectory="PreserveNewest" Condition="'$(PkgMicrosoft_ML_OnnxRuntime)' != ''" />
   </ItemGroup>

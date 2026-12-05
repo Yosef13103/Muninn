@@ -95,11 +95,13 @@ internal sealed record MediaSource(string Path, FileStamp Stamp)
         }
     }
 
-    internal Microsoft.Win32.SafeHandles.SafeFileHandle OpenVerified()
+    internal Microsoft.Win32.SafeHandles.SafeFileHandle OpenVerified() => OpenVerified(sequential: false);
+
+    internal Microsoft.Win32.SafeHandles.SafeFileHandle OpenVerified(bool sequential)
     {
         if (ClipLibrary.IsMomentsPath(Path) || LibraryFiles.InspectPath(Path, directory: false) != ClipAvailability.Available)
             throw new ExportException("The source is unavailable or linked through a reparse point.");
-        var handle = LibraryFiles.OpenMedia(Path);
+        var handle = LibraryFiles.OpenMedia(Path, sequential);
         try
         {
             if (LibraryFiles.ReadStamp(handle) == Stamp) return handle;

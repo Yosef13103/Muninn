@@ -12,14 +12,19 @@ internal sealed partial class LibraryIndex
     private readonly LibraryDatabase _database;
     private readonly string? _legacyDetails;
     private readonly Func<string, ClipHeader> _readHeader;
+    private readonly Recording.ReplaySegmentCatalog? _folderMoveCatalog;
+    private Recording.ReplaySegmentCatalog FolderMoveCatalog => _folderMoveCatalog ?? Recording.ReplaySegmentCatalog.Current;
+    private ReplayStorageJournal NewReplayJournal() => new(_database, _folderMoveCatalog);
 
-    public LibraryIndex(string databasePath, string? legacyDetailsDirectory = null, Func<string, ClipHeader>? readHeader = null)
+    public LibraryIndex(string databasePath, string? legacyDetailsDirectory = null, Func<string, ClipHeader>? readHeader = null,
+        Recording.ReplaySegmentCatalog? folderMoveCatalog = null, bool preserveUpgradeBackup = false)
     {
-        _database = new(databasePath);
+        _database = new(databasePath, preserveUpgradeBackup);
         if (legacyDetailsDirectory != null && !Path.IsPathFullyQualified(legacyDetailsDirectory))
             throw new ArgumentException("Use an absolute metadata directory.", nameof(legacyDetailsDirectory));
         _legacyDetails = legacyDetailsDirectory;
         _readHeader = readHeader ?? ReadDefaultHeader;
+        _folderMoveCatalog = folderMoveCatalog;
     }
 
     private static ClipHeader ReadDefaultHeader(string path)
@@ -34,7 +39,7 @@ internal sealed partial class LibraryIndex
     {
         if (!AppProfile.IsPersonal) throw new InvalidOperationException("The library index is available in QuickClip Personal.");
         return new(Path.Combine(AppProfile.LocalDirectory, "library", "clips.sqlite3"),
-            Path.Combine(AppProfile.LocalDirectory, "clip-details"));
+            Path.Combine(AppProfile.LocalDirectory, "clip-details"), preserveUpgradeBackup: true);
     }
 
     public Task<Guid> RegisterRootAsync(string directory, MediaCategory category = MediaCategory.ImportedFinished,
@@ -156,7 +161,7 @@ internal sealed partial class LibraryIndex
     {
         if (options.MaxEntries is < 1 or > 250_000 || options.MaxDepth is < 0 or > 32)
             throw new ArgumentOutOfRangeException(nameof(options));
-        var journal = new ReplayStorageJournal(_database);
+        var journal = NewReplayJournal();
         journal.RecoverIfPending();
         long storageVersion = journal.ScanVersion;
         using var connection = _database.Open();

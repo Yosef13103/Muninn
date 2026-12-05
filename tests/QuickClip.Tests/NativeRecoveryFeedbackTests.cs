@@ -13,6 +13,44 @@ namespace QuickClip.Tests;
 public sealed class NativeRecoveryFeedbackTests
 {
     [Fact]
+    public Task Quit_cancels_idle_overlap_review_and_drains_recovery_before_close()=>NativeOverlayTests.Sta(async()=>
+    {
+        const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+        var window=new NativeWindow();
+        var type=typeof(NativeWindow);
+        type.GetField("libraryReady",flags)!.SetValue(window,true);
+        var confirming=new TaskCompletionSource<NativeOverlaySession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool committed=false,closed=false;
+        window.Closed+=(_,_)=>closed=true;
+        Task? operation=null;
+        try
+        {
+            operation=(Task)type.GetMethod("RunGalleryRecoveryAsync",flags)!.Invoke(window,["Fixture review",(Func<CancellationToken,Task<bool>>)(async ct=>{
+                var accepted=await window.ShowInWindowOverlayAsync("Combine overlapping clips",420,overlay=>{
+                    overlay.AllowOutsideDismiss=()=>true;
+                    confirming.TrySetResult(overlay);
+                    return new TextBlock{Text="Fixture review"};
+                });
+                committed=accepted==true;
+                return committed;
+            })])!;
+            var overlay=await confirming.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True((bool)type.GetField("libraryMutation",flags)!.GetValue(window)!);
+            Assert.True(await window.RequestCloseAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+            await operation.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(closed);
+            Assert.False(committed);
+            Assert.Equal(false,await overlay.Completion);
+            Assert.False((bool)type.GetField("libraryMutation",flags)!.GetValue(window)!);
+        }
+        finally
+        {
+            if(!closed)type.GetMethod("DisposeWindow",flags)!.Invoke(window,null);
+            if(operation!=null)await operation.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    });
+
+    [Fact]
     public Task Jobs_observes_confirmed_work_without_opening_during_planning_or_confirmation()=>NativeOverlayTests.Sta(async()=>
     {
         const BindingFlags privateInstance=BindingFlags.Instance|BindingFlags.NonPublic;

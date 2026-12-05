@@ -49,9 +49,15 @@ internal sealed record PlaybackAudioPlan(int[] Ids, int? MixId)
         // Switching from the hidden Full Mix to editable stems can leave
         // newly selected tracks at the demuxer's read-ahead position. A real
         // 18s hybrid PCM fixture jumped from 0 to 10s without an explicit seek.
-        double? position = preservePosition && topologyChanged &&
-            double.TryParse(engine.Get("time-pos"), NumberStyles.Float, CultureInfo.InvariantCulture, out double at) &&
-            double.IsFinite(at) && at >= 0 ? at : null;
+        double? position = null;
+        if (preservePosition && topologyChanged)
+        {
+            // Reject before changing tracks if there is no position to restore.
+            if (!double.TryParse(engine.Get("time-pos"), NumberStyles.Float, CultureInfo.InvariantCulture, out double at) ||
+                !double.IsFinite(at) || at < 0)
+                return false;
+            position = at;
+        }
         bool resume = position.HasValue && engine.Get("pause") == "no";
         if (resume && !engine.Set("pause", "yes")) return false;
         // Clear the previous multichannel filter before changing its input

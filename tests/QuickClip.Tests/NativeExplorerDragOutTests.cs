@@ -60,7 +60,9 @@ public sealed class NativeExplorerDragOutTests
                 Assert.Equal(1,calls);
             }
             using(var released=MediaOwnership.Current.TryReserveVisibility([original[a].Item1,original[b].Item1]))Assert.NotNull(released);
-            Assert.Equal(3,(await session.PageAsync(0,"",true,false,"all","",default)).Total);
+            var refreshed=await session.PageAsync(0,"",true,false,"all","",default);
+            Assert.Equal(3,refreshed.Total);
+            Assert.All(refreshed.Items,item=>Assert.Equal(item.Title=="logical",item.RequiresDragPreparation));
             foreach(var (path,pair) in original){Assert.Equal(pair.Item1,MediaSource.Capture(path));Assert.Equal(pair.Item2,Hash(path));}
         }
         finally{(settings.ClipsFolder,settings.AdditionalClipSources,settings.LibraryExclusions,settings.EnableLibraryIndex)=old;}
@@ -80,7 +82,9 @@ public sealed class NativeExplorerDragOutTests
             var original=new[]{shared.Source,shared.Clip}.ToDictionary(p=>p,p=>(MediaSource.Capture(p),Hash(p)));
             settings.ClipsFolder=fixture.Root;settings.AdditionalClipSources=[];settings.LibraryExclusions=[];settings.EnableLibraryIndex=true;
             using var session=new NativeLibrarySession();
-            string id=Assert.Single((await session.PageAsync(0,"",true,false,"all","",default)).Items).Id;
+            var clip=Assert.Single((await session.PageAsync(0,"",true,false,"all","",default)).Items);
+            Assert.True(clip.RequiresDragPreparation);
+            string id=clip.Id;
             await Assert.ThrowsAsync<ExportException>(()=>session.OpenGalleryDragAsync([id],default));
             var started=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var gate=jobs.Submit(new MediaJobRequest("Fixture gate",false,[],Path.Combine(fixture.Root,"gate"),async(_,ct)=>{

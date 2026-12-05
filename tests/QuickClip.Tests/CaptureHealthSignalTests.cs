@@ -75,6 +75,44 @@ public sealed class CaptureHealthSignalTests
     }
 
     [Fact]
+    public void Shader_stall_history_does_not_keep_the_warning_red_after_healthy_delivery()
+    {
+        var signal = new CaptureHealthSignal();
+        signal.Reset(9,1000);
+        signal.Observe(9,2000,true,60,60,0);
+        Assert.True(signal.Observe(9,3000,true,5,60,5000));
+        Assert.Equal(CaptureHealthState.MissingFrames,signal.State);
+        Assert.True(signal.LastReading!.Value.SlotLoss);
+        Assert.Equal(5000L,signal.LastReading.Value.MissedSlots);
+        signal.Observe(9,4000,true,60,60,5000);
+        Assert.Contains("recovering (1/3",signal.Detail);
+        Assert.Equal(0L,signal.LastReading!.Value.MissedSlots);
+        signal.Observe(9,5000,true,60,60,5000);
+        Assert.True(signal.Observe(9,6000,true,60,60,5000));
+        Assert.Equal(CaptureHealthState.Healthy,signal.State);
+        Assert.Equal(5000L,signal.LastUnhealthyReading!.Value.MissedSlots);
+        Assert.Contains("healthy",signal.Detail);
+        signal.Reset(10,7000);
+        Assert.Null(signal.LastReading);Assert.Null(signal.LastUnhealthyReading);
+    }
+
+    [Fact]
+    public void Throughput_only_warning_is_distinguished_from_missing_slots()
+    {
+        var signal = new CaptureHealthSignal();
+        signal.Reset(11,1000);
+        signal.Observe(11,2000,true,60,60,9000);
+        signal.Observe(11,3000,true,40,60,9000);
+        Assert.True(signal.Observe(11,4000,true,40,60,9000));
+        var sample=signal.LastReading!.Value;
+        Assert.True(sample.LowThroughput);Assert.False(sample.SlotLoss);
+        Assert.Equal(0L,sample.MissedSlots);
+        Assert.Contains("below target throughput",signal.Detail);
+        signal.MarkUnavailable();
+        Assert.Null(signal.LastReading);Assert.Null(signal.LastUnhealthyReading);
+    }
+
+    [Fact]
     public void Epoch_counter_reset_and_interrupted_sampling_do_not_leak_old_warning()
     {
         var signal = new CaptureHealthSignal();

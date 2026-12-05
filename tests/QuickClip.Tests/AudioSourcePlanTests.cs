@@ -28,14 +28,17 @@ public sealed class AudioSourcePlanTests
         Assert.True(before.Equivalent(AudioRoutingPreferences.Read(settings)));
     }
 
-    [Fact]
-    public void Simple_mode_deduplicates_default_alias_and_keeps_default_selection()
+    [Theory]
+    [InlineData(false, 2)]
+    [InlineData(true, 3)]
+    public void Simple_mode_keeps_default_alias_and_explicit_selection_when_they_collide(
+        bool separateMics, int expectedAudioTracks)
     {
         var settings = new AppSettings
         {
             UseAudioEndpoints = false,
             RecordMic = true,
-            SeparateMicTracks = true,
+            SeparateMicTracks = separateMics,
             MicDeviceIds = ["", "MIC-A"]
         };
         int microphoneRequests = 0;
@@ -56,9 +59,11 @@ public sealed class AudioSourcePlanTests
 
         Assert.Equal(1, microphoneRequests);
         Assert.Null(plan.Endpoints);
-        Assert.Equal(new Microphones.Input("", "Mic (Yeti)"), Assert.Single(plan.Mics));
-        Assert.False(plan.SeparateMics);
-        Assert.Equal(2, plan.AudioTracks);
+        Assert.Collection(plan.Mics,
+            mic => Assert.Equal(new Microphones.Input("", "Mic 1"), mic),
+            mic => Assert.Equal(new Microphones.Input("MIC-A", "Mic (Yeti)"), mic));
+        Assert.Equal(separateMics, plan.SeparateMics);
+        Assert.Equal(expectedAudioTracks, plan.AudioTracks);
     }
 
     [Theory]
@@ -144,6 +149,57 @@ public sealed class AudioSourcePlanTests
         Assert.False(plan.SplitMusic);
         Assert.Equal(3, plan.AudioTracks);
         Assert.True(before.Equivalent(AudioRoutingPreferences.Read(settings)));
+    }
+
+    [Fact]
+    public void Exact_route_keeps_missing_chat_lane_and_stem_gains_across_inventory_and_preference_changes()
+    {
+        var settings = AppSettings.Parse(new AppSettings
+        {
+            UseAudioEndpoints = true,
+            RecordMic = true,
+            MicDeviceIds = [""],
+            EndpointTracks =
+            [
+                new(EndpointFlow.Playback, "render-game", "Game", DefaultMixPercent: 125),
+                new(EndpointFlow.Microphone, "capture-voice", "Mic", DefaultMixPercent: 0),
+                new(EndpointFlow.Playback, "render-chat", "Chat", DefaultMixPercent: 40)
+            ]
+        }.ToJson());
+        var plan = AudioSourcePlan.Create(settings, UnexpectedMicrophoneRequest);
+        var tracks = Assert.IsAssignableFrom<IReadOnlyList<EndpointTrack>>(plan.Endpoints);
+        AudioEndpoint[] inventory =
+        [
+            new(EndpointFlow.Playback, "render-default", "Chat", true),
+            new(EndpointFlow.Microphone, "render-chat", "Chat", false),
+            new(EndpointFlow.Microphone, "capture-voice", "Mic", false),
+            new(EndpointFlow.Playback, "RENDER-GAME", "Game", false)
+        ];
+        Assert.Equal(3, plan.AudioTracks);
+        Assert.Empty(plan.Mics);
+        Assert.Equal("RENDER-GAME", EndpointAudio.FindEndpoint(tracks[0], inventory)?.Id);
+        Assert.Equal("capture-voice", EndpointAudio.FindEndpoint(tracks[1], inventory)?.Id);
+        Assert.Null(EndpointAudio.FindEndpoint(tracks[2], inventory));
+        AudioEndpoint restored = new(EndpointFlow.Playback, "render-chat", "Chat (reconnected)", false);
+        Assert.Same(restored, EndpointAudio.FindEndpoint(tracks[2], [.. inventory, restored]));
+
+        EndpointStatus missing = new(2, EndpointFlow.Playback, EndpointStage.EndpointLookup,
+            unchecked((int)0x88890004), 0, 0, 0, 0, null, null);
+        EndpointStatus streaming = missing with
+        {
+            Stage = EndpointStage.Streaming, HResult = 0, CaptureRate = 48000, PacketCount = 1
+        };
+        Assert.Equal(missing, EndpointAudio.RunningLanes(tracks, [missing])[2].Status);
+        var recovered = EndpointAudio.RunningLanes(tracks, [streaming]);
+        Assert.Equal(streaming, recovered[2].Status);
+        Assert.Equal(["Game", "Mic", "Chat"], recovered.Select(lane => lane.Track.Label));
+
+        var preferences = EndpointAudio.MoveWithinFlow(settings.EndpointTracks, tracks[2], tracks[0], after: false);
+        preferences[0] = preferences[0] with { Label = "Discord", DefaultMixPercent = 55 };
+        var mix = RecordingAudioMix.Capture(tracks, preferences)!;
+        Assert.Equal([0, 1, 2], mix.Select(level => level.Ordinal));
+        Assert.Equal(["Game", "Mic", "Chat"], mix.Select(level => level.StreamTitle));
+        Assert.Equal([125, 0, 55], mix.Select(level => level.Percent));
     }
 
     private static IReadOnlyList<CaptureEngine.AudioDevice> UnexpectedMicrophoneRequest() =>

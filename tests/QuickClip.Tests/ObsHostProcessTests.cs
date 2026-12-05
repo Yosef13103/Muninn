@@ -10,7 +10,7 @@ namespace QuickClip.Tests;
 
 public sealed class ObsHostProcessTests(ITestOutputHelper output)
 {
-    private static readonly string HostPath = Path.Combine(AppContext.BaseDirectory, "QuickClip.ObsHost.exe");
+    private static readonly string HostPath = Path.Combine(AppContext.BaseDirectory, "Muninn.ObsHost.exe");
 
     [Fact]
     public void Private_trial_parent_entrypoints_refuse_before_window_probe_or_scratch_creation()
@@ -94,7 +94,7 @@ public sealed class ObsHostProcessTests(ITestOutputHelper output)
     [InlineData(false, "failed payload-missing obs.dll", true)]
     public void Host_refuses_an_unverified_runtime_before_it_can_be_told_to_load(bool present, string expected, bool targetControl)
     {
-        Assert.True(File.Exists(HostPath), "QuickClip.ObsHost.exe is not in the test output.");
+        Assert.True(File.Exists(HostPath), "Muninn.ObsHost.exe is not in the test output.");
         string root = NewDirectory();
         try
         {
@@ -274,7 +274,7 @@ public sealed class ObsHostProcessTests(ITestOutputHelper output)
     [InlineData("WIN-CAPTURE", 2, "failed arguments")]
     public void Host_checks_a_requested_stock_module_only_after_the_libobs_payload(string module, int exitCode, string expected)
     {
-        Assert.True(File.Exists(HostPath), "QuickClip.ObsHost.exe is not in the test output.");
+        Assert.True(File.Exists(HostPath), "Muninn.ObsHost.exe is not in the test output.");
         string root = NewDirectory();
         try
         {

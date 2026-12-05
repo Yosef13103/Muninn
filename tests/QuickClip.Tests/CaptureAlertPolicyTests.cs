@@ -51,8 +51,11 @@ public sealed class CaptureAlertPolicyTests
         var settings = new AppSettings { ClipNotificationsEnabled = false,
             ClipWindowsNotification = false, ClipOverlay = new() { Enabled = true, ImageOnly = true } };
         Assert.Equal((false, true), AppHost.CriticalCaptureChannels(settings));
+        Assert.False(AppHost.SourceWindowsNotificationAllowed(true, settings));
+        Assert.True(AppHost.SourceWindowsNotificationAllowed(false, settings));
         settings.ClipWindowsNotification = true;
         Assert.Equal((true, true), AppHost.CriticalCaptureChannels(settings));
+        Assert.True(AppHost.SourceWindowsNotificationAllowed(true, settings));
         settings.ClipOverlay = new() { Enabled = false };
         Assert.Equal((true, false), AppHost.CriticalCaptureChannels(settings));
     }

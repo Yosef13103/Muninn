@@ -518,7 +518,7 @@ namespace qc
 
         HRESULT ActivateEndpoint(EDataFlow flow, const std::wstring& deviceId, ComPtr<IAudioClient>& client,
             std::atomic<AudioStage>* stage = nullptr, QcAudioSignal* signal = nullptr,
-            ComPtr<IAudioMeterInformation>* meter = nullptr)
+            ComPtr<IAudioMeterInformation>* meter = nullptr, LegacyMicEndpointClaims::Lease* legacyMicLease = nullptr)
         {
             if (stage) *stage = AudioStage::EndpointLookup;
             ComPtr<IMMDeviceEnumerator> enumerator;
@@ -538,21 +538,20 @@ namespace qc
                 ? enumerator->GetDefaultAudioEndpoint(flow, eConsole, &device)
                 : enumerator->GetDevice(deviceId.c_str(), &device);
             if (FAILED(hr)) return hr;
-            if (!deviceId.empty() || signal)
+            std::wstring resolvedId;
+            if (!deviceId.empty() || signal || legacyMicLease)
             {
                 if (stage) *stage = AudioStage::EndpointFlow;
-                if (signal)
+                LPWSTR id = nullptr;
+                hr = device->GetId(&id);
+                if (SUCCEEDED(hr))
                 {
-                    LPWSTR id = nullptr;
-                    hr = device->GetId(&id);
-                    if (SUCCEEDED(hr))
-                    {
-                        wcsncpy_s(signal->resolvedId, id, _TRUNCATE);
-                        if (!deviceId.empty() && _wcsicmp(id, deviceId.c_str()) != 0) hr = E_INVALIDARG;
-                    }
-                    CoTaskMemFree(id);
-                    if (FAILED(hr)) return hr;
+                    if (signal) wcsncpy_s(signal->resolvedId, id, _TRUNCATE);
+                    if (!deviceId.empty() && _wcsicmp(id, deviceId.c_str()) != 0) hr = E_INVALIDARG;
+                    if (legacyMicLease) resolvedId = id;
                 }
+                CoTaskMemFree(id);
+                if (FAILED(hr)) return hr;
                 ComPtr<IMMEndpoint> endpoint;
                 EDataFlow actual = eAll;
                 hr = device.As(&endpoint);
@@ -561,6 +560,15 @@ namespace qc
                 if (signal) signal->actualFlow = actual;
                 if (actual != flow) return E_INVALIDARG;
             }
+            if (!deviceId.empty())
+            {
+                if (stage) *stage = AudioStage::EndpointLookup;
+                DWORD state = 0;
+                hr = device->GetState(&state);
+                if (FAILED(hr)) return hr;
+                if (state != DEVICE_STATE_ACTIVE) return AUDCLNT_E_DEVICE_INVALIDATED;
+            }
+            if (legacyMicLease && !legacyMicLease->TryClaim(resolvedId, deviceId.empty())) return S_FALSE;
             if (stage) *stage = AudioStage::Activate;
             if (meter)
                 signal->meterError = device->Activate(__uuidof(IAudioMeterInformation), CLSCTX_ALL, nullptr,
@@ -739,9 +747,10 @@ namespace qc
     }
 
     AudioSource::AudioSource(SourceKind kind, DWORD pid, std::wstring deviceId, int rate, std::unique_ptr<AudioSink> sink,
-        int track, bool logSignal, DWORD testDurationMs, std::optional<int64_t> isolatedProcessStarted)
+        int track, bool logSignal, DWORD testDurationMs, std::optional<int64_t> isolatedProcessStarted,
+        std::shared_ptr<LegacyMicEndpointClaims> legacyMicClaims)
         : kind_(kind), pid_(pid), deviceId_(std::move(deviceId)), rate_(rate), sink_(std::move(sink)),
-          track_(track), logSignal_(logSignal), testDurationMs_(testDurationMs)
+          track_(track), logSignal_(logSignal), testDurationMs_(testDurationMs), legacyMicClaims_(std::move(legacyMicClaims))
     {
         if (isolatedProcessStarted)
         {
@@ -763,7 +772,7 @@ namespace qc
     QcEndpointStatus AudioSource::Status() const
     {
         const auto signal = SignalStatus();
-        return { signal.flow, signal.stage, signal.error, signal.mixRate, signal.mixChannels, rate_, signal.packets,
+        return { signal.flow, signal.stage, signal.error, signal.mixRate, signal.mixChannels, signal.captureRate, signal.packets,
             signal.millisecondsSincePacket, logSignal_ ? signal.lastPeak : -1.f };
     }
 
@@ -792,6 +801,21 @@ namespace qc
         CloseHandle(stop_);
     }
 
+    namespace
+    {
+        constexpr DWORD AudioRetryDelay(DWORD previousDelay, bool failed, bool receivedPacket)
+        {
+            if (!failed || receivedPacket) return 2000;
+            return std::clamp<DWORD>(previousDelay * 2, 2000, 30000);
+        }
+
+        static_assert(AudioRetryDelay(0, true, false) == 2000);
+        static_assert(AudioRetryDelay(2000, true, false) == 4000);
+        static_assert(AudioRetryDelay(16000, true, false) == 30000);
+        static_assert(AudioRetryDelay(30000, true, true) == 2000);
+        static_assert(AudioRetryDelay(30000, true, false) == 30000);
+    }
+
     void AudioSource::Run()
     {
         stage_ = AudioStage::Com;
@@ -807,14 +831,13 @@ namespace qc
         HANDLE task = AvSetMmThreadCharacteristicsW(L"Audio", &taskIndex);
         // Keep capturing until stopped; if the device disappears (or isn't there yet), try again, backing off
         // while it keeps failing.
-        DWORD retryMs = 2000;
+        DWORD retryMs = 0;
         HRESULT lastError = S_OK;
         const ULONGLONG deadline = testDurationMs_ ? GetTickCount64() + testDurationMs_ : 0;
         while (WaitForSingleObject(stop_, 0) != WAIT_OBJECT_0)
         {
-            error_ = S_OK;
-            HRESULT hr = CaptureOnce(deadline);
-            error_ = hr;
+            bool receivedPacket = false;
+            HRESULT hr = CaptureOnce(deadline, receivedPacket);
             if (testDurationMs_)
             {
                 if (SUCCEEDED(hr)) stage_ = AudioStage::Complete;
@@ -829,7 +852,7 @@ namespace qc
             lastError = hr;
             // A strict source is one admitted activation, never a PID-based reconnect.
             if (processLease_) break;
-            retryMs = SUCCEEDED(hr) ? 2000 : std::min<DWORD>(retryMs * 2, 30000);
+            retryMs = AudioRetryDelay(retryMs, FAILED(hr), receivedPacket);
             if (WaitForSingleObject(stop_, retryMs) == WAIT_OBJECT_0) break;
         }
         if (task) AvRevertMmThreadCharacteristics(task);
@@ -837,9 +860,19 @@ namespace qc
         testFinished_ = true;
     }
 
-    HRESULT AudioSource::CaptureOnce(ULONGLONG deadline)
+    HRESULT AudioSource::CaptureOnce(ULONGLONG deadline, bool& receivedPacket)
     {
-        if (!ProcessCurrent()) return HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE);
+        const HRESULT hr = CaptureStream(deadline, receivedPacket);
+        std::lock_guard guard(signalLock_);
+        if (FAILED(hr) && stage_ == AudioStage::Streaming) stage_ = AudioStage::Read;
+        error_ = hr;
+        return hr;
+    }
+
+    HRESULT AudioSource::CaptureStream(ULONGLONG deadline, bool& receivedPacket)
+    {
+        // Release the claim after all WASAPI interfaces have been destroyed.
+        LegacyMicEndpointClaims::Lease legacyMicLease(legacyMicClaims_.get());
         ComPtr<IAudioClient> client;
         ComPtr<IAudioMeterInformation> meter;
         const bool inspect = track_ >= 0 || deadline != 0;
@@ -849,23 +882,30 @@ namespace qc
         info.actualFlow = eAll;
         info.mixError = info.meterError = E_PENDING;
         info.windowsPeak = info.maxWindowsPeak = -1;
-        if (inspect)
         {
             std::lock_guard guard(signalLock_);
-            signal_ = info;
-            lastPacketUs_ = recentPeakUs_ = 0;
+            stage_ = kind_ == SourceKind::Microphone || kind_ == SourceKind::RenderLoopback
+                ? AudioStage::EndpointLookup : AudioStage::Activate;
+            error_ = S_OK;
+            if (inspect)
+            {
+                signal_ = info;
+                lastPacketUs_ = recentPeakUs_ = 0;
+            }
         }
+        if (!ProcessCurrent()) return HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE);
         HRESULT hr;
         bool processLoopback = false;
         if (kind_ == SourceKind::Microphone || kind_ == SourceKind::RenderLoopback)
         {
             hr = ActivateEndpoint(kind_ == SourceKind::Microphone ? eCapture : eRender, deviceId_, client, &stage_,
-                inspect ? &info : nullptr, inspect ? &meter : nullptr);
+                inspect ? &info : nullptr, inspect ? &meter : nullptr, legacyMicClaims_ ? &legacyMicLease : nullptr);
             if (inspect)
             {
                 std::lock_guard guard(signalLock_);
                 signal_ = info;
             }
+            if (legacyMicClaims_ && hr == S_FALSE) return hr;
         }
         else
         {
@@ -962,7 +1002,6 @@ namespace qc
             CloseHandle(ready);
             return hr;
         }
-        error_ = S_OK;
         stage_ = AudioStage::Streaming;
         // An explicit PCM sample gets its capture interval after device startup,
         // not including endpoint negotiation/initialization. Telemetry-only tests
@@ -984,7 +1023,7 @@ namespace qc
             if (signaled == WAIT_OBJECT_0) break;
             if (signaled == WAIT_FAILED) { hr = HRESULT_FROM_WIN32(GetLastError()); break; }
             UINT32 packetFrames = 0;
-            while ((!deadline || !stopped()) && SUCCEEDED(hr = capture->GetNextPacketSize(&packetFrames)) && packetFrames > 0)
+            while (!stopped() && SUCCEEDED(hr = capture->GetNextPacketSize(&packetFrames)) && packetFrames > 0)
             {
                 BYTE* data = nullptr;
                 UINT32 frames = 0;
@@ -1036,10 +1075,14 @@ namespace qc
                     hr = HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE);
                     break;
                 }
-                if (sink_) sink_->Push(samples, frames, timeUs, first || discontinuity);
-                first = false;
+                if (frames > 0)
+                {
+                    if (sink_) sink_->Push(samples, frames, timeUs, first || discontinuity);
+                    first = false;
+                }
                 hr = capture->ReleaseBuffer(frames);
                 if (FAILED(hr)) break;
+                receivedPacket |= frames > 0;
             }
             if (FAILED(hr)) break;
             const int64_t now = inspect ? NowUs() : 0;
@@ -1056,7 +1099,6 @@ namespace qc
         }
         client->Stop();
         CloseHandle(ready);
-        if (FAILED(hr)) stage_ = AudioStage::Read;
         return FAILED(hr) ? hr : S_OK;
     }
 

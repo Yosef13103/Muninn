@@ -189,13 +189,43 @@ public sealed class CaptureSourcePolicyTests
     }
 
     [Fact]
-    public void Automatic_labels_state_the_actual_scope_and_only_an_available_hook()
+    public void Automatic_settings_describe_the_missing_choice_on_each_os()
     {
-        Assert.Equal("Automatic (game window only)", CaptureSourcePolicy.AutomaticSourceLabel(true, false));
-        Assert.Equal("Automatic (individually authorized display)", CaptureSourcePolicy.AutomaticSourceLabel(false, false));
-        Assert.Contains("OBS game hook", CaptureSourcePolicy.AutomaticSourceLabel(true, true));
-        Assert.Contains("never records the whole display", CaptureSourcePolicy.AutomaticSourceNote(true));
-        Assert.Contains("border", CaptureSourcePolicy.AutomaticSourceNote(false));
+        Assert.Contains("exact game window", CaptureSourcePolicy.AutomaticSourceNote(true));
+        Assert.Contains("Windows border", CaptureSourcePolicy.AutomaticSourceNote(true));
+        Assert.Contains("individually allowed display", CaptureSourcePolicy.AutomaticSourceNote(false));
+        Assert.Contains("unavailable", CaptureSourcePolicy.AutomaticSourceNote(false));
+    }
+
+    [Theory]
+    [InlineData(null, true, 1)]
+    [InlineData(null, false, 2)]
+    [InlineData(0, true, 0)]
+    [InlineData(1, false, 0)]
+    [InlineData(1, true, 1)]
+    [InlineData(2, false, 2)]
+    [InlineData(2, true, 2)]
+    [InlineData(99, true, 0)]
+    public void Automatic_fallback_resolves_only_supported_selection(int? choice, bool win11, int expected)
+    {
+        Assert.Equal((AutomaticObsFallback)expected, CaptureSourcePolicy.ResolveAutomaticObsFallback((AutomaticObsFallback?)choice, win11));
+    }
+
+    [Fact]
+    public void Legacy_window_policy_never_implies_whole_display_permission()
+    {
+        var s = new AppSettings { RecordingEnabled = true, AllowRecordingDisplaysByDefault = true };
+        Assert.True(CaptureSourcePolicy.AllowsGameDisplay(s, "A", true));
+        Assert.True(CaptureSourcePolicy.MayContinueAutomaticObsFallback(s, "A", AutomaticObsFallback.GameWindow, true, false));
+        Assert.False(CaptureSourcePolicy.MayContinueAutomaticObsFallback(s, "A", AutomaticObsFallback.WholeDisplay, true, false));
+        s.AutomaticObsFallback = AutomaticObsFallback.WholeDisplay;
+        Assert.False(CaptureSourcePolicy.AllowsGameDisplay(s, "A", true));
+        Assert.False(CaptureSourcePolicy.MayContinueAutomaticObsFallback(s, "A", AutomaticObsFallback.WholeDisplay, true, false));
+        s.AllowedRecordingDisplays = ["A"];
+        Assert.True(CaptureSourcePolicy.MayContinueAutomaticObsFallback(s, "A", AutomaticObsFallback.WholeDisplay, false, false));
+        Assert.False(CaptureSourcePolicy.MayContinueAutomaticObsFallback(s, "A", AutomaticObsFallback.WholeDisplay, false, true));
+        s.ExcludedGameDisplays = ["A"];
+        Assert.False(CaptureSourcePolicy.MayContinueAutomaticObsFallback(s, "A", AutomaticObsFallback.WholeDisplay, false, false));
     }
 
     [Theory]
@@ -312,6 +342,8 @@ public sealed class CaptureSourcePolicyTests
         Assert.False((receipt with { FirstSourceId = 3 }).SpansCaptureEpochs);
         Assert.Equal("Game window (Windows Graphics Capture)",
             (receipt with { DesktopSource = null, GameWindowSource = true, FirstSourceId = 3 }).SourceDescription);
+        Assert.Equal("Game window (OBS Game Capture)",
+            (receipt with { DesktopSource = null, GameWindowSource = true, ObsGameWindowSource = true, FirstSourceId = 3 }).SourceDescription);
     }
     [Fact]
     public void Display_exclusions_restrict_an_existing_grant_without_creating_one()

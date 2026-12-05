@@ -8,12 +8,12 @@ internal enum ThemeChoice { Dark, Amoled, Slate, Light, Custom, Broadcast }
 internal enum ThemeColor
 {
     Background, Surface, ElevatedSurface, Sidebar, Border, PrimaryText, SecondaryText, Accent, AccentHover,
-    Selection, Success, Warning, Danger, Disabled, OverlayBackground,
+    Selection, Success, Warning, Danger, Disabled, OverlayBackground, Header,
 }
 
 internal static class ThemePalette
 {
-    internal static readonly ThemeColor[] Colors = Enum.GetValues<ThemeColor>();
+    internal static readonly ThemeColor[] Colors = Enum.GetValues<ThemeColor>().Where(role => role != ThemeColor.Header).ToArray();
 
     private static readonly IReadOnlyDictionary<ThemeColor, Color> Dark = Make(
         "#181A1F #202329 #282C34 #14161A #545C69 #F3F5F8 #B0B8C5 #83B9FF #A8CDFF #303D50 #62D9A0 #F6C76E #FF828B #777F8D #22262D");
@@ -46,17 +46,23 @@ internal static class ThemePalette
 
     internal static string Hex(Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
 
+    internal const double TextContrastMinimum = 4.5;
+    internal const double SignalContrastMinimum = 3;
+    internal static readonly ThemeColor[] TextRoles = [ThemeColor.PrimaryText, ThemeColor.SecondaryText];
+    internal static readonly ThemeColor[] TextSurfaces = [ThemeColor.Background, ThemeColor.Surface, ThemeColor.ElevatedSurface,
+        ThemeColor.Sidebar, ThemeColor.Selection, ThemeColor.OverlayBackground];
+    internal static readonly ThemeColor[] SurfaceSignals = [ThemeColor.Accent, ThemeColor.Success, ThemeColor.Warning, ThemeColor.Danger];
+
     internal static IEnumerable<string> ReadabilityWarnings(IReadOnlyDictionary<ThemeColor, Color> palette)
     {
-        foreach (var surface in new[] { ThemeColor.Background, ThemeColor.Surface, ThemeColor.ElevatedSurface,
-                     ThemeColor.Sidebar, ThemeColor.Selection, ThemeColor.OverlayBackground })
+        foreach (var surface in TextSurfaces)
         {
-            foreach (var text in new[] { ThemeColor.PrimaryText, ThemeColor.SecondaryText })
-                if (Contrast(palette[text], palette[surface]) < 4.5)
+            foreach (var text in TextRoles)
+                if (Contrast(palette[text], palette[surface]) < TextContrastMinimum)
                     yield return $"{text} on {surface} is below 4.5:1.";
         }
-        foreach (var signal in new[] { ThemeColor.Accent, ThemeColor.Success, ThemeColor.Warning, ThemeColor.Danger })
-            if (Contrast(palette[signal], palette[ThemeColor.Surface]) < 3)
+        foreach (var signal in SurfaceSignals)
+            if (Contrast(palette[signal], palette[ThemeColor.Surface]) < SignalContrastMinimum)
                 yield return $"{signal} on Surface is below 3:1.";
     }
 

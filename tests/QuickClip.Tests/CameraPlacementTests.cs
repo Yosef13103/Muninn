@@ -5,6 +5,93 @@ namespace QuickClip.Tests;
 /// <summary>Pixel editing over the fractions the capture engine consumes. Pure arithmetic; no devices.</summary>
 public sealed class CameraPlacementTests
 {
+    [Fact]
+    public void Match_format_uses_source_pixels_and_preserves_anchored_offsets()
+    {
+        var canvas = new CameraCanvas(1920, 1080);
+        var anchor = new CameraAnchor(CameraEdge.End, CameraEdge.End);
+        var original = CameraPlacement.Place(new CameraOptions(), canvas, anchor, 24, 16);
+        var matched = CameraPlacement.MatchFormat(original, canvas, anchor, 641, 360);
+
+        Assert.Equal(641d / 360, matched.Width * canvas.Width / (matched.Height * canvas.Height), 10);
+        Assert.Equal(original.Width, matched.Width);
+        Assert.Equal(24, CameraPlacement.OffsetX(matched, canvas, anchor.Horizontal));
+        Assert.Equal(16, CameraPlacement.OffsetY(matched, canvas, anchor.Vertical));
+        Assert.Equal(original, CameraPlacement.MatchFormat(original, canvas, anchor, 0, 0));
+    }
+
+    [Theory]
+    [InlineData(1080, 1920)]
+    [InlineData(1440, 1080)]
+    [InlineData(2560, 1080)]
+    public void Alternate_canvas_preserves_overlay_pixels_and_edge_offsets_where_they_fit(int width, int height)
+    {
+        var recording = new CameraCanvas(1920, 1080);
+        var alternate = new CameraCanvas(width, height);
+        var anchor = new CameraAnchor(CameraEdge.End, CameraEdge.End);
+        var original = CameraPlacement.Place(new CameraOptions(), recording, anchor, 24, 16);
+        var projected = CameraPlacement.Illustrate(original, recording, alternate, anchor);
+        var baseline = CameraPlacement.Pixels(original, recording);
+        var expected = new CameraPixels(width - baseline.Width - 24, height - baseline.Height - 16,
+            baseline.Width, baseline.Height);
+
+        Assert.Equal(expected, CameraPlacement.Pixels(projected, alternate));
+        Assert.Equal(original.Enabled, projected.Enabled);
+    }
+    [Fact]
+    public void Transform_handles_preserve_axes_center_and_proportions_at_bounds()
+    {
+        var start = new CameraOptions { X = .25, Y = .2, Width = .3, Height = .4 };
+        foreach (int x in new[] { -1, 0, 1 })
+        foreach (int y in new[] { -1, 0, 1 })
+        foreach (bool centered in new[] { false, true })
+        foreach (bool proportional in new[] { false, true })
+        {
+            if (x == 0 && y == 0) continue;
+            foreach (double distance in new[] { -.8, -.04, .03, 2 })
+            {
+                var next = CameraPlacement.Transform(start, x, y, x * distance, y * distance * .6, proportional, centered);
+                AssertEngineSafe(next, CameraCanvas.Reference);
+                if (x == 0) Assert.Equal((start.X, start.Width), (next.X, next.Width));
+                if (y == 0) Assert.Equal((start.Y, start.Height), (next.Y, next.Height));
+                if (x != 0 && y != 0 && proportional) Assert.Equal(start.Width / start.Height, next.Width / next.Height, 9);
+                if (centered)
+                {
+                    Assert.Equal(start.X + start.Width / 2, next.X + next.Width / 2, 9);
+                    Assert.Equal(start.Y + start.Height / 2, next.Y + next.Height / 2, 9);
+                }
+                else
+                {
+                    if (x < 0) Assert.Equal(start.X + start.Width, next.X + next.Width, 9);
+                    if (x > 0) Assert.Equal(start.X, next.X, 9);
+                    if (y < 0) Assert.Equal(start.Y + start.Height, next.Y + next.Height, 9);
+                    if (y > 0) Assert.Equal(start.Y, next.Y, 9);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void Editable_projection_preserves_pixel_shape_and_round_trips_travel()
+    {
+        var start = new CameraOptions { X = .2, Y = .3, Width = .3, Height = .2 };
+        foreach (var actual in Canvases)
+        foreach (var alternate in Canvases)
+        {
+            var projected = CameraPlacement.ProjectEditable(start, actual, alternate);
+            Assert.Equal(start.Width * actual.Width / (start.Height * actual.Height),
+                projected.Width * alternate.Width / (projected.Height * alternate.Height), 9);
+            Assert.InRange(projected.X + projected.Width, 0, 1.00000001);
+            Assert.InRange(projected.Y + projected.Height, 0, 1.00000001);
+            if (projected.Width < 1) Assert.Equal(start.X, CameraPlacement.MapTravel(projected.X, projected.Width, start.Width), 9);
+            if (projected.Height < 1) Assert.Equal(start.Y, CameraPlacement.MapTravel(projected.Y, projected.Height, start.Height), 9);
+        }
+        var natural = CameraPlacement.NaturalSize(start, new(1080, 1920), 1920, 1080);
+        Assert.Equal(1920d / 1080, natural.Width * 1080 / (natural.Height * 1920), 9);
+        Assert.Equal(1, natural.Width, 9);
+        AssertEngineSafe(natural, new(1080, 1920));
+    }
+
     private static readonly CameraCanvas[] Canvases =
     [
         new(1920, 1080), new(2560, 1440), new(3440, 1440), new(2560, 1072), new(1280, 720),

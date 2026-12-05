@@ -366,7 +366,27 @@ float4 PS(Vertex v) : SV_Target { return float4(Camera.Sample(LinearClamp, v.uv 
         if (!overlay.Composite(device.Get(), context.Get(), base.Get(), 0, output.Get(), 0, camera) ||
             !check(output.Get(), green, 4, 4) || !check(output.Get(), red, 7, 7) ||
             !check(output.Get(), blue, 3, 5) || !check(base.Get(), blue, 6, 6)) return -__LINE__;
-        camera.layout.mirror = camera.layout.crop = 0;
+        // Match the actual 2:1 camera aspect on an asymmetric, non-corner
+        // output rectangle. Check the complete pixel mask, not just a sample.
+        camera.layout = {0.25f, 0.125f, 0.5f, 0.25f, 0, 0};
+        const auto checkMask = [&]() {
+            context->CopyResource(staging.Get(), output.Get());
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) return false;
+            bool valid = true;
+            for (UINT y = 0; y < height; ++y)
+            {
+                const auto* row = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(mapped.pData) + mapped.RowPitch * y);
+                for (UINT x = 0; x < width; ++x)
+                    valid = valid && ((row[x] != blue) == (x >= 2 && x < 6 && y >= 1 && y < 3));
+            }
+            context->Unmap(staging.Get(), 0);
+            return valid;
+        };
+        if (!overlay.Composite(device.Get(), context.Get(), base.Get(), 0, output.Get(), 0, camera) || !checkMask()) return -__LINE__;
+        camera.layout.crop = 1;
+        if (!overlay.Composite(device.Get(), context.Get(), base.Get(), 0, output.Get(), 0, camera) || !checkMask()) return -__LINE__;
+        camera.layout = {0.5f, 0.5f, 0.5f, 0.5f, 0, 0};
         camera.pixels = nullptr;
         if (overlay.Composite(device.Get(), context.Get(), base.Get(), 0, output.Get(), 0, camera) ||
             !check(base.Get(), blue, 6, 6)) return -__LINE__;

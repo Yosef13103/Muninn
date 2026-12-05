@@ -13,20 +13,15 @@ internal sealed partial class NativeSettingsView
     internal sealed record ManualTargetChoice(string Label, string? Identity, bool Selectable = true);
     internal static (ManualTargetChoice[] Choices, int Selected) ManualTargetChoices(AppSettings settings, IReadOnlyList<MonitorInfo> displays)
     {
-        var choices = new List<ManualTargetChoice> { new("No preferred display", null) };
-        var selected = CaptureSourcePolicy.StoredManualTarget(settings, displays);
-        int index = 0;
+        var choices = new List<ManualTargetChoice>();
+        var selected = CaptureSourcePolicy.ResolveManualDefault(settings, displays);
+        int index = -1;
         foreach (var display in displays)
         {
             if (display.CaptureIdentity is not { } id || Monitors.FindPhysicalDisplay(displays, id) != display) continue;
             bool allowed = CaptureSourcePolicy.HasExplicitDisplayPermission(settings, id);
             choices.Add(new(display.Label + (allowed ? "" : " (not allowed)"), id, allowed));
             if (display == selected) index = choices.Count - 1;
-        }
-        if (index == 0 && AppHost.HasManualTargetPreference(settings))
-        {
-            choices.Add(new("Saved display disconnected or ambiguous", null, false));
-            index = choices.Count - 1;
         }
         return (choices.ToArray(), index);
     }
@@ -100,7 +95,9 @@ internal sealed partial class NativeSettingsView
             if (busy || status is not { } current || !(current.CanStart || current.CanStop)) return;
             await RefreshAsync(() => App.Host!.RequestManualDesktopAsync(current.CanStart));
         };
-        DisplaySelectionChanged += () => { if (VisibleNow()) _ = RefreshAsync(); };
+        void RefreshSelection() { if (VisibleNow()) _ = RefreshAsync(); }
+        DisplaySelectionChanged += RefreshSelection;
+        ManualDefaultChanged += RefreshSelection;
         Action<RecorderState> changed = state => Dispatcher.BeginInvoke(new Action(() =>
         {
             var observed = (state.Mode, state.Running, state.ReadyEpoch.HasValue, state.Error, settings.RecordingEnabled, settings.DesktopCaptureEnabled, settings.ManualDesktopPolicyRevision);

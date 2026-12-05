@@ -73,6 +73,15 @@ public sealed class LibraryGameStatisticsTests
             Assert.Equal(4,first.ThisMonth);Assert.Equal(4,first.ThisYear);
             Assert.Equal(when.AddDays(1).ToString("yyyy-MM-dd"),first.TopDay);Assert.Equal(2,first.TopDayCount);
             Assert.Equal(when.ToString("yyyy-MM"),first.TopMonth);Assert.Equal(4,first.TopMonthCount);
+            var facets=QuickClip.Web.NativeDiskOrganization.Build(clips,[root],default);
+            var folder=Assert.Single(facets,f=>f.Directory==gameA);
+            var source=Assert.Single(facets,f=>f.Depth==0);
+            var aStats=await service.DiskFolderStatisticsAsync(folder.Id,"physical-folder",settings,default);
+            var allStats=await service.DiskFolderStatisticsAsync(source.Id,"disk-folder",settings,default);
+            Assert.Equal("physical-folder",aStats.FolderKind);Assert.Equal(first.Count,aStats.Count);
+            Assert.Equal(first.UniqueBytes,aStats.UniqueBytes);Assert.Equal(first.LogicalBytes,aStats.LogicalBytes);Assert.False(aStats.Partial);
+            Assert.Equal("disk-folder",allStats.FolderKind);Assert.Equal(merged.Count,allStats.Count);
+            Assert.Equal(merged.UniqueBytes,allStats.UniqueBytes);Assert.Equal(merged.LogicalBytes,allStats.LogicalBytes);Assert.False(allStats.Partial);
             Assert.Equal(first.Count,(await service.PageAsync(new(0,1,"",true,false,"game-id","steam:220"),1,default)).Total);
             Assert.Equal(second.Count,(await service.PageAsync(new(0,100,"",true,false,"game-id","steam:400"),1,default)).Total);
             for(int i=0;i<originals.Length;i++)

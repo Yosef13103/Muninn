@@ -383,7 +383,8 @@ internal sealed partial class NativeSettingsView
             await Run(async () =>
             {
                 var outcome = await ApplyTimingSamplingAsync(current.SamplingRequested, requested,
-                    () => access.Confirm("Change timing sampling?",
+                    () => current.State?.Running != true || current.Stats is { BufferSeconds: <= 0 } ? Task.FromResult(true) :
+                        access.Confirm("Change timing sampling?",
                         "If recording is active, changing timing sampling restarts recording and discards unsaved replay. Save any replay you want to keep first.",
                         "Apply change", true, "ConfirmRecordingTimingSampling"),
                     () => Admitted() && access.Current(), access.SaveTiming);

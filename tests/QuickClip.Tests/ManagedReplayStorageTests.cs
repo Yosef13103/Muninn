@@ -204,6 +204,28 @@ public sealed class ManagedReplayStorageTests : IDisposable
     }
 
     [Fact]
+    public void Managed_publication_scratch_is_only_the_last_forward_move_and_recovers_without_legacy_directory()
+    {
+        var original=Media("original.mkv");
+        string retained=ReplayStorageJournal.AllocateManaged(_root,original.Path);
+        string storage=Path.GetDirectoryName(retained)!;
+        var scratch=Media(Path.GetRelativePath(_root,Path.Combine(storage,".quickclip-tmp-"+Guid.NewGuid().ToString("N")+".mp4")),"generated output");
+        string output=Path.Combine(_root,"published.mp4");
+        Assert.False(ReplayStorageJournal.IsRecordedRetentionPath(_root,scratch.Path));
+        RejectsBeforeMoving(new(Guid.NewGuid(),true,[new(_root,original,scratch.Path)]));
+        RejectsBeforeMoving(new(Guid.NewGuid(),true,[new(_root,scratch,output),new(_root,original,retained)]));
+        RejectsBeforeMoving(new(Guid.NewGuid(),false,[new(_root,scratch,output)]));
+        var journal=Journal();
+        journal.Apply(new(Guid.NewGuid(),true,[new(_root,original,retained),new(_root,scratch,output)]),default);
+        Assert.False(File.Exists(original.Path));
+        (scratch with {Path=output}).Verify();
+        Journal().RecoverIfPending();
+        original.Verify();
+        Assert.False(File.Exists(output));Assert.False(File.Exists(scratch.Path));Assert.False(File.Exists(retained));
+        Assert.False(Journal().Pending);
+        Assert.False(Directory.Exists(Path.Combine(_root,ReplayStorageJournal.Folder)));
+    }
+    [Fact]
     public void Collision_shared_identity_and_changed_hash_roll_back_without_losing_bytes()
     {
         var first = Media("first.mkv", "first fixture");

@@ -220,7 +220,8 @@ public sealed class GuidedSetupRenderTests
                 settings.RecordMonitorIdentity = null;
                 field.SetValue(view, monitors);
                 render.Invoke(view, []);
-                Assert.True(((System.Windows.Controls.RadioButton)view.FindName("NoManualDefaultButton")!).IsChecked);
+                Assert.Null(view.FindName("NoManualDefaultButton"));
+                Assert.Equal("synthetic-a", QuickClip.Shell.AppHost.ResolveManualTarget(settings, monitors)?.CaptureIdentity);
                 SaveFrame(view, Path.Combine(output, "two-monitors-no-default.png"));
                 field.SetValue(view, monitors[..1]);
                 render.Invoke(view, []);

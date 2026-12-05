@@ -33,6 +33,37 @@ internal static class CameraPlacement
         Round(options.X * canvas.Width), Round(options.Y * canvas.Height),
         Round(options.Width * canvas.Width), Round(options.Height * canvas.Height));
 
+    internal static CameraOptions MatchFormat(CameraOptions options, CameraCanvas canvas, CameraAnchor anchor,
+        int formatWidth, int formatHeight)
+    {
+        if (formatWidth <= 0 || formatHeight <= 0) return options;
+        double ratio = (double)formatWidth * canvas.Height / ((double)formatHeight * canvas.Width);
+        double minimum = CameraOptions.MinimumSize;
+        double minWidth = Math.Max(minimum, minimum * ratio);
+        double maxWidth = Math.Min(1, ratio);
+        if (minWidth > maxWidth) return options;
+        double width = Math.Clamp(options.Width, minWidth, maxWidth);
+        return ResizeFraction(options, anchor, width, width / ratio);
+    }
+
+    /// <summary>Illustrate the same output-pixel size and edge offsets on another canvas, fitting if needed.</summary>
+    internal static CameraOptions Illustrate(CameraOptions options,
+        CameraCanvas recording, CameraCanvas illustration, CameraAnchor anchor)
+    {
+        var pixels = Pixels(options, recording);
+        double scale = Math.Min(1, Math.Min(illustration.Width / (double)pixels.Width,
+            illustration.Height / (double)pixels.Height));
+        double width = pixels.Width * scale / illustration.Width;
+        double height = pixels.Height * scale / illustration.Height;
+        return (options with
+        {
+            X = Math.Clamp(Position(anchor.Horizontal, OffsetX(options, recording, anchor.Horizontal), width, illustration.Width), 0, Math.Max(0, 1 - width)),
+            Y = Math.Clamp(Position(anchor.Vertical, OffsetY(options, recording, anchor.Vertical), height, illustration.Height), 0, Math.Max(0, 1 - height)),
+            Width = width,
+            Height = height,
+        });
+    }
+
     /// <summary>The centre when exactly centred, otherwise the nearer edge.</summary>
     internal static CameraAnchor Anchor(CameraOptions options, CameraCanvas canvas) => new(
         Edge(options.X, options.Width, canvas.Width), Edge(options.Y, options.Height, canvas.Height));
@@ -97,8 +128,14 @@ internal static class CameraPlacement
     /// is measured outward from them, and a centred axis grows on both sides.
     /// </summary>
     internal static CameraOptions SizeTo(CameraOptions options, CameraCanvas canvas, CameraAnchor anchor,
-        double width, double height)
+        double width, double height, bool lockAspect = false)
     {
+        if (lockAspect)
+        {
+            double sx = width / options.Width, sy = height / options.Height;
+            double scale = Math.Abs(sx - 1) >= Math.Abs(sy - 1) ? sx : sy;
+            return ScaleLocked(options, anchor, scale);
+        }
         double Fit(double size, double position, double current, CameraEdge edge, int pixels)
         {
             double largest = edge switch
@@ -113,6 +150,102 @@ internal static class CameraPlacement
         return ResizeFraction(options, anchor,
             Fit(width, options.X, options.Width, anchor.Horizontal, canvas.Width),
             Fit(height, options.Y, options.Height, anchor.Vertical, canvas.Height));
+    }
+
+    // Transform handles use signs (-1 left/top, +1 right/bottom, 0 untouched).
+    // Work in the real recording's fractions, even when a different preview is shown.
+    internal static CameraOptions Transform(CameraOptions start, int horizontal, int vertical,
+        double dx, double dy, bool proportional, bool centered)
+    {
+        if (!double.IsFinite(dx) || !double.IsFinite(dy)) return start;
+        double Max(double position, double size, int direction) => direction == 0 ? size :
+            centered ? 2 * Math.Min(position + size / 2, 1 - position - size / 2) :
+            direction < 0 ? position + size : 1 - position;
+        double maxW = Math.Max(start.Width, Max(start.X, start.Width, horizontal));
+        double maxH = Math.Max(start.Height, Max(start.Y, start.Height, vertical));
+        double factor = centered ? 2 : 1;
+        double w = start.Width + dx * horizontal * factor;
+        double h = start.Height + dy * vertical * factor;
+        if (proportional && horizontal != 0 && vertical != 0)
+        {
+            double sx = w / start.Width, sy = h / start.Height;
+            double scale = Math.Abs(sx - 1) >= Math.Abs(sy - 1) ? sx : sy;
+            scale = Math.Clamp(scale, Math.Max(CameraOptions.MinimumSize / start.Width,
+                CameraOptions.MinimumSize / start.Height), Math.Min(maxW / start.Width, maxH / start.Height));
+            w = start.Width * scale;
+            h = start.Height * scale;
+        }
+        else
+        {
+            w = Math.Clamp(w, CameraOptions.MinimumSize, maxW);
+            h = Math.Clamp(h, CameraOptions.MinimumSize, maxH);
+        }
+        double Place(double position, double before, double after, int direction) =>
+            direction == 0 ? position : centered ? position + (before - after) / 2 :
+                direction < 0 ? position + before - after : position;
+        return (start with { X = Place(start.X, start.Width, w, horizontal),
+            Y = Place(start.Y, start.Height, h, vertical), Width = w, Height = h }).Normalized();
+    }
+
+    // Keep the pixel dimensions (uniformly fit if necessary), and map the available
+    // travel interval continuously. A flush edge or centered placement stays exact.
+    // Unlike an edge-offset projection, this is invertible for movement across center.
+    internal static CameraOptions ProjectEditable(CameraOptions options, CameraCanvas recording, CameraCanvas preview)
+    {
+        if (recording == preview) return options;
+        double width = options.Width * recording.Width, height = options.Height * recording.Height;
+        double fit = Math.Min(1, Math.Min(preview.Width / width, preview.Height / height));
+        double w = width * fit / preview.Width, h = height * fit / preview.Height;
+        return options with { X = MapTravel(options.X, options.Width, w),
+            Y = MapTravel(options.Y, options.Height, h), Width = w, Height = h };
+    }
+
+    // Apply resize in output geometry, then keep the active preview's opposing
+    // handle (or center) stationary where it fits. The inverse travel mapping
+    // makes the committed recording rectangle project to that same location.
+    internal static CameraOptions TransformPreview(CameraOptions start, CameraCanvas recording,
+        CameraCanvas preview, int horizontal, int vertical, double dx, double dy,
+        bool proportional, bool centered)
+    {
+        var projected = ProjectEditable(start, recording, preview);
+        double fit = projected.Width * preview.Width / (start.Width * recording.Width);
+        var result = Transform(start, horizontal, vertical,
+            dx * preview.Width / (recording.Width * fit),
+            dy * preview.Height / (recording.Height * fit), proportional, centered);
+        if (recording == preview || result == start) return result;
+        var next = ProjectEditable(result, recording, preview);
+        double Position(double position, double before, double after, int direction) =>
+            direction == 0 ? position : centered ? position + (before - after) / 2 :
+                direction < 0 ? position + before - after : position;
+        return (result with
+        {
+            X = horizontal == 0 || next.Width >= 1 ? result.X :
+                MapTravel(Position(projected.X, projected.Width, next.Width, horizontal), next.Width, result.Width),
+            Y = vertical == 0 || next.Height >= 1 ? result.Y :
+                MapTravel(Position(projected.Y, projected.Height, next.Height, vertical), next.Height, result.Height),
+        }).Normalized();
+    }
+
+    internal static double MapTravel(double position, double fromSize, double toSize) =>
+        fromSize >= 1 ? 0 : Math.Clamp(position / (1 - fromSize), 0, 1) * Math.Max(0, 1 - toSize);
+
+    internal static CameraOptions NaturalSize(CameraOptions options, CameraCanvas canvas, int formatWidth, int formatHeight)
+    {
+        if (formatWidth <= 0 || formatHeight <= 0) return options;
+        double w = formatWidth / (double)canvas.Width, h = formatHeight / (double)canvas.Height;
+        double maximum = Math.Min(1 / w, 1 / h);
+        double minimum = Math.Max(CameraOptions.MinimumSize / w, CameraOptions.MinimumSize / h);
+        if (minimum > maximum) return options;
+        double fit = Math.Clamp(1, minimum, maximum);
+        return ResizeFraction(options, new(CameraEdge.Center, CameraEdge.Center), w * fit, h * fit);
+    }
+
+    internal static CameraOptions ScaleLocked(CameraOptions options, CameraAnchor anchor, double scale)
+    {
+        double min = Math.Max(CameraOptions.MinimumSize / options.Width, CameraOptions.MinimumSize / options.Height);
+        double max = Math.Min(1 / options.Width, 1 / options.Height);
+        scale = Math.Clamp(scale, min, max);
+        return ResizeFraction(options, anchor, options.Width * scale, options.Height * scale);
     }
 
     private static CameraOptions ResizeFraction(CameraOptions options, CameraAnchor anchor, double width, double height)

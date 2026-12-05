@@ -1,0 +1,36 @@
+<Project>
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>obj/OwnedWindowCaptureAdapter/</BaseIntermediateOutputPath>
+    <BaseOutputPath>bin/OwnedWindowCaptureAdapter/</BaseOutputPath>
+  </PropertyGroup>
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>MuninnNativeE2E</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants>$(DefineConstants);OWNED_WINDOW_CAPTURE_ADAPTER</DefineConstants>
+    <StartupObject Condition="'$(OwnedCaptureBrokerStartup)' == ''">Program</StartupObject>
+    <StartupObject Condition="'$(OwnedCaptureBrokerStartup)' != ''">$(OwnedCaptureBrokerStartup)</StartupObject>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode>true</RestoreLockedMode>
+    <NuGetLockFilePath>$(MSBuildThisFileDirectory)packages.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" Exclude="$(OwnedCaptureBrokerSource)" />
+    <Compile Include="$(OwnedCaptureBrokerSource)" Condition="'$(OwnedCaptureBrokerSource)' != ''" />
+    <PackageReference Include="FlaUI.UIA3" Version="[5.0.0]" />
+    <Reference Include="Muninn"><HintPath>$(PackageBin)/Muninn.dll</HintPath><Private>true</Private></Reference>
+  </ItemGroup>
+  <Target Name="CheckOwnedCaptureBuildInputs" BeforeTargets="ResolveReferences">
+    <Error Condition="'$(PackageBin)' == '' Or !Exists('$(PackageBin)/Muninn.dll')"
+           Text="Explicit reviewed Personal PackageBin is required." />
+    <Error Condition="('$(OwnedCaptureBrokerSource)' == '' And '$(OwnedCaptureBrokerStartup)' != '') Or ('$(OwnedCaptureBrokerSource)' != '' And '$(OwnedCaptureBrokerStartup)' == '')"
+           Text="Supply both the compiled broker source and its startup class, or neither." />
+  </Target>
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+</Project>

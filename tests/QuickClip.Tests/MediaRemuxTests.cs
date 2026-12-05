@@ -308,7 +308,7 @@ public sealed class MediaRemuxTests(MediaFixture media)
             MediaRemuxVerification.VerifyAsync(candidate.Info, unrepaired, default));
         Assert.Contains("audio track 1 boundaries changed", rejected.Message);
         string unrepairedHash = Hash(unrepaired);
-        Assert.Throws<ExportException>(() => MediaRemuxAacEdits.Apply(unrepaired, [new(0, 141, 0)], default));
+        Assert.Throws<ExportException>(() => MediaRemuxAacEdits.Apply(unrepaired, [new(0, 141, 0, 0)], default));
         Assert.Equal(unrepairedHash, Hash(unrepaired));
 
         var jobs = new MediaJobs(new MediaOwnership(), () => 1);
@@ -344,31 +344,153 @@ public sealed class MediaRemuxTests(MediaFixture media)
         finally { await jobs.StopAsync(); }
     }
 
-    [Fact]
-    public async Task Native_aac_offset_outside_supported_edit_fails_without_publication()
+    [Theory]
+    [InlineData("libx264", 1_000_000L)]
+    [InlineData("libx265", 1_000_000L)]
+    [InlineData("libx264", 2_000_000L)]
+    [InlineData("libx264", 7_000_000L)]
+    public async Task Native_aac_offset_preserves_packet_clock_stems_and_pcm(string encoder, long firstUs)
     {
-        string source = media.Out("remux-offset-aac.mkv");
-        var span = ReplayOverlapMediaTests.Snapshot(media.TwoTracks, source, 1_000_000, 3_000_000);
-        string proof = SharedReplayStore.ProofPath(source);
+        string key = $"{encoder}-{firstUs}";
+        string master = media.Out($"remux-offset-master-{key}.mp4");
+        string root = Directory.CreateDirectory(media.Out($"remux-offset-library-{key}")).FullName;
+        string source = Path.Combine(root, "original.mkv");
+        string db = media.Out($"remux-offset-{key}.sqlite3");
+        var catalog = new ReplaySegmentCatalog(db + ".sources.sqlite3");
+        string proof = catalog.ReserveProofPath();
+        await MediaFixture.Run(["-f", "lavfi", "-i", "testsrc2=size=96x64:rate=30:duration=10",
+            "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000:duration=10",
+            "-f", "lavfi", "-i", "sine=frequency=2000:sample_rate=48000:duration=10",
+            "-map", "0:v", "-map", "1:a", "-map", "2:a",
+            "-c:v", encoder, "-preset", "ultrafast", "-g", "30", "-bf", "0", "-force_key_frames", "1,2,3,4,5,6,7,8,9",
+            "-c:a", "aac", "-aac_pns", "0", "-ac:a:0", "2",
+            "-metadata:s:a:0", "handler_name=QuickClip Full Mix", "-metadata:s:a:1", "handler_name=Game",
+            master]);
+        // At the 1 s keyframe, the first AAC packet is 128 samples late.
+        // Other keyframes exercise larger positive sub-frame recording phases.
+        var span = ReplayOverlapMediaTests.Snapshot(master, source, firstUs, firstUs + 2_000_000,
+            proofPath: proof);
+        Assert.Equal(firstUs, span.First);
+        var original = MediaSource.Capture(source);
+        var session = Guid.NewGuid();
+        var receipt = new ReplaySaveReceipt(source, "Fixture", session, 2, null, TimeSpan.Zero,
+            TimeSpan.FromTicks(span.First * 10), TimeSpan.FromTicks(span.Last * 10), 17, 17,
+            DateTimeOffset.UnixEpoch.AddTicks(span.First * 10), []) { VideoOutput = new(96, 64, 30) };
+        Assert.NotNull(catalog.Register(receipt, MediaSource.Capture(proof), original.Stamp, standard: true));
+        ClipDetailsStore.Write(source, new(receipt.CapturedAt!.Value, "Fixture") { RecordingSessionId = session });
         string before = Hash(source), proofBefore = Hash(proof);
         var plan = await MediaRemux.PlanAsync([source], default);
-        Assert.Single(plan.Eligible);
+        Assert.True(plan.Rejected.Length == 0, string.Join("; ", plan.Rejected.Select(r => r.Reason)));
+        var candidate = Assert.Single(plan.Eligible);
+        using (var verification = await MediaRemuxVerification.ReadSourceAsync(candidate.Info, default))
+        {
+            Assert.Equal(2, verification.PrimingEdits.Length);
+            Assert.All(verification.PrimingEdits, edit => Assert.True(edit.FirstPts > 0 && edit.LeadGap));
+        }
         var jobs = new MediaJobs(new MediaOwnership(), () => 1);
         try
         {
+            int completed = 0;
             await foreach (var item in MediaRemux.StageBatchAsync(plan, jobs, default))
             {
-                Assert.Equal(MediaJobState.Failed, item.State);
-                Assert.Null(item.Stage);
-                Assert.Equal("Remux cannot safely represent this AAC priming edit in MP4.", item.Message);
+                Assert.True(item.State == MediaJobState.Completed, item.Message);
+                using var staged = Assert.IsType<MediaRemux.StagedRemux>(item.Stage);
+                var output = await MediaInfo.ProbeAsync(staged.Output.Path);
+                Assert.Equal(["QuickClip Full Mix", "Game"], output.Audio.Select(track => track.Title));
+                Assert.Equal([true, false], output.Audio.Select(track => track.IsDefault));
+                // Exact proof-clock verification checks compressed packet hashes,
+                // projected timestamps, skip counts and decoded PCM for both stems.
+                await MediaRemuxVerification.VerifyAsync(candidate.Info, staged.Output.Path, default, exactProofClock: true);
+                Assert.Equal(await DecodedFrames(source), await DecodedFrames(staged.Output.Path));
+                for (int ordinal = 0; ordinal < 2; ordinal++)
+                    Assert.Equal(await DecodedAudioClock(source, ordinal, 1000),
+                        await DecodedAudioClock(staged.Output.Path, ordinal, 48000));
+                foreach (string seek in new[] { "0.275", "1.275" })
+                {
+                    async Task<string> SeekFrame(string path)
+                    {
+                        var (code, stdout, stderr) = await Proc.RunAsync(Deps.FFmpeg!,
+                            ["-v", "error", "-ss", seek, "-i", path, "-map", "0:v:0",
+                                "-frames:v", "1", "-f", "hash", "-hash", "sha256", "-"]);
+                        Assert.True(code == 0, stderr);
+                        Assert.StartsWith("SHA256=", stdout);
+                        return stdout.Trim();
+                    }
+                    Assert.Equal(await SeekFrame(source), await SeekFrame(staged.Output.Path));
+                }
+                var binding = await MediaRemuxProof.VerifyRetainedSourceAsync(staged, candidate.Source,
+                    MediaSource.Capture(proof), 17, span.First, span.Last, default);
+                Assert.Equal(before, binding.OriginalSha256);
+                Assert.Equal(proofBefore, binding.ProofSha256);
+                Assert.Equal(staged.Sha256, binding.StageSha256);
+                completed++;
             }
+            Assert.Equal(1, completed);
             Assert.Empty(Directory.EnumerateFiles(Path.Combine(AppProfile.LocalDirectory, "media-staging", "remux"), ".quickclip-tmp-*.mp4"));
             Assert.False(File.Exists(Path.ChangeExtension(source, ".mp4")));
             Assert.Equal(before, Hash(source));
             Assert.Equal(proofBefore, Hash(proof));
+            if (encoder == "libx264" && firstUs == 1_000_000)
+            {
+                // Actual publication and safe retry of a failed replacement:
+                // use a fresh indexed plan rather than replaying a stale job closure.
+                var settings = new AppSettings { ClipsFolder = root, EnableLibraryIndex = true };
+                var index = new LibraryIndex(db, Path.Combine(AppProfile.LocalDirectory, "clip-details"));
+                var rootId = await index.RegisterRootAsync(root);
+                await index.ReconcileAsync(rootId);
+                var row = Assert.Single(await index.ReadGalleryAsync(rootId, null));
+                var firstPlan = await index.PlanRemuxAsync(catalog, () => settings, [row.Details.IndexId!.Value], default);
+                Assert.Empty(firstPlan.Rejected);
+                var item = Assert.Single(firstPlan.Eligible);
+                var failed = await MediaRemux.ReplaceOneAsync(item.Media, item.SourceSha256, jobs,
+                    (_, _, _) => throw new LibraryConflictException("Injected publication failure."), default);
+                Assert.Equal(MediaJobState.Failed, failed.State);
+                Assert.False(failed.CanReveal);
+                Assert.False(failed.CanRetry);
+                original.Verify();
+                Assert.Equal(before, Hash(source));
+                Assert.False(File.Exists(item.Media.Destination));
+                Assert.Equal(source, Assert.Single(await index.ReadGalleryAsync(rootId, null)).Path);
+                var reopened = new LibraryIndex(db);
+                var retry = await reopened.PlanRemuxAsync(catalog, () => settings, [row.Details.IndexId!.Value], default);
+                Assert.Empty(retry.Rejected);
+                Assert.Single(retry.Eligible);
+                var results = new List<LibraryIndex.RemuxResult>();
+                await foreach (var result in reopened.RemuxBatchAsync(retry, catalog, () => settings, jobs, default))
+                    results.Add(result);
+                var done = Assert.Single(results);
+                Assert.True(done.Output != null, done.Error);
+                var success = Assert.Single(jobs.Snapshot(), j => j.State == MediaJobState.Completed && j.CanReveal);
+                Assert.Equal(done.Output, success.Output);
+                Assert.False(File.Exists(source));
+                var after = Assert.Single(await reopened.ReadGalleryAsync(rootId, null));
+                Assert.Equal(row.Details.IndexId, after.Details.IndexId);
+                Assert.Equal(done.Output, after.Path);
+                var retained = Assert.Single(await reopened.ReadRemuxProofBindingsAsync([done.Output!], null, default));
+                Assert.Equal(before, Hash(retained.Retained.Path));
+                Assert.Equal(proofBefore, Hash(proof));
+                Assert.Equal(await DecodedFrames(retained.Retained.Path), await DecodedFrames(done.Output!));
+            }
         }
         finally { await jobs.StopAsync(); }
     }
+
+    private static async Task<(long Millisecond, int Samples)[]> DecodedAudioClock(string path, int ordinal, int clock)
+    {
+        var (code, stdout, stderr) = await Proc.RunAsync(Deps.FFprobe!,
+            ["-v", "error", "-select_streams", $"a:{ordinal}", "-show_frames",
+                "-show_entries", "frame=pts,nb_samples", "-of", "compact=p=0", path]);
+        Assert.True(code == 0, stderr);
+        return stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line =>
+        {
+            var fields = line.Trim().Split('|').Select(f => f.Split('=', 2)).ToDictionary(f => f[0], f => f[1]);
+            long pts = long.Parse(fields["pts"], System.Globalization.CultureInfo.InvariantCulture);
+            int samples = int.Parse(fields["nb_samples"], System.Globalization.CultureInfo.InvariantCulture);
+            Assert.True(pts >= 0);
+            return ((pts * 1000 + clock / 2) / clock, samples);
+        }).ToArray();
+    }
+
     [Fact]
     public async Task Stage_handoff_rejects_changed_identity_and_preserves_foreign_occupant()
     {

@@ -31,6 +31,70 @@ public sealed class LibraryRemuxTests(MediaFixture media)
 
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Committed_remux_warning_is_not_failure_and_foreign_output_is_not_success(bool replaceAfterCommit)
+    {
+        var f = await Fixture();
+        string originalHash = Hash(f.Source);
+        var plan = await f.Index.PlanRemuxAsync(f.Catalog, () => f.Settings, null, default);
+        var item = Assert.Single(plan.Eligible);
+        var jobs = new MediaJobs(MediaOwnership.Current, () => 1);
+        const string warning = "Published with a follow-up warning.";
+        try
+        {
+            var completed = await MediaRemux.ReplaceOneAsync(item.Media, item.SourceSha256, jobs,
+                async (stage, job, token) =>
+                {
+                    string path = await f.Index.CommitRemuxAsync(item, stage, f.Catalog, () => f.Settings, token, publication: job);
+                    job.WarnAfterPublication(warning);
+                    if (replaceAfterCommit)
+                    {
+                        // Only generated fixtures: substitute a foreign path occupant
+                        // after the verified commit and before queue completion.
+                        File.Move(path, media.Out(Guid.NewGuid().ToString("N") + ".mp4"));
+                        File.Copy(media.TwoTracks, path);
+                    }
+                    return path;
+                }, default);
+            Assert.Equal(MediaJobState.Completed, completed.State);
+            Assert.False(completed.CanRetry);
+            Assert.Equal("Needs attention", QuickClip.NativeUi.NativeWindow.PresentJobRow(completed, "", null, null).Phase);
+            var result = LibraryIndex.RemuxJobResult(item, completed);
+            var outcome = QuickClip.NativeUi.NativeLibrarySession.RemuxOutcome.Create(plan, [result], false, false);
+            Assert.True(result.IndexChanged);
+            Assert.Equal(0, outcome.Count(LibraryIndex.RemuxStatus.Failed));
+            if (replaceAfterCommit)
+            {
+                Assert.Null(completed.Output);
+                Assert.Null(completed.VerifiedOutput);
+                Assert.False(completed.CanReveal);
+                Assert.Equal(LibraryIndex.RemuxStatus.OutputUnavailable, result.Status);
+                Assert.Null(result.Output);
+                Assert.Contains("verification", result.Error!);
+                Assert.Equal(0, outcome.Published);
+                Assert.False(jobs.TryRevealOutput(completed.Id, _ => Assert.Fail("A foreign output was revealed.")));
+            }
+            else
+            {
+                Assert.True(completed.CanReveal);
+                Assert.Equal(warning, completed.Message);
+                Assert.Equal(LibraryIndex.RemuxStatus.Completed, result.Status);
+                Assert.Null(result.Error);
+                Assert.Equal(warning, result.Warning);
+                Assert.Equal(item.Media.Destination, result.Output);
+                Assert.Equal(1, outcome.Published);
+                Assert.Equal(1, outcome.Warnings);
+            }
+            Assert.False(File.Exists(f.Source));
+            string retained = Assert.Single(Directory.GetFiles(Path.Combine(f.Root, ManagedLibraryArea.PreferredName,
+                ReplayStorageJournal.Folder), "*.mkv"));
+            Assert.Equal(originalHash, Hash(retained));
+        }
+        finally { await jobs.StopAsync(); }
+    }
+
     [Fact]
     public async Task Verified_remux_replaces_same_row_and_rebinds_draft_after_restart()
     {
@@ -80,6 +144,7 @@ public sealed class LibraryRemuxTests(MediaFixture media)
             (original with { Path = retained }).Verify();
             Assert.Equal(sourceHash, Hash(retained));
             Assert.Equal([output], Directory.GetFiles(f.Root));
+            Assert.False(Directory.Exists(Path.Combine(f.Root, ReplayStorageJournal.Folder)));
             var restarted = new LibraryIndex(f.Db);
             await restarted.ReconcileAsync(f.RootId);
             var after = Assert.Single(await restarted.ReadGalleryAsync(f.RootId, null));

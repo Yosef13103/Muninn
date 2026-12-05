@@ -148,4 +148,23 @@
             </MultiDataTrigger>
         </Style.Triggers>
     </Style>
+    <!-- Native folder picker: identical Games-row selection/focus behavior,
+         compact two-line folder identity and optional user-selected swatch. -->
+    <DataTemplate x:Key="MuninnFolderRowTemplate">
+        <Grid ToolTip="{Binding AccessibleLabel}">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/></Grid.ColumnDefinitions>
+            <Border Width="28" Height="28" CornerRadius="6" Background="{DynamicResource Sunken}" HorizontalAlignment="Left" VerticalAlignment="Center">
+                <Path Width="17" Height="15" Stretch="Uniform" StrokeThickness="1.5"
+                      Stroke="{DynamicResource Fg1}" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"
+                      Data="M1,4 L1,13 Q1,14 2,14 L15,14 Q16,14 16,13 L16,6 Q16,5 15,5 L7,5 L5,3 L2,3 Q1,3 1,4 Z"/>
+            </Border>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,4,6,4">
+                <TextBlock Text="{Binding Label}" FontWeight="SemiBold" FontSize="{DynamicResource FontBody}" TextTrimming="CharacterEllipsis"
+                           Foreground="{Binding Foreground,RelativeSource={RelativeSource AncestorType=ListBoxItem}}"/>
+                <TextBlock Text="{Binding Subtitle}" FontSize="11" TextTrimming="CharacterEllipsis" Opacity="0.8"
+                           Foreground="{Binding Foreground,RelativeSource={RelativeSource AncestorType=ListBoxItem}}"/>
+            </StackPanel>
+            <Border Grid.Column="2" Width="9" Height="9" CornerRadius="4.5" Background="{Binding Swatch}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+        </Grid>
+    </DataTemplate>
 </ResourceDictionary>

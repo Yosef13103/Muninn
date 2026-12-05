@@ -20,17 +20,20 @@ public sealed record ReplaySaveReceipt(string Path, string Game, Guid SessionId,
 {
     public ReplayDesktopSource? DesktopSource { get; init; }
     public bool GameWindowSource { get; init; }
+    // OBS is a game-window source, but not Windows Graphics Capture.
+    public bool ObsGameWindowSource { get; init; }
     public bool UtilityWindowSource { get; init; }
     public bool DiscordWindowSource { get; init; }
     public string? GameContext { get; init; }
     public string? GameContextId { get; init; }
-    public string SourceDescription => DescribeSource(DesktopSource, SpansCaptureEpochs, GameWindowSource, UtilityWindowSource, DiscordWindowSource);
+    public string SourceDescription => DescribeSource(DesktopSource, SpansCaptureEpochs, GameWindowSource, UtilityWindowSource, DiscordWindowSource, ObsGameWindowSource);
 
-    internal static string DescribeSource(ReplayDesktopSource? desktop, bool spansEpochs, bool gameWindow = false, bool utilityWindow = false, bool discordWindow = false) =>
+    internal static string DescribeSource(ReplayDesktopSource? desktop, bool spansEpochs, bool gameWindow = false, bool utilityWindow = false, bool discordWindow = false, bool obsGameWindow = false) =>
         discordWindow ? (spansEpochs ? "Mixed or unverified sources" : "Authorized Discord windows") :
         desktop != null ? desktop.Backend == ReplayCaptureBackend.DesktopDuplication
             ? "Entire display (Desktop Duplication)" : "Entire display (Windows Graphics Capture)"
         : utilityWindow ? "Application window (Windows Graphics Capture)"
+        : obsGameWindow ? "Game window (OBS Game Capture)"
         : gameWindow ? "Game window (Windows Graphics Capture)"
         : spansEpochs ? "Mixed or unverified sources" : "Unverified source";
     public ReplayVideoOutput? VideoOutput { get; init; }
@@ -153,6 +156,36 @@ internal sealed class ReplaySaveActivityTracker
 internal sealed class ReplaySaveGate
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private int _retainedRequests;
+
+    // At most one additional request may wait behind the active save. The
+    // native ring retains two seconds of keyframe slack; keep queue waiting
+    // bounded, and never move a retained request's time to when it runs.
+    internal async Task<T?> RunRetainedAsync<T>(Func<Task<T?>> save, CancellationToken cancellationToken,
+        Action onAccepted, Action onBusy) where T : struct
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (Interlocked.Increment(ref _retainedRequests) > 2)
+        {
+            Interlocked.Decrement(ref _retainedRequests);
+            onBusy();
+            return null;
+        }
+        bool entered = false;
+        try
+        {
+            var pending = _gate.WaitAsync(TimeSpan.FromMilliseconds(750), cancellationToken);
+            try { onAccepted(); }
+            finally { entered = await pending.ConfigureAwait(false); }
+            if (!entered) { onBusy(); return null; }
+            return await Task.Run(save, CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (entered) _gate.Release();
+            Interlocked.Decrement(ref _retainedRequests);
+        }
+    }
 
     // Await an in-flight durable save after recording has been stopped.
     internal async Task WhenIdleAsync()
@@ -161,7 +194,7 @@ internal sealed class ReplaySaveGate
         _gate.Release();
     }
 
-    internal async Task<T?> RunAsync<T>(Func<Task<T?>> save, CancellationToken cancellationToken, Action? onBusy = null)
+    internal async Task<T?> RunAsync<T>(Func<Task<T?>> save, CancellationToken cancellationToken, Action? onBusy = null, Func<bool>? admit = null)
         where T : struct
     {
         if (!await _gate.WaitAsync(0, cancellationToken))
@@ -169,7 +202,13 @@ internal sealed class ReplaySaveGate
             onBusy?.Invoke();
             return null;
         }
-        try { return await Task.Run(save, cancellationToken).ConfigureAwait(false); }
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            // The request boundary runs on the admitted caller before worker dispatch.
+            if (admit != null && !admit()) return null;
+            return await Task.Run(save, admit == null ? cancellationToken : CancellationToken.None).ConfigureAwait(false);
+        }
         finally { _gate.Release(); }
     }
 }

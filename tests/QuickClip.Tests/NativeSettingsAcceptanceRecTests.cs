@@ -219,6 +219,9 @@ public sealed class NativeSettingsAcceptanceRecTests
                 // Missing saved executable is not silently replaced during construction.
                 var reopened = view.CreateExternalPlayerPanel(Load(), null, null, null);
                 Assert.Equal("VLC media player", Find<TextBlock>(reopened, "CurrentExternalPlayer").Text);
+                Assert.Equal("Selected", AutomationProperties.GetItemStatus(Find<Button>(reopened, "ChooseExternalVlc")));
+                Assert.Contains("(selected)", Find<Button>(reopened, "ChooseExternalVlc").Content?.ToString());
+                Assert.Equal("", AutomationProperties.GetItemStatus(Find<Button>(reopened, "ChooseExternalPlayer")));
                 Assert.False(Find<Button>(reopened, "ResetExternalPlayer").IsEnabled);
                 Assert.Throws<IOException>(() => ExternalPlayer.BuildStartInfo(clip, Load().ExternalPlayerPath));
                 Click(panel, "ResetExternalPlayer");

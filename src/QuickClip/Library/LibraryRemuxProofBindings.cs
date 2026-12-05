@@ -9,7 +9,8 @@ namespace QuickClip.Library;
 internal sealed partial class LibraryIndex
 {
     // Read only a committed binding from the same transaction that replaced the public row.
-    // Never substitute the MP4 for the authoritative packet source.
+    // Never substitute the MP4 for the authoritative packet source. The union
+    // packer may defer hashes until it verifies the exact pinned inputs.
     internal sealed record RemuxProofBinding(Guid ClipId, Guid SourceId, MediaSource Output,
         MediaSource Retained, MediaRemuxProof.Receipt Receipt)
     {
@@ -17,9 +18,9 @@ internal sealed partial class LibraryIndex
     }
 
     internal Task<RemuxProofBinding[]> ReadRemuxProofBindingsAsync(IEnumerable<string> paths, Guid? predecessor,
-        CancellationToken token) => Run(token, cancellation =>
+        CancellationToken token, bool deferHashVerification = false) => Run(token, cancellation =>
     {
-        new ReplayStorageJournal(_database).RecoverIfPending();
+        NewReplayJournal().RecoverIfPending();
         using var db = _database.Open();
         var result = new List<RemuxProofBinding>();
         using var query = Command(db, null, """
@@ -63,12 +64,15 @@ internal sealed partial class LibraryIndex
                     !ReplayStorageJournal.IsRecordedRetentionPath(root, retained.Path) ||
                     (physicalOutput.Path != output.Path && !ClipLibrary.IsRetainedReplayPath(physicalOutput.Path)))
                     continue;
-                using var kept = retained.OpenVerified();
-                using var proof = receipt.Proof.OpenVerified();
-                using var published = physicalOutput.OpenVerified();
-                if (LibraryFiles.HashMedia(kept,cancellation) != receipt.OriginalSha256 ||
-                    LibraryFiles.HashMedia(proof,cancellation) != receipt.ProofSha256 ||
-                    LibraryFiles.HashMedia(published,cancellation) != receipt.StageSha256) continue;
+                if (!deferHashVerification)
+                {
+                    using var kept = retained.OpenVerified(sequential: true);
+                    using var proof = receipt.Proof.OpenVerified(sequential: true);
+                    using var published = physicalOutput.OpenVerified(sequential: true);
+                    if (LibraryFiles.HashMedia(kept,cancellation) != receipt.OriginalSha256 ||
+                        LibraryFiles.HashMedia(proof,cancellation) != receipt.ProofSha256 ||
+                        LibraryFiles.HashMedia(published,cancellation) != receipt.StageSha256) continue;
+                }
                 result.Add(new(Guid.ParseExact(rows.GetString(0),"N"),Guid.ParseExact(rows.GetString(1),"N"),output,retained,receipt));
             }
             catch (Exception ex) when (RemuxFailure(ex) || ex is JsonException or ArgumentException or FormatException) { }

@@ -110,9 +110,13 @@ internal sealed record ClipDto(string Id, string Title, string Game, string Capt
     [System.Text.Json.Serialization.JsonIgnore]
     internal DateTime FileCreatedAtUtc { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
+    internal DateTimeOffset? CaptureInstant { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
     internal Guid? IndexId { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     internal bool NewSeen { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool RequiresDragPreparation { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     internal IReadOnlyList<LibraryTagDefinition> TagDefinitions { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore]
@@ -120,6 +124,23 @@ internal sealed record ClipDto(string Id, string Title, string Game, string Capt
 }
 
 internal sealed record LibraryPageDto(long Revision, int Total, ClipDto[] Items);
+
+// An immutable, native-only cursor over one exact index snapshot. Keep the
+// mapped prefix so loading older clips does not reopen every newer recording.
+internal sealed record NativeGalleryWindow(LibrarySnapshot Snapshot, LibraryPageQuery Query,
+    IReadOnlyList<string> Roots, ClipItem[] Ordered, int Scanned, ClipDto[] Items)
+{
+    internal int Total => Ordered.Length;
+    internal bool Matches(LibrarySnapshot snapshot, LibraryPageQuery query, IReadOnlyList<string> roots)
+    {
+        if (!ReferenceEquals(Snapshot, snapshot) ||
+            (Query with { NativeTagFilter = null }) != (query with { NativeTagFilter = null }) ||
+            !Roots.SequenceEqual(roots,StringComparer.OrdinalIgnoreCase)) return false;
+        var a=Query.NativeTagFilter;var b=query.NativeTagFilter;
+        return a==null ? b==null : b!=null && a.MatchAllTags==b.MatchAllTags &&
+            a.DefinitionFilters.SequenceEqual(b.DefinitionFilters) && a.ExactTags.SequenceEqual(b.ExactTags,StringComparer.OrdinalIgnoreCase);
+    }
+}
 
 internal sealed record LibraryPageQuery(int Offset, int Limit, string Query, bool Newest, bool Favorite,
     string Filter = "all", string FilterValue = "")
@@ -171,6 +192,7 @@ internal sealed class LibraryPageService
     private readonly Func<string[]?, CancellationToken, Task>? _reconcileFiles;
 
     private readonly Func<IReadOnlyList<string>?>? _eligibleRoots;
+    private readonly Func<string[]>? _directoryExclusions;
     private readonly Func<IReadOnlyList<MediaSource>, CancellationToken, (string[] Paths, IDisposable Reads)> _hold;
     private readonly Func<string, CancellationToken, Task<MediaInfo>>? _probe;
     private readonly Func<string, bool>? _isEligible;
@@ -187,13 +209,14 @@ internal sealed class LibraryPageService
         Func<IReadOnlyList<MediaSource>, CancellationToken, (string[] Paths, IDisposable Reads)>? hold = null,
         Func<string, CancellationToken, Task<MediaInfo>>? probe = null,
         Func<string, bool>? isEligible = null, bool thumbnails = false,
-        Func<string[]?, CancellationToken, Task>? reconcileFiles = null)
+        Func<string[]?, CancellationToken, Task>? reconcileFiles = null,Func<string[]>? directoryExclusions=null)
     {
         _load = load;
         _currentStamp = currentStamp;
         _stamp = stamp;
         Registry = registry;
         _eligibleRoots = eligibleRoots;
+        _directoryExclusions=directoryExclusions;
         _hold = hold ?? ((sources, token) => MediaSource.HoldVerifiedPaths(sources, token));
         _probe = probe;
         _isEligible = isEligible;
@@ -458,6 +481,8 @@ internal sealed class LibraryPageService
         {
             token.ThrowIfCancellationRequested();
             var now=DateTime.UtcNow;
+            var roots=_eligibleRoots?.Invoke()??[];
+            var disk=NativeDiskOrganization.BuildWithDiscovery(clips,roots,token,_directoryExclusions?.Invoke(),utcNow:now);
             return new LibrarySummaryDto(clips.Count, true)
             {
                 Favorites = clips.Count(c => c.IsFavorite),
@@ -471,7 +496,10 @@ internal sealed class LibraryPageService
                 ReferenceCollections = ReferenceFacets(clips,snapshot.References),
                 NativeGames = NativeGameFacets(clips,snapshot.Collections,now),
                 NativeTags = NativeTagFacets(clips),
-                NativeDiskFolders = NativeDiskOrganization.Build(clips,_eligibleRoots?.Invoke()??[],token),
+                NativeDiskFolders = disk.Folders,
+                NativeDiskDiscoveryLimited=disk.Limited,
+                NativeDiskDiscoveryUnavailable=disk.Unavailable,
+                NativeUnfolderedGames=NativeGameFacets(clips.Where(c=>NativeDiskOrganization.IsUnfoldered(c,roots)).ToArray(),snapshot.Collections,now),
                 NativeGlobalFolders = FolderFacets(clips,(snapshot.Collections??clips.Select(c=>c.Details.Collection).OfType<LibraryCollection>().DistinctBy(c=>c.Id).ToArray()).Where(c=>c.GameId==null).ToArray())
             };
         }, token);
@@ -578,15 +606,25 @@ internal sealed class LibraryPageService
         return await Task.Run(() => ProjectPage(clips, query, revision, token), token);
     }
 
-    private IEnumerable<ClipItem> BaseGroup(IEnumerable<ClipItem> matching, LibraryPageQuery query) =>
-        query.Filter switch
+    private IEnumerable<ClipItem> BaseGroup(IEnumerable<ClipItem> matching, LibraryPageQuery query,
+        IReadOnlyList<string>? capturedRoots=null)
+    {
+        // Snapshot the source policy once for this projection, not once per
+        // clip. Map/verified playback retain their separate live safety checks.
+        var roots=capturedRoots??(query.Filter is "unfoldered-game-id" or "unfoldered-legacy" or "disk-folder" or "physical-folder"
+            ?(_eligibleRoots?.Invoke()??[]).ToArray():[]);
+        return query.Filter switch
         {
             "combined" => matching.Where(clip => clip.IsCombined),
             "game" => matching.Where(clip => string.Equals(clip.Folder, query.FilterValue, StringComparison.OrdinalIgnoreCase)),
             "game-id" when QuickClip.Discovery.GameRecordingPolicy.IsId(query.FilterValue,256) =>
                 matching.Where(clip => string.Equals(clip.Details.GameId,query.FilterValue,StringComparison.Ordinal)),
             "game-id" => matching.Where(_=>false),
-            "disk-folder" => NativeDiskOrganization.Select(matching,_eligibleRoots?.Invoke()??[],query.FilterValue),
+            "unfoldered-game-id" => matching.Where(c=>c.Details.GameId==query.FilterValue&&NativeDiskOrganization.IsUnfoldered(c,roots)),
+            "unfoldered-legacy" => matching.Where(c=>c.Details.GameId==null&&string.Equals(c.Folder,query.FilterValue,StringComparison.OrdinalIgnoreCase)&&NativeDiskOrganization.IsUnfoldered(c,roots)),
+            "disk-folder" => NativeDiskOrganization.Select(matching,roots,query.FilterValue),
+            "physical-folder" => NativeDiskOrganization.Select(matching, roots,
+                query.FilterValue, includeSourceRoot: false),
             "game-legacy" => matching.Where(c=>c.Details.GameId==null&&string.Equals(c.Folder,query.FilterValue,StringComparison.OrdinalIgnoreCase)),
             "game-root" => matching.Where(c=>c.Details.GameId==query.FilterValue&&c.Details.Collection==null),
             "legacy-root" => matching.Where(c=>c.Details.GameId==null&&c.Details.Collection==null&&string.Equals(c.Folder,query.FilterValue,StringComparison.OrdinalIgnoreCase)),
@@ -600,6 +638,7 @@ internal sealed class LibraryPageService
             "folder" => matching.Where(clip => Guid.TryParseExact(query.FilterValue, "D", out var id) && clip.Details.Collection?.Id == id),
             _ => matching
         };
+    }
 
     internal async Task<string[]> NativeTagGameScopesAsync(LibraryPageQuery query, CancellationToken token)
     {
@@ -628,26 +667,70 @@ internal sealed class LibraryPageService
             .Where(c=>c.Card!=null).Select(c=>(c.Path,c.Card!)).ToArray(),token).ConfigureAwait(false);
     }
 
-    private LibraryPageDto ProjectPage(IReadOnlyList<ClipItem> clips, LibraryPageQuery query, long revision, CancellationToken token)
+    internal async Task<NativeGalleryWindow> NativeWindowAsync(LibraryPageQuery query, int requested,
+        NativeGalleryWindow? previous,CancellationToken token)
     {
-        var matching = BaseGroup(clips, query);
+        if (query.Offset!=0 || requested<1) throw new ArgumentException("Invalid native Gallery window.");
+        var snapshot=await SnapshotAsync(token).ConfigureAwait(false);
+        if(snapshot.Clips is not {} clips)throw new BridgeException(BridgeError.Unavailable("The library index is unavailable."));
+        string[] roots=(_eligibleRoots?.Invoke()??[]).ToArray();
+        return await Task.Run(()=>{
+            bool reuse=previous!=null&&previous.Matches(snapshot,query,roots)&&previous.Scanned<=requested;
+            var ordered=reuse?previous!.Ordered:OrderPage(clips,query,token,roots);
+            int end=Math.Min(requested,ordered.Length);
+            int start=reuse?previous!.Scanned:0;
+            var items=reuse?new List<ClipDto>(previous!.Items):new List<ClipDto>();
+            for(int i=start;i<end;i++)
+            {
+                token.ThrowIfCancellationRequested();
+                if(Map(ordered[i]) is {} dto)items.Add(dto);
+            }
+            return new NativeGalleryWindow(snapshot,query,roots,ordered,end,[..items]);
+        },token).ConfigureAwait(false);
+    }
+
+    private ClipItem[] OrderPage(IReadOnlyList<ClipItem> clips, LibraryPageQuery query, CancellationToken token,
+        IReadOnlyList<string>? capturedRoots=null)
+    {
+        var matching = BaseGroup(clips, query,capturedRoots);
         if (query.Favorite) matching = matching.Where(clip => clip.IsFavorite);
         if (query.NativeTagFilter is { } tags)
             matching = matching.Where(clip => tags.MatchesTags(clip.Details));
         if (query.Query.Length > 0) matching = matching.Where(clip => Matches(clip, query.Query));
+        // Match SQLite's canonical N-format identity order. The opaque media
+        // handle changes on remux; the indexed clip ID does not. Unindexed
+        // compatibility fixtures have no catalog ID: hash their path as an
+        // identity fallback only, never as a timestamp.
+        static string Identity(ClipItem clip) => clip.Details.IndexId?.ToString("N") ??
+            Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(clip.Path.ToUpperInvariant())));
+        // A saved replay is ordered by its captured endpoint, not its first
+        // keyframe. A longer overlapping replay may start earlier yet end later.
+        // Keep original capture-day grouping and a stable identity for exact ties.
+        static long Endpoint(ClipItem clip)
+        {
+            long start = clip.Details.CapturedAt.UtcTicks;
+            return clip.Details.RecordingSessionId != null && clip.Duration is > 0 and <= 86400 and var seconds
+                ? Math.Min(DateTimeOffset.MaxValue.UtcTicks, start + TimeSpan.FromSeconds(seconds).Ticks)
+                : start;
+        }
         var ordered = query.Newest
-            ? matching.OrderByDescending(clip => clip.Details.CapturedAt).ThenBy(clip => clip.Path, StringComparer.OrdinalIgnoreCase)
-            : matching.OrderBy(clip => clip.Details.CapturedAt).ThenBy(clip => clip.Path, StringComparer.OrdinalIgnoreCase);
-        var list = ordered.ToList();
+            ? matching.OrderByDescending(clip => clip.Details.CapturedAt.LocalDateTime.Date).ThenByDescending(Endpoint).ThenByDescending(Identity, StringComparer.Ordinal)
+            : matching.OrderBy(clip => clip.Details.CapturedAt.LocalDateTime.Date).ThenBy(Endpoint).ThenBy(Identity, StringComparer.Ordinal);
+        var list = ordered.ToArray();
         token.ThrowIfCancellationRequested();
+        return list;
+    }
 
-        var items = new List<ClipDto>(Math.Min(query.Limit, Math.Max(0, list.Count - query.Offset)));
+    private LibraryPageDto ProjectPage(IReadOnlyList<ClipItem> clips,LibraryPageQuery query,long revision,CancellationToken token)
+    {
+        var list=OrderPage(clips,query,token);
+        var items = new List<ClipDto>(Math.Min(query.Limit, Math.Max(0, list.Length - query.Offset)));
         foreach (var clip in list.Skip(query.Offset).Take(query.Limit))
         {
             token.ThrowIfCancellationRequested();
             if (Map(clip) is { } dto) items.Add(dto);
         }
-        return new(revision, list.Count, [.. items]);
+        return new(revision, list.Length, [.. items]);
     }
 
     internal async Task<LibraryGameStatistics> GameStatisticsAsync(string game,AppSettings settings,bool byGameId,CancellationToken token,bool legacyOnly=false)
@@ -655,6 +738,19 @@ internal sealed class LibraryPageService
         var snapshot=await SnapshotAsync(token).ConfigureAwait(false);
         if(snapshot.Clips is not {} clips)throw new IOException("Library index unavailable.");
         return await Task.Run(()=>LibraryGameStatistics.Measure(game,clips,settings,CanEditPath,DateTime.Today,token,byGameId:byGameId,legacyOnly:legacyOnly),token).ConfigureAwait(false);
+    }
+
+    internal async Task<LibraryGameStatistics> DiskFolderStatisticsAsync(string id,string kind,AppSettings settings,CancellationToken token)
+    {
+        if(kind is not ("disk-folder" or "physical-folder"))throw new ArgumentException("Invalid physical folder scope.");
+        var snapshot=await SnapshotAsync(token).ConfigureAwait(false);
+        if(snapshot.Clips is not {} clips)throw new IOException("Library index unavailable.");
+        var roots=(_eligibleRoots?.Invoke()??[]).ToArray();
+        return await Task.Run(()=>{
+            var members=NativeDiskOrganization.Select(clips,roots,id,includeSourceRoot:kind=="disk-folder").ToArray();
+            token.ThrowIfCancellationRequested();
+            return LibraryGameStatistics.MeasureMembers(id,members,settings,CanEditPath,DateTime.Today,token) with {FolderKind=kind};
+        },token).ConfigureAwait(false);
     }
 
     internal async Task<string[]> StoragePathsAsync(CancellationToken token)
@@ -698,8 +794,9 @@ internal sealed class LibraryPageService
             clip.Size, clip.IsFavorite, clip.IsCombined, [.. clip.Details.Tags],
             ThumbnailUrl: _thumbnails && stamp is MediaSource { Stamp.Identity: not null } ? WebThumbnailRoute.Url(id, 480) : null)
         {
-            FileCreatedAtUtc = clip.FileCreatedAt, IndexId = clip.Details.IndexId, NewSeen = clip.NewSeen,
-            TagDefinitions = clip.Details.TagDefinitions, FolderDefinition = clip.Details.Collection
+            FileCreatedAtUtc = clip.FileCreatedAt, CaptureInstant = clip.Details.CapturedAt, IndexId = clip.Details.IndexId, NewSeen = clip.NewSeen,
+            TagDefinitions = clip.Details.TagDefinitions, FolderDefinition = clip.Details.Collection,
+            RequiresDragPreparation = QuickClip.Recording.SharedReplayManifest.IsManifest(clip.Path)
         };
     }
 
@@ -774,7 +871,8 @@ internal sealed class LibraryPageService
             registry,
             () => EligibleRoots(AppSettings.Current),
             probe: (path, token) => MediaInfo.ProbeAsync(path, token, localOnly: true),
-            isEligible: CurrentlyEligible, thumbnails: Deps.FFmpeg != null, reconcileFiles: Reconcile);
+            isEligible: CurrentlyEligible, thumbnails: Deps.FFmpeg != null, reconcileFiles: Reconcile,
+            directoryExclusions:indexActivity==null?null:()=>AppSettings.Current.LibraryExclusions??[]);
     }
 
     private static bool CurrentlyEligible(string path)

@@ -343,6 +343,8 @@ internal static class ThumbnailCache
 {
     private static readonly string ProfileDir = System.IO.Path.Combine(AppProfile.LocalDirectory, "thumbs");
     private static readonly SemaphoreSlim Gate = new(2, 2);
+    private static readonly TimeSpan VerifiedDecodeBudget = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan LegacyDecodeBudget = TimeSpan.FromSeconds(10);
 
     // A regenerable cache on the clips' own volume. Previews cached in the profile by
     // earlier builds are read where they are, never moved or deleted. New previews use
@@ -479,10 +481,15 @@ internal static class ThumbnailCache
                     "-q:v", "3", "-y", staging,
                 ]));
                 if (p == null) return null;
-                try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
+                // Verified requests are waiting on this result and already bound decoder,
+                // encoder and filter threads. Avoid starving them under normal CPU load.
+                if (!verified)
+                {
+                    try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
+                }
                 var drain = p.StandardError.ReadToEndAsync();
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                deadline.CancelAfter(TimeSpan.FromSeconds(10));
+                deadline.CancelAfter(verified ? VerifiedDecodeBudget : LegacyDecodeBudget);
                 try { await p.WaitForExitAsync(deadline.Token); }
                 catch (OperationCanceledException) when (deadline.IsCancellationRequested)
                 {
@@ -490,6 +497,8 @@ internal static class ThumbnailCache
                     catch (InvalidOperationException) { } // Exited after the deadline.
                     await p.WaitForExitAsync();
                     await drain;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    Log.Event(DiagnosticCategory.Library, "Thumbnail decode deadline reached", DiagnosticSeverity.Warning);
                     return null;
                 }
                 await drain;

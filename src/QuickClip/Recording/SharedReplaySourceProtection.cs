@@ -108,6 +108,60 @@ internal static class SharedReplaySourceProtection
         return buffer.ToString();
     }
 
+    // A Gallery rename does not remove or replace the other NTFS names. Admit
+    // only verified project members under this library root; unrelated aliases,
+    // protected storage and unexpected link counts remain ineligible.
+    internal static bool CanRelocateProjectLinks(SafeFileHandle handle, string root)
+    {
+        if (!GetFileInformationByHandleEx(handle,1,out var info,24) ||
+            info.Links == 0 || info.DeletePending != 0 || info.Directory != 0) return false;
+        if (info.Links == 1) return true;
+        if (info.Links > 256) return false;
+        try
+        {
+            string projectRoot = ProjectLibrary.Root(root);
+            using var rootHandle = LibraryFiles.OpenSafeDirectory(root);
+            using var projectHandle = LibraryFiles.OpenSafeDirectory(projectRoot);
+            string physicalRoot = LibraryFiles.StablePath(rootHandle);
+            string physicalProjects = LibraryFiles.StablePath(projectHandle);
+            if (!SavedRecordingFolders.Paths.Equals(physicalProjects,Path.Combine(physicalRoot,ProjectLibrary.FolderName))) return false;
+            string physical = LibraryFiles.StablePath(handle);
+            string? volume = Path.GetPathRoot(physical);
+            if (volume == null || !physical.StartsWith(@"\\?\Volume{",StringComparison.OrdinalIgnoreCase)) return false;
+            var name = new StringBuilder(32768);
+            uint length=(uint)name.Capacity;
+            IntPtr search=FindFirstFileNameW(FinalPath(handle),0,ref length,name);
+            if(search==new IntPtr(-1))return false;
+            var names=new HashSet<string>(SavedRecordingFolders.Paths);
+            bool original=false;
+            try
+            {
+                while(true)
+                {
+                    string alias=Path.Combine(volume,name.ToString().TrimStart('\\'));
+                    if(!names.Add(alias))return false;
+                    if(SavedRecordingFolders.Paths.Equals(alias,physical))original=true;
+                    else
+                    {
+                        RequireOutsidePool(alias);
+                        if(ClipLibrary.IsMomentsPath(alias)||!LibraryFiles.Within(alias,physicalProjects) ||
+                            Path.GetRelativePath(physicalProjects,alias).Split('\\').Length!=2 ||
+                            !LibraryFiles.EligibleFile(alias))return false;
+                    }
+                    length=(uint)name.Capacity;
+                    if(FindNextFileNameW(search,ref length,name))continue;
+                    if(Marshal.GetLastWin32Error()!=38)return false;
+                    break;
+                }
+            }
+            finally{FindClose(search);}
+            return original && names.Count==info.Links &&
+                GetFileInformationByHandleEx(handle,1,out var after,24) && after.Links==info.Links &&
+                after.DeletePending==0 && after.Directory==0;
+        }
+        catch(Exception ex) when(LibraryFiles.IsAccessError(ex)||ex is ExportException||ex is ArgumentException){return false;}
+    }
+
     private static void RequireNoPoolLink(string path)
     {
         // Windows enumerates names of this same file identity, including links outside configured roots.

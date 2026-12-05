@@ -74,7 +74,7 @@ public sealed class ObsGameBridgeTests(ITestOutputHelper output)
                 ? [new(monitor.DeviceName, monitor.CaptureIdentity!), new(other!.DeviceName, other.CaptureIdentity!)]
                 : [new(monitor.DeviceName, monitor.CaptureIdentity!)];
             trial=ObsTrialSession.StartForTarget(owner,640,360,30,
-                Path.Combine(AppContext.BaseDirectory,"QuickClip.ObsHost.exe"),runtime);
+                Path.Combine(AppContext.BaseDirectory,"Muninn.ObsHost.exe"),runtime);
             output.WriteLine("Private OBS host acknowledged target and exported texture");
             CaptureEngine.Initialize();
             var start=CaptureEngine.StartWithStatus(monitor.DeviceName,"",30,640,360,"h264_nvenc",4000,

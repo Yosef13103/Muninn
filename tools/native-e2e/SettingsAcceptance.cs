@@ -45,17 +45,17 @@ internal static class SettingsAcceptance
         var e=p.Get(id);Check.That(e.Patterns.SelectionItem.IsSupported,id+" missing selection role");
         return e.Patterns.SelectionItem.Pattern.IsSelected.Value;
     }
-    // Read-only lookup: the About panel can be below the current scroll position.
-    // Never invoke, toggle, focus or scroll a protected update control.
-    private static AutomationElement ReadUpdateControl(NativePage p,string id)
+    // Read-only lookup includes controls below the current scroll position.
+    // The lookup never invokes, toggles, focuses or scrolls the control.
+    private static AutomationElement ReadExactControl(NativePage p,string id)
     {
         return Check.Until(()=>{
             var root=p.Root;
             var matches=root.FindAllDescendants(c=>c.ByAutomationId(id));
-            Check.That(matches.Length<=1,"Ambiguous update control "+id);
+            Check.That(matches.Length<=1,"Ambiguous Settings control "+id);
             if(matches.Length==0)return null;
             var e=matches[0];
-            Check.That(e.Properties.ProcessId.Value==root.Properties.ProcessId.Value,"Update control PID mismatch");
+            Check.That(e.Properties.ProcessId.Value==root.Properties.ProcessId.Value,"Settings control PID mismatch");
             return e;
         },id);
     }
@@ -69,15 +69,15 @@ internal static class SettingsAcceptance
         bool expected=disk.RootElement.GetProperty("CheckForUpdates").GetBoolean();
         Check.That(!expected,"Prepared preview must have automatic updates off");
         Open(p,"general");
-        var automatic=ReadUpdateControl(p,"Checkforupdatesautomatically");
-        var manual=ReadUpdateControl(p,"CheckForUpdatesNow");
+        var automatic=ReadExactControl(p,"Checkforupdatesautomatically");
+        var manual=ReadExactControl(p,"CheckForUpdatesNow");
         Check.That(!automatic.Properties.IsEnabled.Value&&!manual.Properties.IsEnabled.Value,
             "Protected preview must disable both update actions");
         Check.That(automatic.Patterns.Toggle.IsSupported,"Automatic update preference missing TogglePattern");
         var state=automatic.Patterns.Toggle.Pattern.ToggleState.Value;
         Check.That(state==ToggleState.Off,"Protected update preference differs from prepared settings");
         const string reason="Protected preview: no update service access.";
-        var observed=ReadUpdateControl(p,"UpdateAvailabilityStatus").Properties.Name.Value;
+        var observed=ReadExactControl(p,"UpdateAvailabilityStatus").Properties.Name.Value;
         Check.That(observed==reason,"Protected preview must report no update service access");
         Leave(p);
         Check.That(Core10.Sha(settings)==context.Fixture.SettingsHash,"Preview settings changed during update gate check");
@@ -85,6 +85,81 @@ internal static class SettingsAcceptance
             preference=expected,observedPreference=state==ToggleState.On,reason=observed,settingsHash=context.Fixture.SettingsHash,
             scope="UIA read-only; no update action requested; not service-call telemetry"});
     }
+
+    private static void AssertProtectedFallback(AcceptanceContext context)
+    {
+        const string id = "AutomaticObsFallback";
+        Core10.VerifyProfile(context.Fixture.Profile);
+        string settings = Path.Combine(context.Fixture.Profile, "settings", "settings.json");
+        string before = Core10.Sha(settings);
+        Check.That(before == context.Fixture.SettingsHash, "Preview settings changed before fallback inspection");
+        using var disk = JsonDocument.Parse(File.ReadAllText(settings));
+
+        bool windowWgc = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
+        (string Name, bool Enabled)[] choices =
+        [
+            (windowWgc ? "No saved choice (legacy window WGC)" : "No saved choice (stay off)", false),
+            ("Unrecognized choice (stay off)", false),
+            ("Stay off", true),
+            (windowWgc ? "Game-window WGC" : "Game-window WGC (unavailable)", windowWgc),
+            ("Whole-display DXGI", true)
+        ];
+        int savedIndex = 0;
+        if (disk.RootElement.TryGetProperty(id, out var saved))
+        {
+            string[] names = ["None", "GameWindow", "WholeDisplay"];
+            int index = saved.ValueKind switch
+            {
+                JsonValueKind.String => Array.FindIndex(names, name =>
+                    string.Equals(name, saved.GetString(), StringComparison.OrdinalIgnoreCase)),
+                JsonValueKind.Number when saved.TryGetInt32(out int number) && number is >= 0 and <= 2 => number,
+                _ => -1
+            };
+            savedIndex = index < 0 ? 1 : index + 2;
+        }
+
+        var picker = ReadExactControl(context.Page, id);
+        Check.That(picker.Properties.ControlType.Value == ControlType.ComboBox &&
+            picker.Properties.Name.Value == "Automatic fallback",
+            "Unexpected Automatic fallback role or name");
+        Check.That(picker.Patterns.Selection.IsSupported && picker.Patterns.ItemContainer.IsSupported,
+            "Automatic fallback missing read-only selection or item lookup");
+        int pid = picker.Properties.ProcessId.Value;
+        var selection = picker.Patterns.Selection.Pattern.Selection.Value;
+        Check.That(selection is { Length: 1 } && selection[0].Properties.ProcessId.Value == pid &&
+            selection[0].Properties.Name.Value == choices[savedIndex].Name,
+            "Automatic fallback selection differs from saved preference");
+
+        // The WPF items are their own containers. Read their peers without
+        // expanding the popup, realizing items, scrolling or changing selection.
+        var items = picker.Patterns.ItemContainer.Pattern;
+        AutomationElement? previous = null;
+        var observed = new List<(string Name, bool Enabled)>();
+        foreach (var expected in choices)
+        {
+            var item = items.FindItemByProperty(previous, null, null);
+            Check.That(item != null && item.Properties.ProcessId.Value == pid,
+                "Automatic fallback choice missing or PID mismatch: " + expected.Name);
+            var actual = (Name: item!.Properties.Name.Value, Enabled: item.Properties.IsEnabled.Value);
+            Check.That(actual == expected, "Unexpected Automatic fallback choice or enabled state: " + expected.Name);
+            observed.Add(actual);
+            previous = item;
+        }
+        Check.That(items.FindItemByProperty(previous, null, null) == null, "Unexpected extra Automatic fallback choice");
+
+        string after = Core10.Sha(settings);
+        Check.That(after == before, "Preview settings changed during fallback inspection");
+        Check.Log("fallback_preview_readback", new
+        {
+            id,
+            selection = choices[savedIndex].Name,
+            choices = observed.Select(choice => new { choice.Name, choice.Enabled }).ToArray(),
+            windowWgc,
+            settingsHash = after,
+            scope = "UIA read-only saved selection and item availability in protected preview; no fallback action requested"
+        });
+    }
+
     internal static void Run(AcceptanceContext context)
     {
         var p=context.Page;
@@ -131,6 +206,7 @@ internal static class SettingsAcceptance
         foreach(var (category,controls) in Switches)
         {
             Open(p,category);
+            if(category=="capture")AssertProtectedFallback(context);
             foreach(var id in controls)
             {
                 var before=State(p,id);Check.That(before is ToggleState.On or ToggleState.Off,id+" indeterminate");

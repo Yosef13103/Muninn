@@ -45,11 +45,29 @@ public sealed class NativeRetainedReplayPreviewTests
             var thumb=await session.TrashThumbnailAsync(entry.Id,default);
             Assert.NotNull(thumb);Assert.True(thumb.PixelWidth>0&&thumb.PixelHeight>0);
             var frameReady=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var controls=new QuickClip.Mpv.MpvRetainedControls();
+            controls.Mute(true);
             play=session.PlayTrashAsync(entry.Id,frame=>{
                 Assert.True(frame.PixelWidth>0&&frame.PixelHeight>0);
                 frameReady.TrySetResult();
-            },stop.Token);
+            },stop.Token,controls);
             await frameReady.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            async Task AwaitState(Func<QuickClip.Mpv.MpvRetainedControls.View,bool> predicate)
+            {
+                var until=DateTime.UtcNow.AddSeconds(5);
+                while(!predicate(controls.Snapshot())&&DateTime.UtcNow<until)
+                    await Task.Delay(30,stop.Token);
+                Assert.True(predicate(controls.Snapshot()),"Retained decoder transport did not settle.");
+            }
+            await AwaitState(v=>v.Ready&&v.Duration>0);
+            // Pause at a verified cursor, seek through the retained EDL, resume.
+            if(controls.Snapshot().Playing)controls.Toggle();
+            await AwaitState(v=>!v.Playing);
+            var target=controls.Snapshot().Duration*.5;
+            controls.Seek(target);
+            await AwaitState(v=>Math.Abs(v.Position-target)<.2);
+            controls.Toggle();
+            await AwaitState(v=>v.Playing||v.Ended);
             using(var retainedMutation=MediaOwnership.Current.TryReserveVisibility([retained]))
                 Assert.Null(retainedMutation);
             using(var replayMutation=MediaOwnership.Current.TryReserveVisibility([],[manifest.Id]))

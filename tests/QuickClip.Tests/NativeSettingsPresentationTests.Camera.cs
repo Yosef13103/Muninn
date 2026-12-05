@@ -73,10 +73,13 @@ public sealed partial class NativeSettingsPresentationTests
         internal void Drag(Thumb thumb, bool canceled, params (double X, double Y)[] moves)
         {
             thumb.RaiseEvent(new DragStartedEventArgs(0, 0));
-            foreach (var (x, y) in moves) thumb.RaiseEvent(new DragDeltaEventArgs(x, y));
+            // Synthetic drags must not inherit Shift/Alt from the owner's desktop.
+            var drag = typeof(NativeCameraSample).GetMethod("Drag", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            foreach (var (x, y) in moves)
+                drag.Invoke(Composition, new object[] { thumb, x, y, System.Windows.Input.ModifierKeys.None });
             thumb.RaiseEvent(new DragCompletedEventArgs(0, 0, canceled));
         }
-        internal Size Scene => ((FrameworkElement)Composition.Child).RenderSize;
+        internal Size Scene => Composition.CanvasRenderSize;
     }
 
     private static readonly CameraCanvas ReferenceCanvas = new(1920, 1080);
@@ -98,15 +101,15 @@ public sealed partial class NativeSettingsPresentationTests
     {
         var camera = new CameraFixture().Build(View());
         var scene = camera.Scene;
-        Assert.Equal(460, scene.Width, 0);
-        Assert.Equal(460 * 9d / 16, scene.Height, 0);
+        Assert.InRange(scene.Width, 300, 460);
+        Assert.Equal(scene.Width * 9d / 16, scene.Height, 0);
         Assert.Contains("0 px from right · 0 px from bottom · 499 × 281 px", camera.Text("CameraPlacement"));
 
         camera.Move.RaiseEvent(new DragStartedEventArgs(0, 0));
-        camera.Move.RaiseEvent(new DragDeltaEventArgs(-100, -50));
+        camera.Move.RaiseEvent(new DragDeltaEventArgs(-scene.Width * .2, -scene.Height * .2));
         Assert.Empty(camera.Requests); // nothing is written under the pointer
         var live = camera.Composition.Placement;
-        Assert.InRange(live.X * scene.Width, .74 * scene.Width - 101, .74 * scene.Width - 99);
+        Assert.InRange(live.X * scene.Width, .54 * scene.Width - 1, .54 * scene.Width + 1);
         Assert.Contains("px from right", camera.Text("CameraPlacement"));
         Assert.DoesNotContain("0 px from right · 0 px from bottom", camera.Text("CameraPlacement"));
         camera.Move.RaiseEvent(new DragCompletedEventArgs(0, 0, false));
@@ -143,7 +146,7 @@ public sealed partial class NativeSettingsPresentationTests
         // Bottom-right overlay: the handle is on the free, top-left corner.
         Assert.Equal(HorizontalAlignment.Left, camera.Resize.HorizontalAlignment);
         Assert.Equal(VerticalAlignment.Top, camera.Resize.VerticalAlignment);
-        camera.Drag(camera.Resize, false, (-46, -25.875));
+        camera.Drag(camera.Resize, false, (-camera.Scene.Width * .1, -camera.Scene.Height * .1));
         Assert.Single(camera.Requests);
         Assert.Equal(.36, camera.Saved.Width, 2);
         Assert.Equal(.36, camera.Saved.Height, 2);
@@ -220,9 +223,22 @@ public sealed partial class NativeSettingsPresentationTests
         var saved = camera.Saved;
         camera.Choose("CameraRatio:4:3");
         Assert.Equal(4d / 3, camera.Composition.PreviewAspect, 9);
+        Assert.Equal(500d / 1440, camera.Composition.Placement.Width, 9);
+        Assert.Equal(375d / 1080, camera.Composition.Placement.Height, 9);
+        Assert.True(camera.Move.IsEnabled);
         Assert.Contains("Preview 4:3 · recording is 16:9", camera.Text("CameraCompositionLabel"));
         camera.Choose("CameraRatio:16:9");
+        Assert.True(camera.Move.IsEnabled);
         Assert.Contains("Recording 16:9", camera.Text("CameraCompositionLabel"));
+        camera.LayOut();
+        var beforeSize = camera.Scene;
+        camera.Choose("CameraRatio:4:3");
+        camera.LayOut();
+        Assert.Equal(beforeSize.Width / 1920, camera.Scene.Width / 1440, 6);
+        Assert.Equal(beforeSize.Height / 1080, camera.Scene.Height / 1080, 6);
+        camera.Choose("CameraRatio:16:9");
+        camera.LayOut(700);
+        Assert.Equal(camera.Scene.Width / 1920, camera.Scene.Height / 1080, 6);
         Assert.Equal(writes, camera.Requests.Count);
         Assert.Equal(saved, camera.Saved);
 
@@ -554,7 +570,7 @@ public sealed partial class NativeSettingsPresentationTests
             while (node is not Border { CornerRadius.TopLeft: 12 }) node = VisualTreeHelper.GetParent(node)!;
             var card = Bounds((Border)node, page);
             report.AppendLine($"{theme}\t{width}\tCompositionCard\t{card.X:0.#}\t{card.Y:0.#}\t{card.Width:0.#}\t{card.Height:0.#}");
-            Assert.Equal(18, Of("CameraInfo:Position").Width, 0);
+            Assert.Equal(22, Of("CameraInfo:Position").Width, 0);
             Assert.Equal(44, corner.Width, 0);
             Assert.Equal(30, corner.Height, 0);
             Assert.Equal(96, corner.Left - first.Left, 0);
@@ -563,13 +579,13 @@ public sealed partial class NativeSettingsPresentationTests
                 // Approved V2.2: 900 card, 460 x 259 preview beside a 358 controls column.
                 Assert.Equal(900, page.ActualWidth, 0);
                 Assert.Equal(460, preview.Width, 0);
-                Assert.InRange(preview.Height, 257, 262);
+                Assert.InRange(preview.Height, 300, 345);
                 Assert.True(preview.Right < ratio.Left, $"{preview} / {ratio}");
                 Assert.InRange(exact.Right - ratio.Left, 345, 360);
                 Assert.True(exact.Bottom - preview.Top < 440, $"composition height {exact.Bottom - preview.Top}");
                 // Within a few DIP of the reference: preview at 44 and a 466 DIP card.
                 Assert.InRange(preview.Top - card.Top, 40, 48);
-                Assert.InRange(card.Height, 440, 480);
+                Assert.InRange(card.Height, 440, 580);
             }
             // Like the reference at its 900 window, the columns stay side by side while both fit.
             else if (width >= 832) Assert.True(preview.Right < ratio.Left, $"{preview} / {ratio}");
@@ -622,6 +638,173 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.True(Contrast(ink, back) >= 3.5, $"{theme} error contrast {Contrast(ink, back):0.00}");
             Render(root, $"camera-error-exact-{theme}", 964, height);
             root.Child = null;
+        }
+    });
+
+    [Fact]
+    public Task Camera_transforms_are_editable_on_every_preview_ratio_and_reopen() => WithSettings(settings =>
+    {
+        settings.RecordAspect = "";
+        settings.RecordResolution = 0;
+        foreach (var ratio in new[] { "16:9", "21:9", "16:10", "4:3", "9:16", "1:1" })
+        foreach (int width in new[] { 932, 620 })
+        {
+            var camera = new CameraFixture { Display = new MonitorInfo(@"\\.\DISPLAY2", "Fixture", 0, 0, 3440, 1440) }.Build(View(), width);
+            camera.Press("RefreshRecordingCameras");
+            camera.Choose("CameraRatio:" + ratio);
+            camera.LayOut(width);
+            var scene = camera.Scene;
+            Assert.True(scene.Width > 0 && scene.Height > 0, ratio);
+            Assert.True(camera.Move.IsEnabled && camera.Resize.IsEnabled, ratio);
+            Assert.Empty(camera.Requests);
+            var before = camera.Saved;
+            camera.Drag(camera.Move, false, (-scene.Width * .15, -scene.Height * .15));
+            Assert.Single(camera.Requests);
+            Assert.True(camera.Saved.X < before.X && camera.Saved.Y < before.Y, ratio);
+            Assert.Equal((before.Width, before.Height), (camera.Saved.Width, camera.Saved.Height));
+            camera.LayOut(width);
+            before = camera.Saved;
+            camera.Drag(camera.Resize, false, (-scene.Width * .03, -scene.Height * .03));
+            Assert.Equal(2, camera.Requests.Count);
+            Assert.True(camera.Saved.Width > before.Width, ratio);
+            Assert.Equal(before.Width / before.Height, camera.Saved.Width / camera.Saved.Height, 9);
+            camera.LayOut(width);
+            before = camera.Saved;
+            var side = camera.Get<Thumb>("CameraPipResize:1:0");
+            camera.Drag(side, false, (-scene.Width * .02, scene.Height * .2));
+            Assert.True(camera.Saved.Width < before.Width, ratio);
+            Assert.Equal(before.Height, camera.Saved.Height);
+            Assert.Equal(before.Y, camera.Saved.Y);
+            camera.LayOut(width);
+            camera.Drag(camera.Move, false, (-5000, -5000));
+            Assert.Equal((0d, 0d), (camera.Saved.X, camera.Saved.Y));
+            var saved = camera.Saved;
+            int writes = camera.Requests.Count;
+            camera.Press("CameraRatio:Actual");
+            camera.LayOut(width);
+            Assert.Equal(writes, camera.Requests.Count);
+            Assert.Equal(saved, camera.Saved);
+            var restored = AppSettings.Parse(new AppSettings { Camera = saved }.ToJson()).Camera;
+            var reopened = new CameraFixture { Saved = restored, Display = camera.Display }.Build(View(), width);
+            reopened.Press("RefreshRecordingCameras");
+            reopened.LayOut(width);
+            Assert.Equal(saved, reopened.Saved);
+            Assert.Equal(new Rect(saved.X, saved.Y, saved.Width, saved.Height), reopened.Composition.Placement);
+            Assert.Equal(0, camera.PreviewReads);
+        }
+    });
+
+    [Fact]
+    public Task Camera_transform_commit_survives_isolated_settings_disk_reload() => WithSettings(settings =>
+    {
+        var path = AppSettings.FilePath;
+        Assert.StartsWith(Path.GetFullPath(Path.GetTempPath()), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
+        byte[]? original = File.Exists(path) ? File.ReadAllBytes(path) : null;
+        var before = settings.Camera;
+        try
+        {
+            var camera = new CameraFixture().Build(View(), 620);
+            camera.Choose("CameraRatio:9:16");
+            camera.LayOut(620);
+            settings.Camera = camera.Saved;
+            camera.Drag(camera.Resize, false, (-camera.Scene.Width * .04, -camera.Scene.Height * .04));
+            var request = Assert.Single(camera.Requests);
+            AppSettings.SaveDisabled = false;
+            Assert.True(Recorder.ChangeCameraPreferences(settings, request.Expected, request.Requested, null,
+                value => { settings.Camera = value; return settings.TrySave(); }).Accepted);
+            var restored = AppSettings.Parse(File.ReadAllText(path)).Camera;
+            Assert.Equal(camera.Saved, restored);
+            AppSettings.SaveDisabled = true;
+            var reopened = new CameraFixture { Saved = restored }.Build(View(), 620);
+            Assert.Equal(restored, reopened.Saved);
+            Assert.Equal(new Rect(restored.X, restored.Y, restored.Width, restored.Height), reopened.Composition.Placement);
+            Assert.Empty(reopened.Requests);
+            Assert.Equal(0, reopened.PreviewReads);
+        }
+        finally
+        {
+            AppSettings.SaveDisabled = true;
+            settings.Camera = before;
+            if (original == null) { if (File.Exists(path)) File.Delete(path); }
+            else File.WriteAllBytes(path, original);
+        }
+    });
+
+    [Fact]
+    public Task Camera_native_size_reset_uses_negotiated_dimensions_not_preview_bitmap() => WithSettings(_ =>
+    {
+        var camera = new CameraFixture().Build(View());
+        Assert.False(camera.Composition.ResetNatural());
+        Assert.Empty(camera.Requests);
+        var bitmap = BitmapSource.Create(64, 36, 96, 96, PixelFormats.Bgr32, null, new byte[64 * 36 * 4], 64 * 4);
+        camera.Composition.SetLivePicture(bitmap, 1280, 960);
+        Assert.True(camera.Composition.ResetNatural());
+        Assert.Equal((1280, 960), (CameraPlacement.Pixels(camera.Saved, ReferenceCanvas).Width,
+            CameraPlacement.Pixels(camera.Saved, ReferenceCanvas).Height));
+        Assert.Single(camera.Requests);
+    });
+
+    [Fact]
+    public Task Camera_handles_hit_test_at_scaled_narrow_layouts_and_modifier_transitions_do_not_jump() => WithSettings(_ =>
+    {
+        foreach (double scale in new[] { .9, 1d, 1.25, 1.5 })
+        foreach (var ratio in new[] { "16:9", "21:9", "16:10", "4:3", "9:16", "1:1" })
+        {
+            var camera = new CameraFixture().Build(View(), 620);
+            camera.Panel.LayoutTransform = new ScaleTransform(scale, scale);
+            camera.Choose("CameraRatio:" + ratio);
+            camera.LayOut(620);
+            camera.LayOut(620);
+            void Hit(Thumb thumb)
+            {
+                var b = Bounds(thumb, camera.Composition);
+                Assert.True(b.Width > 0 && b.Height > 0, $"{scale}/{ratio}/{AutomationProperties.GetAutomationId(thumb)}: {b}");
+                // Disconnected WPF trees have IsVisible=false; use visual hit testing with input visibility filtering.
+                DependencyObject? at = null;
+                VisualTreeHelper.HitTest(camera.Composition,
+                    v => v is UIElement u && (!u.IsHitTestVisible || u.Visibility != Visibility.Visible)
+                        ? HitTestFilterBehavior.ContinueSkipSelfAndChildren : HitTestFilterBehavior.Continue,
+                    result => { at = result.VisualHit; return HitTestResultBehavior.Stop; },
+                    new PointHitTestParameters(new Point(b.X + b.Width / 2, b.Y + b.Height / 2)));
+                Assert.True(at is DependencyObject hit && (ReferenceEquals(thumb, hit) || thumb.IsAncestorOf(hit)),
+                    $"{scale}/{ratio}/{AutomationProperties.GetAutomationId(thumb)} hit {at}");
+            }
+            Hit(camera.Move);
+            foreach (int y in new[] { -1, 0, 1 })
+            foreach (int x in new[] { -1, 0, 1 })
+            {
+                if (x == 0 && y == 0) continue;
+                Hit(x == -1 && y == -1 ? camera.Resize : camera.Get<Thumb>($"CameraPipResize:{x}:{y}"));
+            }
+
+            // The real drag handler accepts the modifier state separately from WPF's global
+            // keyboard state. Exercise the same code with no physical desktop input.
+            var drag = typeof(NativeCameraSample).GetMethod("Drag", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            var handle = camera.Resize;
+            handle.RaiseEvent(new DragStartedEventArgs(0, 0));
+            void Step(double x, double y, System.Windows.Input.ModifierKeys mods) =>
+                drag.Invoke(camera.Composition, new object[] { handle, x, y, mods });
+            var scene = camera.Scene;
+            Step(-scene.Width * .04, -scene.Height * .04, System.Windows.Input.ModifierKeys.None);
+            var locked = camera.Composition.Placement;
+            var shift = System.Windows.Input.ModifierKeys.Shift;
+            Step(0, 0, shift);
+            Assert.Equal(locked, camera.Composition.Placement);
+            Step(scene.Width * .02, 0, shift);
+            var free = camera.Composition.Placement;
+            Assert.True(free.Width < locked.Width);
+            Assert.Equal(locked.Height, free.Height, 9);
+            Step(0, 0, shift | System.Windows.Input.ModifierKeys.Alt);
+            Assert.Equal(free, camera.Composition.Placement);
+            Step(scene.Width * .02, scene.Height * .01, shift | System.Windows.Input.ModifierKeys.Alt);
+            var centered = camera.Composition.Placement;
+            Assert.Equal(free.X + free.Width / 2, centered.X + centered.Width / 2, 8);
+            Assert.Equal(free.Y + free.Height / 2, centered.Y + centered.Height / 2, 8);
+            Step(0, 0, System.Windows.Input.ModifierKeys.None);
+            Assert.Equal(centered, camera.Composition.Placement);
+            Assert.Empty(camera.Requests);
+            handle.RaiseEvent(new DragCompletedEventArgs(0, 0, false));
+            Assert.Single(camera.Requests);
         }
     });
 

@@ -1,0 +1,608 @@
+{
+  "version": "32.2.2",
+  "platform": "win-x64",
+  "archive": "OBS-Studio-32.2.2-Windows-x64.zip",
+  "archiveSha256": "4d6e40e3ab155f56b30de517380566a206d74b63cdf5ad49aa596924768f97e1",
+  "files": [
+    {
+      "path": "bin/64bit/avcodec-62.dll",
+      "sha256": "FC92FDFAB7B36D35ADBE2670238E03DA2FB640B4F84FB575BAA3E5440168C1FF",
+      "bytes": 37985040
+    },
+    {
+      "path": "bin/64bit/avformat-62.dll",
+      "sha256": "49735CE444AB91202F5E18FEA57B182C8CBF6D68E5B2474A3D866FD9CF5B6E51",
+      "bytes": 2553616
+    },
+    {
+      "path": "bin/64bit/avutil-60.dll",
+      "sha256": "91A0CCADFF6431B58EFD02CCA64B36BEF547D634D79566B9B019232D441B06EE",
+      "bytes": 907024
+    },
+    {
+      "path": "bin/64bit/libcurl.dll",
+      "sha256": "B229ECB3E7BA91D65E2BF0BE28C3BB41BDB944B41EB38EA426777065E62D9225",
+      "bytes": 618768
+    },
+    {
+      "path": "bin/64bit/libobs-d3d11.dll",
+      "sha256": "A2A065786F146EEE219031BC9A28845CFF78ABF570296E88DD5AD051ABB8188F",
+      "bytes": 211728
+    },
+    {
+      "path": "bin/64bit/libobs-winrt.dll",
+      "sha256": "A77AE0EC5C2C23685D3C6DA15B6CB3339CE3EB7B528E52E969252B8C3F2639F1",
+      "bytes": 82704
+    },
+    {
+      "path": "bin/64bit/librist.dll",
+      "sha256": "96463308FF07C31F1BD768CB842B05C4965191CBF080EEADD3B34738D1816059",
+      "bytes": 219920
+    },
+    {
+      "path": "bin/64bit/libx264-164.dll",
+      "sha256": "87BF8A8331691B32CF6C8E9B282C9C2A825ED0B83EBA0F24E539F667C042684E",
+      "bytes": 2229520
+    },
+    {
+      "path": "bin/64bit/obs.dll",
+      "sha256": "9B9A76F64A1D27262209F1CFBEAF6D57A175CC4E823C71882BB7D5B5AB99BDCF",
+      "bytes": 1176848
+    },
+    {
+      "path": "bin/64bit/srt.dll",
+      "sha256": "4BC716719B6F142D60621D992B695E9D83AEACD8019C2C491AE8A7E6ACA00737",
+      "bytes": 747280
+    },
+    {
+      "path": "bin/64bit/swresample-6.dll",
+      "sha256": "786BDB932EED3FEB588BA6957D277273A19367CC678E79C628EA7B31CADE49D9",
+      "bytes": 132368
+    },
+    {
+      "path": "bin/64bit/swscale-9.dll",
+      "sha256": "E254F3CB131035214E152146016ABD08CCA3DC12C8D810E2809F27E363654C1C",
+      "bytes": 1010448
+    },
+    {
+      "path": "bin/64bit/w32-pthreads.dll",
+      "sha256": "C9A86555A0BC49A57E4FABB4D2AE384CE585BF744E41809DF851B5395727A674",
+      "bytes": 63248
+    },
+    {
+      "path": "bin/64bit/zlib.dll",
+      "sha256": "2AD224C19800E03B741DE2BD1364DE9A2A7165B79BC03FB7125D66F7EDD3D0D5",
+      "bytes": 92944
+    },
+    {
+      "path": "data/libobs/area.effect",
+      "sha256": "3BF632F2AB2056CCAF74C1F56A34CADD5B29812CDB7CF967BF3E53757540CAA8",
+      "bytes": 5897
+    },
+    {
+      "path": "data/libobs/bicubic_scale.effect",
+      "sha256": "A962B315CD03C3149DEDBFD128F5563CB6DF669DDE198A7632DE76C86E93C055",
+      "bytes": 5955
+    },
+    {
+      "path": "data/libobs/bilinear_lowres_scale.effect",
+      "sha256": "EEBFD026DE29E8ECF62D90AE9646ECDD55FF2731CBCC366B47B5353C85965FA0",
+      "bytes": 2835
+    },
+    {
+      "path": "data/libobs/color.effect",
+      "sha256": "5FE89AF99F707429BAE0985B65B93473547513EDC5F83C43738CA09CE3D0EEBE",
+      "bytes": 5595
+    },
+    {
+      "path": "data/libobs/default.effect",
+      "sha256": "707EF4C3B382BF55A250BCDF5B3A3A6E02979BD6E39B7F6DB9DD85FD06CB0CAF",
+      "bytes": 5897
+    },
+    {
+      "path": "data/libobs/default_rect.effect",
+      "sha256": "45325B60C89C13FAEFD0533F34EEA048AD7EFB07C68EC5104F6B1F2EA44B615B",
+      "bytes": 1571
+    },
+    {
+      "path": "data/libobs/deinterlace_base.effect",
+      "sha256": "9C1735216BC3268791F711F821C935A8DE3FDEA0559D4031658050F6EE38221F",
+      "bytes": 9046
+    },
+    {
+      "path": "data/libobs/deinterlace_blend.effect",
+      "sha256": "7CDD736089D0034B62FACFE17EC71DF6C347AEDD729E75C80F3842D50FACAB9C",
+      "bytes": 1059
+    },
+    {
+      "path": "data/libobs/deinterlace_blend_2x.effect",
+      "sha256": "A3D8C06245411E3E7A9F1BF0E185848DE8A542A16E42B7EECBF6CCDC4986445A",
+      "bytes": 1071
+    },
+    {
+      "path": "data/libobs/deinterlace_discard.effect",
+      "sha256": "E3F8E4F257CB18815F4E25493D3E385C2A7CB3D940556DD9C5D662561F7D08E9",
+      "bytes": 1067
+    },
+    {
+      "path": "data/libobs/deinterlace_discard_2x.effect",
+      "sha256": "A67FA144B413473506C05EA923ADF62216D0CA9BCF2457861ED6987A58DE8283",
+      "bytes": 1079
+    },
+    {
+      "path": "data/libobs/deinterlace_linear.effect",
+      "sha256": "555E40CB29F9DC7CAB478D55A1717468835DFDEA7236D297F829C50AD366BD8D",
+      "bytes": 1063
+    },
+    {
+      "path": "data/libobs/deinterlace_linear_2x.effect",
+      "sha256": "3F8565706207A1BB0CA672444DC47525C6B7ADC55C5A90A0BCB4044322D56A10",
+      "bytes": 1075
+    },
+    {
+      "path": "data/libobs/deinterlace_yadif.effect",
+      "sha256": "E627A3007DA2A896EFDC38D6FA7BE98A49446CC6B109D6AE0BB0F8F8A55E280D",
+      "bytes": 1079
+    },
+    {
+      "path": "data/libobs/deinterlace_yadif_2x.effect",
+      "sha256": "AB376F38A814ED99C92133AABF430D9D7B52675BC5439813007A7C2AEAC960AC",
+      "bytes": 1091
+    },
+    {
+      "path": "data/libobs/format_conversion.effect",
+      "sha256": "A11DD9A6D6924BFFE8EAAF52B31354F5714418332A046C8A1A922BC6BA5D5A07",
+      "bytes": 46562
+    },
+    {
+      "path": "data/libobs/lanczos_scale.effect",
+      "sha256": "1219F404147DE1E0D97E489F7E05477B9CE08E0705B53DBBC3DEF036FACE9EC9",
+      "bytes": 8309
+    },
+    {
+      "path": "data/libobs/opaque.effect",
+      "sha256": "CA56AFB3EF6D174DF1D5C7286EB5CEB98063D792B377285B6BE0D9421C312BF8",
+      "bytes": 3162
+    },
+    {
+      "path": "data/libobs/premultiplied_alpha.effect",
+      "sha256": "3E299B84421F31B1E088E1BDC2325A69917A85BF3EB3D8D0D8EC7FAE93EC5600",
+      "bytes": 695
+    },
+    {
+      "path": "data/libobs/repeat.effect",
+      "sha256": "CF0A3D164891BC27DD525C3D1530721697892CADD8773D7067DFCC40B1F53194",
+      "bytes": 661
+    },
+    {
+      "path": "data/libobs/solid.effect",
+      "sha256": "8785767DDD87A2BE6F7F29FB7C3C2FD71816B0CD120CE2535CEB0C3E575A49AB",
+      "bytes": 1608
+    },
+    {
+      "path": "data/obs-plugins/win-capture/compatibility.json",
+      "sha256": "2D0B0D8005CAEF5E823FD9BAF9361DF473BA264B7BE38233E08C1312F9D39F12",
+      "bytes": 28291
+    },
+    {
+      "path": "data/obs-plugins/win-capture/get-graphics-offsets32.exe",
+      "sha256": "4627F12B8295B1EBAFD9909DFD0EAA46583E68E8976C8FEF76E64122FD2149B6",
+      "bytes": 129296
+    },
+    {
+      "path": "data/obs-plugins/win-capture/get-graphics-offsets32.pdb",
+      "sha256": "0A2338669B644E80A21E82D295D4CB8C2BAE1DBEC26C12E516D2FFBB277BCDCB",
+      "bytes": 528384
+    },
+    {
+      "path": "data/obs-plugins/win-capture/get-graphics-offsets64.exe",
+      "sha256": "79ED6D2A983CC93A7AD6B96EB9D0FAE21871988A2823CCE11D4060ACE35753FB",
+      "bytes": 152848
+    },
+    {
+      "path": "data/obs-plugins/win-capture/get-graphics-offsets64.pdb",
+      "sha256": "3B17F5A3D4F0EA7B40384B6C075640E4914320B6478A949EA57450A7EECA0376",
+      "bytes": 471040
+    },
+    {
+      "path": "data/obs-plugins/win-capture/graphics-hook32.dll",
+      "sha256": "566B095DD1DE495A3F0233CB08D75AB3E7D7B184C80E2FC23F23F22CA8558632",
+      "bytes": 258920
+    },
+    {
+      "path": "data/obs-plugins/win-capture/graphics-hook32.pdb",
+      "sha256": "5A5D2F4F209EE6972E1DC74B71820B0BADB2120CA4E960FFC2A5228047C3B682",
+      "bytes": 692224
+    },
+    {
+      "path": "data/obs-plugins/win-capture/graphics-hook64.dll",
+      "sha256": "49C0DDEAC72B130D4F8AE90510219949022C1F992ADB48D81A4972F2CD6C2585",
+      "bytes": 311144
+    },
+    {
+      "path": "data/obs-plugins/win-capture/graphics-hook64.pdb",
+      "sha256": "56F96A86A6E195F5E35C6D3CC8A8DD3CFE8B37A98B72B8F8A2FE17D9F8F65942",
+      "bytes": 618496
+    },
+    {
+      "path": "data/obs-plugins/win-capture/inject-helper32.exe",
+      "sha256": "226DA6B414470D17A4B4D368BB55916AB3922B1AE10BB2325EA627F63B1AEA71",
+      "bytes": 103696
+    },
+    {
+      "path": "data/obs-plugins/win-capture/inject-helper32.pdb",
+      "sha256": "37D3A17BCCFFB29924153CF1EEF3039865A0F656D2776C7ED4AFCBF7112ABDB0",
+      "bytes": 487424
+    },
+    {
+      "path": "data/obs-plugins/win-capture/inject-helper64.exe",
+      "sha256": "A785AE14B5DEBAE83404942D5EF7A51C83A53C603D6F5A23162D7F52FF96D9FF",
+      "bytes": 123152
+    },
+    {
+      "path": "data/obs-plugins/win-capture/inject-helper64.pdb",
+      "sha256": "E2FF4BE776E2B5AFCDB573E1EB7DA29E3EBDEBA033AD73EE65018DDE1B132D6B",
+      "bytes": 421888
+    },
+    {
+      "path": "data/obs-plugins/win-capture/obs-vulkan32.json",
+      "sha256": "C16E0707AE66AD71E8A0720AEB6E6997A1017F19762333452AEF692115A9AB41",
+      "bytes": 514
+    },
+    {
+      "path": "data/obs-plugins/win-capture/obs-vulkan64.json",
+      "sha256": "7B6B0813FB58B276847A8583EB5C3F94AEE7D7AD0AE3A1EF6133D5D8771F20F4",
+      "bytes": 514
+    },
+    {
+      "path": "data/obs-plugins/win-capture/package.json",
+      "sha256": "06E8EC3C8D75F07DE3D783AE3A585DAF7251AEA1C94506CD99BC4F3D389A1788",
+      "bytes": 252
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/af-ZA.ini",
+      "sha256": "6CC568ECBA39D22772241A73511458A3242E1269313007728B5DEA96460A3683",
+      "bytes": 1399
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/ar-SA.ini",
+      "sha256": "648CA065D8B6CD6E90DDEA8E8FB4D09EE8C53AC17165E77B7A17268DE212471F",
+      "bytes": 4826
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/az-AZ.ini",
+      "sha256": "DAE6722B82F4762171E57CBDBAA6F09C3BCFA03309DFA86721C59E4518EF9089",
+      "bytes": 4074
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/ba-RU.ini",
+      "sha256": "7A2D99CD5E8EBE14B44B5686D082FB4367508E120F7594812A7ABAA1C85CA031",
+      "bytes": 45
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/be-BY.ini",
+      "sha256": "E86F60891BF96ADA7EA70483923CE98CBDC4BEDBD0DD61DAB5D17C9EECA2C2B9",
+      "bytes": 5433
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/bg-BG.ini",
+      "sha256": "131E9EAF0DFECF52CA3BD69D255B93DCF2BCD83765831859AC5F95EF42403436",
+      "bytes": 2540
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/bn-BD.ini",
+      "sha256": "642C3665BE04C5D8F39C129D8097CC090C480FA5C2B5F79340BC49D3DA60EB9C",
+      "bytes": 3127
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/ca-ES.ini",
+      "sha256": "56CA607F3B1405AA5485BE1E58AA97FB9EB2054D721DEA7D67B6E9C3C4C0A530",
+      "bytes": 4002
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/cs-CZ.ini",
+      "sha256": "3784678CC0B41320ABA07190F814FC8176FB4ED27F77127734C98691C4FC7066",
+      "bytes": 3699
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/da-DK.ini",
+      "sha256": "8F3EEF5174B70274E0327A0B59AB6B5EE4D00C789EDDEBB9EFD428AF41BF8F08",
+      "bytes": 3502
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/de-DE.ini",
+      "sha256": "34CA67E0564FD6FA71B074C351ADC26900D209255C70CC9753565FE05B46D54B",
+      "bytes": 3866
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/el-GR.ini",
+      "sha256": "BA38C4E9084887116CEB53782B1F27FAAC2C8AFF63348F4C629B2EE4A1D5E634",
+      "bytes": 5256
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/en-GB.ini",
+      "sha256": "80789BC1D55EF83E17D52D661CC5C9BBF6336105EDE44229D1354E0698A347AB",
+      "bytes": 347
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/en-US.ini",
+      "sha256": "A4ADF55F3115083E9EADE4C9C41E95E31F3512C1EE6BE050CF955770E35B38F6",
+      "bytes": 3627
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/es-ES.ini",
+      "sha256": "CE279C7FB909069E7B0138E530272FE35711704E00A824B80231D083E5E57D3D",
+      "bytes": 4010
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/et-EE.ini",
+      "sha256": "4CC97901A65B79878C1C90561B97377FEC9038A076D7068A995D7CBB01451932",
+      "bytes": 3708
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/eu-ES.ini",
+      "sha256": "E05B1F278BB44479094EDE2FCAC9A73A2EFD4CF41F9FBA8FD1A50A29B3FDD6EC",
+      "bytes": 2197
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/fa-IR.ini",
+      "sha256": "BEFFD3D3A51BFE7E1FAB946C2D25186D933D9032246719AC7F7315E02C18E166",
+      "bytes": 5081
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/fi-FI.ini",
+      "sha256": "77117444310C2183923DC6C16D96FC5311D3FFF42EB769D8C70E7C1DC80D6B77",
+      "bytes": 3765
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/fil-PH.ini",
+      "sha256": "023A2A09F6F29A756E6E2DF432293675324634F21DAE28CE625BC52DFB666E4B",
+      "bytes": 2481
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/fr-FR.ini",
+      "sha256": "C39CDB1006277977E49B9668876ED971EE92EC11A2B315EC64E2BB7F972CDE84",
+      "bytes": 4074
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/gd-GB.ini",
+      "sha256": "8DC00F707A15D08460D6AA81ED8E4FBAF3060B6DCF3CD92A4073B41CA96B2DD0",
+      "bytes": 1913
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/gl-ES.ini",
+      "sha256": "781D4A54EFFF67B08E9A3166799F7ECADE75E4FA774846C77A101714C644EADB",
+      "bytes": 3957
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/he-IL.ini",
+      "sha256": "4931ED59A5577FC2A02CE1F1775CE1F5CEF883A40E3F4A4E1BDA22A062D311AA",
+      "bytes": 4412
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/hi-IN.ini",
+      "sha256": "850A875B86351846F77FD238313444002EFD33F4F6EDC3E9A047390ECC6C608B",
+      "bytes": 7151
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/hr-HR.ini",
+      "sha256": "5EE02587DE98C878B600043C5110D2890F6C8D8416E7A151CFBD33CA07D5459A",
+      "bytes": 3755
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/hu-HU.ini",
+      "sha256": "2132363894355E08A2C4496CA65FC361D6F785500A93BE68C39AB0E491C3037D",
+      "bytes": 4134
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/hy-AM.ini",
+      "sha256": "16782AA71B6000CA26E8F852DD4CD6C9D8B3AFA1BBDDCE57EAF6B06CBFB88C06",
+      "bytes": 3557
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/id-ID.ini",
+      "sha256": "5BB963743A25D00BCDC798CBFDED9A25A410FA0506F1431661AE0E6C04F279B1",
+      "bytes": 3789
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/is-IS.ini",
+      "sha256": "7E1983E0FD68795603BD3B3B57CFFC867453ABB22337C699A54E7DB875AEA74A",
+      "bytes": 382
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/it-IT.ini",
+      "sha256": "475A729FBC7BC1E648D14BC16096E4C9D8CB7FE92560C84E27FD1C6D2D8F6E08",
+      "bytes": 4093
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/ja-JP.ini",
+      "sha256": "F206F8C123EFFC747C3358E70437CCA7F3BE4A2B7E7982185453A0227E37B9B4",
+      "bytes": 4852
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/ka-GE.ini",
+      "sha256": "D0527B1A9D6B8AF1A34AEF243D244B29097B19BB4A366D4ABED2C86628FF02E7",
+      "bytes": 7349
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/kaa.ini",
+      "sha256": "FBC4E67FEE68821006BA40794AC7B55D4D15FEB9D15A8F72531954FCC0E65892",
+      "bytes": 785
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/kab-KAB.ini",
+      "sha256": "810DC8369562B3534D93EAED1583589F17D5196BE9422F0DEDD90AAE6FCE0C36",
+      "bytes": 2642
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/kmr-TR.ini",
+      "sha256": "A8D4112B0DF55A4634E89D3A021C3E8BEE5CC8EC00B79D9E6CC188ABC9C3F5B3",
+      "bytes": 2670
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/ko-KR.ini",
+      "sha256": "714DF59AFE9D5EC3B6D44166B72D10000EEC62A8773DAD7A48BB8D2D8B58A14B",
+      "bytes": 4021
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/lo-LA.ini",
+      "sha256": "C2B82703EB8FD172A8B298CCE8FCC79B42F9ECD5B1BE326CEF911872FBE9D966",
+      "bytes": 6259
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/lt-LT.ini",
+      "sha256": "C4513E8FAAB32085B1F54755167E25517B5924D4952C40BF6F53905755F69D91",
+      "bytes": 1858
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/mn-MN.ini",
+      "sha256": "301EE8F67D4E80E3E8A8567A0D20BC91228F2ABBBF712B8D15AD1EE9B75C8EA2",
+      "bytes": 1446
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/ms-MY.ini",
+      "sha256": "F1A30CF3A2DEC562A93CBC5D59E55E72FE478FC49189C242D33D248A698C6B7E",
+      "bytes": 3752
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/nb-NO.ini",
+      "sha256": "0A43AC432071B3111D13902A8652E43AADE37E0438011EDE1809B4821C09B6D2",
+      "bytes": 1744
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/nl-NL.ini",
+      "sha256": "4AF73DB4D4536F0813B7F0B5A1F23E8F12452D6528A779DFA98D2C2F64138168",
+      "bytes": 3693
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/nn-NO.ini",
+      "sha256": "458DD069B8F4E165EA992525BAE0EBF2051EC45458D7F3D45B255E7B6B8361E0",
+      "bytes": 106
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/pl-PL.ini",
+      "sha256": "7C6B56997C997E4A5D2E865219878A9BE445436D6A048C6817A7FD4C7903D6D7",
+      "bytes": 4096
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/pt-BR.ini",
+      "sha256": "129128FBE9EDEF57AD3AF010A9D3640DD163BE28C64CDA6498B85B94393406CC",
+      "bytes": 3994
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/pt-PT.ini",
+      "sha256": "9C62F24D0A8D6D6D0F38130A18423B6C2235861C1A2C4952979EF0F57506C5AC",
+      "bytes": 4026
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/ro-RO.ini",
+      "sha256": "E8C761CA317850441C2D943B7C399DFC7AA02614A2363EA98961201B7B77E22E",
+      "bytes": 2545
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/ru-RU.ini",
+      "sha256": "DA717A128616A72F395B51836030FE2BBBB80E9CAA82BFCADA3B391857AB0F4E",
+      "bytes": 5542
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/si-LK.ini",
+      "sha256": "0102101CEBDDC24D468EBECCD96E922983079998DE129C36CD53BA799A375FF0",
+      "bytes": 1725
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/sk-SK.ini",
+      "sha256": "462DEF8C27ACC11C105CFA79B30621B538C0B00E1EE6FB0D112F3343099F0711",
+      "bytes": 3868
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/sl-SI.ini",
+      "sha256": "0BEBD9D9F7122B89D0E5EDDF4B57BF08010E1E4A8A6E6941A057C45B405CDCB7",
+      "bytes": 3496
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/sq-AL.ini",
+      "sha256": "726A560975C020873EC3B85763406FB91E00FBC2E95377BCEAFDE8EE472B8B37",
+      "bytes": 850
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/sr-CS.ini",
+      "sha256": "955E837D4958B4F6E7CC182617909B82CCD7E308BE96A0CEBB4BAAB7AEEFCD69",
+      "bytes": 1446
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/sr-SP.ini",
+      "sha256": "65A4C361FC4A31B2D694AD61226E742A072BAAF74D2D7914AD5FA50D7B9A2288",
+      "bytes": 5377
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/sv-SE.ini",
+      "sha256": "29E6A9E99089B8B82189781AB3AB85695C86452E99FC11EDCB31F280B7B8BA95",
+      "bytes": 3647
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/ta-IN.ini",
+      "sha256": "DC7FC7D8B0CA585811AA1FA4FC4B3ADE4DD68B46269225EC04E89FD128AFE4A5",
+      "bytes": 1147
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/th-TH.ini",
+      "sha256": "6313FA65F3B7FEA1C7B37A4EB8FF44C9738DCE6348C1034CA1C949043B2D2FE9",
+      "bytes": 6590
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/tl-PH.ini",
+      "sha256": "2D0E1185B99BD6BF342901E7BE0620A8157D06C626DECE760EFF0A1F40D8CDB7",
+      "bytes": 1888
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/tr-TR.ini",
+      "sha256": "EC00C4CC3E6A90FF15C993EEFF21ACF90266DEDAC01FAD982B0557B48B41965A",
+      "bytes": 3763
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/tt-RU.ini",
+      "sha256": "B51C9908D733CAF6D6B2AE2585E2DF5E86C459E4253AD00C7FC06437FA9E0C58",
+      "bytes": 688
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/ug-CN.ini",
+      "sha256": "61D788C8DCC1CB08F0F14E73C581F868BB3E89C89CD161D5A687F6E0841EC17B",
+      "bytes": 5914
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/uk-UA.ini",
+      "sha256": "4B88D03613E06CE630EFD4B9D706C21F5320E51DA5A042FDDFC444FFCC2D1942",
+      "bytes": 5763
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/vi-VN.ini",
+      "sha256": "73A08F0F8D9C2873C74D54C432707B592D36D050906653AA3D45669498FE31B1",
+      "bytes": 4105
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/zh-CN.ini",
+      "sha256": "45C72767A532FF8D9FE4E8472FD1AD4E9F5935C93620D263DF3B88F783BAB6CB",
+      "bytes": 3389
+    },
+    {
+      "path": "data/obs-plugins/win-capture/locale/zh-TW.ini",
+      "sha256": "F7B80FD345BBB8D80BF58FB6A13A53498230752B9F9B16CAD774D2E47BC4BC8A",
+      "bytes": 3570
+    },
+    {
+      "path": "data/obs-plugins/win-capture/schema/compatibility-schema-v1.json",
+      "sha256": "96AD2925C75BE1D114D0DEDCFACC005A936DEDF1AD8B5E91946D21B58C018DF4",
+      "bytes": 4051
+    },
+    {
+      "path": "data/obs-plugins/win-capture/schema/package-schema.json",
+      "sha256": "524437ADDBDA00D3A64413B639847211054905A959786A4A5609FCBBB1F101F5",
+      "bytes": 1576
+    },
+    {
+      "path": "obs-plugins/64bit/win-capture.dll",
+      "sha256": "D251F79DAA9179F50A43C10FECB277ACAC3AEE7489A961BFDBB9C629E1A4DEE0",
+      "bytes": 139536
+    }
+  ]
+}

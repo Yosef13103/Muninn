@@ -114,12 +114,13 @@ internal static class FeedbackIcons
     }
 }
 
-/// <summary>Every banner design. The three proposed designs have no native event or
-/// preference: they are drawn as labelled in-page examples only.</summary>
+/// <summary>Recorder and in-app job/storage banner designs. Historical proposed identifiers
+/// are retained for source compatibility; job/storage notices are driven by the live shell.</summary>
 internal enum BannerKind
 {
     Saved, ReplayEnabled, GameStarted, DesktopStarted, DesktopStopped, Failed, Inactive,
-    Interrupted, Recovered, ProposedJobDone, ProposedJobFailed, ProposedLowSpace
+    Interrupted, Recovered, ProposedJobDone, ProposedJobFailed, ProposedLowSpace,
+    JobProgress, JobCancelled, JobAttention, CriticalSpace, SaveAccepted
 }
 
 // Non-save event examples for the explicit display preview. Canonical titles select the real renderer;
@@ -133,8 +134,8 @@ internal sealed record FeedbackEventPreview(string Title,string Message,bool Suc
         BannerKind.DesktopStopped=>new("Desktop recording stopped","Preview only: manual desktop capture has ended"),
         BannerKind.Failed=>new("Clip not saved","Preview only: the replay buffer is unavailable",false),
         BannerKind.Inactive=>new("No active recording","Preview only: turn instant replay on, then save a clip",false),
-        BannerKind.Interrupted=>new("QuickClip recording interrupted","Preview only: capture interruption and retry",false,true),
-        BannerKind.Recovered=>new("QuickClip recording restored","Preview only: capture resumed on an authorized display",true,true),
+        BannerKind.Interrupted=>new($"{AppProfile.Name} recording interrupted","Preview only: capture interruption and retry",false,true),
+        BannerKind.Recovered=>new($"{AppProfile.Name} recording restored","Preview only: capture resumed on an authorized display",true,true),
         _=>null,
     };
 }
@@ -145,6 +146,7 @@ internal sealed record BannerStyle(SolidColorBrush Colour, FeedbackIcons.Icon Ic
     internal static BannerStyle For(BannerKind kind) => kind switch
     {
         BannerKind.Saved => new(FeedbackPalette.Ok, FeedbackIcons.Check),
+        BannerKind.SaveAccepted => new(FeedbackPalette.Accent, FeedbackIcons.Bolt),
         BannerKind.ReplayEnabled => new(FeedbackPalette.Accent, FeedbackIcons.Bolt),
         BannerKind.GameStarted => new(FeedbackPalette.Game, FeedbackIcons.Pad, "Game", FeedbackPalette.Game),
         BannerKind.DesktopStarted => new(FeedbackPalette.Desktop, FeedbackIcons.Display, "Desktop", FeedbackPalette.Desktop),
@@ -155,6 +157,10 @@ internal sealed record BannerStyle(SolidColorBrush Colour, FeedbackIcons.Icon Ic
         BannerKind.ProposedJobDone => new(FeedbackPalette.Ok, FeedbackIcons.Export),
         BannerKind.ProposedJobFailed => new(FeedbackPalette.Error, FeedbackIcons.Export, Problem: true),
         BannerKind.ProposedLowSpace => new(FeedbackPalette.Warn, FeedbackIcons.Drive),
+        BannerKind.JobProgress => new(FeedbackPalette.Accent, FeedbackIcons.Export),
+        BannerKind.JobCancelled => new(FeedbackPalette.Term, FeedbackIcons.Stop),
+        BannerKind.JobAttention => new(FeedbackPalette.Warn, FeedbackIcons.Alert),
+        BannerKind.CriticalSpace => new(FeedbackPalette.Error, FeedbackIcons.Drive, Problem: true),
         _ => new(FeedbackPalette.Accent, FeedbackIcons.Info),
     };
 
@@ -163,14 +169,15 @@ internal sealed record BannerStyle(SolidColorBrush Colour, FeedbackIcons.Icon Ic
     internal static BannerKind KindFor(string title, bool success) => title switch
     {
         "Clip saved" or "Clip saved (preview)" => BannerKind.Saved,
+        "Saving clip" => BannerKind.SaveAccepted,
         "Instant replay enabled" => BannerKind.ReplayEnabled,
         "Game recording started" => BannerKind.GameStarted,
         "Desktop recording started" => BannerKind.DesktopStarted,
         "Desktop recording stopped" => BannerKind.DesktopStopped,
         "Clip not saved" => BannerKind.Failed,
         "No active recording" => BannerKind.Inactive,
-        "QuickClip recording interrupted" => BannerKind.Interrupted,
-        "QuickClip recording restored" => BannerKind.Recovered,
+        "QuickClip recording interrupted" or "Muninn recording interrupted" => BannerKind.Interrupted,
+        "QuickClip recording restored" or "Muninn recording restored" => BannerKind.Recovered,
         _ => success ? BannerKind.ReplayEnabled : BannerKind.Failed,
     };
 }
@@ -185,11 +192,13 @@ internal sealed class NotificationBanner : Grid
     private readonly Border _timer = new();
     private readonly Border _shadow = new();
 
+    private readonly StackPanel words = new();
+    internal void AddContent(UIElement element) => words.Children.Add(element);
     internal BannerKind Kind { get; }
     internal bool Detailed { get; }
 
     internal NotificationBanner(BannerKind kind, ClipOverlayOptions options, string title,
-        ClipNotificationDetails? details, string? error)
+        ClipNotificationDetails? details, string? error, bool themed = false)
     {
         Kind = kind;
         var style = BannerStyle.For(kind);
@@ -223,15 +232,15 @@ internal sealed class NotificationBanner : Grid
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _surface.Child = content;
         double tile = compact ? 28 : 32;
+        var iconPaths = new List<Path>();
         var icon = new Border
         {
             Width = tile, Height = tile, CornerRadius = new CornerRadius(compact ? 8 : 9),
             Background = FeedbackPalette.Tint(style.Colour, .18), Margin = new Thickness(0, 0, 12, 0),
-            VerticalAlignment = VerticalAlignment.Top, Child = FeedbackIcons.Create(style.Icon, style.Colour, 18),
+            VerticalAlignment = VerticalAlignment.Top, Child = FeedbackIcons.Create(style.Icon, style.Colour, 18, iconPaths),
         };
         content.Children.Add(icon);
 
-        var words = new StackPanel();
         SetColumn(words, 1);
         content.Children.Add(words);
         var heading = Line(title, compact ? 13 : 14, FeedbackPalette.Text, 18, FontWeights.SemiBold);
@@ -247,8 +256,29 @@ internal sealed class NotificationBanner : Grid
         }
         else words.Children.Add(heading);
 
+        if (themed)
+        {
+            _surface.SetResourceReference(Border.BackgroundProperty,"Raised");
+            _surface.SetResourceReference(Border.BorderBrushProperty,style.Problem?"Err":
+                kind is BannerKind.ProposedLowSpace or BannerKind.JobAttention?"Warn":"Line2");
+            heading.SetResourceReference(TextBlock.ForegroundProperty,"Fg1");
+            string ink=kind switch
+            {
+                BannerKind.ProposedJobDone=>"Ok",
+                BannerKind.ProposedJobFailed or BannerKind.CriticalSpace=>"Err",
+                BannerKind.ProposedLowSpace or BannerKind.JobAttention=>"Warn",
+                BannerKind.JobCancelled=>"Fg2",
+                _=>"AccentFg"
+            };
+            foreach(var path in iconPaths)
+                path.SetResourceReference(Equals(path.Tag,"fill")?Path.FillProperty:Path.StrokeProperty,ink);
+        }
         if (error != null)
-            words.Children.Add(Meta(error));
+        {
+            var message=Meta(error);
+            if(themed)message.SetResourceReference(TextBlock.ForegroundProperty,"Fg2");
+            words.Children.Add(message);
+        }
         else if (details != null && Detailed)
             AddDetails(words, options, details);
         else if (details != null && details.Lines(options) is { Length: > 0 } lines)

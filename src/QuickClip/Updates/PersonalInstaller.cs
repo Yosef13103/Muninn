@@ -207,14 +207,15 @@ internal static class PersonalInstaller
     internal static async Task<Handoff> PrepareAsync(ReleaseInfo release, string package, CancellationToken ct)
     {
         if (!CanApply || release.Setup is not { Sha256: { } hash } asset || !SupportsHandoff(package, release.Version) ||
-            !Updater.TryPersonalVersion(release.Tag, out var version) || version != release.Version || !(version > AppVersion.Current))
+            !MuninnReleaseFeed.TryVersion(release.Tag, out var version) || version != release.Version ||
+            !(version > AppVersion.Current) || !MuninnReleaseFeed.Pinned(release, true))
             throw new InvalidOperationException("This installation requires the manual setup.");
         string exe = Environment.ProcessPath!;
         string work = Path.GetDirectoryName(package)!;
         RequireOrdinaryPath(exe);
         RequireOrdinaryPath(package);
         if (!string.Equals(Path.GetDirectoryName(work), UpdateRoot, StringComparison.OrdinalIgnoreCase) ||
-            Path.GetFileName(package) != $"QuickClip-Personal-{version}-setup.exe")
+            Path.GetFileName(package) != MuninnReleaseFeed.Name(version, true))
             throw new InvalidOperationException("Unexpected update staging location.");
 
         using var current = Process.GetCurrentProcess();

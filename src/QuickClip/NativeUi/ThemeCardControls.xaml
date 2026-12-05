@@ -1,0 +1,340 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:local="clr-namespace:QuickClip.NativeUi">
+    <Style x:Key="ThemeCardFocus">
+        <Setter Property="Control.Template">
+            <Setter.Value>
+                <ControlTemplate>
+                    <Border Margin="-2" CornerRadius="8" BorderThickness="2"
+                            BorderBrush="{DynamicResource ThemeCardFocusBrush}"/>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="ThemeCardButtonBase" TargetType="ButtonBase">
+        <Setter Property="Foreground" Value="{DynamicResource ThemeCardInk}"/>
+        <Setter Property="FontFamily" Value="{DynamicResource UiFont}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="Padding" Value="11,0"/>
+        <Setter Property="Background" Value="{DynamicResource ThemeCardControl}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource ThemeCardLine}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource ThemeCardFocus}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ButtonBase">
+                    <Border x:Name="Surface" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="7" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                          RecognizesAccessKey="True"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource ThemeCardPress}"/>
+                            <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource ThemeCardStrong}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource ThemeCardPress}"/>
+                            <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource ThemeCardFocusBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Surface" Property="Opacity" Value=".48"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="ThemeCardButton" TargetType="Button" BasedOn="{StaticResource ThemeCardButtonBase}"/>
+    <Style x:Key="ThemeCardQuiet" TargetType="Button" BasedOn="{StaticResource ThemeCardButton}">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="Foreground" Value="{DynamicResource ThemeCardMuted}"/>
+    </Style>
+    <Style x:Key="ThemeCardPrimary" TargetType="Button" BasedOn="{StaticResource ThemeCardButton}">
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Background" Value="{DynamicResource ThemeCardAccent}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource ThemeCardAccent}"/>
+        <Setter Property="Foreground" Value="{DynamicResource ThemeCardOnAccent}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="7"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource ThemeCardAccentHover}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Surface" Property="Opacity" Value=".82"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Surface" Property="Opacity" Value=".48"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="ThemeCardToggle" TargetType="ToggleButton" BasedOn="{StaticResource ThemeCardButtonBase}">
+        <Style.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Background" Value="{DynamicResource ThemeCardPress}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource ThemeCardFocusBrush}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="ThemeCardMode" TargetType="ToggleButton" BasedOn="{StaticResource ThemeCardToggle}">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Style.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Background" Value="{DynamicResource ThemeCardPress}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource ThemeCardFocusBrush}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="ThemeCardCompare" TargetType="ToggleButton" BasedOn="{StaticResource ThemeCardMode}">
+        <Setter Property="Foreground" Value="{DynamicResource ThemeCardMuted}"/>
+    </Style>
+    <Style x:Key="ThemeCardSegment" TargetType="ToggleButton" BasedOn="{StaticResource ThemeCardMode}">
+        <Style.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter Property="BorderBrush" Value="{DynamicResource ThemeCardStrong}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="ThemeCardChip" TargetType="ToggleButton" BasedOn="{StaticResource ThemeCardToggle}">
+        <Setter Property="Background" Value="{DynamicResource ThemeCardPanel}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource ThemeCardLine}"/>
+        <Style.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Background" Value="{DynamicResource ThemeCardPress}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource ThemeCardFocusBrush}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <local:NativeThemeRoleLabel x:Key="ThemeCardRoleLabel"/>
+    <DataTemplate x:Key="ThemeCardRoleName">
+        <TextBlock Text="{Binding Converter={StaticResource ThemeCardRoleLabel}}" TextTrimming="CharacterEllipsis"/>
+    </DataTemplate>
+    <GroupStyle x:Key="ThemeCardRoleGroup">
+        <GroupStyle.HeaderTemplate>
+            <DataTemplate>
+                <TextBlock Text="{Binding Name}" Foreground="{DynamicResource ThemeCardMuted}"
+                           FontSize="11" FontWeight="SemiBold" Margin="9,5,4,2"/>
+            </DataTemplate>
+        </GroupStyle.HeaderTemplate>
+    </GroupStyle>
+    <Style x:Key="ThemeCardField" TargetType="TextBox">
+        <Setter Property="Foreground" Value="{DynamicResource ThemeCardInk}"/>
+        <Setter Property="Background" Value="{DynamicResource ThemeCardControl}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource ThemeCardLine}"/>
+        <Setter Property="CaretBrush" Value="{DynamicResource ThemeCardInk}"/>
+        <Setter Property="SelectionBrush" Value="{DynamicResource ThemeCardFocusBrush}"/>
+        <Setter Property="FontFamily" Value="{DynamicResource UiFont}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="Padding" Value="8,4"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderThickness="1"
+                            BorderBrush="{TemplateBinding BorderBrush}" CornerRadius="7">
+                        <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
+                                      VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                      HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                      VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource ThemeCardStrong}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource ThemeCardFocusBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Surface" Property="Opacity" Value=".48"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="ThemeCardDisclosure" TargetType="ToggleButton">
+        <Setter Property="Foreground" Value="{DynamicResource ThemeCardMuted}"/>
+        <Setter Property="FontFamily" Value="{DynamicResource UiFont}"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="MinHeight" Value="29"/>
+        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource ThemeCardFocus}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border Background="Transparent">
+                        <DockPanel>
+                            <Path x:Name="Arrow" Width="7" Height="8" Stretch="Fill" Margin="0,0,7,0"
+                                  VerticalAlignment="Center" Fill="{TemplateBinding Foreground}"
+                                  Data="M0,0 L7,4 0,8 Z"/>
+                            <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </DockPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Arrow" Property="Data" Value="M0,0 L8,0 4,7 Z"/>
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource ThemeCardInk}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value=".48"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="ThemeCardExpander" TargetType="Expander">
+        <Setter Property="Foreground" Value="{DynamicResource ThemeCardMuted}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Expander">
+                    <StackPanel>
+                        <ToggleButton Style="{StaticResource ThemeCardDisclosure}" Content="{TemplateBinding Header}"
+                                      IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                        <ContentPresenter x:Name="Body" ContentSource="Content" Visibility="Collapsed"/>
+                    </StackPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsExpanded" Value="True">
+                            <Setter TargetName="Body" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="ThemeCardCheck" TargetType="CheckBox">
+        <Setter Property="Foreground" Value="{DynamicResource ThemeCardInk}"/>
+        <Setter Property="FontFamily" Value="{DynamicResource UiFont}"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="MinHeight" Value="24"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource ThemeCardFocus}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="CheckBox">
+                    <Border Background="Transparent">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border x:Name="Box" Width="14" Height="14" Margin="0,0,7,0"
+                                    BorderBrush="{DynamicResource ThemeCardStrong}" BorderThickness="1"
+                                    Background="{DynamicResource ThemeCardCheckFill}" CornerRadius="2">
+                                <Path x:Name="Tick" Data="M2,5 L5,8 10,2" StrokeThickness="1.5"
+                                      Stroke="{DynamicResource ThemeCardOnAccent}" Visibility="Hidden"/>
+                            </Border>
+                            <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </StackPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Box" Property="Background" Value="{DynamicResource ThemeCardAccent}"/>
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource ThemeCardAccent}"/>
+                            <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource ThemeCardFocusBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value=".48"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="ThemeCardComboItem" TargetType="ComboBoxItem">
+        <Setter Property="Foreground" Value="{DynamicResource ThemeCardInk}"/>
+        <Setter Property="Padding" Value="9,5"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ComboBoxItem">
+                    <Border x:Name="Surface" Padding="{TemplateBinding Padding}" Background="Transparent">
+                        <ContentPresenter/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsHighlighted" Value="True">
+                            <Setter TargetName="Surface" Property="Background" Value="{DynamicResource ThemeCardPress}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Foreground" Value="{DynamicResource ThemeCardMuted}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="ThemeCardCombo" TargetType="ComboBox">
+        <Setter Property="Foreground" Value="{DynamicResource ThemeCardInk}"/>
+        <Setter Property="Background" Value="{DynamicResource ThemeCardControl}"/>
+        <Setter Property="FontFamily" Value="{DynamicResource UiFont}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="ItemContainerStyle" Value="{StaticResource ThemeCardComboItem}"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource ThemeCardFocus}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ComboBox">
+                    <Grid x:Name="ComboSurface">
+                        <ToggleButton Focusable="False" ClickMode="Press" IsTabStop="False"
+                                      IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border x:Name="Surface" Background="{Binding Background, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                            BorderBrush="{DynamicResource ThemeCardLine}" BorderThickness="1" CornerRadius="7">
+                                        <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,9,0"
+                                              Data="M0,0 L4,4 8,0" Stroke="{DynamicResource ThemeCardInk}" StrokeThickness="1.4"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource ThemeCardFocusBrush}"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                        <ContentPresenter Margin="10,0,25,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                                          Content="{TemplateBinding SelectionBoxItem}"
+                                          ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
+                        <Popup x:Name="PART_Popup" AllowsTransparency="True" Focusable="False" Placement="Bottom"
+                               IsOpen="{TemplateBinding IsDropDownOpen}">
+                            <Border MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
+                                    MaxHeight="{TemplateBinding MaxDropDownHeight}" CornerRadius="6"
+                                    Background="{DynamicResource ThemeCardControl}"
+                                    BorderBrush="{DynamicResource ThemeCardStrong}" BorderThickness="1" Padding="2">
+                                <ScrollViewer CanContentScroll="True">
+                                    <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                </ScrollViewer>
+                            </Border>
+                        </Popup>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="ComboSurface" Property="Opacity" Value=".48"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>

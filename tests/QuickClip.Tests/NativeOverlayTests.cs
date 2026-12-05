@@ -26,6 +26,29 @@ public sealed class NativeOverlayTests
         session.Complete();Assert.False(await session.Completion);
     }
 
+    [Theory]
+    [InlineData(false,true)]
+    [InlineData(true,false)]
+    public Task Quit_does_not_discard_dirty_or_busy_overlay(bool busy,bool dirty)=>Sta(async()=>
+    {
+        var window=new NativeWindow();
+        try
+        {
+            NativeOverlaySession? active=null;
+            var pending=window.ShowInWindowOverlayAsync("Fixture",420,overlay=>{
+                active=overlay;overlay.Busy=busy;overlay.AllowOutsideDismiss=()=>!dirty;
+                return new TextBlock{Text="Fixture"};
+            });
+            Assert.False(await window.RequestCloseAsync());
+            Assert.NotNull(active);
+            Assert.False(active!.Completion.IsCompleted);
+            active.Busy=false;
+            Assert.True(active.RequestDismiss(false));
+            Assert.Equal(false,await pending);
+        }
+        finally{typeof(NativeWindow).GetMethod("DisposeWindow",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null);}
+    });
+
     [Fact]
     public Task Centered_overlay_is_contained_and_restores_existing_controls()=>Sta(async()=>
     {

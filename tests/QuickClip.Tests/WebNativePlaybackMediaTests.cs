@@ -91,6 +91,61 @@ public sealed class WebNativePlaybackMediaTests(MediaFixture media)
         Assert.True(mic - desk > 30, $"Edited preview mic {mic} dB, desktop {desk} dB");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Playback_at_100_percent_preserves_calibrated_stereo_tones_without_duplicate_mix(bool hybrid)
+    {
+        string suffix=hybrid?"hybrid":"legacy";
+        string source=media.Out("unity-"+suffix+".mkv");
+        string wav=media.Out("unity-"+suffix+".wav");
+        // Both stems are stereo and below the limiter knee. A duplicate
+        // Full Mix plus stems would raise each band by roughly six dB.
+        var args=new List<string>
+        {
+            "-f","lavfi","-i","testsrc2=size=320x180:rate=30",
+            "-f","lavfi","-i",$"aevalsrc=0.08*sin(2*PI*{MediaFixture.MicHz}*t)|0.08*sin(2*PI*{MediaFixture.MicHz}*t):s=48000",
+            "-f","lavfi","-i",$"aevalsrc=0.08*sin(2*PI*{MediaFixture.DesktopHz}*t)|0.08*sin(2*PI*{MediaFixture.DesktopHz}*t):s=48000",
+            "-t","3","-map","0:v"
+        };
+        if(hybrid)args.AddRange(["-filter_complex","[1:a][2:a]amix=inputs=2:normalize=0:dropout_transition=0[mix]","-map","[mix]"]);
+        args.AddRange(["-map","1:a","-map","2:a","-c:v","libx264","-preset","ultrafast","-c:a","pcm_s16le",
+            "-disposition:a:0","default","-metadata:s:a:0","REPLAYGAIN_TRACK_GAIN=+6.00 dB"]);
+        if(hybrid)args.AddRange(["-metadata:s:a:0","title="+ExportBuilder.FullMixTitle,
+            "-disposition:a:1","0","-disposition:a:2","0","-metadata:s:a:1","title=Mic","-metadata:s:a:2","title=Desktop"]);
+        else args.AddRange(["-metadata:s:a:0","title=Mic","-metadata:s:a:1","title=Desktop","-disposition:a:1","0"]);
+        args.Add(source);await MediaFixture.Run(args);
+        var info=await MediaInfo.ProbeAsync(source,default,localOnly:true);
+        var plan=PlaybackAudioPlan.FromMedia(info)!;
+        Assert.Equal(hybrid?1:(int?)null,plan.MixId);
+        var ready=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ended=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var player=new MpvPlayer(IntPtr.Zero,new Dictionary<string,string>
+        {
+            ["vo"]="null",["hwdec"]="no",["force-window"]="no",["keep-open"]="no",
+            ["ao"]="pcm",["ao-pcm-file"]=wav,["ao-pcm-waveheader"]="yes"
+        });
+        using(var engine=new MpvPlaybackEngine(player))
+        {
+            engine.Ready+=(_,error)=>ready.TrySetResult(error);
+            player.EventReceived+=(evt,_)=>{if(evt==MpvEventId.EndFile)ended.TrySetResult();};
+            Assert.True(engine.Set("pause","yes"));
+            Assert.True(plan.Configure(engine));
+            Assert.True(engine.Load(source,null,default)>0);
+            Assert.Equal(0,await ready.Task.WaitAsync(TimeSpan.FromSeconds(15)));
+            Assert.True(plan.Matches(engine));
+            Assert.Equal(100d,double.Parse(engine.Get("volume")!,System.Globalization.CultureInfo.InvariantCulture));
+            Assert.True(engine.Set("pause","no"));
+            await ended.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        }
+        foreach(var (ordinal,hz) in new[]{(0,MediaFixture.MicHz),(hybrid?0:1,MediaFixture.DesktopHz)})
+        {
+            double expected=await MediaFixture.BandLevel(source,ordinal,hz,.5,1);
+            double actual=await MediaFixture.BandLevel(wav,0,hz,.5,1);
+            Assert.InRange(actual-expected,-1d,1d);
+        }
+    }
+
     [Fact]
     public void Audio_plan_recognizes_only_a_default_first_full_mix()
     {

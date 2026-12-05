@@ -63,11 +63,25 @@ internal sealed partial class NativeSettingsView
         void Refresh()
         {
             current.Text = ExternalPlayer.Label(settings.ExternalPlayerPath);
+            bool windows = settings.ExternalPlayerPath == null;
+            // Use the same VLC identification as the persisted player label;
+            // do not scan installations or access the filesystem on refresh.
+            bool isVlc = !windows && string.Equals(System.IO.Path.GetFileNameWithoutExtension(settings.ExternalPlayerPath),
+                "vlc", StringComparison.OrdinalIgnoreCase);
+            MarkSelected(choose, !windows && !isVlc, "Browse for player…");
+            MarkSelected(vlc, isVlc, "Use installed VLC");
+            MarkSelected(reset, windows, "Use Windows default");
             choose.IsEnabled = !busy && commit != null && browse != null;
             vlc.IsEnabled = !busy && commit != null && findVlc != null;
             reset.IsEnabled = !busy && commit != null && settings.ExternalPlayerPath != null;
         }
 
+        static void MarkSelected(Button button, bool selected, string label)
+        {
+            button.Content = selected ? label + " (selected)" : label;
+            button.SetResourceReference(FrameworkElement.StyleProperty, selected ? "PrimaryButton" : "StandardButton");
+            AutomationProperties.SetItemStatus(button, selected ? "Selected" : "");
+        }
         void Apply(Func<string?> selection, bool nullMeansDefault, string emptyMessage)
         {
             if (busy || commit == null) return;

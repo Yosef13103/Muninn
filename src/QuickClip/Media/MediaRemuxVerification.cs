@@ -50,8 +50,13 @@ internal static class MediaRemuxVerification
                 if (audio.Profile != "LC" || audio.SampleRate != MediaRemuxAacEdits.SampleRate ||
                     track.FirstSkip != MediaRemuxAacEdits.FrameSamples || track.LastPadding != 0 ||
                     track.Count < 2 || !ContiguousAac(track))
-                    throw new ExportException("Remux cannot safely represent this AAC priming or timeline in MP4.");
-                edits.Add(new(i, track.Count, track.Times[0].Pts));
+                    throw new ExportException("Remux cannot safely represent this AAC priming or timeline in MP4. Keep the MKV or use Editor Export.");
+                long firstSample = (long)Math.Round(track.Times[0].Pts * MediaRemuxAacEdits.SampleRate);
+                bool recordingClock = audio.TimeBase == "1/1000" && original.StartTime == 0;
+                if (recordingClock)
+                    firstSample = ResolveMatroskaAacPhase(track, firstSample);
+                bool leadGap = recordingClock && firstSample is > 0 and < MediaRemuxAacEdits.FrameSamples;
+                edits.Add(new(i, track.Count, track.Times[0].Pts, firstSample, leadGap));
             }
             PrimingEdits = edits.ToArray();
             ReservedMoovBytes = edits.Count == 0 ? 0 :
@@ -74,6 +79,27 @@ internal static class MediaRemuxVerification
             return true;
         }
 
+        private static long ResolveMatroskaAacPhase(Track track, long firstSample)
+        {
+            // An MKV millisecond identifies 48 possible sample positions. Intersect
+            // those intervals across the packets so the repaired exact AAC clock
+            // rounds back to every original Matroska timestamp, including ties.
+            const int samplesPerTick = MediaRemuxAacEdits.SampleRate / 1000;
+            long lower = 0, upper = long.MaxValue;
+            for (int i = 0; i < track.Times.Count; i++)
+            {
+                if (track.Times[i].ProofPts is not long timestamp)
+                    throw new ExportException("Remux could not verify the AAC packet clock in MP4. Keep the MKV or use Editor Export.");
+                long center = checked(timestamp * samplesPerTick -
+                    (long)i * MediaRemuxAacEdits.FrameSamples);
+                lower = Math.Max(lower, center - samplesPerTick / 2);
+                upper = Math.Min(upper, center + samplesPerTick / 2 - 1);
+            }
+            if (lower > upper)
+                throw new ExportException("Remux cannot preserve the AAC packet clock in MP4. Keep the MKV or use Editor Export.");
+            return Math.Clamp(firstSample, lower, upper);
+        }
+
         internal static async Task<SourceSnapshot> CreateAsync(MediaInfo original, CancellationToken ct)
         {
             var source = new PacketStreams(original);
@@ -86,13 +112,13 @@ internal static class MediaRemuxVerification
         }
 
         internal Task VerifyAsync(string path, CancellationToken ct, bool exactProofClock = false) =>
-            VerifyOutputAsync(original, path, source, ct, exactProofClock);
+            VerifyOutputAsync(original, path, source, PrimingEdits, ct, exactProofClock);
 
         public void Dispose() => source.Dispose();
     }
 
     private static async Task VerifyOutputAsync(MediaInfo original, string path, PacketStreams source,
-        CancellationToken ct, bool exactProofClock)
+        IReadOnlyList<MediaRemuxAacEdits.Track> primingEdits, CancellationToken ct, bool exactProofClock)
     {
         var output = await MediaInfo.ProbeAsync(path, ct, localOnly: true, formatWhitelist: Mp4, verifyCodecData: true).ConfigureAwait(false);
         if (original.Video is not { } before || output.Video is not { } after ||
@@ -126,7 +152,7 @@ internal static class MediaRemuxVerification
                 a.SampleRate != MediaRemuxAacEdits.SampleRate) ||
             original.StartTime != 0 || output.StartTime != 0))
             throw new ExportException("This capture proof clock is not qualified for cross-container equivalence.");
-        using var target = new PacketStreams(output, source, exactProofClock);
+        using var target = new PacketStreams(output, source, exactProofClock, primingEdits);
         await ReadPacketsAsync(path, Mp4, target, ct).ConfigureAwait(false);
         for (int i = 0; i < source.Tracks.Length; i++)
         {
@@ -187,6 +213,7 @@ internal static class MediaRemuxVerification
         };
         ct.ThrowIfCancellationRequested();
         process.Start();
+        using var owned=LiveOwnedProcesses.Track(process);
         using var cancellation = ct.Register(() => Proc.KillQuietly(process));
         var errors = process.StandardError.ReadToEndAsync();
         try
@@ -225,11 +252,14 @@ internal static class MediaRemuxVerification
         public void Dispose() => Hash.Dispose();
     }
 
-    private sealed class PacketStreams(MediaInfo info, PacketStreams? expected = null, bool exactProofClock = false) : IDisposable
+    private sealed class PacketStreams(MediaInfo info, PacketStreams? expected = null, bool exactProofClock = false,
+        IReadOnlyList<MediaRemuxAacEdits.Track>? primingEdits = null) : IDisposable
     {
         private readonly int[] indices = [info.Video!.Index, .. info.Audio.Select(a => a.Index)];
         private readonly Clock?[] clocks = [Clock.Parse(info.Video!.TimeBase), .. info.Audio.Select(a => Clock.Parse(a.TimeBase))];
         internal readonly Track[] Tracks = [new(0), .. info.Audio.Select(a => new Track(a.SampleRate))];
+        private readonly Dictionary<int, MediaRemuxAacEdits.Track> leadingGaps =
+            primingEdits?.Where(e => e.LeadGap).ToDictionary(e => e.Ordinal + 1) ?? [];
 
         internal void Add(ReadOnlySpan<char> line)
         {
@@ -277,10 +307,27 @@ internal static class MediaRemuxVerification
             else
             {
                 var before = expected.Tracks[index].Times;
-                if (track.Count >= before.Count || Changed(before[track.Count].Pts, timing.Pts) ||
+                if (track.Count >= before.Count)
+                    throw new ExportException("Remux verification failed: an extra packet was found.");
+                if (leadingGaps.TryGetValue(index, out var gap) && track.Count == 0)
+                {
+                    // Only the completely skipped first AAC packet has a different
+                    // container timestamp. Require the exact planned replacement,
+                    // not a general timing exemption. Its bytes and skip count are
+                    // still verified, and the complete decoded PCM must match.
+                    if (expected.Tracks[index].FirstSkip != MediaRemuxAacEdits.FrameSamples ||
+                        skip != MediaRemuxAacEdits.FrameSamples || discard != 0 ||
+                        timing.Pts != 0 || timing.Dts != 0 ||
+                        !double.IsFinite(duration) ||
+                        Math.Abs(duration - (MediaRemuxAacEdits.FrameSamples + gap.FirstSample) /
+                            (double)MediaRemuxAacEdits.SampleRate) > .000001)
+                        throw new ExportException("Remux verification failed: AAC priming gap changed.");
+                }
+                else if (Changed(before[track.Count].Pts, timing.Pts) ||
                     double.IsFinite(before[track.Count].Dts) &&
                     (!double.IsFinite(timing.Dts) || Changed(before[track.Count].Dts, timing.Dts)) ||
-                    exactProofClock && (before[track.Count].ProofPts is null || timing.ProofPts is null ||
+                    (exactProofClock || leadingGaps.ContainsKey(index)) &&
+                    (before[track.Count].ProofPts is null || timing.ProofPts is null ||
                         before[track.Count].ProofPts != timing.ProofPts ||
                         double.IsFinite(before[track.Count].Dts) &&
                         (before[track.Count].ProofDts is null || before[track.Count].ProofDts != timing.ProofDts)))
@@ -294,7 +341,13 @@ internal static class MediaRemuxVerification
             {
                 if (!double.IsFinite(duration))
                     throw new ExportException("Remux verification found an AAC packet without a duration.");
-                track.FirstSample = Math.Min(track.FirstSample, timing.Pts + skip / track.SampleRate);
+                // A fully skipped 1024-sample AAC-LC access unit contributes no
+                // audible sample. The next packet determines the audible start.
+                bool fullySkipped = track.Count == 1 && skip == MediaRemuxAacEdits.FrameSamples &&
+                    track.SampleRate == MediaRemuxAacEdits.SampleRate && info.Audio[index - 1].Profile == "LC" &&
+                    duration >= (MediaRemuxAacEdits.FrameSamples - 48) / track.SampleRate;
+                if (!fullySkipped)
+                    track.FirstSample = Math.Min(track.FirstSample, timing.Pts + skip / track.SampleRate);
                 // The demuxer has already shortened the final packet duration
                 // to its playable tail. The decode padding side data can repeat it.
                 track.EndSample = Math.Max(track.EndSample, timing.Pts + duration);

@@ -16,6 +16,106 @@ namespace QuickClip.Tests;
 public sealed class NativeGameOrganizationFirstPassTests
 {
     [Fact]
+    public Task Native_save_location_rejects_escape_and_saves_only_the_physical_preference()=>NativeOverlayTests.Sta(async()=>
+    {
+        Assert.True(AppSettings.SaveDisabled);
+        var temp = Directory.CreateTempSubdirectory("save-location-");
+        var settings = AppSettings.Current;
+        var old = (settings.ClipsFolder, settings.RecordingCollections);
+        const string gameId = "steam:1281930", gameName = "tModLoader";
+        var virtualFolder = Guid.NewGuid();
+        settings.ClipsFolder = temp.FullName;
+        settings.RecordingCollections = System.Collections.Immutable.ImmutableDictionary<string, GameCollectionPreference>.Empty
+            .Add(gameId, new() { ManualCollection = virtualFolder });
+        NativeWindow? window = null;
+        try
+        {
+            window = new NativeWindow();
+            var pending = window.EditGameSaveLocationAsync(gameId, gameName);
+            var input = Find<TextBox>("GameSaveSubfolder");
+            var submit = Find<Button>("SaveGameSaveLocation");
+            Assert.False(submit.IsEnabled);
+            Assert.True(Find<RadioButton>("DefaultGameSaveLocation").IsChecked);
+            Assert.Equal("Clips / tModLoader", Find<TextBlock>("GameSaveLocationBreadcrumb").Text);
+            Assert.NotNull(Find<ScrollViewer>("GameSaveLocationBody"));
+            Find<RadioButton>("CustomGameSaveLocation").IsChecked = true;
+            input.Text = @"..\escape";
+            Assert.False(submit.IsEnabled);
+            Assert.NotEmpty(Find<TextBlock>("GameSaveLocationError").Text);
+            Assert.Empty(Find<TextBlock>("GameSaveLocationPreview").Text);
+            Assert.Empty(Find<TextBlock>("GameSaveLocationBreadcrumb").Text);
+            input.Text = @"Terraria\CON";
+            Assert.False(submit.IsEnabled);
+            Assert.NotEmpty(Find<TextBlock>("GameSaveLocationError").Text);
+            input.Text = @"Terraria\tModLoader";
+            Assert.True(submit.IsEnabled);
+            Assert.Empty(Find<TextBlock>("GameSaveLocationError").Text);
+            Assert.Equal("Clips / Terraria / tModLoader", Find<TextBlock>("GameSaveLocationBreadcrumb").Text);
+            string destination = Path.Combine(temp.FullName, "Terraria", "tModLoader");
+            Assert.Equal(destination, Find<TextBlock>("GameSaveLocationPreview").Text);
+            Click(submit);
+            Assert.True(await pending);
+            Assert.False(Directory.Exists(destination));
+            Assert.Equal(@"Terraria\tModLoader", settings.RecordingCollections[gameId].SaveSubfolder);
+
+            pending = window.EditGameSaveLocationAsync(gameId, gameName);
+            Assert.False(Find<Button>("SaveGameSaveLocation").IsEnabled);
+            Click(Find<Button>("ResetGameSaveLocation"));
+            Assert.Equal(Path.Combine(temp.FullName, gameName), Find<TextBlock>("GameSaveLocationPreview").Text);
+            Click(Find<Button>("SaveGameSaveLocation"));
+            Assert.True(await pending);
+            var saved = AppSettings.Parse(settings.ToJson()).RecordingCollections[gameId];
+            Assert.Null(saved.SaveSubfolder);
+            Assert.Equal(virtualFolder, saved.ManualCollection);
+
+            pending = window.EditGameSaveLocationAsync(gameId, gameName);
+            Find<RadioButton>("CustomGameSaveLocation").IsChecked = true;
+            Find<TextBox>("GameSaveSubfolder").Text = @"Terraria\Draft";
+            var overlay = (NativeOverlaySession)typeof(NativeWindow).GetField("activeOverlay", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
+            Assert.False(overlay.RequestDismiss(false)); // Escape uses this same dismissal path.
+            Assert.False(pending.IsCompleted);
+            Assert.Equal(Visibility.Visible, Find<StackPanel>("GameSaveLocationDirtyGuard").Visibility);
+            Click(Find<Button>("KeepEditingGameSaveLocation"));
+            Assert.Equal(Visibility.Collapsed, Find<StackPanel>("GameSaveLocationDirtyGuard").Visibility);
+            Click(Find<Button>("CancelGameSaveLocation"));
+            Assert.False(pending.IsCompleted);
+            Click(Find<Button>("DiscardGameSaveLocation"));
+            Assert.False(await pending);
+            Assert.Null(settings.RecordingCollections[gameId].SaveSubfolder);
+            Assert.False(Directory.Exists(Path.Combine(temp.FullName, "Terraria", "Draft")));
+
+            pending = window.EditGameSaveLocationAsync(gameId, gameName);
+            Find<RadioButton>("CustomGameSaveLocation").IsChecked = true;
+            settings.ClipsFolder = Path.Combine(temp.FullName, "ChangedRoot");
+            Find<TextBox>("GameSaveSubfolder").Text = "Future";
+            Assert.False(Find<Button>("SaveGameSaveLocation").IsEnabled);
+            Assert.Contains("Clips folder changed", Find<TextBlock>("GameSaveLocationError").Text);
+            Assert.Empty(Find<TextBlock>("GameSaveLocationBreadcrumb").Text);
+            Click(Find<Button>("CancelGameSaveLocation"));
+            Click(Find<Button>("DiscardGameSaveLocation"));
+            Assert.False(await pending);
+            Assert.Null(settings.RecordingCollections[gameId].SaveSubfolder);
+            Assert.False(Directory.Exists(settings.ClipsFolder));
+        }
+        finally
+        {
+            if (window != null) typeof(NativeWindow).GetMethod("DisposeWindow", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null);
+            (settings.ClipsFolder, settings.RecordingCollections) = old;
+            temp.Delete(true);
+        }
+
+        T Find<T>(string id) where T : DependencyObject => Walk(window!).OfType<T>()
+            .Single(item => AutomationProperties.GetAutomationId(item) == id);
+        static IEnumerable<DependencyObject> Walk(DependencyObject root)
+        {
+            yield return root;
+            foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+                foreach (var item in Walk(child)) yield return item;
+        }
+        static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+    });
+
+    [Fact]
     public Task Actual_gallery_game_branches_keep_identity_folders_tags_references_and_statistics()=>NativeOverlayTests.Sta(async()=>
     {
         Assert.True(AppSettings.SaveDisabled);
@@ -29,7 +129,8 @@ public sealed class NativeGameOrganizationFirstPassTests
             string physical=Directory.CreateDirectory(Path.Combine(root,"Physical")).FullName;
             string nested=Directory.CreateDirectory(Path.Combine(physical,"Nested")).FullName;
             string alternate=Directory.CreateDirectory(Path.Combine(physical,"Alternate")).FullName;
-            string a=Path.Combine(nested,"a.mp4"),b=Path.Combine(nested,"b.mp4"),c=Path.Combine(root,"c.mp4"),d=Path.Combine(alternate,"d.mp4");
+            string deep=Directory.CreateDirectory(Path.Combine(nested,"Calamity")).FullName;
+            string a=Path.Combine(nested,"a.mp4"),b=Path.Combine(deep,"b.mp4"),c=Path.Combine(root,"c.mp4"),d=Path.Combine(alternate,"d.mp4");
             await MediaFixture.Run(["-f","lavfi","-i","testsrc2=size=160x90:rate=10","-t","1","-c:v","libx264","-threads","1",a]);
             foreach(string path in new[]{b,c,d})File.Copy(a,path);
             string ga="steam:987654611",gb="steam:987654612",suffix=Guid.NewGuid().ToString("N")[..8];
@@ -80,20 +181,30 @@ public sealed class NativeGameOrganizationFirstPassTests
             {
                 foreach(var section in side.Children.OfType<NativeShellSection>())
                     if(!section.Expanded){section.Header.IsChecked=true;section.Header.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));}
-                var button=Walk(side).OfType<Button>().Single(x=>AutomationProperties.GetAutomationId(x)==id);
+                var button=Walk(side).OfType<Button>().SingleOrDefault(x=>AutomationProperties.GetAutomationId(x)==id);
+                if(button==null)
+                {
+                    var gallery=(ItemsControl)window.FindName("GalleryList");
+                    var overview=gallery.Items.OfType<NativeGalleryRow>().Single(r=>r.Kind=="folder-overview");
+                    button=Walk(window.RenderRow(overview)).OfType<Button>().Single(x=>AutomationProperties.GetAutomationId(x)==id);
+                }
                 Assert.True(button.IsEnabled);
                 button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                 for(int i=0;i<150&&Get<bool>("loading");i++)await Task.Delay(20);
                 Assert.False(Get<bool>("loading"));
                 Assert.Equal(expected.Order(),Get<ClipDto[]>("clips").Select(x=>x.Title).Order());
             }
-            await ClickFilter("Filtergame-id"+ga,"A","D");
+            var physicalParent=summary.NativeDiskFolders.Single(f=>f.Name=="Physical");
+            await ClickFilter("Filterphysical-folder"+physicalParent.Id,"A","B","D");
+            Assert.DoesNotContain(Walk(side).OfType<Button>(),x=>AutomationProperties.GetAutomationId(x)=="Filtergame-id"+ga);
+            await ClickFilter("FolderIdentity:"+ga,"A","D");
             await ClickFilter("Filterfolder"+folder.Id.ToString("D"),"A");
             await ClickFilter("Filtergame-root"+ga,"D");
             await ClickFilter("Filtertag-definition"+ta.Id,"A");
-            await ClickFilter("Filtergame-id"+gb,"B");
+            await ClickFilter("Filterphysical-folder"+physicalParent.Id,"A","B","D");
+            await ClickFilter("FolderIdentity:"+gb,"B");
             await ClickFilter("Filtertag-definition"+tb.Id,"B");
-            await ClickFilter("Filtergame-legacySame game","C");
+            await ClickFilter("Filterunfoldered-legacySame game","C");
             await ClickFilter("Filterreference"+shared.Id.ToString("D"),"A","B");
             var diskRoot=summary.NativeDiskFolders.Single(f=>f.ParentId==null);
             var diskGame=summary.NativeDiskFolders.Single(f=>f.Name=="Physical");
@@ -101,15 +212,22 @@ public sealed class NativeGameOrganizationFirstPassTests
             var diskAlternate=summary.NativeDiskFolders.Single(f=>f.Name=="Alternate");
             Assert.Equal(diskRoot.Id,diskGame.ParentId);Assert.Equal(diskGame.Id,diskNested.ParentId);
             Assert.Equal(4,diskRoot.Count);Assert.Equal(3,diskGame.Count);Assert.Equal(2,diskNested.Count);
+            var calamity=summary.NativeDiskFolders.Single(f=>f.Name=="Calamity");
+            Assert.Equal(diskNested.Id,calamity.ParentId);Assert.Equal(1,calamity.Count);
+            await ClickFilter("Filterphysical-folder"+diskGame.Id,"A","B","D");
+            await ClickFilter("Filterphysical-folder"+diskNested.Id,"A","B");
+            await ClickFilter("Filterphysical-folder"+calamity.Id,"B");
+            Assert.Equal("Physical / Nested / Calamity",Get<string>("filterLabel"));
+            Assert.Throws<ArgumentException>(()=>NativeLibrarySession.CreatePageQuery(0,"",true,false,"physical-folder",nested));
             await ClickFilter("Filterdisk-folder"+diskRoot.Id,"A","B","C","D");
-            await ClickFilter("Filterdisk-folder"+diskGame.Id,"A","B","D");
-            var sort=Walk(side).OfType<Button>().Single(x=>AutomationProperties.GetAutomationId(x)=="SortDiskFolders");
+            await ClickFilter("FolderChild:"+diskGame.Id,"A","B","D");
+            var sort=Walk(side).OfType<Button>().Single(x=>AutomationProperties.GetAutomationId(x)=="SortLibraryGames");
             string[] OrderedChildren()=>Walk(side).OfType<Button>().Select(x=>AutomationProperties.GetAutomationId(x))
-                .Where(x=>x=="Filterdisk-folder"+diskNested.Id||x=="Filterdisk-folder"+diskAlternate.Id).ToArray();
-            Assert.Equal(["Filterdisk-folder"+diskAlternate.Id,"Filterdisk-folder"+diskNested.Id],OrderedChildren());
+                .Where(x=>x=="Filterphysical-folder"+diskNested.Id||x=="Filterphysical-folder"+diskAlternate.Id).ToArray();
+            Assert.Equal(["Filterphysical-folder"+diskAlternate.Id,"Filterphysical-folder"+diskNested.Id],OrderedChildren());
             sort.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            Assert.Equal(["Filterdisk-folder"+diskNested.Id,"Filterdisk-folder"+diskAlternate.Id],OrderedChildren());
-            await ClickFilter("Filterdisk-folder"+diskNested.Id,"A","B");
+            Assert.Equal(["Filterphysical-folder"+diskNested.Id,"Filterphysical-folder"+diskAlternate.Id],OrderedChildren());
+            await ClickFilter("FolderChild:"+diskNested.Id,"A","B");
             Assert.Throws<ArgumentException>(()=>NativeLibrarySession.CreatePageQuery(0,"",true,false,"disk-folder",root));
             var exact=await session.GameStatisticsAsync(ga,true,default);
             var legacy=await session.GameStatisticsAsync("Same game",false,default,true);

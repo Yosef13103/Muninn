@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using QuickClip.NativeUi;
 using QuickClip.Recording;
@@ -34,12 +35,12 @@ public sealed class V22RecorderAuditTests
             });
         popover.PrepareAdmission();
         popover.StartVisiblePolling();
-        var action = Find<Button>(popover.PresentationRoot, "PopoverManualDesktop");
+        var action = Find<ToggleButton>(popover.PresentationRoot, "PopoverManualDesktop");
         var reason = Find<TextBlock>(popover.PresentationRoot, "DesktopCaptureReason");
         Assert.True(action.IsEnabled);
         Assert.Contains("Fixture display", reason.Text);
 
-        action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        action.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
 
         Assert.Equal(1, requests);
         Assert.Equal(2, reads);
@@ -66,10 +67,10 @@ public sealed class V22RecorderAuditTests
             });
         popover.PrepareAdmission();
         popover.StartVisiblePolling();
-        var action = Find<Button>(popover.PresentationRoot, "PopoverManualDesktop");
+        var action = Find<ToggleButton>(popover.PresentationRoot, "PopoverManualDesktop");
         Assert.False(action.IsEnabled);
         Assert.Equal(admission.Reason, Find<TextBlock>(popover.PresentationRoot, "DesktopCaptureReason").Text);
-        action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        action.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         Assert.Equal(0, requests);
         Assert.True(settings.DesktopCaptureEnabled);
         Assert.False(settings.RecordingEnabled);

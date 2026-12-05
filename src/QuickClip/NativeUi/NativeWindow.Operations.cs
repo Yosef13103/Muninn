@@ -36,6 +36,7 @@ public partial class NativeWindow
 
     private async Task ReturnToLibraryAsync()
     {
+        await DrainTrashWorkspaceAsync();
         LeaveSettingsWorkspace();
         StopDiscoveryView();page="Clips";OtherWorkspace.Content=null;OtherWorkspace.Visibility=Visibility.Collapsed;GalleryHeader.Visibility=Visibility.Visible;
         GalleryList.Visibility=Visibility.Visible;SetRail(true);ApplyViewport();
@@ -189,8 +190,12 @@ public partial class NativeWindow
                     var reorder=H();var up=Btn("",()=>Move(index,index-1),"chevu","GhostButton",28,"MontageUp:"+clip.Id);
                     var down=Btn("",()=>Move(index,index+1),"chevd","GhostButton",28,"MontageDown:"+clip.Id);
                     up.Width=down.Width=30;up.IsEnabled=index>0;down.IsEnabled=index<ordered.Count-1;
+                    up.ToolTip = "Move " + clip.Title + " up"; down.ToolTip = "Move " + clip.Title + " down";
                     Auto(up,"MontageUp:"+clip.Id,"Move "+clip.Title+" up");Auto(down,"MontageDown:"+clip.Id,"Move "+clip.Title+" down");
-                    Append(reorder,up);Append(reorder,down,4);Grid.SetColumn(reorder,4);row.Children.Add(reorder);
+                    Append(reorder,up);Append(reorder,down,4);
+                    var grip = new NativeLiveReorder.Grip { VerticalAlignment = VerticalAlignment.Center };
+                    Auto(grip,"MontageGrip:"+clip.Id,"Drag to reorder "+clip.Title);Append(reorder,grip,4);
+                    Grid.SetColumn(reorder,4);row.Children.Add(reorder);
                     var item=new ListBoxItem{Content=row,HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(4,0,4,0)};
                     Auto(item,"MontageItem:"+clip.Id,clip.Title);list.Items.Add(item);
                 }
@@ -201,14 +206,14 @@ public partial class NativeWindow
                 if(known&&duration>3600)outputInfo.Text="Selected footage exceeds the one-hour montage limit.";
             }
             name.TextChanged+=(_,_)=>{create.IsEnabled=MontageTitleValid(name.Text)&&(!ordered.All(c=>c.DurationSeconds is double v&&double.IsFinite(v)&&v>0)||ordered.Sum(c=>c.DurationSeconds??0)<=3600);};
-            list.PreviewKeyDown+=(_,e)=>{
-                if(Keyboard.Modifiers==ModifierKeys.Alt&&e.Key is Key.Up or Key.Down)
-                {Move(list.SelectedIndex,list.SelectedIndex+(e.Key==Key.Up?-1:1));e.Handled=true;}
-            };
+            NativeLiveReorder.KeyboardMove(list, delta => Move(list.SelectedIndex, list.SelectedIndex + delta));
+            NativeLiveReorder.Attach(list, () => { }, Move, _ => { }, installTemplate: false);
             Rebuild(0);overlay.InitialFocus=name;return panel;
             });
             if (accepted != true) return;
+            var afterExport=AppSettings.Current.NativeAfterExport;
             var job = await session.Editor.SubmitMontageAsync(ordered.Select(c => c.Id).ToArray(), outputTitle, useSoftware, lifetime.Token);
+            if(afterExport!=AppSettings.ExportNothing)_=CompleteExportActionAsync([Guid.ParseExact(job.Id,"N")],afterExport);
             Notify($"Montage queued: {job.Name}. Follow progress in Jobs.");
         }
         catch (OperationCanceledException) {}
@@ -782,7 +787,14 @@ public partial class NativeWindow
         recheck=Btn("Recheck recovery",async()=>await UpdateInventoryAsync(true),"refresh","GhostButton",30,"RecheckRecovery");footer.Children.Add(recheck);UpdateRecoveryAvailability();
         var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(500)};
         timer.Tick+=async(_,_)=>{if(ended)return;UpdateJobs();if(inventoryDirty)await UpdateInventoryAsync();};
-        root.Loaded+=async(_,_)=>{if(ended)return;UpdateJobs();timer.Start();await UpdateInventoryAsync();};
+        var requestedJob=bannerJobToOpen;bannerJobToOpen=null;
+        root.Loaded+=async(_,_)=>{
+            if(ended)return;UpdateJobs();
+            if(requestedJob is Guid id&&renderedJobs.TryGetValue(id,out var selected))
+                selected.Card.BringIntoView();
+            else if(requestedJob.HasValue)feedback.Text="This job is no longer in the list.";
+            timer.Start();await UpdateInventoryAsync();
+        };
         root.Unloaded+=(_,_)=>{if(ended)return;ended=true;timer.Stop();viewLife.Cancel();viewLife.Dispose();};
         return root;
     }

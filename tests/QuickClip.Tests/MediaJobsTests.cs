@@ -30,6 +30,30 @@ public sealed class MediaJobsTests(MediaFixture media)
     }
 
     [Fact]
+    public async Task Batch_output_handoff_requires_every_verified_completed_file()
+    {
+        var jobs=new MediaJobs(new MediaOwnership(),()=>1);
+        try
+        {
+            var source=MediaSource.Capture(media.TwoTracks);
+            var paths=new[]{media.Out("batch-one.mp4"),media.Out("batch-two.mp4")};
+            var submitted=paths.Select(path=>jobs.Submit(new MediaJobRequest("Batch",false,[source],path,(_,_)=>{
+                File.Copy(source.Path,path);return Task.FromResult(path);
+            }))).ToArray();
+            var completed=await Task.WhenAll(submitted.Select(j=>j.Completion)).WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.All(completed,j=>Assert.True(j.CanReveal));
+            var ids=submitted.Select(j=>j.Id).ToArray();
+            int calls=0;
+            Assert.True(jobs.TryRevealOutputs(ids,actual=>{calls++;Assert.Equal(paths,actual);}));
+            Assert.Equal(1,calls);
+            File.Move(paths[1],media.Out("batch-two-moved.mp4"));File.Copy(source.Path,paths[1]);
+            Assert.False(jobs.TryRevealOutputs(ids,_=>Assert.Fail("Unverified batch was handed off.")));
+            Assert.False(jobs.TryRevealOutputs([ids[0],ids[0]],_=>Assert.Fail("Duplicate batch was handed off.")));
+        }
+        finally{await jobs.StopAsync();}
+    }
+
+    [Fact]
     public async Task Two_live_encodes_share_a_source_and_cancel_independently()
     {
         var owner = new MediaOwnership();

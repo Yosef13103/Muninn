@@ -43,7 +43,7 @@ public sealed class ThemeTests
         string valid = ExportedPalette();
         foreach (string json in new[]
         {
-            valid.Replace("\"version\": 2", "\"version\": 3"),
+            valid.Replace("\"version\": 2", "\"version\": 4"),
             valid.Replace("\"version\": 2", "\"version\": 2, \"version\": 2"),
             valid.Replace("\"Background\"", "\"Background\": \"#000000\", \"Background\""),
             valid.Replace("\"Background\"", "\"RemoteXaml\""),

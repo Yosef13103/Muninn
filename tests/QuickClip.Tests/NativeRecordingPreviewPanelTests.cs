@@ -55,6 +55,22 @@ public sealed class NativeRecordingPreviewPanelTests
     });
 
     [Fact]
+    public Task Popup_anchor_rejects_detached_hidden_or_inactive_owner()=>OnSta(()=>{
+        var owner=new Window();
+        try
+        {
+            var anchor=new NativeCaptureStatus();
+            Assert.False(NativePopupPlacement.TryGetAnchor(owner,anchor,out _));
+            owner.Content=anchor;
+            owner.Measure(new Size(300,200));owner.Arrange(new Rect(0,0,300,200));
+            Assert.False(NativePopupPlacement.TryGetAnchor(owner,anchor,out _));
+            anchor.Visibility=Visibility.Collapsed;
+            Assert.False(NativePopupPlacement.TryGetAnchor(owner,anchor,out _));
+        }
+        finally{owner.Close();}
+    });
+
+    [Fact]
     public Task Pinned_popover_survives_deactivation_without_retaining_pixels_or_lease()=>OnSta(()=>
     {
         var owner=new Window();int released=0,opened=0;
@@ -241,7 +257,7 @@ public sealed class NativeRecordingPreviewPanelTests
                 (_, _) => new(RecordingPreviewStatus.Waiting), _ => dismisses++, _ => releases++);
             using var popover = new NativeRecordingPreviewPopover(owner, new NativeCaptureStatus(), controller,
                 () => true, surfaceOpen: () => true);
-            Assert.Equal(TimeSpan.FromMilliseconds(1500), NativeCaptureStatus.HoverDelay);
+
             popover.PrepareAdmission();
             popover.StartVisiblePolling();
             popover.DismissForInAppInteraction();
@@ -416,6 +432,61 @@ public sealed class NativeRecordingPreviewPanelTests
         thread.Start();
         await done.Task.WaitAsync(TimeSpan.FromSeconds(20));
     }
+
+    [Fact]
+    public Task Preview_slot_stays_stable_during_frame_updates_and_missing_samples()=>OnSta(()=>
+    {
+        var panel = new NativeRecordingPreviewPanel();
+        var image = Assert.IsType<Image>(panel.Children[1]);
+        double Layout()
+        {
+            panel.Measure(new Size(316, double.PositiveInfinity));
+            panel.Arrange(new Rect(0, 0, 316, panel.DesiredSize.Height));
+            panel.UpdateLayout();
+            return panel.ActualHeight;
+        }
+        var pixels = new byte[8];
+        var waiting = new RecordingPreviewFrame(RecordingPreviewStatus.Waiting);
+        panel.Display(waiting, []);
+        double initial = Layout();
+        Assert.True(initial >= 180);
+        var landscape = new RecordingPreviewFrame(RecordingPreviewStatus.Live, 2, 1, 3440, 1440);
+        panel.Display(landscape, pixels);
+        Assert.Equal(initial, Layout());
+        var clip = image.Clip;
+        var bitmap = image.Source;
+        for (int i = 0; i < 30; i++)
+        {
+            pixels[0] = (byte)i;
+            panel.Display(landscape, pixels);
+            Assert.Same(bitmap, image.Source);
+            Assert.Same(clip, image.Clip);
+            Assert.Equal(initial, Layout());
+        }
+        for (int i = 0; i < 30; i++)
+        {
+            panel.Display(new(RecordingPreviewStatus.Busy), []);
+            Assert.Null(image.Source);
+            Assert.Equal(initial, Layout());
+            panel.Display(waiting, []);
+            Assert.Equal(initial, Layout());
+            panel.Display(landscape, pixels);
+            Assert.Equal(initial, Layout());
+            Assert.Same(clip, image.Clip);
+        }
+        var portrait = new RecordingPreviewFrame(RecordingPreviewStatus.Live, 1, 2, 1080, 1920);
+        panel.Display(portrait, pixels);
+        double portraitHeight = Layout();
+        Assert.True(portraitHeight > initial);
+        panel.ShowPaused();
+        Assert.Null(image.Source);
+        Assert.Equal(portraitHeight, Layout());
+        panel.Display(portrait, pixels);
+        Assert.Equal(portraitHeight, Layout());
+        panel.Display(new(RecordingPreviewStatus.Ended), []);
+        Assert.Null(image.Source);
+        Assert.Equal(portraitHeight, Layout());
+    });
 
     [Fact]
     public async Task Current_pixels_and_aspect_update_and_nonlive_states_erase_previous_frame()

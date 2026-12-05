@@ -10,36 +10,76 @@ internal sealed partial class NativeSettingsView
     private void BuildRecommendedQuality(GroupUi group, AppSettings settings)
     {
         var panel = new StackPanel();
-        var check = ActionButton("Check supported encoders", "CheckRecommendedQuality");
-        var apply = ActionButton("Apply recommendation", "ApplyRecommendedQuality");
-        var status = Note("Check supported encoders to get a conservative starting point. No game benchmark or capture.");
+        panel.Children.Add(Text("A good place to start", "Fg1", 15, FontWeights.SemiBold));
+        panel.Children.Add(Note("Clear video with reasonable file sizes. Check your PC to find a supported starting point."));
+        var metrics = new WrapPanel { Margin = new Thickness(0, 8, 0, 6), Visibility = Visibility.Collapsed };
+        TextBlock Metric(string label)
+        {
+            var words = new StackPanel();
+            var value = Text("", "Fg1", 19, FontWeights.SemiBold);
+            words.Children.Add(value);
+            words.Children.Add(SubText(label));
+            var tile = new Border { Child = words, Padding = new Thickness(12, 8, 12, 8),
+                CornerRadius = new CornerRadius(8), MinWidth = 110, Margin = new Thickness(0, 0, 8, 6) };
+            tile.SetResourceReference(Border.BackgroundProperty, "Sunken");
+            metrics.Children.Add(tile);
+            return value;
+        }
+        var resolution = Metric("Resolution");
+        var fps = Metric("Frame rate");
+        var quality = Metric("Quality");
+        panel.Children.Add(metrics);
+        var check = ActionButton("Check my PC", "CheckRecommendedQuality");
+        var apply = ActionButton("Use this recommendation", "ApplyRecommendedQuality");
+        apply.SetResourceReference(Control.StyleProperty, "PrimaryButton");
+        var status = Note("Checks encoder support without recording or running a game benchmark.");
         AutomationProperties.SetAutomationId(status, "RecommendedQualityStatus");
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        var buttons = new WrapPanel();
+        buttons.Children.Add(apply);
+        buttons.Children.Add(check);
+        panel.Children.Add(buttons);
         panel.Children.Add(status);
-        panel.Children.Add(check);
-        panel.Children.Add(apply);
         RecordingQualityPreferences? expected = null, recommendation = null;
-        bool busy = false;
+        bool busy = false, applied = false;
+        string message = status.Text;
         bool Admitted() => NativeWindow.LiveRecorderAllowed && panel.IsLoaded && panel.IsVisible;
         void Update()
         {
-            check.IsEnabled = NativeWindow.LiveRecorderAllowed && !busy;
-            apply.IsEnabled = Admitted() && !busy && !settings.RecordingEnabled &&
-                recommendation != null && expected == RecordingQualityPreferences.Read(settings);
+            bool live = NativeWindow.LiveRecorderAllowed;
+            bool running = live && Recorder.Instance.IsRunning;
+            bool stale = expected != null && expected != RecordingQualityPreferences.Read(settings);
+            check.Content = recommendation == null ? "Check my PC" : "Check again";
+            check.IsEnabled = live && !busy;
+            apply.Visibility = recommendation != null ? Visibility.Visible : Visibility.Collapsed;
+            apply.Content = applied && !stale ? "Recommendation applied" : "Use this recommendation";
+            apply.IsEnabled = Admitted() && !busy && !running && !applied && recommendation != null && !stale;
+            metrics.Visibility = recommendation != null ? Visibility.Visible : Visibility.Collapsed;
+            if (recommendation is { } rec)
+            {
+                resolution.Text = rec.Resolution + "p";
+                fps.Text = rec.Fps + " fps";
+                quality.Text = RecordingPresets.Label(rec.Quality);
+            }
+            status.Text = busy ? message : stale ? "Your video settings changed. Check again for a new recommendation." :
+                running && recommendation != null && !applied ? "Stop recording before applying these settings." : message;
         }
         async Task Run(bool commit)
         {
             if (!Admitted() || busy || (commit && !apply.IsEnabled)) return;
-            busy = true; Update();
+            busy = true;
+            message = commit ? "Saving your settings..." : "Checking your PC...";
+            Update();
             try
             {
                 if (commit)
                 {
                     var result = await App.Host!.RequestRecommendedQualityAsync(expected!, recommendation!);
-                    status.Text = result.Accepted ? "Recommended quality saved. Applies on the next recording." : result.Message ?? "Recommendation rejected.";
+                    message = result.Accepted ? "Saved. Applies when your next recording starts." : result.Message ?? "Could not save the recommendation.";
                     if (result.Accepted)
                     {
-                        expected = null;
-                        recommendation = null;
+                        applied = true;
+                        expected = RecordingQualityPreferences.Read(settings);
                         RefreshPresentation();
                     }
                 }
@@ -47,21 +87,23 @@ internal sealed partial class NativeSettingsView
                 {
                     expected = null;
                     recommendation = null;
-                    status.Text = "Checking supported encoders...";
+                    applied = false;
                     var cap = await App.Host!.ReadRecordingEncoderCapabilitiesAsync();
                     if (!Admitted()) return;
                     expected = RecordingQualityPreferences.Read(settings);
                     recommendation = RecordingQualityPreferences.Recommend(cap);
-                    status.Text = recommendation is { } rec
-                        ? $"{rec.Resolution}p / {rec.Fps} fps / {rec.Quality} / {rec.EncoderId}. {rec.Reason} Availability is not a performance benchmark. Turn Instant Replay off to apply."
-                        : cap.Message ?? "No supported hardware encoder was verified.";
+                    message = recommendation != null
+                        ? "Hardware encoder available. This is a starting point, not a measured game performance result."
+                        : cap.Message ?? "No supported hardware encoder was found.";
                 }
             }
             catch (Exception ex)
             {
                 Log.Failure(DiagnosticCategory.Settings, "Recommended recording quality check failed", ex);
-                status.Text = "Recommendation unavailable. Existing settings are unchanged.";
+                message = "Could not check or save recommended quality. Your existing settings are unchanged.";
                 recommendation = null;
+                expected = null;
+                applied = false;
             }
             finally { busy = false; Update(); }
         }
@@ -75,6 +117,7 @@ internal sealed partial class NativeSettingsView
         }
         panel.IsVisibleChanged += (_, _) => Update();
         Present(Update);
-        AddRow(group, panel, "Recommended recording quality", "Check actual encoder capability; apply explicitly while replay is off.");
+        Update();
+        AddRow(group, panel, "Recommended recording quality", "Find a supported starting point for your PC.");
     }
 }

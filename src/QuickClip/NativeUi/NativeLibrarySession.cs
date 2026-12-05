@@ -104,12 +104,23 @@ internal sealed partial class NativeLibrarySession : IDisposable
     // The playback lease makes Restore and Delete Permanently refuse this clip until
     // the decoder releases it; the read slot makes a library mutation wait for it.
     internal Task PlayTrashAsync(Guid id,Action<System.Windows.Media.Imaging.BitmapSource> publish,CancellationToken ct)=>
+        PlayTrashAsync(id,publish,ct,null);
+    internal Task PlayTrashAsync(Guid id,Action<System.Windows.Media.Imaging.BitmapSource> publish,CancellationToken ct,QuickClip.Mpv.MpvRetainedControls? controls)=>
         ReadAsync(async()=>{
             var (source,receipt)=trash.RetainedSource(id,RecoveryAllowed);
+            bool initiallyExpired=TrashRetentionPolicy.ExpiresAt(receipt.TrashedAt,AppSettings.Current.TrashRetentionDays) is {} initial&&initial<=DateTimeOffset.UtcNow;
+            void Validate()
+            {
+                var (current,live)=trash.RetainedSource(id,RecoveryAllowed);
+                if(current!=source||live.Id!=receipt.Id||live.Original!=receipt.Original||live.ReplayId!=receipt.ReplayId||live.IndexId!=receipt.IndexId||live.AreaId!=receipt.AreaId||live.AreaRoot!=receipt.AreaRoot||live.AreaName!=receipt.AreaName||live.TrashedAt!=receipt.TrashedAt||
+                    AppSettings.Current.TrashRetentionDays==0||
+                    (!initiallyExpired&&TrashRetentionPolicy.ExpiresAt(live.TrashedAt,AppSettings.Current.TrashRetentionDays) is {} due&&due<=DateTimeOffset.UtcNow))
+                    throw new ExportException("Retained playback is no longer available. Refresh Recently Deleted.");
+            }
             if(receipt.ReplayId!=null)
             {
                 using var preview=trash.OpenRetainedReplay(id,RecoveryAllowed,ct);
-                await Task.Run(()=>QuickClip.Mpv.MpvSoftwarePreview.Run(new PlaybackSource(preview.Input,null,null),publish,ct,fullClip:true)).ConfigureAwait(false);
+                await Task.Run(()=>QuickClip.Mpv.MpvSoftwarePreview.Run(new PlaybackSource(preview.Input,null,null),publish,ct,fullClip:true,controls:controls,validate:Validate)).ConfigureAwait(false);
                 return true;
             }
             if(QuickClip.Recording.SharedReplayManifest.IsManifest(receipt.Original))
@@ -118,7 +129,7 @@ internal sealed partial class NativeLibrarySession : IDisposable
                 ??throw new ExportException("Clip is in use by another media operation.");
             await Task.Run(()=>{
                 var (paths,reads)=MediaSource.HoldVerifiedPaths([source],ct);
-                QuickClip.Mpv.MpvSoftwarePreview.Run(new PlaybackSource(paths[0],reads,null),publish,ct,fullClip:true);
+                QuickClip.Mpv.MpvSoftwarePreview.Run(new PlaybackSource(paths[0],reads,null),publish,ct,fullClip:true,controls:controls,validate:Validate);
             }).ConfigureAwait(false);
             return true;
         },ct);
@@ -440,6 +451,8 @@ internal sealed partial class NativeLibrarySession : IDisposable
         ReadAsync(()=>PersonalLibrary.Current.MarkNewSeenAsync(ids,ct),ct);
     internal Task<LibraryGameStatistics> GameStatisticsAsync(string game,bool byGameId,CancellationToken ct,bool legacyOnly=false)=>
         ReadAsync(()=>Library.GameStatisticsAsync(game,AppSettings.Current,byGameId,ct,legacyOnly),ct);
+    internal Task<LibraryGameStatistics> DiskFolderStatisticsAsync(string id,string kind,CancellationToken ct)=>
+        ReadAsync(()=>Library.DiskFolderStatisticsAsync(id,kind,AppSettings.Current,ct),ct);
     internal Task<LibrarySummaryDto> SummaryAsync(CancellationToken ct)=>ReadAsync(()=>Library.SummaryAsync(ct),ct);
     internal Task<LibraryPageDto> PageAsync(int offset,string query,bool newest,bool favorite,string filter,string value,CancellationToken ct)
     {
@@ -449,11 +462,12 @@ internal sealed partial class NativeLibrarySession : IDisposable
     {
         // Native-only identity filters do not alter the legacy web bridge contract.
         if(offset<0 || query.Length>LibraryPageQuery.MaxQuery || query.Any(char.IsControl) ||
-           filter is not ("all" or "game" or "game-id" or "game-legacy" or "game-root" or "legacy-root" or "disk-folder" or "tag" or "tag-definition" or "folder" or "combined" or "reference") ||
+           filter is not ("all" or "game" or "game-id" or "game-legacy" or "unfoldered-game-id" or "unfoldered-legacy" or "game-root" or "legacy-root" or "disk-folder" or "physical-folder" or "tag" or "tag-definition" or "folder" or "combined" or "reference") ||
            value.Length>256 || value.Any(char.IsControl) ||
-           ((filter is "game" or "game-id" or "game-legacy" or "game-root" or "legacy-root" or "disk-folder" or "tag" or "tag-definition" or "folder" or "reference") != (value.Length>0)) ||
-           ((filter is "game-id" or "game-root")&&!QuickClip.Discovery.GameRecordingPolicy.IsId(value,256)) ||
-           (filter=="disk-folder"&&(value.Length!=64||value.Any(c=>!char.IsAsciiHexDigit(c))||value!=value.ToUpperInvariant())) ||
+           ((filter is "game" or "game-id" or "game-legacy" or "unfoldered-game-id" or "unfoldered-legacy" or "game-root" or "legacy-root" or "disk-folder" or "physical-folder" or "tag" or "tag-definition" or "folder" or "reference") != (value.Length>0)) ||
+           ((filter is "game-id" or "game-root" or "unfoldered-game-id")&&!QuickClip.Discovery.GameRecordingPolicy.IsId(value,256)) ||
+           (filter is "disk-folder" or "physical-folder" &&
+               (value.Length!=64||value.Any(c=>!char.IsAsciiHexDigit(c))||value!=value.ToUpperInvariant())) ||
            (filter=="tag-definition"&&(!long.TryParse(value,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out var tagId)||tagId<=0)) ||
            ((filter=="folder"||filter=="reference") && (!Guid.TryParseExact(value,"D",out var folderId)||folderId==Guid.Empty)))
             throw new ArgumentException("Invalid library query.");

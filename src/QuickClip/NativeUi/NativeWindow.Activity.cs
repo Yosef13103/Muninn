@@ -11,16 +11,19 @@ using QuickClip.Library;
 using QuickClip.Media;
 using QuickClip.Recording;
 using QuickClip.Updates;
+using QuickClip.Shell;
 
 namespace QuickClip.NativeUi;
 
-internal enum ShellEventSource { Recording,Job,Storage,Update,Indexing }
+internal enum ShellEventSource { Recording,Job,Storage,Update,Indexing,General }
 internal enum ShellEventOutcome { Notice,Succeeded,Cancelled,Attention,Failed }
 internal enum ShellEventFilter { All,Recordings,Jobs,Failures,Storage,Updates,Indexing }
 // At is when the shell received or first observed the fact; queue views carry no finish time.
 internal sealed record ShellEvent(long Id,ShellEventSource Source,ShellEventOutcome Outcome,string Title,string? Detail,
     DateTimeOffset At,ShellActivityTarget Target)
 {
+    internal Guid? JobId { get; init; }
+    internal BannerKind? Banner { get; init; }
     internal bool NeedsAttention=>Outcome is ShellEventOutcome.Failed or ShellEventOutcome.Attention;
 }
 
@@ -30,35 +33,42 @@ internal sealed class ShellActivityHistory(int capacity=ShellActivityHistory.Def
 {
     internal const int DefaultCapacity=50;
     private const int MaxText=400;
-    private const double LowFraction=.05,RearmFraction=.06;
     // Outlives a closed native window so reopening does not resurrect dismissed rows.
     internal static ShellActivityHistory Current { get; }=new();
     private readonly object gate=new();
     private readonly List<ShellEvent> entries=[];
-    private HashSet<Guid> observedJobs=[];
-    private Recorder? attached;
+    private readonly HashSet<Guid> observedJobs=[];
+    private readonly Queue<Guid> observedOrder=[];
+    private readonly StorageNoticeTracker storageNotices=new();
+    private long storageEventId;
+    internal JobStorageNotice? ActiveStorage {get{lock(gate)return storageNotices.Current is {} n? n with {Key="event:"+storageEventId}:null;}}
+    internal JobStorageBannerDelivery Delivery {get;}=new();
     private long nextId,cancelledSave;
-    private string? lowVolume,updateVersion,updateError;
-    private int lowBucket;
+    private string? updateError; private readonly Dictionary<string,long> updateVersions=new();
 
-    // Saves settle on worker threads, possibly after recording is disabled or while minimized.
-    internal void Attach(Recorder recorder)
+    internal void RecordNotice(string title)
     {
-        lock(gate){if(attached!=null)return;attached=recorder;}
-        recorder.ReplaySaved+=RecordSaved;
-        recorder.SaveFailed+=RecordSaveFailed;
+        lock(gate)Add(ShellEventSource.General,ShellEventOutcome.Notice,title,null,ShellActivityTarget.None);
     }
-    internal void RecordSaved(ReplaySaveReceipt receipt)
+    internal long RecordRecorderEvent(string title,string? detail,bool failure)
+    {
+        lock(gate)
+        {
+            Add(ShellEventSource.Recording,failure?ShellEventOutcome.Failed:ShellEventOutcome.Notice,title,detail,ShellActivityTarget.Recording);
+            return nextId;
+        }
+    }
+    internal long RecordSaved(ReplaySaveReceipt receipt)
     {
         string? detail=receipt.ActualVideoDuration is {} actual
             ?$"{actual.TotalSeconds:0.#} s saved, {receipt.RequestedSeconds} s requested":null;
-        lock(gate)Add(ShellEventSource.Recording,ShellEventOutcome.Succeeded,"Saved "+System.IO.Path.GetFileName(receipt.Path),detail,ShellActivityTarget.None);
+        lock(gate){Add(ShellEventSource.Recording,ShellEventOutcome.Succeeded,"Saved "+System.IO.Path.GetFileName(receipt.Path),detail,ShellActivityTarget.None);return nextId;}
     }
-    internal void RecordSaveFailed(ReplaySaveFailure failure)
+    internal long? RecordSaveFailed(ReplaySaveFailure failure)
     {
         // Pressing the shortcut with nothing recording never started a save.
-        if(failure.Inactive)return;
-        lock(gate)Add(ShellEventSource.Recording,ShellEventOutcome.Failed,"Clip was not saved",failure.Message,ShellActivityTarget.Recording);
+        if(failure.Inactive)return null;
+        return RecordRecorderEvent("Clip was not saved",failure.Message,true);
     }
     // Success and failure arrive through recorder events; cancellation only exists in this snapshot.
     internal void ObserveSave(ReplaySaveActivity? save)
@@ -73,53 +83,48 @@ internal sealed class ShellActivityHistory(int capacity=ShellActivityHistory.Def
     }
     internal void ObserveJobs(IReadOnlyList<MediaJobView> jobs)
     {
+        foreach(var job in jobs)RecordJob(job);
+    }
+    internal void RecordJob(MediaJobView job)
+    {
+        if(job.Active)return;
         lock(gate)
         {
-            var terminal=new HashSet<Guid>();
-            foreach(var job in jobs)
+            if(!observedJobs.Add(job.Id))return;
+            observedOrder.Enqueue(job.Id);
+            while(observedOrder.Count>128)observedJobs.Remove(observedOrder.Dequeue());
+            var (outcome,verb,banner)=job.State switch
             {
-                if(job.Active)continue;
-                terminal.Add(job.Id);
-                if(observedJobs.Contains(job.Id))continue;
-                var (outcome,verb)=job.State switch
-                {
-                    MediaJobState.Failed=>(ShellEventOutcome.Failed,"failed"),
-                    MediaJobState.Cancelled=>(ShellEventOutcome.Cancelled,"cancelled"),
-                    _ when !string.IsNullOrWhiteSpace(job.Message)=>(ShellEventOutcome.Attention,"needs attention"),
-                    _=>(ShellEventOutcome.Succeeded,"completed")
-                };
-                Add(ShellEventSource.Job,outcome,$"{job.Kind} {verb}: {job.DestinationLabel??job.Name}",job.Message,ShellActivityTarget.Jobs);
-            }
-            // Dismissed or evicted queue entries never return, so this stays queue-bounded.
-            observedJobs=terminal;
+                MediaJobState.Failed=>(ShellEventOutcome.Failed,"failed",BannerKind.ProposedJobFailed),
+                MediaJobState.Cancelled=>(ShellEventOutcome.Cancelled,"cancelled",BannerKind.JobCancelled),
+                _ when !string.IsNullOrWhiteSpace(job.Message)=>(ShellEventOutcome.Attention,"needs attention",BannerKind.JobAttention),
+                _=>(ShellEventOutcome.Succeeded,"completed",BannerKind.ProposedJobDone)
+            };
+            Add(ShellEventSource.Job,outcome,$"{job.Kind} {verb}: {job.DestinationLabel??job.Name}",job.Message,ShellActivityTarget.Jobs,job.Id,banner);
         }
     }
     internal void ObserveStorage(ShellVolumeCapacity? volume)
     {
-        // An unavailable measurement is neither a warning nor a recovery.
-        if(volume==null||volume.TotalBytes<=0||volume.FreeBytes<0||volume.FreeBytes>volume.TotalBytes)return;
         lock(gate)
         {
-            if(lowVolume!=null&&(lowVolume!=volume.Identity||volume.FreeFraction>=RearmFraction))lowVolume=null;
-            if(volume.FreeFraction>=LowFraction)return;
-            int bucket=(int)Math.Floor(volume.FreeFraction*100);
-            if(lowVolume!=null&&bucket>=lowBucket)return;
-            lowVolume=volume.Identity;lowBucket=bucket;
-            Add(ShellEventSource.Storage,ShellEventOutcome.Notice,$"Low space on {volume.Root}",$"{volume.FreeFraction:P1} free",ShellActivityTarget.Storage);
+            if(storageNotices.Observe(volume) is not {} notice)return;
+            Add(ShellEventSource.Storage,notice.Important?ShellEventOutcome.Attention:ShellEventOutcome.Notice,
+                notice.Title,notice.Detail,ShellActivityTarget.Storage,banner:notice.Kind);
+            storageEventId=nextId;
         }
     }
-    internal void ObserveUpdate(string? version,string? error)
+    internal long? ObserveUpdate(string? version,string? error)
     {
         lock(gate)
         {
-            if(version!=null&&version!=updateVersion)
+            if(version!=null&&!updateVersions.ContainsKey(version))
             {
-                updateVersion=version;
-                Add(ShellEventSource.Update,ShellEventOutcome.Notice,$"Update {version} available",null,ShellActivityTarget.Updates);
+                if(updateVersions.Count>=128)updateVersions.Remove(updateVersions.Keys.First());
+                Add(ShellEventSource.Update,ShellEventOutcome.Notice,$"Update {version} available",null,ShellActivityTarget.Updates);updateVersions[version]=nextId;
             }
             if(error!=null&&error!=updateError)
                 Add(ShellEventSource.Update,ShellEventOutcome.Failed,"Update check failed",error,ShellActivityTarget.Updates);
-            updateError=error;
+            updateError=error;return version!=null&&updateVersions.TryGetValue(version,out long id)?id:null;
         }
     }
     internal void RecordIndex(LibraryIndexOutcome outcome)
@@ -156,9 +161,9 @@ internal sealed class ShellActivityHistory(int capacity=ShellActivityHistory.Def
     {
         lock(gate)return entries.RemoveAll(e=>Matches(e,filter));
     }
-    private void Add(ShellEventSource source,ShellEventOutcome outcome,string title,string? detail,ShellActivityTarget target)
+    private void Add(ShellEventSource source,ShellEventOutcome outcome,string title,string? detail,ShellActivityTarget target,Guid? jobId=null,BannerKind? banner=null)
     {
-        entries.Add(new(++nextId,source,outcome,Clip(title)!,Clip(detail),clock?.Invoke()??DateTimeOffset.Now,target));
+        entries.Add(new(++nextId,source,outcome,Clip(title)!,detail,clock?.Invoke()??DateTimeOffset.Now,target){JobId=jobId,Banner=banner});
         if(entries.Count<=capacity)return;
         // Routine rows make room before unresolved failures; the newest row always stays.
         int routine=entries.FindIndex(0,entries.Count-1,e=>!e.NeedsAttention);
@@ -181,6 +186,9 @@ public partial class NativeWindow
     private ShellActivityTarget activityTarget=ShellActivityTarget.Jobs;
     private int activityWidth=0;
     private Popup? activityPopup;
+    private bool activityRestorePending,activityRestoreQueued;
+    private Point? activityAnchorPoint;
+    private Size activityAnchorSize;
     private NativeActivityPanel? activityPanel;
     private Ellipse? railJobRing;
     private Border? railJobBadge;
@@ -228,9 +236,9 @@ public partial class NativeWindow
         activityMore=T("",11,"Fg3",true);activityMore.Margin=new Thickness(7,0,0,0);body.Children.Add(activityMore);titleJobsButton.Content=body;
         grid.Children.Add(titleJobsButton);
         activityPanel=new NativeActivityPanel(ShellActivityHistory.Current,NavigateActivity,CloseActivityHistory,
-            ()=>{if(titleActivityStarted)UpdateTitleActivity();});
+            ()=>{if(titleActivityStarted)UpdateTitleActivity();},JobStorageAction);
         activityPopup=new Popup{PlacementTarget=titleJobsButton,Placement=PlacementMode.Bottom,
-            Child=activityPanel,AllowsTransparency=true,StaysOpen=true,PopupAnimation=PopupAnimation.None};
+            Child=new Border{Padding=new Thickness(0,12,0,0),Child=activityPanel},AllowsTransparency=true,StaysOpen=true,PopupAnimation=PopupAnimation.None};
         titleJobsButton.PreviewMouseRightButtonUp+=(_,e)=>{e.Handled=true;OpenActivityHistory();};
         titleJobsButton.PreviewKeyDown+=(_,e)=>
         {
@@ -239,13 +247,15 @@ public partial class NativeWindow
         };
         PreviewMouseDown+=(_,e)=>
         {
-            if(activityPopup?.IsOpen==true&&titleJobsButton?.IsMouseOver!=true&&activityPanel?.IsMouseOver!=true)
+            if(activityPopup?.IsOpen==true&&activityPanel?.IsPinned!=true&&titleJobsButton?.IsMouseOver!=true&&activityPanel?.IsMouseOver!=true)
                 CloseActivityHistory(restoreFocus:false);
         };
         PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape&&activityPopup?.IsOpen==true){e.Handled=true;CloseActivityHistory();}};
-        Deactivated+=(_,_)=>CloseActivityHistory(restoreFocus:false);
-        LocationChanged+=(_,_)=>CloseActivityHistory(restoreFocus:false);
-        SizeChanged+=(_,_)=>CloseActivityHistory(restoreFocus:false);
+        Deactivated+=(_,_)=>SuspendActivityHistory();
+        Activated+=(_,_)=>QueueActivityRestore();
+        LocationChanged+=(_,_)=>RepositionActivityHistory();
+        SizeChanged+=(_,_)=>RepositionActivityHistory();
+        titleJobsButton.LayoutUpdated+=(_,_)=>RepositionActivityHistory();
         titleUpdateMarker=T("\u2191",16,"AccentFg",true);titleUpdateMarker.TextAlignment=TextAlignment.Center;
         titleWarningMarker=T("!",16,"Warn",true);titleWarningMarker.TextAlignment=TextAlignment.Center;
         foreach(var (marker,column,id) in new[]{(titleUpdateMarker,1,"TitleUpdateAvailable"),(titleWarningMarker,2,"TitleWarning")})
@@ -266,27 +276,74 @@ public partial class NativeWindow
         int next=width<=950?44:width<=1440?190:236;
         if(activityWidth==next&&activitySlot.Width==next)return;
         activityWidth=next;activitySlot.Width=next;titleJobsButton.MaxWidth=next;
-        titleJobsLabel.MaxWidth=Math.Max(0,next-116);
+        titleJobsLabel.MaxWidth=Math.Max(0,next-76);
         titleJobsLabel.Visibility=next==44?Visibility.Collapsed:Visibility.Visible;
         activityMore.Visibility=next==44?Visibility.Collapsed:Visibility.Visible;
         if(next==44&&titleJobsProgress!=null)titleJobsProgress.Visibility=Visibility.Collapsed;
     }
+    private bool ActivityAnchorReady(out Point point)
+    {
+        point=default;
+        return !closed&&modalDepth==0&&titleJobsButton!=null&&
+            NativePopupPlacement.TryGetAnchor(this,titleJobsButton,out point);
+    }
+    private void SuspendActivityHistory()
+    {
+        if(activityPopup?.IsOpen!=true)return;
+        activityRestorePending=activityPanel?.IsPinned==true;
+        activityAnchorPoint=null;
+        activityPopup.IsOpen=false;
+    }
+    private void QueueActivityRestore()
+    {
+        if(!activityRestorePending||activityRestoreQueued||!IsActive)return;
+        activityRestoreQueued=true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
+            activityRestoreQueued=false;
+            if(!activityRestorePending||activityPopup==null||activityPanel?.IsPinned!=true||
+                !ActivityAnchorReady(out var point))return;
+            activityRestorePending=false;activityAnchorPoint=point;activityAnchorSize=titleJobsButton!.RenderSize;
+            activityPanel.Refresh();activityPopup.IsOpen=true;
+        }));
+    }
+    private void RepositionActivityHistory()
+    {
+        if(activityRestorePending){QueueActivityRestore();return;}
+        if(activityPopup?.IsOpen!=true)return;
+        if(!ActivityAnchorReady(out var point)){SuspendActivityHistory();return;}
+        var size=titleJobsButton!.RenderSize;
+        if(activityAnchorPoint==point&&activityAnchorSize==size)return;
+        activityAnchorPoint=point;activityAnchorSize=size;
+        if(activityPanel?.IsPinned!=true){CloseActivityHistory(restoreFocus:false);return;}
+        double offset=activityPopup.HorizontalOffset;activityPopup.HorizontalOffset=offset+1;activityPopup.HorizontalOffset=offset;
+    }
     private void OpenActivityTarget()
     {
-        if(activityPopup?.IsOpen==true){CloseActivityHistory();return;}
-        if(activityTarget==ShellActivityTarget.None)OpenActivityHistory();
-        else NavigateActivity(activityTarget);
+        if(activityPopup?.IsOpen==true||activityRestorePending){CloseActivityHistory();return;}
+        OpenActivityHistory();
     }
     private void OpenActivityHistory()
     {
-        if(activityPopup==null||activityPanel==null||closed)return;
+        if(activityPopup==null||activityPanel==null||!ActivityAnchorReady(out var point))return;
         if(activityPopup.IsOpen){CloseActivityHistory();return;}
-        activityPanel.Refresh();activityPopup.IsOpen=true;
+        activityRestorePending=false;activityAnchorPoint=point;activityAnchorSize=titleJobsButton!.RenderSize;
+        recordingPreview?.Close();CloseJobStorageBanner();activityPanel.Refresh();activityPopup.IsOpen=true;
         activityPanel.FocusFilter();
+    }
+    internal void RevealActivity(long id)
+    {
+        if(closed||activityPopup==null||activityPanel==null)return;
+        recordingPreview?.Close();CloseJobStorageBanner();
+        if(titleJobsButton!=null)titleJobsButton.Visibility=Visibility.Visible;
+        if(!ActivityAnchorReady(out var point))return;
+        activityRestorePending=false;activityAnchorPoint=point;activityAnchorSize=titleJobsButton!.RenderSize;
+        activityPanel.Select(ShellEventFilter.All);activityPanel.Refresh();activityPopup.IsOpen=true;
+        activityPanel.Reveal(id);
     }
     private void CloseActivityHistory()=>CloseActivityHistory(restoreFocus:true);
     private void CloseActivityHistory(bool restoreFocus)
     {
+        activityRestorePending=false;activityAnchorPoint=null;
         if(activityPopup?.IsOpen!=true)return;
         activityPopup.IsOpen=false;
         if(restoreFocus&&titleJobsButton?.IsVisible==true)titleJobsButton.Focus();
@@ -341,6 +398,7 @@ public partial class NativeWindow
     }
     private void StopTitleActivity()
     {
+        CloseJobStorageBanner();
         CloseActivityHistory(restoreFocus:false);
         titleActivityTimer.Stop();
         if(titleActivityStarted)titleActivityTimer.Tick-=TitleActivityTick;
@@ -367,11 +425,11 @@ public partial class NativeWindow
         // History follows emitted facts, independent of whether recording is currently enabled.
         var jobs=MediaJobs.Current.Snapshot();
         var history=ShellActivityHistory.Current;
-        if(LiveRecorderAllowed){history.Attach(Recorder.Instance);history.ObserveSave(Recorder.Instance.SaveActivity);}
+        if(LiveRecorderAllowed)history.ObserveSave(Recorder.Instance.SaveActivity);
         history.ObserveJobs(jobs);
         history.ObserveStorage(storage.Value?.Volume);
-        if(updates)history.ObserveUpdate(release?.Version.ToString(),Updater.LastError);
-        if(activityPopup?.IsOpen==true)activityPanel?.Refresh();
+        if(updates&&!Updater.IsChecking)history.ObserveUpdate(release?.Version.ToString(),Updater.LastError); activityPanel?.SetUpdateState(LiveRecorderAllowed,updates,updates&&Updater.IsChecking,release?.Version.Display,updates?Updater.LastError:null,updates&&Updater.LastChecked!=null);
+        if(activityPopup?.IsOpen==true)activityPanel?.SetJobs(jobs);
         var view=titleJobsPresentation.Update(jobs,updates,release!=null,warning,Environment.TickCount64);
         ApplyTitleActivity(view,release?.Version.ToString());
         UpdateJobsRail(activity);
@@ -387,21 +445,22 @@ public partial class NativeWindow
                 activity.Queued==activity.Active?"queued":activity.Validating==activity.Active?"validating":"working";
             items.Add(($"{activity.Active} {(activity.Active==1?"job":"jobs")} · {phase}","export","Fg1",ShellActivityTarget.Jobs));
         }
+        if(activity.Saving)items.Add(("Saving clip","export","Fg1",ShellActivityTarget.Recording));
         var indexing=session.IndexActivity.Current;
         if(indexing!=null)items.Add((indexing.Label,"refresh","Fg1",ShellActivityTarget.Library));
         if(activity.LowSpace is {ShowAlert:true} spaceWarning)items.Add(($"Low space {spaceWarning.Volume.Root} {spaceWarning.Volume.FreeFraction:P1} free","drive","Warn",ShellActivityTarget.Storage));
-        if(activity.UpdateVersion is {} update)items.Add(($"Update {update} available","refresh","AccentFg",ShellActivityTarget.Updates));
+        if(updates&&Updater.IsChecking)items.Add(("Checking for updates","refresh","Fg2",ShellActivityTarget.Updates));else if(activity.UpdateVersion is {} update)items.Add(($"Update {update} available","refresh","AccentFg",ShellActivityTarget.Updates));
         if(items.Count==0)
         {
             titleJobsProgress.IsIndeterminate=false;titleJobsProgress.Value=0;titleJobsProgress.Visibility=Visibility.Collapsed;
             activityTarget=ShellActivityTarget.None;
             int recent=history.Snapshot().Length;
-            titleJobsButton.Visibility=recent==0&&activityPopup?.IsOpen!=true?Visibility.Hidden:Visibility.Visible;
-            if(recent==0&&activityPopup?.IsOpen!=true)return;
+            titleJobsButton.Visibility=Visibility.Visible;
+
             titleJobsLabel.Text="Recent activity";Res(titleJobsLabel,TextBlock.ForegroundProperty,"Fg2");
             SetActivityIcon("info","Fg3");activityMore.Text=recent.ToString();
             titleJobsButton.ToolTip=$"{recent} recent events";Auto(titleJobsButton,"TitleJobs",$"Recent activity, {recent} events");
-            return;
+            UpdateJobStorageBanner(jobs);return;
         }
         titleJobsButton.Visibility=Visibility.Visible;
         var first=items[0];activityTarget=first.Target;
@@ -415,6 +474,7 @@ public partial class NativeWindow
         titleJobsProgress.Value=progress.GetValueOrDefault();
         titleJobsProgress.IsIndeterminate=running&&!progress.HasValue&&!LayoutMotion.ReducedMotion;
         titleJobsButton.ToolTip=string.Join(" - ",items.Select(x=>x.Text));Auto(titleJobsButton,"TitleJobs",first.Text);
+        UpdateJobStorageBanner(jobs);
     }
     private void SetActivityIcon(string icon,string ink)
     {

@@ -28,9 +28,12 @@ public sealed class SharingProfilesTests
         var reloaded = AppSettings.Parse(settings.ToJson().Replace("\"LimitMB\": 0", "\"LimitMB\": \"wrong\""));
         Assert.False(reloaded.ShareMotionBlur);
         Assert.Equal(new[] { second, first }, SharingProfiles.Get(reloaded));
-        Assert.Equal(second, SharingProfiles.Default(reloaded));
+        Assert.Null(SharingProfiles.SelectedDefaultId(reloaded));
+        Assert.Equal(settings.ShareSizeMB, SharingProfiles.Default(reloaded).LimitMB);
+        Assert.NotEqual(second.Id, SharingProfiles.Default(reloaded).Id);
         reloaded.ShareProfiles = [first];
-        Assert.Equal(first, SharingProfiles.Default(reloaded));
+        Assert.Null(SharingProfiles.SelectedDefaultId(reloaded));
+        Assert.NotEqual(first.Id, SharingProfiles.Default(reloaded).Id);
     }
 
     [Fact]
@@ -67,9 +70,45 @@ public sealed class SharingProfilesTests
         var reloaded=AppSettings.Parse(settings.ToJson());
         Assert.Equal(SharingProfiles.Get(settings),SharingProfiles.Get(reloaded));
         Assert.True(SharingProfiles.TryDelete(reloaded,original.Id,_=>true));
-        Assert.Equal(added.Id,SharingProfiles.Default(reloaded).Id);
-        Assert.Equal(30,reloaded.ShareSizeMB);
+        Assert.Null(SharingProfiles.SelectedDefaultId(reloaded));
+        Assert.NotEqual(added.Id,SharingProfiles.Default(reloaded).Id);
+        Assert.Equal(17.5,reloaded.ShareSizeMB);
         Assert.False(SharingProfiles.TryDelete(reloaded,added.Id,_=>true));
+    }
+
+    [Fact]
+    public void VII03_Creation_and_duplicate_never_assign_default_and_explicit_changes_survive_reload()
+    {
+        var s = new AppSettings { ShareSizeMB = 19 };
+        Assert.Null(SharingProfiles.SelectedDefaultId(s));
+        Assert.True(SharingProfiles.TryUpsert(s, null, "First custom", 40, _ => true));
+        var first = SharingProfiles.Get(s).Last();
+        Assert.Null(s.DefaultShareProfile);
+        Assert.Equal(19, SharingProfiles.Default(s).LimitMB);
+        Assert.True(SharingProfiles.TryUpsert(s, null, "Copy of first", 40, _ => true));
+        var copy = SharingProfiles.Get(s).Last();
+        Assert.NotEqual(first.Id, copy.Id);
+        string unchanged = s.ToJson();
+        Assert.False(SharingProfiles.TryUpsert(s, null, " FIRST CUSTOM ", 40, _ => true));
+        Assert.Equal(unchanged, s.ToJson());
+        Assert.True(SharingProfiles.TryMove(s, copy.Id, -1, _ => true));
+        Assert.Null(SharingProfiles.SelectedDefaultId(s));
+        Assert.True(SharingProfiles.TrySave(s, SharingProfiles.Get(s), first.Id, _ => true));
+        Assert.True(SharingProfiles.TryUpsert(s, null, "Third", 70, _ => true));
+        Assert.Equal(first.Id, SharingProfiles.SelectedDefaultId(s));
+        Assert.True(SharingProfiles.TryUpsert(s, first.Id, "Renamed", 42, _ => true));
+        s = AppSettings.Parse(s.ToJson());
+        Assert.Equal(first.Id, SharingProfiles.SelectedDefaultId(s));
+        Assert.Equal(42, s.ShareSizeMB);
+        Assert.True(SharingProfiles.TryDelete(s, copy.Id, _ => true));
+        Assert.Equal(first.Id, SharingProfiles.SelectedDefaultId(s));
+        Assert.True(SharingProfiles.TryDelete(s, first.Id, _ => true));
+        s = AppSettings.Parse(s.ToJson());
+        Assert.Null(SharingProfiles.SelectedDefaultId(s));
+        Assert.Equal(42, SharingProfiles.Default(s).LimitMB);
+        Assert.Equal(QuickClip.Media.ShareDestination.Local, SharingProfiles.Default(s).Destination);
+        Assert.True(SharingProfiles.TryUpsert(s, null, "After delete", 99, _ => true));
+        Assert.Null(s.DefaultShareProfile);
     }
 
     [Fact]

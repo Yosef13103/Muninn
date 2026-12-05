@@ -12,7 +12,7 @@ internal static class MediaRemuxAacEdits
 {
     internal const int SampleRate = 48_000, FrameSamples = 1024, MovieScale = 1_000_000;
     internal const int MaxMoovBytes = 96 * 1024 * 1024;
-    internal sealed record Track(int Ordinal, int Packets, double FirstPts);
+    internal sealed record Track(int Ordinal, int Packets, double FirstPts, long FirstSample, bool LeadGap = false);
 
     internal static int ReserveBytes(int packets) =>
         checked(Math.Max(64 * 1024, packets * 40 + 64 * 1024));
@@ -78,7 +78,8 @@ internal static class MediaRemuxAacEdits
             }
             newMax = Math.Max(newMax, duration);
         }
-        Require(applied == edits.Count && oldMovieDuration == oldMax && newMax >= oldMax);
+        Require(applied == edits.Count && oldMovieDuration == oldMax &&
+            Math.Abs((long)newMax - oldMax) <= 3_000);
         Write(header.Data, 16, newMax);
         byte[] revisedMoov = Encode(new Box("moov", Join(movie)));
         long freeSize = reservedEnd - moovStart - revisedMoov.Length;
@@ -96,7 +97,7 @@ internal static class MediaRemuxAacEdits
 
     private static Box RewriteTrack(Box track, List<Box> children, List<Box> mdia, Track edit, out uint duration)
     {
-        Require(edit.Packets >= 2 && double.IsFinite(edit.FirstPts) && edit.FirstPts >= 0);
+        Require(edit.Packets >= 2 && double.IsFinite(edit.FirstPts) && edit.FirstPts >= 0 && edit.FirstSample >= 0);
         var tkhd = One(children, "tkhd");
         var mdhd = One(mdia, "mdhd");
         Require(VersionZero(mdhd) && Read(mdhd.Data, 12) == SampleRate);
@@ -107,19 +108,21 @@ internal static class MediaRemuxAacEdits
         Require(VersionZero(stts) && VersionZero(stsz) && Read(stsz.Data, 8) == edit.Packets &&
             !stbl.Any(b => b.Type == "ctts"));
         var entries = Read(stts.Data, 4);
-        Require(entries is >= 1 and <= 2 && stts.Data.Length == 8 + 8 * entries);
+        Require(entries >= 1 && entries <= edit.Packets && stts.Data.Length == 8L + 8L * entries);
         long samples = 0, packets = 0;
         for (int i = 0; i < entries; i++)
         {
             uint count = Read(stts.Data, 8 + i * 8), delta = Read(stts.Data, 12 + i * 8);
-            Require(count > 0 && (delta == FrameSamples ||
-                i == entries - 1 && count == 1 && delta is >= FrameSamples - 48 and < FrameSamples));
+            // Stream copy can carry the MKV clock's millisecond quantization
+            // through to MP4 sample deltas. Bound both each delta and the
+            // cumulative error, including the muxer's rounded final duration.
+            Require(count > 0 && delta is >= FrameSamples - 48 and <= FrameSamples + 48);
             packets += count;
             samples += (long)count * delta;
+            Require(packets <= edit.Packets && Math.Abs(samples - packets * FrameSamples) <= 96);
         }
         uint fullSamples = checked((uint)(edit.Packets * (long)FrameSamples));
-        Require(packets == edit.Packets && samples == Read(mdhd.Data, 16) &&
-            fullSamples >= samples && fullSamples - samples <= 48);
+        Require(packets == edit.Packets && samples == Read(mdhd.Data, 16));
         var edts = One(children, "edts");
         var editChildren = Children(edts.Data);
         var elst = One(editChildren, "elst");
@@ -137,10 +140,17 @@ internal static class MediaRemuxAacEdits
         Require(Read(elst.Data, last + 4) == 0 && Read(elst.Data, last + 8) == 0x10000 &&
             Math.Abs((double)empty / MovieScale - edit.FirstPts) <= .001 &&
             Math.Abs((long)previousPlayable - ToMovieTicks(samples)) <= 1 &&
-            Read(tkhd.Data, 20) == (long)empty + previousPlayable);
+            Math.Abs(Read(tkhd.Data, 20) - ((long)empty + previousPlayable)) <= 1);
 
-        uint newEmpty = checked(empty + ToMovieTicks(FrameSamples));
-        duration = checked(empty + ToMovieTicks(fullSamples));
+        // A positive empty edit followed by a priming edit makes the pinned
+        // MOV demuxer discard the same positive offset from the AAC tail.
+        // For a proven sub-frame recording phase, place the gap in the
+        // duration of the entirely skipped first access unit instead. Its
+        // coded 1024 samples remain skipped; every audible PTS is unchanged.
+        Require(!edit.LeadGap || edit.FirstSample is > 0 and < FrameSamples);
+        uint leadingGap = edit.LeadGap ? checked((uint)edit.FirstSample) : 0;
+        uint newEmpty = ToMovieTicks(edit.FirstSample - leadingGap + FrameSamples);
+        duration = ToMovieTicks(edit.FirstSample + fullSamples);
         Require(duration > newEmpty);
         byte[] revisedElst = new byte[32];
         Write(revisedElst, 4, 2);
@@ -153,11 +163,16 @@ internal static class MediaRemuxAacEdits
         Replace(editChildren, elst, new("elst", revisedElst));
         Replace(children, edts, new("edts", Join(editChildren)));
         Write(tkhd.Data, 20, duration);
-        Write(mdhd.Data, 16, fullSamples);
-        byte[] revisedStts = new byte[16];
-        Write(revisedStts, 4, 1);
-        Write(revisedStts, 8, (uint)edit.Packets);
-        Write(revisedStts, 12, FrameSamples);
+        Write(mdhd.Data, 16, checked(fullSamples + leadingGap));
+        byte[] revisedStts = new byte[leadingGap == 0 ? 16 : 24];
+        Write(revisedStts, 4, leadingGap == 0 ? 1u : 2u);
+        Write(revisedStts, 8, leadingGap == 0 ? (uint)edit.Packets : 1u);
+        Write(revisedStts, 12, FrameSamples + leadingGap);
+        if (leadingGap != 0)
+        {
+            Write(revisedStts, 16, (uint)edit.Packets - 1);
+            Write(revisedStts, 20, FrameSamples);
+        }
         Replace(stbl, stts, new("stts", revisedStts));
         Replace(minf, One(minf, "stbl"), new("stbl", Join(stbl)));
         Replace(mdia, One(mdia, "minf"), new("minf", Join(minf)));
@@ -231,6 +246,6 @@ internal static class MediaRemuxAacEdits
     private static void Require(bool condition)
     {
         if (!condition)
-            throw new ExportException("Remux cannot safely represent this AAC priming edit in MP4.");
+            throw new ExportException("Remux cannot safely represent this AAC priming edit in MP4. Keep the MKV or use Editor Export.");
     }
 }

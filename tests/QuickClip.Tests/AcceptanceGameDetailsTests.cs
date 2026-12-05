@@ -197,7 +197,15 @@ public sealed class AcceptanceGameDetailsTests
                 if(search.Visibility==Visibility.Visible)Assert.True(Bounds(search,title).Right<=Bounds(actions,title).Left-8);
                 var gallery=(ListBox)window.FindName("GalleryList");Assert.NotEmpty(gallery.Items);
                 var header=(FrameworkElement)window.FindName("GalleryHeader");
-                Assert.True(Bounds((FrameworkElement)window.FindName("Heading"),header).Right<=Bounds((FrameworkElement)window.FindName("GalleryActions"),header).Left+1);
+                var headingBounds=Bounds((FrameworkElement)window.FindName("Heading"),header);
+                var actionBounds=Bounds((FrameworkElement)window.FindName("GalleryActions"),header);
+                var headerGeometry=$"{theme} {w}x{h}: header={header.ActualWidth}x{header.ActualHeight}, heading={headingBounds}, actions={actionBounds}";
+                foreach(var bounds in new[]{headingBounds,actionBounds})
+                {
+                    Assert.True(bounds.Width>0&&bounds.Height>0,headerGeometry);
+                    Assert.True(bounds.Left>=-1&&bounds.Top>=-1&&bounds.Right<=header.ActualWidth+1&&bounds.Bottom<=header.ActualHeight+1,headerGeometry);
+                }
+                Assert.True(headingBounds.Right<=actionBounds.Left+1||headingBounds.Bottom<=actionBounds.Top+1,headerGeometry);
                 // Insert deterministic synthetic poster paint into real gallery cards. No live media or owner paths.
                 var opens=Tree<Button>(gallery).Where(b=>AutomationProperties.GetAutomationId(b).StartsWith("Clipfixture-",StringComparison.Ordinal)&&b.Content is System.Windows.Shapes.Rectangle).ToArray();
                 Assert.NotEmpty(opens);

@@ -111,6 +111,16 @@ internal static class ObsHostMemoryDiagnostics
     }
 
     /// <summary>Pending end reports first (once each, oldest first), then the current host's reading; empty when no host is owned.</summary>
+    internal static LiveOwnedProcesses.Identity? LiveIdentity()
+    {
+        lock(Gate)
+        {
+            if(_current==null)return null;
+            var stamp=_current.Stamp(default);
+            return new LiveOwnedProcesses.Identity(stamp.ProcessId,stamp.CreatedFileTimeUtc);
+        }
+    }
+
     internal static IReadOnlyList<ObsHostMemorySample> TakeSamples()
     {
         Registration? current;

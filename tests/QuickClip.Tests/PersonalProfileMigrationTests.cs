@@ -403,7 +403,7 @@ public sealed class PersonalProfileMigrationTests
         string sourceDb = f.CreateLibrary();
         f.Write(f.MediaPath("clip-in-database"), "synthetic immutable recording");
         using (var connection = new LibraryDatabase(sourceDb).Open())
-            LibraryDatabase.Execute(connection, null, "DROP TABLE clip_reference_collections; DROP TABLE reference_collections; PRAGMA user_version=10;");
+            LibraryDatabase.Execute(connection, null, "DROP TABLE physical_folder_tags; DROP TABLE remux_restores; DROP TABLE remux_proof_bindings; DROP TABLE remux_retained_media; DROP TABLE replay_retained_media; ALTER TABLE replay_unions DROP COLUMN cleanup_complete; ALTER TABLE replay_unions DROP COLUMN cleanup_started; ALTER TABLE replay_unions DROP COLUMN cleanup_eligible; DROP TABLE clip_reference_collections; DROP TABLE reference_collections; PRAGMA user_version=10;");
         var before = f.SourceHashes();
 
         var activation = PersonalProfileMigration.ActivatePortable(f.Request());

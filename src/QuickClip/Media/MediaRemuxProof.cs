@@ -38,8 +38,8 @@ internal static class MediaRemuxProof
             .ConfigureAwait(false);
         long decodeStart;
         if (streams == 1)
-            decodeStart = await Task.Run(() => ReplayOverlapService.VerifyOrPack(
-                [pinned.Paths[0]], [pinned.Paths[1]], epoch, firstUs, lastUs, null, ct), ct).ConfigureAwait(false);
+            decodeStart = await Task.Run(() => ReplayOverlapService.VerifyCompleteOriginalForRemux(
+                pinned.Paths[0], pinned.Paths[1], epoch, firstUs, lastUs, null, ct), ct).ConfigureAwait(false);
         else
         {
             // Native AAC verification requires a real private packed output to
@@ -48,8 +48,8 @@ internal static class MediaRemuxProof
             MediaProcessing.CheckFreeSpace(directory, original.Stamp.Bytes);
             using var scratch = MediaStaging.Reserve(directory, ".mp4");
             using (scratch.HoldForExternalWrite())
-                decodeStart = await Task.Run(() => ReplayOverlapService.VerifyOrPack(
-                    [pinned.Paths[0]], [pinned.Paths[1]], epoch, firstUs, lastUs, scratch.Path, ct), ct).ConfigureAwait(false);
+                decodeStart = await Task.Run(() => ReplayOverlapService.VerifyCompleteOriginalForRemux(
+                    pinned.Paths[0], pinned.Paths[1], epoch, firstUs, lastUs, scratch.Path, ct), ct).ConfigureAwait(false);
             if (scratch.ReadCompletedStamp().Bytes <= 0)
                 throw new ExportException("Native AAC proof validation produced no media.");
         }

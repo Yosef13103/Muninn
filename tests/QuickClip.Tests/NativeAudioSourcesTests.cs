@@ -104,15 +104,29 @@ public sealed class NativeAudioSourcesTests
                 Assert.Equal(-1, picker.SelectedIndex);
                 Assert.DoesNotContain(Walk(panel).OfType<Button>(), b => AutomationProperties.GetAutomationId(b).EndsWith(":Add", StringComparison.Ordinal));
                 picker.SelectedIndex = 0; // explicit mic-a aliases default.
-                Assert.Contains("captured once", Summary(panel));
+                const string collisionNote = "In the last device list, Windows default matched an explicitly selected microphone. Capture uses that device only once. The default slot remains available if it resolves to a different device on reactivation.";
+                Assert.Equal("Draft: Simple: Desktop + 1 planned microphone track(s), 2 reserved microphone input slot(s). " + collisionNote, Summary(panel));
                 picker = Find<ComboBox>(panel, "AudioMicrophonePicker");
                 Assert.Equal(-1, picker.SelectedIndex);
                 picker.SelectedIndex = 0; // mic-b
                 Find<ToggleButton>(panel, "SeparateMicrophoneTracks").IsChecked = true;
-                Assert.Contains("2 planned microphone track(s)", Summary(panel));
+                const string separatePlan = "Draft: Simple: Desktop + 3 planned microphone track(s), 3 reserved microphone input slot(s).";
+                Assert.Equal(separatePlan + " " + collisionNote, Summary(panel));
+                devices = [.. Devices().Select(e => e.Flow == EndpointFlow.Microphone ? e with { IsDefault = false } : e),
+                    new(EndpointFlow.Microphone, "mic-c", "Microphone (Fixture C)", true)];
+                Click(panel, "AudioRefreshDevices");
+                Assert.Equal(separatePlan, Summary(panel));
+                devices = Devices();
+                Click(panel, "AudioRefreshDevices");
+                Assert.Equal(separatePlan + " " + collisionNote, Summary(panel));
                 Assert.True(before.Equivalent(AudioRoutingPreferences.Read(settings)));
                 Assert.Equal(0, saves);
                 Mode(panel, true);
+                Assert.Equal("Playback outputs", Find<TextBlock>(panel, "AudioPlaybackGroup").Text);
+                Assert.Equal("Microphones", Find<TextBlock>(panel, "AudioMicrophoneGroup").Text);
+                Assert.False(Find<Button>(panel, "AudioTrackUp:0").IsEnabled);
+                Assert.False(Find<Button>(panel, "AudioTrackUp:1").IsEnabled);
+                Assert.False(Find<Button>(panel, "AudioTrackDown:1").IsEnabled);
                 Assert.Contains("1 enabled exact endpoint", Summary(panel));
                 Assert.Contains("Disconnected", Find<TextBlock>(panel, "AudioTrackAvailability:1").Text);
                 // Enumeration failure invalidates old availability, not the saved selection.
@@ -165,8 +179,12 @@ public sealed class NativeAudioSourcesTests
                 var plan = AudioSourcePlan.Create(loaded, () => Devices().Where(e => e.Flow == EndpointFlow.Microphone)
                     .Select(e => new CaptureEngine.AudioDevice { Id = e.Id, Name = e.Name, IsDefault = e.IsDefault ? 1 : 0 }).ToArray());
                 Assert.Null(plan.Endpoints);
-                Assert.Equal(3, plan.AudioTracks);
-                Assert.Equal(2, plan.Mics.Count);
+                Assert.True(plan.SeparateMics);
+                Assert.Equal(4, plan.AudioTracks);
+                Assert.Collection(plan.Mics,
+                    mic => Assert.Equal(new Microphones.Input("", "Mic 1"), mic),
+                    mic => Assert.Equal(new Microphones.Input("mic-a", "Mic (Fixture A)"), mic),
+                    mic => Assert.Equal(new Microphones.Input("mic-b", "Mic (Fixture B)"), mic));
                 Mode(panel, true);
                 Assert.Contains("3 enabled exact endpoint", Summary(panel));
                 Click(panel, "AudioDiscardRouting");

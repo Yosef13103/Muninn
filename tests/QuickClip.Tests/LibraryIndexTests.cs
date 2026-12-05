@@ -17,6 +17,42 @@ public sealed class LibraryIndexTests : IDisposable
     private LibraryIndex NewIndex() => new(Db, readHeader: _ => new ClipHeader(30, CaptureTime));
 
     [Fact]
+    public async Task Upgrade_preserves_verified_version16_snapshot_with_committed_wal_data()
+    {
+        var index = NewIndex();
+        string clip = FileIn("Game", "backup.mp4");
+        Guid root = await index.RegisterRootAsync(Media);
+        await index.ReconcileAsync(root);
+        var row = Assert.Single(await index.QueryClipsAsync(new()));
+        using var legacy = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Db, Pooling = false
+        }.ToString());
+        legacy.Open();
+        LibraryDatabase.Execute(legacy, null, "PRAGMA wal_autocheckpoint=0; DROP TABLE physical_folder_tags; PRAGMA user_version=16;");
+        LibraryDatabase.Execute(legacy, null, "UPDATE clips SET title='WAL saved title';");
+        using (var upgraded = new LibraryDatabase(Db, preserveUpgradeBackup: true).Open())
+        {
+            Assert.Equal(17L, LibraryDatabase.Scalar(upgraded, null, "PRAGMA user_version;"));
+            Assert.Equal("WAL saved title", LibraryDatabase.Scalar(upgraded, null, "SELECT title FROM clips;"));
+        }
+        string backup = Assert.Single(Directory.GetFiles(_fixture.FullName, "*.pre-v17-from-v16-*.sqlite3"));
+        using var saved = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = backup, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+        }.ToString());
+        saved.Open();
+        Assert.Equal(16L, LibraryDatabase.Scalar(saved, null, "PRAGMA user_version;"));
+        Assert.Equal("ok", LibraryDatabase.Scalar(saved, null, "PRAGMA quick_check;"));
+        Assert.Equal("WAL saved title", LibraryDatabase.Scalar(saved, null, "SELECT title FROM clips;"));
+        Assert.Equal(clip, LibraryDatabase.Scalar(saved, null, "SELECT path FROM clips;"));
+        Assert.Equal(0L, LibraryDatabase.Scalar(saved, null, "SELECT COUNT(*) FROM sqlite_master WHERE name='physical_folder_tags';"));
+        Assert.Equal(row.Id, Assert.Single(await index.QueryClipsAsync(new())).Id);
+        using var reopened = new LibraryDatabase(Db, preserveUpgradeBackup: true).Open();
+        Assert.Single(Directory.GetFiles(_fixture.FullName, "*.pre-v17-from-v16-*.sqlite3"));
+    }
+
+    [Fact]
     public async Task Reconcile_OnlyReadsApprovedFilesAndSkipsUnchangedHeaders()
     {
         var read = new List<string>();
@@ -373,7 +409,7 @@ public sealed class LibraryIndexTests : IDisposable
         using (var connection = new LibraryDatabase(Db).Open())
         {
             LibraryDatabase.Execute(connection, null,
-                "DROP TABLE clip_reference_collections; DROP TABLE reference_collections; DROP TABLE replay_union_members; DROP TABLE replay_unions; DROP TABLE discovered_title_folders; DROP TABLE clip_collections; DROP TABLE collections; DROP INDEX clips_hidden; ALTER TABLE clips DROP COLUMN hidden; ALTER TABLE clips DROP COLUMN new_seen; DROP TABLE edit_drafts; DROP TABLE bookmarks; DROP TABLE clip_tags; DROP TABLE tags; PRAGMA user_version=1;");
+                "DROP TABLE physical_folder_tags; DROP TABLE clip_reference_collections; DROP TABLE reference_collections; DROP TABLE replay_union_members; DROP TABLE replay_unions; DROP TABLE discovered_title_folders; DROP TABLE clip_collections; DROP TABLE collections; DROP INDEX clips_hidden; ALTER TABLE clips DROP COLUMN hidden; ALTER TABLE clips DROP COLUMN new_seen; DROP TABLE edit_drafts; DROP TABLE bookmarks; DROP TABLE clip_tags; DROP TABLE tags; PRAGMA user_version=1;");
         }
         Assert.True((await index.GetAnnotationsAsync(id)).Favorite);
         await index.SetTagsAsync(id, ["Preserved"]);

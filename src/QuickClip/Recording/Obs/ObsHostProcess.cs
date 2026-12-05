@@ -10,7 +10,6 @@ internal enum ObsHostOutcome { Ready, Exited, TimedOut }
 /// Owns one QuickClip.ObsHost process: libobs never loads into QuickClip, and the host cannot outlive its owner.
 /// The host is started in a fresh empty working directory, joined to a kill-on-close job before it is told to
 /// start, given a bounded start-up deadline and a bounded cooperative stop, then killed.
-/// Not wired into recording yet: this is the isolated lifecycle proof for the libobs capture path.
 /// </summary>
 internal sealed class ObsHostProcess : IDisposable, IObsHostMemorySource
 {
@@ -19,6 +18,7 @@ internal sealed class ObsHostProcess : IDisposable, IObsHostMemorySource
 
     private readonly Process _process;
     private readonly ExportProcessScope _scope;
+    private ObsNtPinnedPayload? _pinnedPayload;
     private readonly List<string> _lines = [];
     private readonly TaskCompletionSource _waiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -26,6 +26,7 @@ internal sealed class ObsHostProcess : IDisposable, IObsHostMemorySource
     private bool _disposed, _inputClosed;
     private ObsTargetOwner? _owner;
     private bool _trial;
+    internal Microsoft.Win32.SafeHandles.SafeProcessHandle ProcessHandle => _process.SafeHandle;
     private volatile uint _textureHandle;
     internal uint TextureHandle => _textureHandle;
 
@@ -66,15 +67,20 @@ internal sealed class ObsHostProcess : IDisposable, IObsHostMemorySource
     /// <paramref name="stockModule"/> asks for one stock module (see <see cref="ObsStockModuleGate"/>); null loads none.
     /// </summary>
     internal static (ObsHostProcess Host, ObsHostOutcome Outcome) Start(string hostPath, string runtime, string scratch, TimeSpan deadline,
-        bool targetControl = false, string? stockModule = null, ObsTrialLaunch? trial = null, bool layoutProbe = false)
+        bool targetControl = false, string? stockModule = null, ObsTrialLaunch? trial = null, bool layoutProbe = false,
+        IReadOnlyDictionary<string, string>? hostPins = null, bool bundledGame = false)
     {
-        if (trial is not null) ObsStockModuleGate.RequirePrivateTrialAdmission();
+        if (bundledGame && (trial is null || !targetControl || stockModule != ObsStockModuleGate.WinCapture ||
+            !string.Equals(runtime, ObsStockModuleGate.BundledRuntime(AppContext.BaseDirectory), StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("Invalid bundled OBS session.");
+        if (trial is not null && !bundledGame) ObsStockModuleGate.RequirePrivateTrialAdmission();
         if (layoutProbe && (targetControl || stockModule != null || trial != null))
             throw new ArgumentException("The layout diagnostic cannot load a module or name a target.");
         if (!Path.IsPathFullyQualified(hostPath) || !Path.IsPathFullyQualified(runtime) || !Path.IsPathFullyQualified(scratch))
             throw new ArgumentException("The libobs host, runtime and scratch paths must be absolute.");
         if (Path.Exists(scratch)) throw new IOException("The libobs host working directory must be new.");
-        Directory.CreateDirectory(scratch);
+        if (hostPins != null && (stockModule != null || targetControl))
+            throw new ArgumentException("Pinned host launch is limited to source-free initialization.");
 
         var info = new ProcessStartInfo(hostPath)
         {
@@ -95,6 +101,7 @@ internal sealed class ObsHostProcess : IDisposable, IObsHostMemorySource
         info.ArgumentList.Add(((int)Math.Clamp(deadline.TotalMilliseconds, 1, 600_000)).ToString());
         info.ArgumentList.Add("--target-control");
         info.ArgumentList.Add(targetControl ? "on" : "off");
+        if (bundledGame) { info.ArgumentList.Add("--bundled-game"); info.ArgumentList.Add("on"); }
         if (layoutProbe)
         {
             info.ArgumentList.Add("--layout-probe");
@@ -114,31 +121,64 @@ internal sealed class ObsHostProcess : IDisposable, IObsHostMemorySource
             info.ArgumentList.Add("--trial-height"); info.ArgumentList.Add(trial.Height.ToString(System.Globalization.CultureInfo.InvariantCulture));
             info.ArgumentList.Add("--trial-fps"); info.ArgumentList.Add(trial.Fps.ToString(System.Globalization.CultureInfo.InvariantCulture));
             info.ArgumentList.Add("--trial-event"); info.ArgumentList.Add(trial.EventName);
+            if (bundledGame)
+            {
+                info.ArgumentList.Add("--trial-adapter");
+                info.ArgumentList.Add(trial.Adapter.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                if (trial.Cursor)
+                {
+                    info.ArgumentList.Add("--trial-cursor");
+                    info.ArgumentList.Add("on");
+                }
+            }
             foreach(string key in info.Environment.Keys.ToArray())
                 if(key.StartsWith("ANTHROPIC_",StringComparison.OrdinalIgnoreCase) ||
                    key.StartsWith("OPENAI_",StringComparison.OrdinalIgnoreCase) ||
                    key.StartsWith("AZURE_OPENAI_",StringComparison.OrdinalIgnoreCase) ||
                    key.Equals("GH_TOKEN",StringComparison.OrdinalIgnoreCase) ||
                    key.Equals("GITHUB_TOKEN",StringComparison.OrdinalIgnoreCase))info.Environment.Remove(key);
-            info.Environment["HTTP_PROXY"]=trial.Proxy;
-            info.Environment["HTTPS_PROXY"]=trial.Proxy;
-            info.Environment["ALL_PROXY"]=trial.Proxy;
-            info.Environment["NO_PROXY"]="";
+            // OBS compatibility updates use only the host's private cache.
+            // Use the local non-forwarding proxy for the embedded runtime.
+            info.Environment["HTTP_PROXY"] = trial.Proxy;
+            info.Environment["HTTPS_PROXY"] = trial.Proxy;
+            info.Environment["ALL_PROXY"] = trial.Proxy;
+            info.Environment["NO_PROXY"] = "";
         }
         var scope = new ExportProcessScope();
         var process = new Process { StartInfo = info, EnableRaisingEvents = true };
-        var host = new ObsHostProcess(process, scope) { _trial = trial is not null, _owner = targetControl ? new ObsTargetOwner(ObsTargetLoop.MonotonicMs,trial is null ? 2000 : 6000,trial is not null) : null };
+        var host = new ObsHostProcess(process, scope)
+        {
+            _trial = trial is not null,
+            _owner = targetControl ? new ObsTargetOwner(ObsTargetLoop.MonotonicMs, trial is null ? 2000 : 18_000, trial is not null) : null
+        };
         process.Exited += (_, _) => host._owner?.Close("exit");
         process.OutputDataReceived += (_, e) => host.OnLine(e.Data);
         process.ErrorDataReceived += (_, e) => host.OnLine(e.Data is null ? null : "stderr " + e.Data);
         try
         {
+            if (hostPins != null)
+            {
+                host._pinnedPayload = new ObsNtPinnedPayload(hostPath, hostPins);
+                info.FileName = host._pinnedPayload.Executable;
+                // A pinned framework-dependent apphost must not load managed
+                // startup hooks or host/runtime redirects from the parent.
+                foreach (string key in info.Environment.Keys.ToArray())
+                    if (key.StartsWith("DOTNET_", StringComparison.OrdinalIgnoreCase) ||
+                        key.StartsWith("COMPlus_", StringComparison.OrdinalIgnoreCase) ||
+                        key.StartsWith("CORECLR_", StringComparison.OrdinalIgnoreCase) ||
+                        key.StartsWith("COR_", StringComparison.OrdinalIgnoreCase))
+                        info.Environment.Remove(key);
+            }
+            Directory.CreateDirectory(scratch);
             process.Start();
             // The host verifies its payload and then waits for "start": nothing from libobs is loaded before it
             // belongs to the job.
             scope.Attach(process);
             host._processId = process.Id;
             host._createdFileTimeUtc = ObsHostMemoryReader.CreationFileTimeUtc(process.SafeHandle);
+            if (host._pinnedPayload != null && (host._createdFileTimeUtc <= 0 ||
+                !host._pinnedPayload.MatchesImage(process.SafeHandle)))
+                throw new InvalidOperationException("Pinned OBS host image or creation stamp is unavailable.");
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
         }
@@ -263,12 +303,16 @@ internal sealed class ObsHostProcess : IDisposable, IObsHostMemorySource
         if (_disposed) return;
         _disposed = true;
         _owner?.Close("disposed");
-        Kill();
-        _scope.Dispose();
-        lock (_sampleGate)
+        try { Kill(); }
+        finally
         {
-            _handleReleased = true;
-            _process.Dispose();
+            _scope.Dispose();
+            lock (_sampleGate)
+            {
+                _handleReleased = true;
+                _process.Dispose();
+            }
+            _pinnedPayload?.Dispose();
         }
     }
 
@@ -339,7 +383,7 @@ internal sealed class ObsHostProcess : IDisposable, IObsHostMemorySource
             { _owner.Close("missing-texture"); KillNow(); }
             else if (!_owner.OnReply(line[Prefix.Length..])) KillNow(); // A protocol violation ends the host.
         }
-        else if (line.StartsWith(Prefix + "waiting", StringComparison.Ordinal)) _waiting.TrySetResult();
+        else if (line == FormattableString.Invariant($"{Prefix}waiting pid={_processId}")) _waiting.TrySetResult();
         else if (line.StartsWith(Prefix + "ready", StringComparison.Ordinal)) _ready.TrySetResult();
     }
 }

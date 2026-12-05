@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using QuickClip.NativeUi;
 using QuickClip.Recording;
@@ -17,6 +18,21 @@ namespace QuickClip.Tests;
 
 public sealed partial class NativeSettingsPresentationTests
 {
+    private static void CommitThemeField(TextBox field, string text)
+    {
+        field.Text = text;
+        field.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, Environment.TickCount, field, null)
+        {
+            RoutedEvent = Keyboard.LostKeyboardFocusEvent,
+        });
+    }
+
+    private static void ClickThemeToggle(ToggleButton button, bool value)
+    {
+        button.IsChecked = value;
+        button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+    }
+
     [Fact]
     public Task Theme_file_workflow_copies_description_validates_import_exports_atomically_and_rolls_back()=>WithSettings(settings=>
     {
@@ -44,7 +60,7 @@ public sealed partial class NativeSettingsPresentationTests
             var expansion=Find<ToggleButton>(view,"CustomThemeExpansion");
             Assert.False(expansion.IsChecked == true);
             var editor=Find<TextBox>(view,"CustomThemeJson");
-            var preview=Find<Border>(view,"ThemeDraftPreview");
+            Assert.DoesNotContain(Walk(view), item => item is NativeThemeSample);
             var status=Find<TextBlock>(view,"ThemeFileStatus");
             var draftStatus=Find<TextBlock>(view,"ThemeDraftStatus");
             Find<TextBox>(view,"ThemeAesthetic").Text="Muted violet at dusk\nQuiet charcoal surfaces";
@@ -69,12 +85,13 @@ public sealed partial class NativeSettingsPresentationTests
             File.WriteAllText(import,canonical);
             Click(view,"ImportThemeJson");
             Assert.Equal(canonical,editor.Text);
+            var preview=Find<NativeThemeSample>(view,"ThemeDraftPreview");
             Assert.IsType<LinearGradientBrush>(preview.Background);
             Assert.True(expansion.IsChecked == true);
             var angle=Find<TextBox>(view,"ThemeGradientAngle");
             var stops=Find<TextBox>(view,"ThemeGradientStops");
             Assert.Equal("45",angle.Text);
-            angle.Text="90";
+            CommitThemeField(angle,"90");
             stops.Text="0 #000000 0\n40 #000000 25\n100 #000000 50";
             Click(view,"UpdateThemeGradient");
             var gradient=NativeThemePreferences.Parse(editor.Text).Gradients[ThemeColor.Background];
@@ -82,14 +99,12 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.Equal(3,gradient.Stops.Length);
             Assert.Equal(3,Assert.IsType<LinearGradientBrush>(preview.Background).GradientStops.Count);
             canonical=editor.Text;
-            angle.Text="360";
-            Click(view,"UpdateThemeGradient");
+            CommitThemeField(angle,"360");
             Assert.Equal(canonical,editor.Text);
             Assert.Equal("Dark",settings.Theme);
             Assert.Equal(0,commits);
-            var previewChild=preview.Child;
-            var library=Find<ComboBox>(view,"SavedCustomThemes");
-            Assert.Empty(library.Items);
+            var library=Find<ToggleButton>(view,"SavedCustomThemes");
+            Assert.Equal("Saved themes 0",AutomationProperties.GetName(library));
             Assert.Equal("Dark",settings.Theme);
 
             foreach(string invalid in new[]{"{}",canonical.Replace("\"version\": 2","\"version\": 2, \"version\": 2")})
@@ -97,7 +112,7 @@ public sealed partial class NativeSettingsPresentationTests
                 File.WriteAllText(import,invalid);
                 Click(view,"ImportThemeJson");
                 Assert.Equal(canonical,editor.Text);
-                Assert.Same(previewChild,preview.Child);
+                Assert.Same(preview,Find<NativeThemeSample>(view,"ThemeDraftPreview"));
                 Assert.Contains("retained",status.Text);
                 Assert.Empty(settings.SavedCustomThemes);
                 Assert.Equal(0,commits);
@@ -136,6 +151,7 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.Equal(2,commits);
             Assert.Equal(1,applies);
             Assert.Equal("Custom",settings.Theme);
+            Assert.Equal("Draft matches active theme",Find<TextBlock>(view,"ThemePreviewMode").Text);
             var loaded=AppSettings.Parse(File.ReadAllText(persisted));
             Assert.Equal("Custom",loaded.Theme);
             Assert.Equal(canonical,loaded.CustomThemeJson);
@@ -145,8 +161,7 @@ public sealed partial class NativeSettingsPresentationTests
             // and active theme remain unchanged on cancellation.
             var role=Find<ComboBox>(view,"ThemeColorRole");
             role.SelectedItem=ThemeColor.Border;
-            Find<TextBox>(view,"ThemeColorHex").Text="#777777";
-            Click(view,"TouchUpTheme");
+            CommitThemeField(Find<TextBox>(view,"ThemeColorHex"),"#777777");
             Assert.NotEqual(canonical,editor.Text);
             consent=false;
             Click(view,"SaveCustomTheme");
@@ -161,12 +176,13 @@ public sealed partial class NativeSettingsPresentationTests
             Click(view,"ResetThemeColor");
             Assert.Equal(ThemePalette.Get(ThemeChoice.Dark)[ThemeColor.Border],NativeThemePreferences.Parse(editor.Text).Palette[ThemeColor.Border]);
             Assert.NotEqual(editor.Text,settings.CustomThemeJson);
+            library.IsChecked=true;
             Click(view,"LoadSavedTheme");
             Assert.Equal(settings.CustomThemeJson,editor.Text);
 
             // Reconstruct the Settings controls with the committed document.
             var reopened=View();
-            Assert.Equal("Fixture violet",Find<ComboBox>(reopened,"SavedCustomThemes").SelectedItem);
+            Assert.Equal("Saved themes 1",AutomationProperties.GetName(Find<ToggleButton>(reopened,"SavedCustomThemes")));
             Assert.Equal(settings.CustomThemeJson,Find<TextBox>(reopened,"CustomThemeJson").Text);
             chosenImport=null;chosenExport=null;
             Click(view,"ImportThemeJson");Assert.Contains("canceled",status.Text);
@@ -178,11 +194,12 @@ public sealed partial class NativeSettingsPresentationTests
             foreach(var (theme,width) in new[]{("Dark",1200),("Light",800)})
             {
                 ApplyTheme(view,theme);
+                NativeThemeCardLayout.ApplyColors(Find<NativeCustomThemeCard>(view,"CustomThemeDropArea"),theme);
                 Arrange(view,width);
                 var page=Find<StackPanel>(view,"SettingsPage");
                 foreach(var (id,label,required) in new[]{
                     ("ThemeAesthetic","ai",new[]{"ThemeAesthetic","CopyThemePrompt","ImportThemeJson","ExportThemeJson"}),
-                    ("ThemeDraftPreview","draft",new[]{"CustomThemeJson","ThemeDraftPreview","ResetThemeColor","SaveCustomTheme"})})
+                    ("ThemeDraftPreview","draft",new[]{"ThemeAdvancedJson","ThemeDraftPreview","ResetThemeColor","SaveCustomTheme"})})
                 {
                     var control=Find<FrameworkElement>(view,id);
                     FrameworkElement card=control;
@@ -215,6 +232,117 @@ public sealed partial class NativeSettingsPresentationTests
     });
 
     [Fact]
+    public Task Theme_clipboard_and_both_file_drop_targets_load_only_validated_drafts()=>WithSettings(settings=>
+    {
+        var before=(settings.Theme,settings.CustomThemeJson,settings.SavedCustomThemes);
+        string folder=Path.Combine(Path.GetTempPath(),"theme-transport-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            settings.Theme="Dark";settings.CustomThemeJson=null;settings.SavedCustomThemes=[];
+            string path=Path.Combine(folder,"theme.json"),export=Path.Combine(folder,"export.json");
+            var sample=new ThemeDocument("Midnight Web transport fixture",ThemePalette.Get(ThemeChoice.Dark))
+            {
+                Gradients=new Dictionary<ThemeColor,ThemeGradient>
+                {
+                    [ThemeColor.Background]=new(45,[new(0,Colors.Black,0),new(100,Colors.Black,50)])
+                }
+            };
+            string raw=SavedThemes.Encode(sample);
+            File.WriteAllText(path,raw);
+            var clipboard=new System.Windows.DataObject();
+            int commits=0,applies=0;
+            var model=new NativeSettingsModel("Dark",false,1,"Watch",settings.RecordFps,RecordingPresets.FrameRates.ToArray(),"Separate",["Separate"]);
+            var view=new NativeSettingsView(model,_=>applies++,_=>{},_=>{},_=>{},_=>{},_=>{});
+            view.ThemeFileAccess=new NativeThemeFileAccess(
+                text=>clipboard.SetData(System.Windows.DataFormats.UnicodeText,text,false),
+                ()=>path,()=>export,()=>{commits++;return true;},(_,_,_)=>Task.FromResult(true),
+                ReadText:()=>clipboard.GetData(System.Windows.DataFormats.UnicodeText,false) as string);
+            ApplyTheme(view,"Dark");
+            Find<RadioButton>(view,"SettingsCategory:appearance").IsChecked=true;
+            var editor=Find<TextBox>(view,"CustomThemeJson");
+            var area=Find<FrameworkElement>(view,"CustomThemeDropArea");
+            var status=Find<TextBlock>(view,"ThemeFileStatus");
+            var expansion=Find<ToggleButton>(view,"CustomThemeExpansion");
+            void Drop(FrameworkElement target,string[] files,bool accepted)
+            {
+                var data=new System.Windows.DataObject(System.Windows.DataFormats.FileDrop,files);
+                var constructor=typeof(System.Windows.DragEventArgs).GetConstructor(BindingFlags.Instance|BindingFlags.NonPublic,null,
+                    [typeof(System.Windows.IDataObject),typeof(System.Windows.DragDropKeyStates),typeof(System.Windows.DragDropEffects),typeof(DependencyObject),typeof(Point)],null)!;
+                System.Windows.DragEventArgs Args(RoutedEvent routedEvent)
+                {
+                    var args=(System.Windows.DragEventArgs)constructor.Invoke([data,System.Windows.DragDropKeyStates.LeftMouseButton,System.Windows.DragDropEffects.Copy,target,new Point()]);
+                    args.RoutedEvent=routedEvent;
+                    return args;
+                }
+                var over=Args(System.Windows.DragDrop.PreviewDragOverEvent);
+                target.RaiseEvent(over);
+                Assert.True(over.Handled);
+                Assert.Equal(files.Length==1 && Path.GetExtension(files[0])==".json" ? System.Windows.DragDropEffects.Copy : System.Windows.DragDropEffects.None,over.Effects);
+                var drop=Args(System.Windows.DragDrop.PreviewDropEvent);
+                target.RaiseEvent(drop);
+                Assert.True(drop.Handled);
+                Assert.Equal(accepted?System.Windows.DragDropEffects.Copy:System.Windows.DragDropEffects.None,drop.Effects);
+            }
+            Drop(area,[path],true);
+            Assert.True(expansion.IsChecked == true);
+            Assert.Equal(raw,editor.Text);
+            Find<Expander>(view,"ThemeAdvancedJson").IsExpanded=true;
+            Arrange(view,1212);
+            editor.Text=SavedThemes.Encode(sample with{Name="Other draft"});
+            Drop(editor,[path],true);
+            Assert.Equal(raw,editor.Text);
+            Click(view,"CopyThemeJson");
+            Assert.Equal(raw,clipboard.GetData(System.Windows.DataFormats.UnicodeText,false));
+            editor.Text="{}";
+            Click(view,"PasteThemeJson");
+            Assert.Equal(raw,editor.Text);
+            string damaged=string.Join("\\\r\n",raw.Split('\n').Select(line=>
+                line.StartsWith("  ",StringComparison.Ordinal)?"&#x20;&#x20;"+line[2..]:line));
+            clipboard.SetData(System.Windows.DataFormats.UnicodeText,damaged,false);
+            Click(view,"PasteThemeJson");
+            Assert.Equal(raw,editor.Text);
+            Assert.Contains("Recovered",status.Text);
+            editor.Text=damaged;
+            Click(view,"RecoverThemeJson");
+            Assert.Equal(raw,editor.Text);
+            Click(view,"ExportThemeJson");
+            Assert.Equal(raw,File.ReadAllText(export));
+            Assert.Equal(0,commits);
+            Assert.Equal(0,applies);
+            Click(view,"SaveCustomTheme");
+            Assert.Equal(raw,settings.CustomThemeJson);
+            Assert.Equal(1,commits);
+            Assert.Equal(1,applies);
+            var active=settings.ToJson();
+            foreach(string invalid in new[]{"{}",raw.Replace("\"version\": 2","\"version\": 99"),raw.Replace("#181A1F","#bad"),
+                raw.Replace("\"angle\": 45","\"angle\": 360")})
+            {
+                File.WriteAllText(path,invalid);
+                Find<Expander>(view,"ThemeAdvancedJson").IsExpanded=true;
+                Arrange(view,1212);
+                Drop(editor,[path],false);
+                Assert.Equal(raw,editor.Text);
+                clipboard.SetData(System.Windows.DataFormats.UnicodeText,invalid,false);
+                Click(view,"PasteThemeJson");
+                Assert.Equal(raw,editor.Text);
+                Assert.Equal(active,settings.ToJson());
+            }
+            Drop(area,[Path.Combine(folder,"not-a-theme.txt")],false);
+            Drop(area,[path,export],false);
+            Assert.Equal(raw,editor.Text);
+            Assert.Equal(active,settings.ToJson());
+            Assert.Equal(1,commits);
+            Assert.Equal(1,applies);
+        }
+        finally
+        {
+            (settings.Theme,settings.CustomThemeJson,settings.SavedCustomThemes)=before;
+            Directory.Delete(folder,true);
+        }
+    });
+
+    [Fact]
     public Task Theme_designer_renames_saved_identity_and_edits_gradient_without_losing_draft()=>WithSettings(settings=>
     {
         var before=(settings.Theme,settings.CustomThemeJson,settings.SavedCustomThemes);
@@ -224,6 +352,7 @@ public sealed partial class NativeSettingsPresentationTests
         var a=new ThemeDocument("First",ThemePalette.Get(ThemeChoice.Dark));
         var b=a with{Name="Second"};
         Color? picked=Colors.Black;int saves=0,applies=0;bool reject=false;
+        string? requested=null;
         try
         {
             settings.Theme="Dark";settings.CustomThemeJson=null;settings.SavedCustomThemes=[];
@@ -237,51 +366,57 @@ public sealed partial class NativeSettingsPresentationTests
                 if(reject)return false;
                 AppSettings.SaveDisabled=false;
                 try{return settings.TrySave();}finally{AppSettings.SaveDisabled=true;}
-            },(_,_,_)=>Task.FromResult(true),_=>picked);
+            },(_,_,_)=>Task.FromResult(true),_=>picked,RenameText:_=>requested);
             ApplyTheme(view,"Dark");
             Find<RadioButton>(view,"SettingsCategory:appearance").IsChecked=true;
             Find<ToggleButton>(view,"CustomThemeExpansion").IsChecked=true;
             var editor=Find<TextBox>(view,"CustomThemeJson");
             var preview=Find<Border>(view,"ThemeDraftPreview");
-            var library=Find<ComboBox>(view,"SavedCustomThemes");
-            var name=Find<TextBox>(view,"SavedThemeRenameName");
+            var library=Find<ToggleButton>(view,"SavedCustomThemes");
+            library.IsChecked=true;
             var status=Find<TextBlock>(view,"ThemeDraftStatus");
+            void Rename(string saved, string to)
+            {
+                requested=to;
+                var button=Walk(view).OfType<Button>().Single(b=>AutomationProperties.GetName(b)=="Rename "+saved);
+                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            }
             var unrelated=SavedThemes.Encode(a with{Name="Unrelated draft"});
             editor.Text=unrelated;
-            Assert.Contains("Valid theme",status.Text);
-            library.SelectedItem="First";name.Text="Second";Click(view,"RenameSavedTheme");
+            Click(view,"PreviewThemeJson");
+            Assert.Contains("loaded into the draft",status.Text);
+            Rename("First","Second");
             Assert.Contains("already uses",status.Text);Assert.Equal(0,saves);
-            name.Text=" First renamed ";reject=true;Click(view,"RenameSavedTheme");
+            reject=true;Rename("First"," First renamed ");
             Assert.Equal(1,saves);Assert.Equal("Second",ThemeResources.ReadSaved(settings.CustomThemeJson)!.Name);
             Assert.Contains("First",settings.SavedCustomThemes.Select(ThemeResources.ReadSaved).Select(d=>d!.Name));
             Assert.Equal(0,applies);Assert.Equal(unrelated,editor.Text);
-            reject=false;name.Text="First renamed";Click(view,"RenameSavedTheme");
-            Assert.Equal("First renamed",library.SelectedItem);
+            reject=false;Rename("First","First renamed");
+            Assert.Contains(Walk(view),item=>AutomationProperties.GetName(item)=="Rename First renamed");
             Assert.Equal("Second",ThemeResources.ReadSaved(settings.CustomThemeJson)!.Name);
             Assert.Equal(unrelated,editor.Text);
-            library.SelectedItem="Second";name.Text="Active renamed";Click(view,"RenameSavedTheme");
+            Rename("Second","Active renamed");
             var loaded=AppSettings.Parse(File.ReadAllText(path));
             Assert.Equal("Active renamed",ThemeResources.ReadSaved(loaded.CustomThemeJson)!.Name);
             Assert.Equal(new[]{"Active renamed","First renamed"},loaded.SavedCustomThemes.Select(ThemeResources.ReadSaved).Select(d=>d!.Name).Order().ToArray());
             Assert.Equal(unrelated,editor.Text);
             int savedCount=saves;
             var role=Find<ComboBox>(view,"ThemeColorRole");role.SelectedItem=ThemeColor.Background;
-            Click(view,"AddThemeGradient");
+            ClickThemeToggle(Find<ToggleButton>(view,"AddThemeGradient"),true);
             ThemeGradient Gradient()=>NativeThemePreferences.Parse(editor.Text).Gradients[ThemeColor.Background];
             Assert.Equal(2,Gradient().Stops.Length);
             Assert.IsType<LinearGradientBrush>(preview.Background);
             Click(view,"AddThemeStop");Assert.Equal(3,Gradient().Stops.Length);
             var picker=Find<ComboBox>(view,"ThemeStopPicker");
             Assert.Equal(1,picker.SelectedIndex);
-            Find<TextBox>(view,"ThemeStopPosition").Text="40";
-            Find<TextBox>(view,"ThemeStopOpacity").Text="25";
-            Find<TextBox>(view,"ThemeStopColor").Text="#000000";
-            Click(view,"UpdateThemeStop");
+            CommitThemeField(Find<TextBox>(view,"ThemeStopPosition"),"40");
+            CommitThemeField(Find<TextBox>(view,"ThemeStopOpacity"),"25");
+            CommitThemeField(Find<TextBox>(view,"ThemeStopColor"),"#000000");
             Assert.Equal(40,Gradient().Stops[1].Position);Assert.Equal(25,Gradient().Stops[1].Opacity);
             Assert.Equal(3,Assert.IsType<LinearGradientBrush>(preview.Background).GradientStops.Count);
-            var valid=editor.Text;Find<TextBox>(view,"ThemeStopPosition").Text="100";Click(view,"UpdateThemeStop");
+            var valid=editor.Text;CommitThemeField(Find<TextBox>(view,"ThemeStopPosition"),"100");
             Assert.Equal(valid,editor.Text);Assert.Contains("increase",status.Text);
-            Find<TextBox>(view,"ThemeStopPosition").Text="40";picked=Color.FromRgb(12,12,12);Click(view,"PickThemeStopColor");
+            picked=Color.FromRgb(12,12,12);Click(view,"PickThemeStopColor");
             Assert.Equal(picked.Value,Gradient().Stops[1].Color);
             Click(view,"RemoveThemeStop");Assert.Equal(2,Gradient().Stops.Length);
             Assert.False(Find<Button>(view,"RemoveThemeStop").IsEnabled);
@@ -291,8 +426,12 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.Equal(picked.Value,Assert.IsType<SolidColorBrush>(Find<Border>(view,"ThemeColorSwatch").Background).Color);
             picked=null;valid=editor.Text;Click(view,"PickThemeColor");Assert.Equal(valid,editor.Text);
             Arrange(view,1212);
-            var oldChild=preview.Child;editor.Text="{}";Assert.Same(oldChild,preview.Child);Assert.Contains("Last valid preview retained",status.Text);
-            editor.Text=valid;Assert.NotSame(oldChild,preview.Child);
+            var oldChild=preview.Child;editor.Text="{}";
+            Assert.Same(oldChild,preview.Child);
+            Assert.False(Find<Button>(view,"SaveCustomTheme").IsEnabled);
+            editor.Text=valid;
+            Assert.Same(oldChild,preview.Child);
+            Assert.True(Find<Button>(view,"SaveCustomTheme").IsEnabled);
             var scroll=Find<ScrollViewer>(view,"SettingsContentScroll");scroll.ScrollToVerticalOffset(500);Arrange(view,1212);
             Render(view,"theme-structured-gradient",1212);
             Click(view,"ResetThemeColor");Assert.Empty(NativeThemePreferences.Parse(editor.Text).Gradients);

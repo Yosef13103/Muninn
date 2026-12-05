@@ -9,10 +9,12 @@ internal sealed record DiscordConfiguration(
     bool CloakedMirror,
     DiscordCompositionOptions Composition)
 {
+    internal bool BorderChoiceMade { get; init; }
+
     internal static DiscordConfiguration FromSettings(AppSettings settings) => new(
         settings.DiscordCaptureEnabled,
         settings.DiscordCaptureMode,
         settings.DiscordEdition,
         settings.DiscordCloakedMirror,
-        DiscordCompositionOptions.FromSettings(settings));
+        DiscordCompositionOptions.FromSettings(settings)) { BorderChoiceMade = settings.DiscordBorderChoiceMade };
 }

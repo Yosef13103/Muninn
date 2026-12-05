@@ -6,29 +6,28 @@ using QuickClip.Recording.Obs;
 
 namespace QuickClip.ObsHost;
 
-// Starts and stops libobs 32.2.2 in its own process with no modules, outputs or hooks; the only source is a
-// built-in empty private scene shown briefly to prove the render path. The GPU scheduling priority that
-// libobs-d3d11 raises during device creation is returned to normal.
+// Hosts libobs 32.2.2 in its own process. Bundled game capture uses one guarded
+// win-capture module. The host also supports source-free and module-free diagnostics.
+// The GPU scheduling priority that libobs-d3d11 raises during device creation is returned to normal.
 // The libobs signatures, structure layouts, constants and destroy-queue drain are adapted from
 // Kairos 1.1.2 (2df7237c) src/Kairos/Native/Obs.cs, Engine/ObsHost.cs and Engine/ObsLog.cs,
 // GPL-2.0-or-later, used here under GPL-3.0. Kairos's working-directory change and priority raises are
 // deliberately not carried over. Its module path layout and open/init/post-load sequence (ObsHost.ModulePaths,
 // ObsHost.LoadModule, ObsHost.Start; Native/Obs.cs obs_open_module, obs_init_module, obs_post_load_modules,
 // obs_log_loaded_modules, ObsConst.ModuleSuccess) are ported for one stock module, win-capture, requested only with
-// "--stock-module win-capture". Its pinned files are verified first, then ObsStockModuleGate refuses it unless every
-// machine-wide initialization effect is approved and no installed OBS owns the hook directory or Vulkan layer. No
-// effect is approved, so the host currently answers such a request with "module-refused" before libobs starts.
+// "--stock-module win-capture". The bundled path verifies module-local initialization in a private layout.
+// Requests for ordinary machine-wide module initialization still use ObsStockModuleGate.
 //
 // Protocol: stdout lines start with "qc-obs-host: ". The host prints "waiting", loads nothing
 // until it reads "start", prints "ready" after video and audio reset, and shuts down on "stop"
 // or end of input. Only with "--target-control on" does it consider "target seq=N ..." and "untarget seq=N" lines
 // (ObsGameTarget.cs): every reply repeats the request's sequence number; one exact window is admitted under a destroy
-// watch, re-checked on a schedule that commands cannot postpone and revoked for good, but no capture module is
-// loaded, so no source is created. The owner (ObsTargetOwner.cs) treats a target as held only after "target-held".
+// watch and re-checked on a schedule that commands cannot postpone. In bundled game mode the source must
+// publish an admitted GPU frame before "target-held". The owner correlates that reply to its request.
 internal static unsafe partial class Program
 {
     private const string Prefix = "qc-obs-host: ";
-    private const string ExpectedVersion = "32.2.2";
+    private const string ExpectedVersion = ObsStockModuleGate.BundledVersion;
     private const int Ok = 0, BadArguments = 2, PayloadMismatch = 3, LoadFailed = 4, WrongVersion = 5,
         StartupFailed = 6, AudioFailed = 7, VideoFailed = 8, ProtocolTimeout = 9, Unexpected = 10,
         PriorityFailed = 11, SourceFailed = 12, ModuleRefused = 13;
@@ -100,13 +99,73 @@ internal static unsafe partial class Program
         ("solid.effect", "8785767DDD87A2BE6F7F29FB7C3C2FD71816B0CD120CE2535CEB0C3E575A49AB"),
     ];
 
-    private static int _warnings, _errors, _forwarded;
+    private static int _warnings, _errors, _forwarded, _missingInstallerHooks;
+
+    // Only fixed format strings from the pinned win-capture module. Never
+    // format or export informational log arguments (target names/paths).
+    private static int _gameHookStages;
+    private static readonly (string Format, string Code)[] GameHookFormats =
+    [
+        ("[game-capture: '%s'] attempting to hook process: %s", "attempt"),
+        ("[game-capture: '%s'] attempting to hook fullscreen process: %s", "unexpected-fullscreen-attempt"),
+        ("[game-capture: '%s'] Game capture %s not found.  This is most likely due to security software. Please make sure that the OBS installation folder is excluded/ignored in the settings of the security software you are using.", "helper-missing"),
+        ("[game-capture: '%s'] Game capture file '%s' not found.  This is most likely due to security software. Please make sure that the OBS installation folder is excluded/ignored in the settings of the security software you are using.", "hook-file-missing"),
+        ("[game-capture: '%s'] Failed to create keepalive mutex: %lu", "keepalive-failed"),
+        ("[game-capture: '%s'] hook not loaded yet, retrying..", "hook-not-loaded"),
+        ("[game-capture: '%s'] init_hook_info: get_hook_info failed: %lu", "hook-info-missing"),
+        ("[game-capture: '%s'] init_hook_info: failed to map data view: %lu", "hook-info-map-failed"),
+        ("[game-capture: '%s'] init_hook_info: shared texture capture unavailable", "shared-texture-unavailable"),
+        ("[game-capture: '%s'] init_pipe: failed to start pipe", "pipe-failed"),
+        ("[game-capture: '%s'] hook_direct: inject failed: %d", "hook-attach-failed"),
+        ("[game-capture: '%s'] Failed to create inject helper process: %lu", "helper-start-failed"),
+        ("[game-capture: '%s'] cannot capture %s due to being blacklisted", "target-refused"),
+        ("[game-capture: '%s'] inject process failed: %ld", "helper-failed"),
+        ("[game-capture: '%s'] Starting capture", "capture-start"),
+        ("[game-capture: '%s'] capture initializing!", "capture-initializing"),
+        ("[game-capture: '%s'] cannot initialize hook, DLL hook version is %u.%u, current plugin hook major version is %d.%d", "hook-version-mismatch"),
+        ("[game-capture: '%s'] memory capture successful", "memory-capture"),
+        ("[game-capture: '%s'] shared texture capture successful", "shared-texture"),
+        ("[game-capture: '%s'] init_capture_data failed", "capture-data-failed"),
+        ("[game-capture: '%s'] init_shtex_capture: failed to open shared handle", "shared-handle-failed"),
+        ("[game-capture: '%s'] capture stopped", "capture-stopped"),
+    ];
+
+    internal static string? GameHookStageFromFormat(string format)
+    {
+        foreach (var entry in GameHookFormats)
+            if (string.Equals(entry.Format, format, StringComparison.Ordinal)) return entry.Code;
+        return null;
+    }
+
+    private static void ObserveGameHookStage(IntPtr format)
+    {
+        // OBS uses a static C format for these messages. Ignore all other
+        // messages, and emit each code at most once for the one-target host.
+        var value = Marshal.PtrToStringUTF8(format);
+        if (value is null || !value.StartsWith("[game-capture: '%s'] ", StringComparison.Ordinal)) return;
+        for (int i = 0; i < GameHookFormats.Length; i++)
+        {
+            if (!string.Equals(GameHookFormats[i].Format, value, StringComparison.Ordinal)) continue;
+            int flag = 1 << i;
+            if ((Interlocked.Or(ref _gameHookStages, flag) & flag) == 0)
+                Emit("game-hook-stage " + GameHookFormats[i].Code);
+            return;
+        }
+    }
 
     private static int Main(string[] args)
     {
         // UTF-8 protocol output without changing the console code page.
         Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true });
-        try { return Run(args); }
+        try
+        {
+            return args switch
+            {
+                ["--installed-obs-preflight"] => InstalledObsPreflight(),
+                ["--bundled-obs-preflight"] => BundledObsPreflight(),
+                _ => Run(args),
+            };
+        }
         catch (Exception ex)
         {
             Emit("failed unexpected " + ex.GetType().Name);
@@ -114,10 +173,66 @@ internal static unsafe partial class Program
         }
     }
 
+    private static int BundledObsPreflight()
+    {
+        string appDirectory = Path.Combine(AppContext.BaseDirectory, "..", "..");
+        var locks = new List<FileStream>();
+        try
+        {
+            if (VerifyTrialPayload(ObsStockModuleGate.BundledRuntime(appDirectory), locks) is { } failure)
+            {
+                Emit(failure);
+                return PayloadMismatch;
+            }
+            Emit($"bundled-obs-preflight payload-matched version={ExpectedVersion} module=none");
+            return Ok;
+        }
+        finally
+        {
+            foreach (var stream in locks) stream.Dispose();
+        }
+    }
+
+    private static int InstalledObsPreflight()
+    {
+        // OBS is commonly installed from the Windows installer under 64-bit Program Files.
+        // Keep this diagnostic source-free and separate from every libobs startup path.
+        string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        if (!Path.IsPathFullyQualified(programFiles) || !Path.IsPathFullyQualified(programData))
+        {
+            Emit("installed-obs-preflight refused folders-unavailable");
+            return PayloadMismatch;
+        }
+
+        string installed = Path.Combine(programFiles, "obs-studio");
+        string shared = Path.Combine(programData, "obs-studio-hook");
+        var refusals = ObsStockModuleGate.InstalledLayoutRefusals(
+            path => ReadHash(Path.Combine(installed, path)), path => ReadHash(Path.Combine(shared, path)));
+        foreach (string refusal in refusals) Emit("installed-obs-preflight refused " + refusal);
+        if (refusals.Count != 0) return PayloadMismatch;
+        Emit($"installed-obs-preflight layout-matched version={ObsStockModuleGate.InstalledVersion} module=none");
+        return Ok;
+
+        static string? ReadHash(string path)
+        {
+            try
+            {
+                using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                return Convert.ToHexString(SHA256.HashData(stream));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+    }
+
     private static int Run(string[] args)
     {
         if (!TryParse(args, out string runtime, out string scratch, out int startTimeoutMs, out bool targetControl, out string? stockModule,
-            out uint trialWidth, out uint trialHeight, out uint trialFps, out string? trialEvent, out bool layoutProbe))
+            out uint trialWidth, out uint trialHeight, out uint trialFps, out string? trialEvent, out bool layoutProbe,
+            out bool bundledGame, out bool bundledInitProbe, out uint adapter, out bool cursor))
         {
             Emit("failed arguments");
             return BadArguments;
@@ -127,13 +242,22 @@ internal static unsafe partial class Program
         string cwd = Path.TrimEndingDirectorySeparator(Environment.CurrentDirectory);
         if (!string.Equals(cwd, scratch, StringComparison.OrdinalIgnoreCase)
             || Directory.EnumerateFileSystemEntries(scratch).Any()
-            || Directory.Exists(Path.Combine(scratch, "..", "..", "data", "libobs")))
+            || (!bundledGame && !bundledInitProbe && Directory.Exists(Path.Combine(scratch, "..", "..", "data", "libobs"))))
         {
             Emit("failed working-directory");
             return BadArguments;
         }
 
         bool gameTrial = trialEvent is not null;
+        if (bundledInitProbe && (gameTrial || bundledGame || layoutProbe || targetControl ||
+            stockModule != ObsStockModuleGate.WinCapture ||
+            !string.Equals(runtime, ObsStockModuleGate.BundledRuntime(Path.Combine(AppContext.BaseDirectory, "..", "..")),
+                StringComparison.OrdinalIgnoreCase)))
+        {
+            Emit("failed bundled-init-probe-scope");
+            return BadArguments;
+        }
+
         // The positive layout diagnostic is source-free and cannot be combined
         // with any module, target protocol or trial.
         if (layoutProbe && (gameTrial || targetControl || stockModule != null))
@@ -143,12 +267,12 @@ internal static unsafe partial class Program
         }
         // Independently refuse direct invocation before loading any OBS DLL,
         // creating a capture lease or starting the module's updater/helpers.
-        if (gameTrial && ObsStockModuleGate.PrivateTrialRefusal is { } refusal)
+        if (!bundledGame && gameTrial && ObsStockModuleGate.PrivateTrialRefusal is { } refusal)
         {
             Emit("private-trial-refused " + refusal);
             return ModuleRefused;
         }
-        if (gameTrial && (stockModule != ObsStockModuleGate.WinCapture ||
+        if (!bundledGame && gameTrial && (stockModule != ObsStockModuleGate.WinCapture ||
             !ObsPrivateGameTrial.Allowed(runtime,scratch,targetControl,trialWidth,trialHeight,trialFps,trialEvent)))
         {
             Emit("failed private-game-trial-scope");
@@ -156,8 +280,20 @@ internal static unsafe partial class Program
         }
         string bin = Path.Combine(runtime, "bin", "64bit");
         string data = Path.Combine(runtime, "data", "libobs");
+        // Use the app-local bundle with the same guarded layout as the initialization probe.
+        if (bundledGame)
+        {
+            if (!gameTrial || layoutProbe || !targetControl || stockModule != ObsStockModuleGate.WinCapture ||
+                !string.Equals(runtime, ObsStockModuleGate.BundledRuntime(Path.Combine(AppContext.BaseDirectory, "..", "..")), StringComparison.OrdinalIgnoreCase) ||
+                !ObsPrivateGameTrial.ValidTargetScope(targetControl, trialWidth, trialHeight, trialFps, trialEvent))
+            {
+                Emit("failed bundled-game-scope");
+                return ModuleRefused;
+            }
+        }
         // Held without write or delete sharing until exit, so a verified file cannot be replaced before the loader maps it.
         var locks = new List<FileStream>();
+        using var localLayout = bundledInitProbe || bundledGame ? ObsPrivateInitLayout.PrepareModuleLocal(scratch, runtime) : null;
         try
         {
             if (VerifyPins(bin, "", Pinned, locks) is string binFailure)
@@ -192,7 +328,7 @@ internal static unsafe partial class Program
                 return PayloadMismatch;
             }
 
-            if ((gameTrial || layoutProbe) && (VerifyTrialPayload(runtime, locks) is string trialFailure))
+            if ((gameTrial || layoutProbe || bundledInitProbe) && (VerifyTrialPayload(runtime, locks) is string trialFailure))
             {
                 Emit(trialFailure);
                 return PayloadMismatch;
@@ -204,9 +340,9 @@ internal static unsafe partial class Program
                 Emit("failed no-start");
                 return ProtocolTimeout;
             }
-            using var layout = gameTrial || layoutProbe ? ObsPrivateInitLayout.Prepare(scratch) : null;
-            using var trial = gameTrial ? new ObsPrivateGameTrial(trialWidth,trialHeight,trialFps,trialEvent!) : null;
-            return Host(runtime, bin, data, scratch, targetControl, stockModule, trial, layout, layoutProbe);
+            using var layout = gameTrial && !bundledGame || layoutProbe ? ObsPrivateInitLayout.Prepare(scratch) : null;
+            using var trial = gameTrial ? new ObsPrivateGameTrial(trialWidth, trialHeight, trialFps, trialEvent!, adapter, cursor) : null;
+            return Host(runtime, bin, data, scratch, targetControl, stockModule, trial, layout, layoutProbe, localLayout: localLayout);
         }
         finally
         {
@@ -215,7 +351,7 @@ internal static unsafe partial class Program
     }
 
     private static int Host(string runtime, string bin, string data, string scratch, bool targetControl,
-        string? stockModule, ObsPrivateGameTrial? trial, ObsPrivateInitLayout? layout, bool layoutProbe)
+        string? stockModule, ObsPrivateGameTrial? trial, ObsPrivateInitLayout? layout, bool layoutProbe, ObsPrivateInitLayout? localLayout = null)
     {
         IntPtr self = GetCurrentProcess();
         int gpuBefore = GpuPriority(self);
@@ -280,17 +416,20 @@ internal static unsafe partial class Program
                 Emit("failed module-exports");
                 return LoadFailed;
             }
-            StockModuleEnvironment environment = ProbeStockModuleEnvironment();
-            // Private layout must never discard the ordinary stock-module
-            // verdict. Any future contained initialization needs a separately
-            // reviewed admission protocol, not a trial argument exception.
-            IReadOnlyList<string> refusals = ObsStockModuleGate.Refusals(stockModule, environment, ApprovedInitEffects);
-            if (refusals.Count > 0)
+            if (localLayout is null)
             {
-                Emit($"module-refused {stockModule} abi=ok hook-directory={environment.HookDirectoryPresent} " +
-                     $"vulkan-layer={environment.VulkanLayerRegistered} installed-obs={environment.InstalledObsPresent} " +
-                     "reasons=" + string.Join(',', refusals));
-                return ModuleRefused;
+                StockModuleEnvironment environment = ProbeStockModuleEnvironment();
+                // Private layout must never discard the ordinary stock-module
+                // verdict. Any future contained initialization needs a separately
+                // reviewed admission protocol, not a trial argument exception.
+                var refusals = ObsStockModuleGate.Refusals(stockModule, environment, ApprovedInitEffects);
+                if (refusals.Count > 0)
+                {
+                    Emit($"module-refused {stockModule} abi=ok hook-directory={environment.HookDirectoryPresent} " +
+                         $"vulkan-layer={environment.VulkanLayerRegistered} installed-obs={environment.InstalledObsPresent} " +
+                         "reasons=" + string.Join(',', refusals));
+                    return ModuleRefused;
+                }
             }
         }
 
@@ -311,7 +450,7 @@ internal static unsafe partial class Program
                 GraphicsModule = graphics, FpsNum = trial?.Fps ?? 30, FpsDen = 1,
                 BaseWidth = trial?.Width ?? 640, BaseHeight = trial?.Height ?? 360,
                 OutputWidth = trial?.Width ?? 640, OutputHeight = trial?.Height ?? 360,
-                OutputFormat = VideoFormatNv12, Adapter = 0, GpuConversion = 1,
+                OutputFormat = VideoFormatNv12, Adapter = trial?.Adapter ?? 0, GpuConversion = 1,
                 Colorspace = VideoCs709, Range = VideoRangePartial, ScaleType = ScaleBicubic,
             };
             int videoResult;
@@ -339,7 +478,7 @@ internal static unsafe partial class Program
                     Emit($"failed gpu-priority {gpuBefore}->{raised}->{afterReset}");
                     result = PriorityFailed;
                 }
-                else if (!SceneLifecycle(api, out frames))
+                else if (trial == null && !SceneLifecycle(api, out frames))
                 {
                     Emit("failed scene-lifecycle frames=" + frames);
                     result = SourceFailed;
@@ -354,19 +493,24 @@ internal static unsafe partial class Program
                     Emit("failed module-origin " + foreign);
                     result = LoadFailed;
                 }
-                else if (stockModule is not null && !LoadStockModuleChecked(modules, runtime, stockModule, layout))
+                else if (stockModule is not null && !LoadStockModuleChecked(modules, runtime, stockModule, layout, localLayout))
                 {
                     result = LoadFailed;
                 }
                 else
                 {
-                    Emit($"ready gpu-priority={gpuBefore}->{raised}->{afterReset} scene-frames={frames} " +
-                         $"priority-class=0x{cpuBefore:X}->0x{GetPriorityClass(self):X}");
-                    var targets = new ObsTargetControl(targetControl, Win32TargetProbe.Instance, WinEventLifetimeWatcher.Instance,
-                        (uint)Environment.ProcessId, trial is null ? null :
-                        (target, admitted) => trial.Capture(obs,target,admitted,handle => Emit("texture-handle " + handle.ToString(System.Globalization.CultureInfo.InvariantCulture))));
-                    bool endOfInput = ObsTargetLoop.Run(targets, new ConsoleLineSource(Console.In), Emit, ObsTargetLoop.MonotonicMs);
-                    Emit((endOfInput ? "stopping end-of-input" : "stopping") + " gpu-priority=" + Priorities(api, self));
+                    localLayout?.RequireModuleLocal();
+                    if (localLayout == null || trial != null)
+                    {
+                        Emit($"ready gpu-priority={gpuBefore}->{raised}->{afterReset} scene-frames={frames} " +
+                             $"priority-class=0x{cpuBefore:X}->0x{GetPriorityClass(self):X}");
+                        var targets = new ObsTargetControl(targetControl, Win32TargetProbe.Instance, WinEventLifetimeWatcher.Instance,
+                            (uint)Environment.ProcessId, trial is null ? null : (target, admitted) =>
+                                trial.Capture(obs, target, admitted,
+                                    handle => Emit(FormattableString.Invariant($"texture-handle {handle}")), Emit));
+                        bool endOfInput = ObsTargetLoop.Run(targets, new ConsoleLineSource(Console.In), Emit, ObsTargetLoop.MonotonicMs);
+                        Emit((endOfInput ? "stopping end-of-input" : "stopping") + " gpu-priority=" + Priorities(api, self));
+                    }
                 }
             }
         }
@@ -377,21 +521,30 @@ internal static unsafe partial class Program
             Marshal.FreeCoTaskMem(graphics);
         }
         string after = Path.TrimEndingDirectorySeparator(Environment.CurrentDirectory);
+        if (localLayout != null && result == Ok)
+        {
+            localLayout.RequireModuleLocal();
+            if (api.Initialized()) return StartupFailed;
+            if (trial == null) Emit("bundled-init-probe module-local target=none");
+        }
         Emit($"stopped initialized={api.Initialized()} allocs={api.Allocations()} warnings={_warnings} errors={_errors} " +
              $"cwd={(string.Equals(after, scratch, StringComparison.OrdinalIgnoreCase) ? "unchanged" : "changed")}");
         return result;
     }
 
-    private static bool LoadStockModuleChecked(in ModuleApi modules, string runtime, string name, ObsPrivateInitLayout? layout)
+    private static bool LoadStockModuleChecked(in ModuleApi modules, string runtime, string name, ObsPrivateInitLayout? layout, ObsPrivateInitLayout? localLayout)
     {
         // A future separately authorized private trial must retain the
         // filesystem guard through the entire module lifetime.
         layout?.RequireSealed();
-        return LoadStockModule(modules, runtime, name);
+        localLayout?.RequireModuleLocal();
+        Interlocked.Exchange(ref _missingInstallerHooks, 0);
+        return LoadStockModule(modules, runtime, name, localLayout != null);
     }
 
     private static bool TryParse(string[] args, out string runtime, out string scratch, out int startTimeoutMs, out bool targetControl,
-        out string? stockModule, out uint trialWidth, out uint trialHeight, out uint trialFps, out string? trialEvent, out bool layoutProbe)
+        out string? stockModule, out uint trialWidth, out uint trialHeight, out uint trialFps, out string? trialEvent,
+        out bool layoutProbe, out bool bundledGame, out bool bundledInitProbe, out uint adapter, out bool cursor)
     {
         runtime = scratch = "";
         startTimeoutMs = 10_000;
@@ -400,6 +553,10 @@ internal static unsafe partial class Program
         trialWidth = trialHeight = trialFps = 0;
         trialEvent = null;
         layoutProbe = false;
+        bundledGame = false;
+        bundledInitProbe = false;
+        adapter = 0;
+        cursor = false;
         for (int i = 0; i + 1 < args.Length; i += 2)
         {
             switch (args[i])
@@ -413,11 +570,15 @@ internal static unsafe partial class Program
                 case "--trial-height" when uint.TryParse(args[i+1],out uint h): trialHeight=h; break;
                 case "--trial-fps" when uint.TryParse(args[i+1],out uint f): trialFps=f; break;
                 case "--trial-event" when trialEvent is null: trialEvent=args[i+1]; break;
+                case "--trial-adapter" when uint.TryParse(args[i + 1], out uint index): adapter = index; break;
+                case "--trial-cursor" when args[i + 1] == "on": cursor = true; break;
+                case "--bundled-game" when !bundledGame && args[i+1] == "on": bundledGame=true; break;
+                case "--bundled-init-probe" when !bundledInitProbe && args[i+1] == "on": bundledInitProbe=true; break;
                 case "--layout-probe" when !layoutProbe && args[i+1] == "on": layoutProbe=true; break;
                 default: return false;
             }
         }
-        if (trialEvent is null && (trialWidth != 0 || trialHeight != 0 || trialFps != 0)) return false;
+        if (trialEvent is null && (trialWidth != 0 || trialHeight != 0 || trialFps != 0 || adapter != 0 || cursor)) return false;
         if (args.Length % 2 != 0 || !Path.IsPathFullyQualified(runtime) || !Path.IsPathFullyQualified(scratch)
             || !Directory.Exists(runtime) || !Directory.Exists(scratch))
             return false;
@@ -559,13 +720,19 @@ internal static unsafe partial class Program
     {
         try
         {
+            ObserveGameHookStage(format);
             if (level > LogWarning) return;
             if (level <= LogError) Interlocked.Increment(ref _errors);
             else Interlocked.Increment(ref _warnings);
-            if (Interlocked.Increment(ref _forwarded) > 50) return;
+
             byte* buffer = stackalloc byte[1024];
             int n = __stdio_common_vsprintf(StandardSnprintfBehavior, buffer, 1024, format, IntPtr.Zero, args);
             string text = n < 0 ? "?" : Encoding.UTF8.GetString(buffer, Math.Min(n, 1023));
+            if (text == "update_hook_file: source graphics-hook32.dll missing")
+                Interlocked.Or(ref _missingInstallerHooks, 1);
+            if (text == "update_hook_file: source graphics-hook64.dll missing")
+                Interlocked.Or(ref _missingInstallerHooks, 2);
+            if (Interlocked.Increment(ref _forwarded) > 50) return;
             string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             if (profile.Length >= 4)
                 text = text.Replace(profile, "%USERPROFILE%", StringComparison.OrdinalIgnoreCase)
@@ -608,12 +775,14 @@ internal static unsafe partial class Program
     /// obs-plugins\64bit and data\obs-plugins\&lt;name&gt;\, then finishes loading. Kairos records a failed module and
     /// carries on; here any failure ends the host. Reached only when <see cref="ObsStockModuleGate"/> raised nothing.
     /// </summary>
-    private static bool LoadStockModule(in ModuleApi modules, string runtime, string name)
+    private static bool LoadStockModule(in ModuleApi modules, string runtime, string name, bool verifyModuleLocal)
     {
         string binary = Path.Combine(runtime, "obs-plugins", "64bit", name + ".dll");
         string moduleData = Path.Combine(runtime, "data", "obs-plugins", name) + Path.DirectorySeparatorChar;
         IntPtr module = IntPtr.Zero;
-        IntPtr path = Marshal.StringToCoTaskMemUTF8(binary), dataPath = Marshal.StringToCoTaskMemUTF8(moduleData);
+        // libobs derives the module name (and its config subdirectory) using a forward slash.
+        IntPtr path = Marshal.StringToCoTaskMemUTF8(binary.Replace('\\', '/')),
+            dataPath = Marshal.StringToCoTaskMemUTF8(moduleData.Replace('\\', '/'));
         int opened;
         try { opened = modules.Open(&module, path, dataPath); }
         finally
@@ -626,9 +795,19 @@ internal static unsafe partial class Program
             Emit($"failed module-open {name} {opened}");
             return false;
         }
+        if (verifyModuleLocal && !modules.UsesPinnedData(module, moduleData))
+        {
+            Emit("failed module-data-origin");
+            return false;
+        }
         if (!modules.Init(module))
         {
             Emit($"failed module-init {name}");
+            return false;
+        }
+        if (verifyModuleLocal && Volatile.Read(ref _missingInstallerHooks) != 3)
+        {
+            Emit("failed module-local-init-evidence");
             return false;
         }
         modules.PostLoad();
@@ -680,6 +859,32 @@ internal static unsafe partial class Program
         private readonly delegate* unmanaged[Cdecl]<IntPtr, byte> _init = (delegate* unmanaged[Cdecl]<IntPtr, byte>)NativeLibrary.GetExport(module, "obs_init_module");
         private readonly delegate* unmanaged[Cdecl]<void> _postLoad = (delegate* unmanaged[Cdecl]<void>)NativeLibrary.GetExport(module, "obs_post_load_modules");
         private readonly delegate* unmanaged[Cdecl]<void> _logLoaded = (delegate* unmanaged[Cdecl]<void>)NativeLibrary.GetExport(module, "obs_log_loaded_modules");
+        private readonly delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr> _findFile =
+            (delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr>)NativeLibrary.GetExport(module, "obs_find_module_file");
+        private readonly delegate* unmanaged[Cdecl]<IntPtr, void> _free =
+            (delegate* unmanaged[Cdecl]<IntPtr, void>)NativeLibrary.GetExport(module, "bfree");
+
+        public bool UsesPinnedData(IntPtr handle, string directory)
+        {
+            var findFile = _findFile;
+            var free = _free;
+            foreach (string name in new[] { "graphics-hook32.dll", "graphics-hook64.dll",
+                "inject-helper32.exe", "inject-helper64.exe", "get-graphics-offsets32.exe", "get-graphics-offsets64.exe" })
+            {
+                if (!WithUtf8(name, file =>
+                {
+                    IntPtr resolved = findFile(handle, file);
+                    try
+                    {
+                        string? path = Marshal.PtrToStringUTF8(resolved);
+                        return path != null && Path.IsPathFullyQualified(path) &&
+                            string.Equals(Path.GetFullPath(path), Path.Combine(directory, name), StringComparison.OrdinalIgnoreCase);
+                    }
+                    finally { if (resolved != IntPtr.Zero) free(resolved); }
+                })) return false;
+            }
+            return true;
+        }
 
         public int Open(IntPtr* result, IntPtr path, IntPtr dataPath) => _open(result, path, dataPath);
         public bool Init(IntPtr handle) => _init(handle) != 0;

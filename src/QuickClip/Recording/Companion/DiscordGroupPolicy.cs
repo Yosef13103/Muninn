@@ -12,6 +12,13 @@ internal sealed class DiscordGroupPolicy
     internal const int MaxPopouts = 4;
     internal const int MaxWindows = MaxPopouts + 1;
 
+    // Native startup needs an actual drawable window before it can emit its
+    // first authorized frame. Placeholder-only continuation is deliberately
+    // separate: never start a new capture from a minimized/hidden group.
+    internal static bool CanStartWithDrawable(DiscordGroupDecision group, Func<WindowOwner,bool> drawable) =>
+        group.Status==DiscordGroupStatus.Eligible && !group.PlaceholderOnly &&
+        group.Targets.Count>0 && group.Targets.Any(drawable);
+
     // For a short, incomplete window-probe transition, keep only previously
     // authorized, currently valid HWNDs. Never grant new sources here.
     internal static DiscordGroupDecision? HoldVerifiedSurvivors(

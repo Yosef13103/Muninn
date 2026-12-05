@@ -14,7 +14,22 @@ public sealed class NativeResponsiveWaveTests
 {
     private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
     private static void Call(NativeWindow w,string method,params object[] args)=>typeof(NativeWindow).GetMethod(method,Private)!.Invoke(w,args);
-    private static void Field(NativeWindow w,string name,object value)=>typeof(NativeWindow).GetField(name,Private)!.SetValue(w,value);
+    private static void Field(NativeWindow w,string name,object? value)=>typeof(NativeWindow).GetField(name,Private)!.SetValue(w,value);
+
+    // Geometry-only seam: model the actual loaded prefix and projected
+    // total without scanning or mapping a million real recordings.
+    // Ordered holds placeholders solely for its length; these tests never
+    // invoke a continuation or access its members.
+    private static void SeedContinuation(NativeWindow w,int total,int loaded)
+    {
+        var ordered=new QuickClip.Gallery.ClipItem[total];
+        var dtos=Enumerable.Range(0,loaded).Select(i=>new QuickClip.Web.ClipDto(
+            "m_"+i.ToString("x32"),"Clip "+i,"Fixture","2026-12-05T00:00:00Z",1,42,false,false,[],null)).ToArray();
+        Field(w,"total",total);Field(w,"offset",Math.Max(0,loaded-QuickClip.Web.LibraryPageQuery.MaxLimit));
+        Field(w,"clips",dtos);
+        Field(w,"galleryWindow",new QuickClip.Web.NativeGalleryWindow(new QuickClip.Web.LibrarySnapshot(ordered,1),
+            new QuickClip.Web.LibraryPageQuery(0,QuickClip.Web.LibraryPageQuery.MaxLimit,"",true,false),[],ordered,loaded,dtos));
+    }
     private static IEnumerable<T> Tree<T>(DependencyObject node) where T:DependencyObject
     {
         if(node is T t)yield return t;
@@ -144,7 +159,7 @@ public sealed class NativeResponsiveWaveTests
     [InlineData(1.0)]
     [InlineData(1.15)]
     [InlineData(1.3)]
-    public Task Gallery_header_allocates_real_slots_with_drawer_pagination_cancel_and_scale(double scale)=>NativeOverlayTests.Sta(()=>{
+    public Task Gallery_header_allocates_real_slots_with_drawer_continuation_cancel_and_scale(double scale)=>NativeOverlayTests.Sta(()=>{
         var window=new NativeWindow();
         try
         {
@@ -154,8 +169,8 @@ public sealed class NativeResponsiveWaveTests
             var actions=(Panel)window.FindName("GalleryActions");
             Field(window,"libraryReady",true);Field(window,"loading",false);
             Field(window,"filterLabel","An exceptionally long game library title with more text");
-            Field(window,"total",1234567);
-            Field(window,"offset",100);
+            SeedContinuation(window,1234567,200);
+            Field(window,"libraryMutation",true);
             Call(window,"SetRecoveryBusy",true);Call(window,"BuildHeader");
             var original=actions.Children.Cast<UIElement>().ToArray();
             var identity=heading.Children.Cast<UIElement>().ToArray();
@@ -171,15 +186,25 @@ public sealed class NativeResponsiveWaveTests
                     Assert.Equal(original,actions.Children.Cast<UIElement>().ToArray());
                     Assert.Equal(identity,heading.Children.Cast<UIElement>().ToArray());
                     Assert.Equal(Visibility.Visible,Find<Button>(actions,"CancelLibraryRecovery").Visibility);
-                    Assert.Equal(Visibility.Visible,Find<Button>(actions,"Previouspage").Visibility);
+                    var more=Find<Button>(actions,"LoadMoreGallery");
+                    Assert.Equal(Visibility.Visible,more.Visibility);
+                    Assert.False(more.IsEnabled);
+                    Assert.Equal($"200 / {1234567:N0} clips",Find<TextBlock>(heading,"GalleryCount").Text);
+                    Assert.DoesNotContain(Tree<Button>(actions),b=>AutomationProperties.GetAutomationId(b)=="Previouspage");
                     AssertHeaderGeometry(header,heading,actions,$"scale={scale} drawer={drawer} physical={physical}");
                     if(physical==900)Capture(root,$"gallery-{scale}-{drawer}-{physical}.png");
                 }
             }
-            Field(window,"total",0);Field(window,"offset",0);Call(window,"SetRecoveryBusy",false);Call(window,"BuildHeader");
+            Field(window,"libraryMutation",false);Call(window,"SetRecoveryBusy",false);
+            Field(window,"galleryAppendFailed",true);Call(window,"BuildHeader");Arrange(root,900,620);
+            var retry=Find<Button>(actions,"LoadMoreGallery");
+            Assert.True(retry.IsEnabled);Assert.Equal("Retry loading",AutomationProperties.GetName(retry));
+            AssertHeaderGeometry(header,heading,actions,$"scale={scale} retry");
+            Field(window,"galleryAppendFailed",false);SeedContinuation(window,0,0);Call(window,"BuildHeader");
             Arrange(root,900,620);
             Assert.Equal("0 clips",Find<TextBlock>(heading,"GalleryCount").Text);
             Assert.Equal(Visibility.Collapsed,Find<Button>(actions,"CancelLibraryRecovery").Visibility);
+            Assert.Equal(Visibility.Collapsed,Find<Button>(actions,"LoadMoreGallery").Visibility);
             AssertHeaderGeometry(header,heading,actions,$"scale={scale} zero");
         }
         finally{Call(window,"DisposeWindow");}
@@ -196,7 +221,7 @@ public sealed class NativeResponsiveWaveTests
             var actions=(Panel)window.FindName("GalleryActions");
             var header=(FrameworkElement)window.FindName("GalleryHeader");
             Field(window,"libraryReady",true);Field(window,"loading",false);
-            Field(window,"total",234);Field(window,"offset",100);Field(window,"newest",false);
+            SeedContinuation(window,234,200);Field(window,"newest",false);
             Field(window,"favoritesOnly",true);Field(window,"selectMode",true);
             Call(window,"SetRecoveryBusy",true);Call(window,"BuildHeader");Arrange(root,1440,900);
             var original=actions.Children.Cast<UIElement>().ToArray();
@@ -240,12 +265,13 @@ public sealed class NativeResponsiveWaveTests
                 Assert.Equal("Selected",AutomationProperties.GetItemStatus(favorite));
                 Assert.Equal("Selection mode on",AutomationProperties.GetItemStatus(select));
                 Assert.Equal(Visibility.Visible,cancel.Visibility);
-                Assert.Equal("234 clips",Find<TextBlock>(heading,"GalleryCount").Text);
+                Assert.Equal("200 / 234 clips",Find<TextBlock>(heading,"GalleryCount").Text);
+                Assert.Equal(Visibility.Visible,Find<Button>(actions,"LoadMoreGallery").Visibility);
                 AssertHeaderGeometry(header,heading,actions,target+" return");
             }
             Field(window,"loading",true);Call(window,"BuildHeader");Assert.Equal("Loading\u2026",Find<TextBlock>(heading,"GalleryCount").Text);
             Field(window,"loading",false);Field(window,"backgroundGalleryRefresh",true);Call(window,"BuildHeader");Assert.Equal("Refreshing\u2026",Find<TextBlock>(heading,"GalleryCount").Text);
-            Field(window,"backgroundGalleryRefresh",false);Field(window,"total",0);Call(window,"BuildHeader");
+            Field(window,"backgroundGalleryRefresh",false);SeedContinuation(window,0,0);Call(window,"BuildHeader");
             Assert.Equal("0 clips",Find<TextBlock>(heading,"GalleryCount").Text);
             Assert.Equal(original,actions.Children.Cast<UIElement>().ToArray());
         }
@@ -281,7 +307,8 @@ public sealed class NativeResponsiveWaveTests
             // Real service path over an empty contained index; it must not
             // publish a mutation or replace the rows/header.
             await (Task)typeof(NativeWindow).GetMethod("FindOverlapsAsync",Private)!.Invoke(window,new object?[]{null})!;
-            Assert.Contains("No verified overlapping replay footage found",((TextBlock)window.FindName("ToastText")).Text);
+            Assert.Contains(ShellActivityHistory.Current.Snapshot(),e=>e.Title.Contains("No verified overlapping replay footage found"));
+            Assert.Equal(Visibility.Collapsed,((FrameworkElement)window.FindName("Toast")).Visibility);
             Assert.Same(rows,((ListBox)window.FindName("GalleryList")).ItemsSource);
             Assert.Equal(buttons,actions.Children.Cast<UIElement>().ToArray());
             Assert.Equal(identity,heading.Children.Cast<UIElement>().ToArray());

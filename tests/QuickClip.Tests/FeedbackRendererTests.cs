@@ -61,6 +61,7 @@ public sealed class FeedbackRendererTests
             [ClipEvent.DesktopStarted] = BannerKind.DesktopStarted, [ClipEvent.DesktopStopped] = BannerKind.DesktopStopped,
             [ClipEvent.Failed] = BannerKind.Failed, [ClipEvent.Inactive] = BannerKind.Inactive,
             [ClipEvent.GameStarted] = BannerKind.GameStarted,
+            [ClipEvent.SaveAccepted] = BannerKind.SaveAccepted,
         };
         Assert.Equal(Enum.GetValues<ClipEvent>().Order(), expected.Keys.Order());
         var settings = new AppSettings();
@@ -72,6 +73,14 @@ public sealed class FeedbackRendererTests
         // The titles the host uses for the critical channel and the settings preview.
         Assert.Equal(BannerKind.Interrupted, BannerStyle.KindFor("QuickClip recording interrupted", false));
         Assert.Equal(BannerKind.Recovered, BannerStyle.KindFor("QuickClip recording restored", true));
+        Assert.Equal(BannerKind.Interrupted, BannerStyle.KindFor("Muninn recording interrupted", false));
+        Assert.Equal(BannerKind.Recovered, BannerStyle.KindFor("Muninn recording restored", true));
+        foreach(var kind in new[]{BannerKind.Interrupted,BannerKind.Recovered})
+        {
+            var preview=Assert.IsType<FeedbackEventPreview>(FeedbackEventPreview.For(kind));
+            Assert.StartsWith(AppProfile.Name+" recording ",preview.Title);
+            Assert.Equal(kind,BannerStyle.KindFor(preview.Title,preview.Success));
+        }
         Assert.Equal(BannerKind.Saved, BannerStyle.KindFor("Clip saved (preview)", true));
         Assert.Equal(BannerKind.Failed, BannerStyle.KindFor("Unrecognised", false));
         // Proposed designs are unreachable from any live title.
@@ -91,7 +100,7 @@ public sealed class FeedbackRendererTests
             Assert.True(size.Height >= 48, $"{kind}: {size}");
             Assert.Equal(kind.ToString(), AutomationProperties.GetName(banner));
             Assert.Same(style.Colour, banner.AccentColour);
-            bool problem = kind is BannerKind.Failed or BannerKind.Interrupted or BannerKind.ProposedJobFailed;
+            bool problem = kind is BannerKind.Failed or BannerKind.Interrupted or BannerKind.ProposedJobFailed or BannerKind.CriticalSpace;
             Assert.Equal(problem ? Color.FromArgb(0x73, 255, 107, 107) : Color.FromArgb(0x1A, 255, 255, 255),
                 ((SolidColorBrush)banner.Outline).Color);
             string words = Words(banner);

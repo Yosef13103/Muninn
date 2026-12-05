@@ -81,6 +81,22 @@ internal sealed class EditorReplacement(string journal)
         using var read = new MediaSource(path, actual).OpenVerified();
         ClipDetailsStore.Write(path, details);
     }
+    // Folder moves cannot invalidate the original/edited path of a recovery receipt.
+    internal bool HasFolderMoveDependency(string source, string destination)
+    {
+        var state = LibraryFiles.InspectPath(journal, true);
+        if (state == ClipAvailability.Missing) return false;
+        if (state != ClipAvailability.Available) return true;
+        foreach (string file in Directory.EnumerateFiles(journal, "*.json"))
+        {
+            if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out var id) || Read(id) is not { } receipt)
+                return true;
+            if (new[] { receipt.Original, receipt.Output, receipt.Stage }.Any(p => Paths.Equals(p, source) || Paths.Equals(p, destination)))
+                return true;
+        }
+        return false;
+    }
+
     internal Receipt? Read(Guid id)
     {
         string path = ReceiptPath(id);

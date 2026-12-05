@@ -96,12 +96,24 @@ internal sealed class NativeGameActions
             desktop?"Recording":!s.DesktopCaptureEnabled?"Off":!s.RecordingEnabled?"Master off":"Manual only")
             {DesktopEnabled=s.DesktopCaptureEnabled};
     }
-    internal Task<System.Windows.Media.ImageSource?> GetGalleryArtworkAsync(string game,CancellationToken ct)
+    internal Task<System.Windows.Media.ImageSource?> GetGalleryArtworkAsync(string game,CancellationToken ct,string? exactId=null)
     {
-        // Clip metadata has a label, not a catalogue ID. Never infer artwork from
-        // an ambiguous name or unrelated executable.
-        var matches=Entries.Where(e=>string.Equals(e.DisplayName,game,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        // Gallery may be the first workspace opened; do not depend on the
+        // Games view having populated its artworkEntries cache. An exact ID
+        // never falls back to another game sharing the same display name.
+        var matches=Entries.Where(e=>exactId!=null?e.Id==exactId:
+            string.Equals(e.DisplayName,game,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
         return matches.Length==1?artwork.GetAsync(matches[0],32,ct):Task.FromResult<System.Windows.Media.ImageSource?>(null);
+    }
+    internal static string DescribeSaveLocation(string id,string gameName,AppSettings settings)
+    {
+        try
+        {
+            return Library.RecordingCollections.PreviewSaveDirectory(settings,gameName,
+                settings.RecordingCollections?.GetValueOrDefault(id)?.SaveSubfolder);
+        }
+        catch(Exception ex)when(ex is ArgumentException||Library.LibraryFiles.IsAccessError(ex))
+        {return "Unavailable: "+ex.Message;}
     }
     internal Task<System.Windows.Media.ImageSource?> GetArtworkAsync(string id,CancellationToken ct)
     {
@@ -130,7 +142,8 @@ internal sealed class NativeGameActions
                 }).ToArray(),artwork.HasOverride(entry))
         {
             CanEditProfile=loaded.CanEdit&&row is {Enabled:true,ProfileKey:{} key}&&!claimed.Contains(key),
-            CanAssignProfile=loaded.CanEdit&&row!=null
+            CanAssignProfile=loaded.CanEdit&&row!=null,
+            SaveLocation=DescribeSaveLocation(entry.Id,entry.DisplayName,AppSettings.Current)
         };
     }
     private static NativeGameProfileChoice[] ProfileChoices(CatalogEntry entry,GameProfileDocument document,IReadOnlySet<string> claimed)
@@ -336,7 +349,7 @@ internal sealed class NativeGameActions
                 case NativeGameCommandKind.SetAutoScan:
                 {
                     if(!bool.TryParse(command.Value,out var enabled))throw new ArgumentException("Invalid discovery preference.");
-                    var state=State;Commit(state,state with{AutoScan=enabled});
+                    var state=State;Commit(state,StoreDiscoveryPreferences.SetAutoScan(state,enabled));
                     if(enabled)await GameCatalogRuntime.Discovery.RequestAsync();
                     message="Automatic discovery updated.";break;
                 }
@@ -381,7 +394,7 @@ internal sealed class NativeGameActions
                     var s=AppSettings.Current;
                     bool accepted=sessionOnly
                         ? Recorder.TryChangeDesktopPolicy(s,enabled,value=>s.TrySave(desktopCaptureEnabled:value),()=>{})
-                        : App.Host is {} host && await host.RequestDesktopCaptureEnabledAsync(enabled);
+                        : App.Host is {} host && await host.RequestPersistentDesktopAsync(enabled);
                     if(!accepted)throw new IOException("Could not confirm desktop recording preference. Previous policy retained.");
                     message="Desktop capture preference updated.";break;
                 }
@@ -430,6 +443,15 @@ internal sealed class NativeGameActions
                 case NativeGameCommandKind.EditProfile:
                     if(!await EditProfileAsync(command.Id,command.Value))return new(false,"Cancelled.");
                     message="Recording profile saved.";break;
+                case NativeGameCommandKind.EditSaveLocation:
+                {
+                    var entry = Required(command.Id);
+                    if (owner is not NativeWindow host)
+                        throw new InvalidOperationException("Save location editing needs the native window.");
+                    if (!await host.EditGameSaveLocationAsync(entry.Id, entry.DisplayName)) return new(false, "Cancelled.");
+                    message = "Save location updated for new recordings.";
+                    break;
+                }
                 default:throw new ArgumentOutOfRangeException(nameof(command));
             }
             await refresh();

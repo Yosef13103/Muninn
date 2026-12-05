@@ -17,9 +17,61 @@ internal sealed class ObsPrivateInitLayout : IDisposable
     private readonly List<FileStream> sentinels = [];
     private DirectoryInfo? cache;
     private byte[]? originalAcl;
+    private string? moduleLocalCwd;
     private bool disposed;
     internal string CachePath => cache!.FullName;
     internal string TempPath => Path.Combine(CachePath, ".temp");
+
+    internal static ObsPrivateInitLayout PrepareModuleLocal(string scratch, string runtime)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        if (identity.User == null || new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
+            throw new IOException("Module-local OBS requires an unelevated user.");
+
+        var cwd = new DirectoryInfo(scratch);
+        var root = cwd.Parent?.Parent;
+        if (root == null || cwd.Name != "cwd" || cwd.Parent?.Name != "host" ||
+            !root.Name.StartsWith("obs-init-", StringComparison.Ordinal) ||
+            !Guid.TryParseExact(root.Name[9..], "N", out _) ||
+            Path.GetPathRoot(scratch) is not { Length: 3 } ||
+            Path.Combine(root.FullName, "data", "obs-plugins", "win-capture", "graphics-hook64.dll").Length >= 260)
+            throw new IOException("Module-local OBS scratch path is invalid.");
+
+        var result = new ObsPrivateInitLayout { moduleLocalCwd = cwd.FullName };
+        try
+        {
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string directory in new[] { cwd.FullName, AppContext.BaseDirectory,
+                Path.Combine(runtime, "bin", "64bit"), Path.Combine(runtime, "obs-plugins", "64bit"),
+                Path.Combine(runtime, "data", "libobs"), Path.Combine(runtime, "data", "obs-plugins", "win-capture") })
+            {
+                for (DirectoryInfo? ancestor = new(directory); ancestor != null; ancestor = ancestor.Parent)
+                    if (paths.Add(ancestor.FullName)) result.directories.Add(PinDirectory(ancestor.FullName));
+            }
+
+            if (Directory.EnumerateFileSystemEntries(scratch).Any())
+                throw new IOException("Module-local OBS scratch is not fresh.");
+            foreach (string path in new[] { Path.Combine(root.FullName, "data"), Path.Combine(scratch, "data") })
+                result.sentinels.Add(new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read));
+
+            result.RequireModuleLocal();
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
+    }
+
+    internal void RequireModuleLocal()
+    {
+        if (disposed || !string.Equals(moduleLocalCwd, Path.TrimEndingDirectorySeparator(Environment.CurrentDirectory),
+                StringComparison.OrdinalIgnoreCase) || directories.Any(h => h.IsClosed || h.IsInvalid) ||
+            sentinels.Count != 2 || sentinels.Any(s => s.SafeFileHandle.IsClosed || s.SafeFileHandle.IsInvalid ||
+                (File.GetAttributes(s.Name) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0))
+            throw new IOException("Module-local OBS layout changed.");
+    }
 
     internal static ObsPrivateInitLayout Prepare(string scratch)
     {

@@ -8,6 +8,36 @@ namespace QuickClip.Library;
 internal sealed record RecordingCollectionRoute(Guid? ExplicitFolder = null,
     CatalogEntry? VerifiedGame = null, string? RelatedTitleId = null);
 
+/// <summary>One optional lookup can outlive its caller's short wait for metadata.</summary>
+internal sealed class RecordingCollectionLookup(TimeSpan waitBudget)
+{
+    private int _running;
+
+    internal async Task<Guid?> ResolveAsync(Func<CancellationToken, Task<Guid?>> lookup)
+    {
+        if (Interlocked.CompareExchange(ref _running, 1, 0) != 0) return null;
+        var pending = Task.Run(async () =>
+        {
+            using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try { return await lookup(lifetime.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return null; }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Log.Essential(DiagnosticCategory.Library,
+                    $"Recording folder lookup failed ({ex.GetType().Name}).");
+                return null;
+            }
+            finally { Volatile.Write(ref _running, 0); }
+        });
+        try { return await pending.WaitAsync(waitBudget).ConfigureAwait(false); }
+        catch (TimeoutException)
+        {
+            Log.Event(DiagnosticCategory.Library, "Recording folder lookup exceeded the replay save budget.");
+            return null;
+        }
+    }
+}
+
 internal static partial class RecordingCollections
 {
     internal static RecordingCollectionRoute CaptureRoute(AppSettings settings, string? gameId,

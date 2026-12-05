@@ -6,20 +6,20 @@ namespace QuickClip.Recording;
 
 internal sealed partial class Recorder
 {
-    internal Task<bool> SetRecordingFolderAsync(string expected, string folder) => Task.Run(() =>
+    internal Task<bool> SetRecordingFolderAsync(string expected, string folder, bool keepPrevious = true) => Task.Run(() =>
     {
         lock (_gate)
         {
             if (!AppProfile.IsPersonal || AppSettings.SaveDisabled) return false;
-            return TryChangeRecordingFolder(AppSettings.Current, folder, s => s.TrySave(), expected);
+            return TryChangeRecordingFolder(AppSettings.Current, folder, s => s.TrySave(), expected, keepPrevious);
         }
     });
 
     internal static bool TryChangeRecordingFolder(AppSettings settings, string folder, Func<AppSettings, bool> save,
-        string? expected = null)
+        string? expected = null, bool keepPrevious = true)
     {
         if (expected != null && !SavedRecordingFolders.Paths.Equals(expected, settings.ClipsFolder)) return false;
-        var plan = SavedRecordingFolders.PlanChange(settings, folder);
+        var plan = SavedRecordingFolders.PlanChange(settings, folder, keepPrevious);
         if (SavedRecordingFolders.Paths.Equals(settings.ClipsFolder, plan.Destination)) return true;
         if (SettingsView.CheckDestination(plan.Destination) is not null) return false;
         var previous = (settings.ClipsFolder, settings.AdditionalClipSources);
@@ -34,6 +34,35 @@ internal sealed partial class Recorder
             throw;
         }
         (settings.ClipsFolder, settings.AdditionalClipSources) = previous;
+        return false;
+    }
+
+    internal Task<bool> RemoveRecordingSourceAsync(string expected, string source) => Task.Run(() =>
+    {
+        lock (_gate)
+        {
+            if (!AppProfile.IsPersonal || AppSettings.SaveDisabled) return false;
+            return TryRemoveRecordingSource(AppSettings.Current, source, s => s.TrySave(), expected);
+        }
+    });
+
+    internal static bool TryRemoveRecordingSource(AppSettings settings, string source, Func<AppSettings,bool> save, string expected)
+    {
+        if (!SavedRecordingFolders.Paths.Equals(expected, settings.ClipsFolder)) return false;
+        var sources = SavedRecordingFolders.Additional(settings);
+        if (!sources.Contains(source, SavedRecordingFolders.Paths)) return false;
+        var before = settings.AdditionalClipSources;
+        try
+        {
+            settings.AdditionalClipSources = sources.Where(path => !SavedRecordingFolders.Paths.Equals(path, source)).ToArray();
+            if (save(settings)) return true;
+        }
+        catch
+        {
+            settings.AdditionalClipSources = before;
+            throw;
+        }
+        settings.AdditionalClipSources = before;
         return false;
     }
 

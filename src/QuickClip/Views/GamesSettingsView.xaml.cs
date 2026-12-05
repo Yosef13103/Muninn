@@ -364,7 +364,7 @@ public partial class GamesSettingsView : UserControl
 
     private async void AutoScan_Click(object sender, RoutedEventArgs e)
     {
-        SetState(State with { AutoScan = AutoScan.IsChecked == true });
+        SetState(StoreDiscoveryPreferences.SetAutoScan(State, AutoScan.IsChecked == true));
         if (State.AutoScan) await Discovery.RequestAsync();
     }
 

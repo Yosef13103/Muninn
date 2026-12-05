@@ -20,6 +20,7 @@ internal sealed class ReplayAutoConsolidation(
         /// no manifest file exists and the media is never parsed as one.
         /// </summary>
         internal bool IsStandard { get; init; }
+        internal bool Desktop { get; init; }
     }
 
     internal static bool IsCandidatePath(string path) =>
@@ -32,14 +33,18 @@ internal sealed class ReplayAutoConsolidation(
         internal List<Save> Saves { get; } = [first];
         internal long Version { get; } = version;
         internal ReplayOverlapService.Published? Previous { get; set; }
+        internal bool DeferredForBudget { get; set; }
+        internal bool ViewerBusy { get; set; }
+        internal bool Ended { get; set; }
+        internal Guid Session => Saves[0].Manifest.Session;
 
         internal bool CanAdd(Save next)
         {
             var first = Saves[0];
             long last = Saves.Max(save => save.Manifest.LastUs);
-            int countLimit = first.IsStandard && first.Mode == ReplayOverlapMode.ExtendPrevious
+            int countLimit = first.IsStandard && first.Mode == ReplayOverlapMode.ExtendPrevious && !DeferredForBudget
                 ? ReplayOverlapService.MaxLiveStandardClips : ReplayOverlap.MaxClips;
-            return Saves.Count < countLimit && !Saves.Any(save => save.Media == next.Media) && first.IsStandard == next.IsStandard &&
+            return Saves.Count < countLimit && !Saves.Any(save => save.Media == next.Media) && first.IsStandard == next.IsStandard && first.Desktop == next.Desktop &&
                 first.Manifest.Session == next.Manifest.Session && first.Manifest.Epoch == next.Manifest.Epoch &&
                 first.Mode == next.Mode && first.Limit == next.Limit &&
                 SavedRecordingFolders.Paths.Equals(first.Root, next.Root) &&
@@ -60,10 +65,10 @@ internal sealed class ReplayAutoConsolidation(
     }
 
     private sealed record StandardAdmission(MediaSource Media, ClipDetails Details,
-        ReplayOverlapMode Mode, int Limit, string Root, CancellationToken Cancellation);
+        ReplayOverlapMode Mode, int Limit, string Root, CancellationToken Cancellation, bool Desktop);
 
     private sealed record Work(Guid Session, Save? Clip, long Version, bool End, StandardAdmission? Standard = null,
-        bool Abort = false);
+        bool Abort = false, bool ViewerReleased = false);
     private readonly object _queueGate = new();
     private readonly object _publicationGate = new();
     private readonly Queue<Work> _queue = new();
@@ -74,20 +79,26 @@ internal sealed class ReplayAutoConsolidation(
     private long _retiredBefore;
     private bool _resetRequested;
     private bool _stopped;
+    private bool _viewerReleaseQueued;
     private Guid _session;
     private Group? _pending;
     private readonly List<Group> _deferred = [];
+    private readonly List<Group> _viewerDeferred = [];
 
     internal long Version => Interlocked.Read(ref _version);
     internal Func<IReadOnlyList<MediaSource>, CancellationToken, Task<bool>>? ReleaseViewersAsync { get; set; }
     internal event Action<string>? Combined;
+
+    // A UI caller may signal this after releasing playback and settling its transition.
+    // One queued signal serves all deferred groups. There is no polling or scheduled retry.
+    internal void NotifyViewerReleased() => Enqueue(new(Guid.Empty, null, Version, false, ViewerReleased: true));
 
     internal void Saved(Save save, long version) => Enqueue(new(save.Manifest.Session, save, version, false));
 
     // The recorder enqueues the durable save before End under its session gate.
     // Catalog admission runs here on the queue worker, never under the capture gate.
     internal void SavedStandard(Guid session, MediaSource media, ClipDetails details,
-        ReplayOverlapMode mode, int limit, string root, long version, CancellationToken cancellation = default)
+        ReplayOverlapMode mode, int limit, string root, long version, CancellationToken cancellation = default, bool desktop = false)
     {
         if (session == Guid.Empty) return;
         if (mode is not (ReplayOverlapMode.ExtendPrevious or ReplayOverlapMode.CombineAfterRecording) || details.RecordingSessionId != session)
@@ -95,7 +106,7 @@ internal sealed class ReplayAutoConsolidation(
             Break(session, version);
             return;
         }
-        Enqueue(new(session, null, version, false, new(media, details, mode, limit, root, cancellation)));
+        Enqueue(new(session, null, version, false, new(media, details, mode, limit, root, cancellation, desktop)));
     }
     internal void Break(Guid session, long version) => Enqueue(new(session, null, version, false));
     internal void End(Guid session)
@@ -114,8 +125,8 @@ internal sealed class ReplayAutoConsolidation(
 
     long IReplayAdmissionQueue.Version => Version;
     void IReplayAdmissionQueue.SavedStandard(Guid session, MediaSource media, ClipDetails details,
-        ReplayOverlapMode mode, int limit, string root, long version, CancellationToken cancellation) =>
-        SavedStandard(session, media, details, mode, limit, root, version, cancellation);
+        ReplayOverlapMode mode, int limit, string root, long version, CancellationToken cancellation, bool desktop) =>
+        SavedStandard(session, media, details, mode, limit, root, version, cancellation, desktop);
     void IReplayAdmissionQueue.Break(Guid session, long version) => Break(session, version);
     void IReplayAdmissionQueue.End(Guid session) => End(session);
     void IReplayAdmissionQueue.Abort(Guid session) => Abort(session);
@@ -156,10 +167,16 @@ internal sealed class ReplayAutoConsolidation(
         lock (_queueGate)
         {
             if (_stopped) return;
+            if (work.ViewerReleased)
+            {
+                if (_viewerReleaseQueued || _queue.Count >= ReplayOverlap.MaxClips) return;
+                _viewerReleaseQueued = true;
+            }
             if (_queue.Count >= ReplayOverlap.MaxClips)
             {
                 // Fail open to independent saves during an unusually large backlog.
                 _queue.Clear();
+                _viewerReleaseQueued = false;
                 _resetRequested = true;
                 return;
             }
@@ -177,7 +194,8 @@ internal sealed class ReplayAutoConsolidation(
             {
                 if (_resetRequested)
                 {
-                    Clear();
+                    ClearSession();
+                    _viewerDeferred.Clear();
                     _resetRequested = false;
                 }
                 if (!_queue.TryDequeue(out work!))
@@ -185,11 +203,12 @@ internal sealed class ReplayAutoConsolidation(
                     _worker = null;
                     return;
                 }
+                if (work.ViewerReleased) _viewerReleaseQueued = false;
             }
             try { await ProcessAsync(work, _shutdown.Token).ConfigureAwait(false); }
             catch (Exception ex)
             {
-                Clear();
+                ClearSession();
                 if (ex is not OperationCanceledException)
                     Log.Failure(DiagnosticCategory.Library, "Automatic replay combination left clips separate", ex);
             }
@@ -199,6 +218,21 @@ internal sealed class ReplayAutoConsolidation(
     private async Task ProcessAsync(Work work, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        if (work.ViewerReleased)
+        {
+            if (_pending is { ViewerBusy: true } pending &&
+                !await TryCombineAsync(pending, token).ConfigureAwait(false) &&
+                !pending.ViewerBusy && !pending.DeferredForBudget)
+                _pending = new(pending.Saves[^1], pending.Version);
+            await RetryViewerGroupsAsync(token).ConfigureAwait(false);
+            return;
+        }
+        if (work.Abort)
+        {
+            _viewerDeferred.RemoveAll(group => !group.Ended && group.Session == work.Session);
+            if (_session == work.Session) ClearSession();
+            return;
+        }
         if (work.Standard is { } standard)
         {
             Save? admitted = null;
@@ -208,10 +242,12 @@ internal sealed class ReplayAutoConsolidation(
                 using var admissionLifetime = CancellationTokenSource.CreateLinkedTokenSource(token, standard.Cancellation);
                 try
                 {
+                    await ReplayDiskAdmission.Current.WaitForBackgroundAsync(standard.Root,
+                        "automatic replay indexing", admissionLifetime.Token).ConfigureAwait(false);
                     admitted = await service().AdmitStandardAsync(standard.Media, standard.Details, standard.Mode,
                         standard.Limit, standard.Root, admissionLifetime.Token).ConfigureAwait(false);
                     if (admitted != null)
-                        admitted = admitted with { Cancellation = standard.Cancellation };
+                        admitted = admitted with { Cancellation = standard.Cancellation, Desktop = standard.Desktop };
                 }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested &&
                     standard.Cancellation.IsCancellationRequested) { }
@@ -222,40 +258,57 @@ internal sealed class ReplayAutoConsolidation(
         }
         if (work.Clip is not { } next)
         {
-            if (_session != work.Session) return;
-            if (work.Abort)
-            {
-                Clear();
-                return;
-            }
+            bool current = _session == work.Session;
+            if (!current && !work.End) return;
             if (!work.End)
             {
-                _pending = null;
+                if (_pending is { ViewerBusy: true }) RetirePending();
+                else _pending = null;
                 return;
             }
-            RetirePending();
-            var groups = _deferred.ToArray();
-            Clear();
+            if (!current && !_viewerDeferred.Any(group => group.Session == work.Session)) return;
+            Group[] groups = [];
+            if (current)
+            {
+                RetirePending();
+                groups = _deferred.ToArray();
+                ClearSession();
+            }
+            foreach (var group in _viewerDeferred.Where(group => group.Session == work.Session))
+                group.Ended = true;
+            await RetryViewerGroupsAsync(token, work.Session).ConfigureAwait(false);
             foreach (var group in groups)
+            {
+                group.Ended = true;
                 await TryCombineAsync(group, token).ConfigureAwait(false);
+                if (group.ViewerBusy) KeepViewerGroup(group);
+            }
+            // Keep proof inputs during live extension. Once this session has
+            // successfully stopped its published combinations can expire.
+            if (!_viewerDeferred.Any(group => group.Session == work.Session))
+                await service().CleanupDueAsync(settings(), token, session: work.Session).ConfigureAwait(false);
             return;
         }
 
         if (_session != work.Session)
         {
-            Clear();
+            if (_pending is { ViewerBusy: true }) RetirePending();
+            ClearSession();
             _session = work.Session;
         }
         if (WasInvalidated(work.Version, [next.Media.Path]) || !Eligible(next))
         {
-            Clear();
+            if (_pending is { ViewerBusy: true }) RetirePending();
+            ClearSession();
             return;
         }
         if (!await service().IndexRecordedAsync(next, settings(), token).ConfigureAwait(false))
         {
-            Clear();
+            if (_pending is { ViewerBusy: true }) RetirePending();
+            ClearSession();
             return;
         }
+        await RetryViewerGroupsAsync(token).ConfigureAwait(false);
         if (_pending is { } previous && !WasInvalidated(previous.Version, Paths(previous)))
         {
             try { previous.Verify(); }
@@ -268,11 +321,13 @@ internal sealed class ReplayAutoConsolidation(
             if (previous.CanAdd(next))
             {
                 previous.Saves.Add(next);
-                if (next.Mode == ReplayOverlapMode.ExtendPrevious &&
-                    !await TryCombineAsync(previous, token).ConfigureAwait(false))
+                if (next.Mode == ReplayOverlapMode.ExtendPrevious && !previous.DeferredForBudget &&
+                    !await TryCombineAsync(previous, token).ConfigureAwait(false) &&
+                    !previous.ViewerBusy && !previous.DeferredForBudget)
                     _pending = new(next, work.Version);
                 return;
             }
+            if (previous.ViewerBusy) await TryCombineAsync(previous, token).ConfigureAwait(false);
             RetirePending();
         }
         _pending = new(next, work.Version);
@@ -280,26 +335,63 @@ internal sealed class ReplayAutoConsolidation(
 
     private void RetirePending()
     {
-        if (_pending is { Saves.Count: > 1 } group &&
-            group.Saves[0].Mode == ReplayOverlapMode.CombineAfterRecording &&
+        if (_pending is { ViewerBusy: true } busy) KeepViewerGroup(busy);
+        else if (_pending is { Saves.Count: > 1 } group &&
+            (group.Saves[0].Mode == ReplayOverlapMode.CombineAfterRecording || group.DeferredForBudget) &&
             _deferred.Sum(pending => pending.Saves.Count) + group.Saves.Count <= ReplayOverlap.MaxClips)
             _deferred.Add(group);
         _pending = null;
     }
 
+    private void KeepViewerGroup(Group group)
+    {
+        const int maxViewerGroups = 4;
+        // The oldest excess group settles as independent, durable media.
+        while (_viewerDeferred.Count >= maxViewerGroups ||
+            _viewerDeferred.Sum(pending => pending.Saves.Count) + group.Saves.Count > ReplayOverlap.MaxClips)
+            _viewerDeferred.RemoveAt(0);
+        _viewerDeferred.Add(group);
+    }
+
+    private async Task RetryViewerGroupsAsync(CancellationToken token, Guid? ending = null)
+    {
+        foreach (var group in _viewerDeferred.ToArray())
+        {
+            if (ending.HasValue && group.Session != ending) continue;
+            await TryCombineAsync(group, token).ConfigureAwait(false);
+            if (group.ViewerBusy) continue;
+            _viewerDeferred.Remove(group);
+            if (group.Ended && !ending.HasValue && !_viewerDeferred.Any(other => other.Session == group.Session))
+                await service().CleanupDueAsync(settings(), token, session: group.Session).ConfigureAwait(false);
+        }
+    }
+
     private async Task<bool> TryCombineAsync(Group group, CancellationToken shutdown)
     {
+        group.ViewerBusy = false;
         var first = group.Saves[0];
         var paths = Paths(group).ToArray();
         if (WasInvalidated(group.Version, paths) || group.Saves.Any(save => !Eligible(save))) return false;
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(
             group.Saves.Select(save => save.Cancellation).Append(shutdown).ToArray());
-        bool liveStandard = first.IsStandard && first.Mode == ReplayOverlapMode.ExtendPrevious;
+        try
+        {
+            await ReplayDiskAdmission.Current.WaitForBackgroundAsync(first.Root,
+                "automatic replay combination", lifetime.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!shutdown.IsCancellationRequested) { return false; }
+        bool liveStandard = first.IsStandard && first.Mode == ReplayOverlapMode.ExtendPrevious &&
+            !group.DeferredForBudget && !group.Ended;
+        bool BudgetRefused()
+        {
+            group.DeferredForBudget = true;
+            return false;
+        }
         if (liveStandard)
         {
-            if (!ReplayOverlapService.WithinLiveStandardMediaBudget(group.Saves.Select(save => save.Media.Stamp.Bytes)))
-                return false;
-            lifetime.CancelAfter(ReplayOverlapService.LiveStandardDeadline);
+            if (ReplayOverlapService.LiveStandardDeadline(group.Saves.Select(save => save.Media.Stamp.Bytes)) is not { } budget)
+                return BudgetRefused();
+            lifetime.CancelAfter(budget);
         }
         var token = lifetime.Token;
         try
@@ -307,19 +399,25 @@ internal sealed class ReplayAutoConsolidation(
             group.Verify();
             var replay = service();
             var selection = await replay.ReadRecordedAsync(group.Saves, token, group.Previous).ConfigureAwait(false);
-            if (liveStandard && !ReplayOverlapService.WithinLiveStandardBudget(selection)) return false;
+            if (liveStandard && !ReplayOverlapService.WithinLiveStandardBudget(selection)) return BudgetRefused();
             if (WasInvalidated(group.Version, paths)) return false;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(SaveDeadline.Duration + TimeSpan.FromSeconds(2));
             var affected = selection.Clips.Select(clip => clip.Media).ToList();
             if (group.Previous is { } previous) affected.Add(previous.Media);
-            if (ReleaseViewersAsync is { } release &&
-                !await release(affected, deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false))
-                return false;
-            if (WasInvalidated(group.Version, paths)) return false;
-            // Draft/metadata autosave may have changed the catalog revision.
-            selection = await replay.ReadRecordedAsync(group.Saves, token, group.Previous).ConfigureAwait(false);
-            if (liveStandard && !ReplayOverlapService.WithinLiveStandardBudget(selection)) return false;
+            if (ReleaseViewersAsync is { } release)
+            {
+                if (!await release(affected, deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false))
+                {
+                    group.ViewerBusy = true;
+                    Log.Event(DiagnosticCategory.Library, "Automatic replay combination deferred while playback is busy");
+                    return false;
+                }
+                if (WasInvalidated(group.Version, paths)) return false;
+                // Draft/metadata autosave may have changed the catalog revision.
+                selection = await replay.ReadRecordedAsync(group.Saves, token, group.Previous).ConfigureAwait(false);
+                if (liveStandard && !ReplayOverlapService.WithinLiveStandardBudget(selection)) return BudgetRefused();
+            }
             paths = paths.Concat(selection.Clips.Select(c=>c.Media.Path)).Distinct(SavedRecordingFolders.Paths).ToArray();
             if (WasInvalidated(group.Version, paths)) return false;
             var result = await replay.CombineRecordedAsync(selection, group.Previous, settings(), first.Limit,
@@ -367,7 +465,7 @@ internal sealed class ReplayAutoConsolidation(
             SavedRecordingFolders.ContainsMedia(current, save.Media.Path);
     }
 
-    private void Clear()
+    private void ClearSession()
     {
         _session = Guid.Empty;
         _pending = null;
@@ -394,6 +492,7 @@ internal sealed class ReplayAutoConsolidation(
             {
                 _stopped = true;
                 _queue.Clear();
+                _viewerReleaseQueued = false;
             }
             Reset();
             _ = _shutdown.CancelAsync();

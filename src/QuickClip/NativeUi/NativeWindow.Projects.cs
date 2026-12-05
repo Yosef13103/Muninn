@@ -56,7 +56,7 @@ public partial class NativeWindow
                 Project? project=null;ProjectWorkspace? workspace=null;
                 CancellationTokenSource? operation=null;int armed=-1;
                 NativeProjectClipChooser? chooser=null;
-                bool presentingMembers=false,loadingProjects=false,changingRoot=false;
+                bool presentingMembers=false,loadingProjects=false,changingRoot=false,reordering=false;
                 Action updateDismiss=()=>{},updateFooter=()=>{};
                 bool Dirty()=>name.Text!=(project?.Name??"");
                 bool CanNavigate()
@@ -67,6 +67,7 @@ public partial class NativeWindow
                 void ResetDraft(){name.Text=project?.Name??"";Disarm();updateDismiss();}
                 name.TextChanged+=(_,_)=>updateDismiss();
                 preview.CurrentChanged+=index=>{
+                    if(reordering)return;
                     presentingMembers=true;
                     try{if(index>=0&&index<members.Items.Count)members.SelectedIndex=index;}
                     finally{presentingMembers=false;}
@@ -180,7 +181,7 @@ public partial class NativeWindow
                 };
                 members.SelectionChanged+=(_,_)=>{
                     Disarm();
-                    if(!presentingMembers&&!overlay.Busy)preview.Select(members.SelectedIndex);
+                    if(!reordering&&!presentingMembers&&!overlay.Busy)preview.Select(members.SelectedIndex);
                 };
                 Append(actions,Btn("Create project",async()=>await Perform(ct=>{
                     if(workspace==null)return Task.CompletedTask;
@@ -243,13 +244,35 @@ public partial class NativeWindow
                     if(to>=0&&to<project.Clips.Count){workspace.Move(project,from,to);Present(to);status.Text="Order saved.";}
                     return Task.CompletedTask;
                 });
-                Append(editActions,Btn("Move up",async()=>await Move(-1),null,"GhostButton",32,"ProjectMoveUp"));
-                Append(editActions,Btn("Move down",async()=>await Move(1),null,"GhostButton",32,"ProjectMoveDown"),6);
-                Append(editActions,Btn("Remove clip…",()=>{
+                Project? dragProject = null;
+                string[] originalOrder = [];
+                NativeLiveReorder.Attach(members, () =>
+                {
+                    reordering = true;
+                    dragProject = project;
+                    originalOrder = project!.Clips.ToArray();
+                }, (from, to) =>
+                {
+                    if (project != dragProject || !project!.Clips.SequenceEqual(originalOrder) || workspace == null) return;
+                    _ = Perform(ct =>
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        workspace.Move(project, from, to);
+                        Present(to);
+                        status.Text = "Order saved.";
+                        return Task.CompletedTask;
+                    });
+                }, _ => reordering = false, () => project != null && workspace != null && !overlay.Busy && !Dirty());
+                NativeLiveReorder.KeyboardMove(members, async delta => await Move(delta));
+                Append(editActions, NativeLiveReorder.IconAction(
+                    Btn("Move up",async()=>await Move(-1),null,"GhostButton",32,"ProjectMoveUp"), "↑", "Move selected clip up"));
+                Append(editActions, NativeLiveReorder.IconAction(
+                    Btn("Move down",async()=>await Move(1),null,"GhostButton",32,"ProjectMoveDown"), "↓", "Move selected clip down"), 6);
+                Append(editActions, NativeLiveReorder.IconAction(Btn("Remove clip…",()=>{
                     if(project==null||members.SelectedIndex<0)return;
                     armed=members.SelectedIndex;warning.Text="Remove this member from the project order? Its file is retained in the project folder, and the original library clip is unchanged.";
                     confirm.Visibility=Visibility.Visible;
-                },null,"GhostButton",32,"ProjectRemoveClip"),6);
+                },null,"GhostButton",32,"ProjectRemoveClip"), "✕", "Remove selected project clip…", true), 6);
                 Append(confirmActions,Btn("Keep clip",Disarm));
                 Append(confirmActions,Btn("Confirm removal",async()=>await Perform(ct=>{
                     if(project==null||workspace==null||armed<0||armed!=members.SelectedIndex)return Task.CompletedTask;
@@ -274,7 +297,9 @@ public partial class NativeWindow
                 }),null,"GhostButton",32,"ProjectClearMusic"),6);
                 var export=Btn("Export MP4",async()=>await Perform(ct=>{
                     if(project==null||workspace==null){status.Text="Open a project first.";return Task.CompletedTask;}
+                    var afterExport=AppSettings.Current.NativeAfterExport;
                     var job=session.ExportProject(workspace,project,software.IsChecked==true,ct);
+                    if(afterExport!=AppSettings.ExportNothing)_=CompleteExportActionAsync([job],afterExport);
                     status.Text="Project export queued. Follow progress and cancel in Jobs.";
                     return Task.CompletedTask;
                 }),null,"PrimaryButton",32,"ProjectExport");Append(footer,export);

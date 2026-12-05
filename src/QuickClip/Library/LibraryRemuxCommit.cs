@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Security.Cryptography;
 using QuickClip.Gallery;
 using QuickClip.Media;
 using QuickClip.Recording;
@@ -9,7 +10,8 @@ namespace QuickClip.Library;
 internal sealed partial class LibraryIndex
 {
     internal async Task<string> CommitRemuxAsync(RemuxCandidate item, MediaRemux.StagedRemux stage,
-        ReplaySegmentCatalog catalog, Func<AppSettings> settings, CancellationToken token, Action? beforeCommit = null)
+        ReplaySegmentCatalog catalog, Func<AppSettings> settings, CancellationToken token, Action? beforeCommit = null,
+        MediaJobContext? publication = null)
     {
         MediaRemuxProof.Receipt? proofReceipt = null;
         if (item.Proof is { } admission)
@@ -36,7 +38,7 @@ internal sealed partial class LibraryIndex
             string id = Id(item.ClipId);
             var details=ReadRemuxDetails(db,tx,id,source.Path);
             using var publicParent = LibraryFiles.OpenSafeDirectory(Path.GetDirectoryName(source.Path)!);
-            string storage = ReplayStorageJournal.PrepareDirectory(root.Directory);
+            string storage = ReplayStorageJournal.PrepareManagedDirectory(root.Directory);
             using var pinned = LibraryFiles.OpenSafeDirectory(storage);
             string scratch = Path.Combine(storage, ".quickclip-tmp-" + Guid.NewGuid().ToString("N") + ".mp4");
             string physicalScratch = Path.Combine(LibraryFiles.StablePath(pinned), Path.GetFileName(scratch));
@@ -50,17 +52,19 @@ internal sealed partial class LibraryIndex
                 using (var output = new FileStream(physicalScratch, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
                 {
                     created = LibraryFiles.ReadStamp(output.SafeFileHandle);
+                    using var copiedHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                     byte[] buffer = new byte[1024 * 1024];
                     int count;
                     while ((count = input.Read(buffer)) != 0)
                     {
                         cancellation.ThrowIfCancellationRequested();
                         output.Write(buffer, 0, count);
+                        copiedHash.AppendData(buffer, 0, count);
                     }
                     output.Flush(flushToDisk: true);
                     var stamp = LibraryFiles.ReadStamp(output.SafeFileHandle);
                     transfer = new(scratch, stamp);
-                    if (LibraryFiles.HashMedia(output.SafeFileHandle, cancellation) != stage.Sha256 ||
+                    if (Convert.ToHexString(copiedHash.GetHashAndReset()) != stage.Sha256 ||
                         stamp.Bytes != stage.Output.Stamp.Bytes)
                         throw new LibraryConflictException("The durable MP4 copy differs from the verified stage.");
                 }
@@ -94,6 +98,8 @@ internal sealed partial class LibraryIndex
                     ("$output", destination), ("$after", JsonSerializer.Serialize(stamp2)), ("$outputHash", stage.Sha256),
                     ("$key", LibraryFiles.PathKey(destination)), ("$identity", stamp2.Identity), ("$created", stamp2.Created),
                     ("$modified", stamp2.Modified), ("$bytes", stamp2.Bytes), ("$root", Id(root.Id)));
+                Execute(db, tx, "UPDATE physical_folder_tags SET current_path=$new WHERE clip_id=$id AND current_path=$old;",
+                    ("$new", destination), ("$id", id), ("$old", source.Path));
                 if (proofReceipt != null)
                     Execute(db, tx, """
                         INSERT INTO remux_proof_bindings(operation_id,source_id,receipt) VALUES($operation,$source,$receipt);
@@ -123,7 +129,11 @@ internal sealed partial class LibraryIndex
                     throw new LibraryConflictException("The recording folder changed during remux.");
                 if (proofReceipt != null && LibraryFiles.HashMedia(proofRead!, cancellation) != proofReceipt.ProofSha256)
                     throw new LibraryConflictException("The replay proof changed before commit.");
+                // Bind queue completion to the verified final file while it is
+                // still pinned. A later path occupant must never become success.
+                var committed = new MediaSource(destination, LibraryFiles.ReadStamp(finalRead));
                 tx.Commit();
+                publication?.Published(committed);
                 return destination;
             }
             finally

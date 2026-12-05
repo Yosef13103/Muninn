@@ -294,7 +294,7 @@ public partial class App : Application
     {
         try
         {
-            if (!AppProfile.IsPersonal || Updates.Updater.Repository != Updates.Updater.PersonalRepository)
+            if (!AppProfile.IsPersonal || Updates.Updater.Repository != Updates.MuninnReleaseFeed.Repository)
                 throw new InvalidOperationException("Expected the Personal profile with its own release repository.");
             if (!CaptureEngine.IsAvailable || !Deps.HasLibMpv)
                 throw new InvalidOperationException("QuickClipCapture.dll and libmpv-2.dll must be bundled.");

@@ -35,6 +35,45 @@ public sealed class WebEditorExportTests(MediaFixture media)
     }
 
     [Fact]
+    public async Task Native_export_mix_preference_keeps_separate_streams_and_share_compatible()
+    {
+        string dir=media.Out("vi-export-audio");Directory.CreateDirectory(dir);
+        string original=Path.Combine(dir,"source.mkv");
+        await MediaFixture.Run(["-f","lavfi","-i","testsrc2=size=320x240:rate=30:duration=2",
+            "-f","lavfi","-i","sine=frequency=440:sample_rate=48000:duration=2",
+            "-f","lavfi","-i","sine=frequency=880:sample_rate=48000:duration=2",
+            "-map","0:v","-map","1:a","-map","2:a","-c:v","libx264","-pix_fmt","yuv420p",
+            "-c:a","pcm_s16le",original]);
+        var hash=Hash(original);var (library,id)=await Indexed(original);
+        var jobs=new MediaJobs(new MediaOwnership(),()=>1);
+        try
+        {
+            var service=new WebEditorService(library,jobs);
+            var info=await service.InspectAsync(id,default);
+            Assert.Equal(2,info.Tracks.Length);
+            var selection=new EditSelection([new(0,info.Duration)],null,
+                info.Tracks.Select(t=>new EditTrack(t.Index,1)).ToArray(),"mp4","high",null);
+            async Task<MediaInfo> Output(WebExportJob job)
+            {
+                var result=await Terminal(jobs,job.Id);
+                Assert.True(result.State==MediaJobState.Completed,result.Message);
+                return await MediaInfo.ProbeAsync(result.Output!,localOnly:true);
+            }
+            var separate=await Output(await service.SubmitAsync(id,selection,default,mixAudio:false));
+            Assert.Equal(2,separate.Audio.Count);
+            var mixed=await Output(await service.SubmitAsync(id,selection,default,mixAudio:true));
+            Assert.Single(mixed.Audio);
+            var share=await Output(await service.SubmitAsync(id,selection,default,share:true,
+                shareProfile:new(Guid.NewGuid(),"Fixture",4),mixAudio:false));
+            Assert.Single(share.Audio);
+            var audio=await Output(await service.SubmitAsync(id,selection with{Format="wav"},default,mixAudio:false));
+            Assert.Single(audio.Audio);
+            Assert.Equal(hash,Hash(original));
+        }
+        finally{await jobs.StopAsync();}
+    }
+
+    [Fact]
     public async Task EDITOR1926_Cropped_ordered_exports_and_reversible_replacement_preserve_recorded_mix_once()
     {
         string dir=media.Out("editor1926-recorded-mix");Directory.CreateDirectory(dir);

@@ -1,10 +1,65 @@
 using QuickClip.Discovery;
 using QuickClip.Recording;
+using QuickClip.Recording.Obs;
 
 namespace QuickClip.Tests;
 
 public sealed class RecordingLifecycleTests
 {
+    [Fact]
+    public void Minimized_game_timeout_tracks_replay_by_default_and_allows_custom_duration()
+    {
+        var settings=new AppSettings{BufferSeconds=90};
+        Assert.True(settings.SuspendMinimizedGames);Assert.True(settings.LinkMinimizedTimeoutToReplay);
+        Assert.Equal(90,MinimizedGameSuspension.TimeoutSeconds(settings));
+        settings.BufferSeconds=30;Assert.Equal(30,MinimizedGameSuspension.TimeoutSeconds(settings));
+        settings.LinkMinimizedTimeoutToReplay=false;settings.MinimizedGameTimeoutSeconds=120;
+        Assert.Equal(120,MinimizedGameSuspension.TimeoutSeconds(settings));
+        Assert.False(MinimizedGameSuspension.ValidCustomSeconds(0));
+        Assert.False(MinimizedGameSuspension.ValidCustomSeconds(3601));
+    }
+
+    [Fact]
+    public void Minimized_game_timeout_excludes_apps_companions_and_unverified_targets()
+    {
+        var game=Game(1);
+        Assert.True(MinimizedGameSuspension.AppliesTo(game));
+        foreach(var kind in new[]{CatalogMatchKind.Application,CatalogMatchKind.Companion,CatalogMatchKind.Launcher,CatalogMatchKind.Ignored,CatalogMatchKind.Unknown})
+            Assert.False(MinimizedGameSuspension.AppliesTo(game with {Match=new(kind,game.Match.Entry)}));
+        Assert.False(MinimizedGameSuspension.AppliesTo(game with {Target=null}));
+        Assert.False(MinimizedGameSuspension.AppliesTo(null));
+    }
+
+    [Fact]
+    public void Minimized_timeout_restarts_on_restore_owner_change_and_disable()
+    {
+        var timer=new MinimizedGameSuspension();var first=Game(1).Owner;var second=Game(2).Owner;
+        Assert.False(timer.Observe(first,true,true,1000,60));
+        Assert.False(timer.Observe(first,true,true,60999,60));
+        Assert.True(timer.Observe(first,true,true,61000,60));
+        Assert.True(timer.Observe(first,true,true,62000,60));
+        Assert.False(timer.Observe(first,false,true,63000,60));Assert.Null(timer.Owner);
+        Assert.False(timer.Observe(first,true,true,64000,60));
+        Assert.False(timer.Observe(second,true,true,124000,60));
+        Assert.False(timer.Observe(second,true,false,184000,60));Assert.Null(timer.Owner);
+        Assert.False(timer.Observe(second,true,true,185000,1));
+        Assert.True(timer.Observe(second,true,true,186000,1));
+        Assert.False(timer.Observe(null,false,true,187000,1));Assert.Null(timer.Owner);
+    }
+
+    [Fact]
+    public void Minimized_suspension_stops_graph_once_without_failure_and_restore_starts_fresh()
+    {
+        var game=Game(1);var backend=new Backend();var life=new RecordingLifecycle(backend.Start,backend.Stop);
+        life.Reconcile(true,null,game,[Display1],_=>"DISPLAY1",_=>true);
+        backend.Frames=60;
+        life.Reconcile(true,null,null,[],_=>null,_=>true);
+        life.Reconcile(true,null,null,[],_=>null,_=>true);
+        Assert.Equal(1,backend.Stops);Assert.Null(life.Error);Assert.Equal(RecordingMode.Armed,life.Mode);
+        life.Reconcile(true,null,game,[Display1],_=>"DISPLAY1",_=>true);
+        Assert.Equal(2,backend.Starts.Count);Assert.Equal(0,backend.Frames);Assert.Equal(RecordingMode.GameTriggered,life.Mode);
+    }
+
     [Fact]
     public void Companion_has_separate_consent_and_cannot_use_a_display_grant()
     {
@@ -78,6 +133,96 @@ public sealed class RecordingLifecycleTests
     }
 
     private static readonly MonitorInfo Display1 = new("DISPLAY1", "", 0, 0, 3440, 1440) { CaptureIdentity = "A" };
+
+    [Fact]
+    public void Automatic_fallback_changes_retire_the_old_buffer_and_require_current_permission()
+    {
+        var settings = new AppSettings
+        {
+            RecordingEnabled = true,
+            AutomaticGameCaptureSource = AutomaticGameCaptureSource.Automatic,
+            AutomaticObsFallback = AutomaticObsFallback.WholeDisplay,
+            AllowedRecordingDisplays = ["A"],
+            AllowRecordingDisplaysByDefault = true
+        };
+        var backend = new Backend();
+        var game = Game(1);
+        AutomaticObsFallback? applied = null;
+        var lifecycle = new RecordingLifecycle(activation =>
+        {
+            var result = ObsAutomaticAdmission.Start(settings.AutomaticObsFallback, true, () => null,
+                () => CaptureSourcePolicy.AutomaticDisplayRefusal(settings, "A"),
+                method => method == CaptureEngine.MonitorBackend.ObsGame
+                    ? new("OBS game frames unavailable", ObsUnavailable: true)
+                    : method == CaptureEngine.MonitorBackend.GameWindowGraphics &&
+                        settings.AutomaticObsFallback == AutomaticObsFallback.WholeDisplay
+                        ? new("WGC item refused", WindowUnavailable: true)
+                        : new(backend.Start(activation)));
+            applied = result.AppliedObsFallback;
+            return result.Error;
+        }, () =>
+        {
+            backend.Stop();
+            applied = null;
+        });
+
+        bool MayKeepBuffer() => applied is { } current &&
+            CaptureSourcePolicy.MayContinueAutomaticObsFallback(settings, "A", current, true, false);
+        void Poll()
+        {
+            if (applied != null && !MayKeepBuffer()) lifecycle.InvalidateGraph();
+            lifecycle.Reconcile(settings.RecordingEnabled, null, game, [Display1], _ => "DISPLAY1",
+                identity => CaptureSourcePolicy.AllowsGameDisplay(settings, identity, true));
+        }
+        string Status() => Recorder.CaptureStatusLabel(lifecycle.Mode, "Fixture", "DISPLAY1", "", obsFallback: applied);
+
+        Poll();
+        Assert.True(MayKeepBuffer());
+        Assert.Contains("Entire display", Status());
+        Assert.Contains("Desktop Duplication fallback. OBS game capture unavailable.", Status());
+        backend.Frames = 12;
+        Poll();
+        Assert.Equal(12, backend.Frames);
+
+        settings.AutomaticObsFallback = AutomaticObsFallback.GameWindow;
+        Assert.False(MayKeepBuffer());
+        Poll();
+        Assert.Equal(0, backend.Frames);
+        Assert.Equal(1, backend.Stops);
+        Assert.True(MayKeepBuffer());
+        Assert.Contains("Game window only", Status());
+        Assert.Contains("OBS game capture unavailable.", Status());
+        Assert.DoesNotContain("contention", Status(), StringComparison.OrdinalIgnoreCase);
+
+        settings.AutomaticObsFallback = AutomaticObsFallback.None;
+        Assert.False(MayKeepBuffer());
+        Poll();
+        Assert.Null(backend.Active);
+        Assert.Equal(2, backend.Stops);
+        Assert.Equal(RecordingMode.Recovering, lifecycle.Mode);
+
+        settings.AutomaticObsFallback = AutomaticObsFallback.WholeDisplay;
+        lifecycle.Reset(forgetGame: false);
+        Poll();
+        Assert.True(MayKeepBuffer());
+        CaptureSourcePolicy.SetDisplayPermission(settings, "A", false);
+        Assert.False(MayKeepBuffer());
+        Poll();
+        Assert.Null(backend.Active);
+        Assert.Equal(3, backend.Stops);
+        Assert.Equal(RecordingMode.Unavailable, lifecycle.Mode);
+        Assert.True(lifecycle.DisplayDenied);
+
+        CaptureSourcePolicy.SetDisplayPermission(settings, "A", true);
+        Poll();
+        Assert.True(MayKeepBuffer());
+        settings.RecordingEnabled = false;
+        Assert.False(MayKeepBuffer());
+        Poll();
+        Assert.Null(backend.Active);
+        Assert.Equal(4, backend.Stops);
+        Assert.Equal(RecordingMode.Off, lifecycle.Mode);
+    }
 
     private sealed class RecoveryClock : TimeProvider
     {
@@ -468,6 +613,12 @@ public sealed class RecordingLifecycleTests
     [Fact]
     public void Obs_loss_message_distinguishes_close_replacement_permission_and_capture_failure()
     {
+        Assert.True(Recorder.ObsDepartureNeedsNoRetry(QuickClip.Recording.Obs.TargetVerdict.NoWindow, false));
+        Assert.True(Recorder.ObsDepartureNeedsNoRetry(QuickClip.Recording.Obs.TargetVerdict.ProcessGone, false));
+        Assert.False(Recorder.ObsDepartureNeedsNoRetry(QuickClip.Recording.Obs.TargetVerdict.NoWindow, true));
+        Assert.False(Recorder.ObsDepartureNeedsNoRetry(QuickClip.Recording.Obs.TargetVerdict.ProcessGone, true));
+        Assert.False(Recorder.ObsDepartureNeedsNoRetry(QuickClip.Recording.Obs.TargetVerdict.Admitted, false));
+        Assert.False(Recorder.ObsDepartureNeedsNoRetry(QuickClip.Recording.Obs.TargetVerdict.WindowReused, false));
         Assert.Equal("The game window closed.", Recorder.ObsLossDescription(QuickClip.Recording.Obs.TargetVerdict.NoWindow, false));
         Assert.Equal("The game window closed.", Recorder.ObsLossDescription(QuickClip.Recording.Obs.TargetVerdict.ProcessGone, false));
         Assert.Contains("replaced", Recorder.ObsLossDescription(QuickClip.Recording.Obs.TargetVerdict.WindowReused, true));
@@ -485,6 +636,50 @@ public sealed class RecordingLifecycleTests
         Assert.Equal(RecordingMode.Unavailable, lifecycle.Mode);
         Assert.Null(backend.Active);
         Assert.Single(backend.Starts);
+    }
+
+    [Fact]
+    public void Fixed_window_keeps_replay_when_geometry_changes_on_same_display_and_denies_other_display()
+    {
+        var backend = new Backend();
+        var settings = new AppSettings
+        {
+            AutomaticGameCaptureSource = AutomaticGameCaptureSource.GameWindowOnly,
+            AllowRecordingDisplaysByDefault = false,
+            AllowedRecordingDisplays = ["A"],
+        };
+        var game = Game(1);
+        var lifecycle = new RecordingLifecycle(activation => CaptureSourcePolicy.StartGame(
+            settings.AutomaticGameCaptureSource, () => null, method =>
+            {
+                Assert.Equal(CaptureEngine.MonitorBackend.GameWindowGraphics, method);
+                return new(backend.Start(activation));
+            }).Error, backend.Stop);
+
+        void Poll(GameCaptureObservation observation, MonitorInfo current, string? device) =>
+            lifecycle.Reconcile(true, null, observation, [current, Display2], _ => device,
+                identity => CaptureSourcePolicy.AllowsGameDisplay(settings, identity,
+                    windowOptionsAvailable: false, explicitWgcAvailable: true));
+
+        Poll(game, Display1, Display1.DeviceName);
+        backend.Frames = 600;
+        Poll(game with { IsForeground = false }, Display1, Display1.DeviceName);
+        Poll(game, Display1 with { Width = 2560, Height = 1080 }, Display1.DeviceName);
+        Assert.Equal(RecordingMode.GameTriggered, lifecycle.Mode);
+        Assert.Equal(600, backend.Frames);
+        Assert.Single(backend.Starts);
+        Assert.Equal(0, backend.Stops);
+
+        Poll(game, Display1, Display2.DeviceName);
+        Assert.True(lifecycle.DisplayDenied);
+        Assert.Null(backend.Active);
+        Assert.Equal(0, backend.Frames);
+        Assert.Single(backend.Starts);
+
+        Poll(game, Display1, Display1.DeviceName);
+        Assert.Equal(2, backend.Starts.Count);
+        Assert.Equal(0, backend.Frames);
+        Assert.Equal(game.Owner, backend.Active?.GameOwner);
     }
 
     [Fact]

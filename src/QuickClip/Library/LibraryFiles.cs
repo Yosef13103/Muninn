@@ -18,6 +18,7 @@ internal static class LibraryFiles
     };
     private const FileAttributes UnavailableAttributes = FileAttributes.ReparsePoint | FileAttributes.Offline;
     private const FileAttributes SkipAttributes = FileAttributes.Hidden | FileAttributes.System;
+    private const uint SequentialScanFlag = 0x08000000;
     public static string PathKey(string path) => path.ToUpperInvariant();
     public static string TextKey(string value) => value.Normalize().ToUpperInvariant();
     public static bool Within(string path, string directory) => CatalogPaths.IsWithin(path, directory);
@@ -121,10 +122,11 @@ internal static class LibraryFiles
         return handle.IsInvalid ? null : NativeIdentity(handle)?.Volume;
     }
 
-    public static SafeFileHandle OpenMedia(string path)
+    public static SafeFileHandle OpenMedia(string path, bool sequential = false)
     {
         // Open the final path component itself, even if it changed to a link after enumeration.
-        var handle = CreateFileW(path, 0x80000000, 1, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
+        var handle = CreateFileW(path, 0x80000000, 1, IntPtr.Zero, 3,
+            0x00200000 | (sequential ? SequentialScanFlag : 0), IntPtr.Zero);
         if (!handle.IsInvalid)
         {
             try
@@ -160,6 +162,30 @@ internal static class LibraryFiles
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int informationClass,
         ref byte information, uint size);
+
+    internal static long? DeleteRetainedReplayVerified(string root, string path, FileStamp expected)
+    {
+        if (expected.Identity == null || !ReplayStorageJournal.IsRecordedRetentionPath(root, path) ||
+            ClipLibrary.IsMomentsPath(path) || InspectPath(path, false) != ClipAvailability.Available) return null;
+        ReplayStorageJournal.RequireManagedDestination(root, path);
+        using var parent = OpenSafeDirectory(Path.GetDirectoryName(path)!);
+        string physical = StablePath(parent);
+        if (!physical.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase)) return null;
+        string target = Path.Combine(physical, Path.GetFileName(path));
+        long allocated;
+        using (var handle = CreateFileW(target, 0x80010000, 0, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero))
+        {
+            if (handle.IsInvalid || IsUnavailable(File.GetAttributes(handle)) || ReadStamp(handle) != expected ||
+                !string.Equals(StablePath(handle), target, StringComparison.OrdinalIgnoreCase) ||
+                !GetFileInformationByHandleEx(handle, 1, out FileStandardInfo info, 24) ||
+                info.Links != 1 || info.DeletePending != 0 || info.Directory != 0) return null;
+            ReplayStorageJournal.RequireManagedDestination(root, path);
+            byte delete = 1;
+            if (!SetFileInformationByHandle(handle, 4, ref delete, 1)) return null;
+            allocated = info.AllocationSize;
+        }
+        return InspectPath(path, false) == ClipAvailability.Missing ? allocated : null;
+    }
 
     internal static bool HasSingleLink(SafeFileHandle handle) =>
         GetFileInformationByHandleEx(handle, 1, out FileStandardInfo info, 24) &&
@@ -222,7 +248,8 @@ internal static class LibraryFiles
 
     // The dirs and the exact single-link file are pinned through the rename.
     // Volume-GUID destinations and no replacement make cross-volume or locked moves fail closed.
-    internal static bool TryPlaceReplayMedia(string from, string to, FileStamp expected, bool recovering = false, string? sha256 = null, CancellationToken token = default)
+    internal static bool TryPlaceReplayMedia(string from, string to, FileStamp expected, bool recovering = false, string? sha256 = null, CancellationToken token = default,
+        string? folderMoveRoot = null)
     {
         using var source = OpenSafeDirectory(Path.GetDirectoryName(from)!);
         using var target = OpenSafeDirectory(Path.GetDirectoryName(to)!);
@@ -230,8 +257,11 @@ internal static class LibraryFiles
             return false;
         string physicalFrom = Path.Combine(StablePath(source), Path.GetFileName(from));
         string physicalTo = Path.Combine(StablePath(target), Path.GetFileName(to));
-        using var file = CreateFileW(physicalFrom, 0x80010100, 0, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
-        if (file.IsInvalid || IsUnavailable(File.GetAttributes(file)) || !HasSingleLink(file) ||
+        using var file = CreateFileW(physicalFrom, 0x80010100, 0, IntPtr.Zero, 3,
+            0x00200000 | (sha256 != null ? SequentialScanFlag : 0), IntPtr.Zero);
+        if (file.IsInvalid || IsUnavailable(File.GetAttributes(file)) ||
+            !(folderMoveRoot == null ? HasSingleLink(file) :
+                Recording.SharedReplaySourceProtection.CanRelocateProjectLinks(file,folderMoveRoot)) ||
             !string.Equals(StablePath(file), physicalFrom, StringComparison.OrdinalIgnoreCase))
             return false;
         var actual = ReadStamp(file);

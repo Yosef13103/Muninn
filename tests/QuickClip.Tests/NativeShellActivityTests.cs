@@ -257,7 +257,7 @@ public sealed class NativeShellActivityTests
         Assert.Equal(0,Low(null));Assert.Equal(0,Low(50));
         Assert.Equal(1,Low(49));Assert.Equal(1,Low(42));Assert.Equal(1,Low(null));
         Assert.Equal(1,Low(52));Assert.Equal(1,Low(49)); // boundary jitter
-        Assert.Equal(2,Low(39));
+        Assert.Equal(1,Low(39));Assert.Equal(2,Low(9));
         Assert.Equal(2,Low(60));Assert.Equal(3,Low(49));
         Assert.Equal(4,Low(49,"other"));
 
@@ -269,7 +269,7 @@ public sealed class NativeShellActivityTests
             history.Snapshot(ShellEventFilter.Updates).Select(e=>e.Outcome));
         history.ObserveUpdate(null,"offline");
         Assert.Equal(3,history.Snapshot(ShellEventFilter.Updates).Length);
-        Assert.Equal(2,history.Snapshot(ShellEventFilter.Failures).Length);
+        Assert.Equal(3,history.Snapshot(ShellEventFilter.Failures).Length);
         Assert.Equal(4,history.DismissAll(ShellEventFilter.Storage));
         Assert.Empty(history.Snapshot(ShellEventFilter.Storage));
     }

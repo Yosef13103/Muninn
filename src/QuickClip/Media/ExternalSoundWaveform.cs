@@ -20,6 +20,7 @@ internal static class ExternalSoundWaveform
             "-format_whitelist",EditorSound.Formats,"-threads","2","-i",pin.Paths[0],"-map",$"0:{sound.StreamIndex}",
             "-t",Fmt.Num(sound.SourceDuration,"0.######"),"-ac","2","-ar",SampleRate.ToString(System.Globalization.CultureInfo.InvariantCulture),
             "-c:a","pcm_s16le","-f","s16le","pipe:1"]))??throw new ExportException("Could not decode sound waveform.");
+        using var owned=LiveOwnedProcesses.Track(p);
         using var cancel=ct.Register(()=>Proc.KillQuietly(p));
         var errors=p.StandardError.BaseStream.CopyToAsync(Stream.Null);
         try

@@ -50,8 +50,8 @@ internal static class TargetSizeExport
     {
         if (!plan.AdaptiveSize || plan.VideoMode != VideoMode.Encode) return plan;
         var video = plan.Media.Video!;
-        int width = plan.PartCanvas?.W ?? plan.Crop?.W ?? video.Width;
-        int height = plan.PartCanvas?.H ?? plan.Crop?.H ?? video.Height;
+        int width = plan.FramedCanvas?.W ?? plan.PartCanvas?.W ?? plan.Crop?.W ?? video.Width;
+        int height = plan.FramedCanvas?.H ?? plan.PartCanvas?.H ?? plan.Crop?.H ?? video.Height;
         double fps = plan.Fps > 0 ? plan.Fps : video.Fps > 0 ? video.Fps : 30;
         double videoBps = VideoBudget(plan, ExportBuilder.EstimateAudioBitsPerSecond(plan));
         int side = ShareCopy.ShortSideFor(width, height, fps, videoBps);
@@ -132,8 +132,10 @@ internal static class TargetSizeExport
             output.Audio.Count != expectedTracks ||
             (output.Video != null) != (sourceVideo != null && (plan.Container.HasVideo || plan.Container.IsGif)))
             throw new ExportException("The staged output did not match the selected duration or streams.");
+        if (plan.PhoneCompatible && output.Video is not { Codec: "h264", PixelFormat: "yuv420p" })
+            throw new ExportException("The staged output does not use the required phone video format.");
         if (plan.Quality == "size" && output.Video is { } v && sourceVideo is { } source &&
-            (v.Width > (plan.PartCanvas?.W ?? plan.Crop?.W ?? source.Width) || v.Height > (plan.PartCanvas?.H ?? plan.Crop?.H ?? source.Height) ||
+            (v.Width > (plan.FramedCanvas?.W ?? plan.PartCanvas?.W ?? plan.Crop?.W ?? source.Width) || v.Height > (plan.FramedCanvas?.H ?? plan.PartCanvas?.H ?? plan.Crop?.H ?? source.Height) ||
              v.Fps > (plan.Fps > 0 ? plan.Fps : fps) + 0.5))
             throw new ExportException("The staged output exceeds the selected video dimensions or frame rate.");
     }

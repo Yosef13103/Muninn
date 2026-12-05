@@ -25,6 +25,45 @@ internal sealed partial class Recorder
         }
     }
 
+    internal ManualDesktopStatus ReadPersistentDesktopStatus()
+    {
+        lock (_gate)
+        {
+            return ManualDesktopStatus.ProjectPersistent(AppSettings.Current,
+                AppProfile.IsPersonal && !AppSettings.SaveDisabled, CaptureEngine.IsAvailable, Monitors.List, State, _persistentDesktopActive);
+        }
+    }
+
+    private bool _persistentDesktopActive;
+
+    internal static MonitorInfo? PersistentDesktopTarget(AppSettings settings, IReadOnlyList<MonitorInfo> displays) =>
+        settings.RecordingEnabled && settings.DesktopCaptureEnabled && settings.PersistentDesktopEnabled &&
+        CaptureSourcePolicy.HasExplicitDisplayPermission(settings, settings.PersistentDesktopDisplay)
+            ? Monitors.FindPhysicalDisplay(displays, settings.PersistentDesktopDisplay) : null;
+
+    internal Task<bool> SetPersistentDesktopAsync(bool enabled, string? identity, int policyRevision, int disableRevision) => Task.Run(() =>
+    {
+        lock (_gate)
+        {
+            if (!AppProfile.IsPersonal || AppSettings.SaveDisabled) return false;
+            var settings = AppSettings.Current;
+            if (enabled && (string.IsNullOrWhiteSpace(identity) ||
+                policyRevision != settings.ManualDesktopPolicyRevision || disableRevision != settings.RecordingDisableRevision ||
+                !CaptureEngine.IsAvailable || !CaptureSourcePolicy.SupportsManualDesktop(settings.CaptureBackend) ||
+                !CaptureSourcePolicy.HasExplicitDisplayPermission(settings, identity) ||
+                Monitors.FindPhysicalDisplay(Monitors.List(), identity) == null)) return false;
+            if (!settings.TrySave(desktopCaptureEnabled: enabled, persistentDesktopDisplay: enabled ? identity : "")) return false;
+            Interlocked.Increment(ref _manualRequestSequence);
+            _manualDisplay = null;
+            _manualAuthorized.Clear();
+            _persistentDesktopActive = false;
+            _gameHandoff.Reset();
+            if(settings.RecordingEnabled) ReconcilePersonal();
+        }
+        StateChanged?.Invoke(State);
+        return true;
+    });
+
     // AppHost must admit this through its existing serialized settings queue.
     internal Task<bool> SetDesktopCaptureEnabledAsync(bool enabled)=>Task.Run(()=>{
         lock(_gate)

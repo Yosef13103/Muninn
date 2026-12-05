@@ -64,6 +64,7 @@ internal sealed partial class NativeSettingsView
         IReadOnlyList<AudioEndpoint> endpoints = [];
         bool checkedDevices = false, busy = false, syncing = false, listing = false, entered = false;
         bool needsDecision = false; // direct mode: the draft could not be saved without the user
+        bool reorderingAudio=false;
         long? offeredRestartGeneration = null;
 
         var levelTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(350) };
@@ -134,7 +135,7 @@ internal sealed partial class NativeSettingsView
             return body;
         }
 
-        void AddCard(Panel parent, StackPanel body)
+        Border AddCard(Panel parent, StackPanel body)
         {
             var card = new Border { Child = body, CornerRadius = new CornerRadius(10),
                 BorderThickness = new Thickness(1), Padding = new Thickness(12),
@@ -142,6 +143,7 @@ internal sealed partial class NativeSettingsView
             card.SetResourceReference(Border.BackgroundProperty, "Panel");
             card.SetResourceReference(Border.BorderBrushProperty, "Line");
             parent.Children.Add(card);
+            return card;
         }
 
         FrameworkElement SourceSwitch(string label, string id, bool value, out ToggleButton toggle)
@@ -169,8 +171,13 @@ internal sealed partial class NativeSettingsView
             if (source.Mics.Count == 0) return "Simple: Desktop only.";
             var mics = source.Mics;
             int tracks = source.SeparateMics ? mics.Count : Math.Min(1, mics.Count);
-            return $"Simple: Desktop + {tracks} planned microphone track(s), {mics.Count} selected input(s)." +
-                (checkedDevices && mics.Count < value.Mics.Count ? " Windows default aliases an explicit input; captured once." : "") +
+            var defaultMic = checkedDevices
+                ? endpoints.FirstOrDefault(e => e.Flow == EndpointFlow.Microphone && e.IsDefault)
+                : null;
+            bool defaultMatchesExplicit = defaultMic != null && mics.Any(m => m.DeviceId == "")
+                && mics.Any(m => string.Equals(m.DeviceId, defaultMic.Id, StringComparison.OrdinalIgnoreCase));
+            return $"Simple: Desktop + {tracks} planned microphone track(s), {mics.Count} reserved microphone input slot(s)." +
+                (defaultMatchesExplicit ? " In the last device list, Windows default matched an explicitly selected microphone. Capture uses that device only once. The default slot remains available if it resolves to a different device on reactivation." : "") +
                 (!checkedDevices ? " Device availability and default alias are not checked." : "");
         }
 
@@ -193,7 +200,7 @@ internal sealed partial class NativeSettingsView
         void Edited()
         {
             UpdateSummary();
-            if (direct) _ = CommitDirectAsync();
+            if (direct&&!reorderingAudio) _ = CommitDirectAsync();
         }
 
         void Render()
@@ -206,7 +213,28 @@ internal sealed partial class NativeSettingsView
                 var pickers = new NativeSettingsColumnsPanel { MinColumnWidth = 280, MaxColumns = 2, ColumnGap = 12, RowGap = 8 };
                 foreach (var flow in new[] { EndpointFlow.Playback, EndpointFlow.Microphone })
                 {
-                    foreach (var track in draft.Tracks.Where(t => t.Flow == flow).ToArray())
+                    var flowCards=new StackPanel();
+                    var flowTracks=draft.Tracks.Where(t=>t.Flow==flow).ToArray();
+                    var grips=new Dictionary<UIElement,FrameworkElement>();
+                    // Keep headers outside the reorder host: its child indices must be audio cards only.
+                    if (flow == EndpointFlow.Microphone)
+                    {
+                        var divider = new Border { Height = 1, Margin = new Thickness(0, 16, 0, 12) };
+                        divider.SetResourceReference(Border.BackgroundProperty, "Line");
+                        rows.Children.Add(divider);
+                    }
+                    var heading = Text(flow == EndpointFlow.Playback ? "Playback outputs" : "Microphones",
+                        "Fg1", 14, FontWeights.SemiBold);
+                    heading.Margin = new Thickness(0, 8, 0, 0);
+                    AutomationProperties.SetAutomationId(heading, flow == EndpointFlow.Playback
+                        ? "AudioPlaybackGroup" : "AudioMicrophoneGroup");
+                    AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level3);
+                    rows.Children.Add(heading);
+                    if (flowTracks.Length == 0)
+                        rows.Children.Add(SubText(flow == EndpointFlow.Playback
+                            ? "No playback outputs configured." : "No microphones configured."));
+                    rows.Children.Add(flowCards);
+                    foreach (var track in flowTracks)
                     {
                         int index = draft.Tracks.IndexOf(track);
                         var endpoint = EndpointAudio.FindEndpoint(track, endpoints);
@@ -255,13 +283,13 @@ internal sealed partial class NativeSettingsView
                         };
                         mix.LostFocus += (_, _) => { if (!Locked()) Edited(); };
                         var controls = new WrapPanel();
-                        var up = ActionButton("Move up", "AudioTrackUp:" + index);
-                        var down = ActionButton("Move down", "AudioTrackDown:" + index);
+                        var up = NativeLiveReorder.IconAction(ActionButton("Move up", "AudioTrackUp:" + index), "↑", "Move audio track up");
+                        var down = NativeLiveReorder.IconAction(ActionButton("Move down", "AudioTrackDown:" + index), "↓", "Move audio track down");
                         up.IsEnabled = draft.Tracks.Take(index).Any(t => t.Flow == track.Flow);
                         down.IsEnabled = draft.Tracks.Skip(index + 1).Any(t => t.Flow == track.Flow);
                         up.Click += (_, _) => { if (!Locked()) { draft = draft with { Tracks = EndpointAudio.ReorderWithinFlow(draft.Tracks, track, -1) }; Render(); Edited(); } };
                         down.Click += (_, _) => { if (!Locked()) { draft = draft with { Tracks = EndpointAudio.ReorderWithinFlow(draft.Tracks, track, 1) }; Render(); Edited(); } };
-                        var remove = ActionButton("Remove", "AudioRemoveTrack:" + index);
+                        var remove = NativeLiveReorder.IconAction(ActionButton("Remove", "AudioRemoveTrack:" + index), "✕", "Remove audio track", true);
                         remove.Click += (_, _) => { if (!Locked()) { draft.Tracks.RemoveAll(t => EndpointAudio.SameDevice(t.Flow, t.DeviceId, track.Flow, track.DeviceId)); Render(); Edited(); } };
                         controls.Children.Add(up); controls.Children.Add(down); controls.Children.Add(remove);
                         var naming = new DockPanel();
@@ -278,8 +306,22 @@ internal sealed partial class NativeSettingsView
                         trackActions.Children.Add(naming);
                         trackActions.Children.Add(controls);
                         row.Children.Add(trackActions);
-                        AddCard(rows, row);
+                        var grip = new NativeLiveReorder.Grip { HorizontalAlignment = HorizontalAlignment.Right,
+                            ToolTip = "Drag to reorder this audio source" };
+                        AutomationProperties.SetName(grip, "Drag to reorder " + track.Label);
+                        row.Children.Insert(0, grip);
+                        var card=AddCard(flowCards,row);grips.Add(card,grip);
                     }
+                    NativeLiveReorder.AttachCards(flowCards,grips,()=>!busy&&!Locked()&&flowCards.IsLoaded,
+                        (from,to)=>{
+                            if(from<0||to<0||from>=flowTracks.Length||to>=flowTracks.Length)return;
+                            var current=draft.Tracks.Where(t=>t.Flow==flow).ToArray();
+                            if(!current.Select(t=>t.DeviceId).SequenceEqual(flowTracks.Select(t=>t.DeviceId),StringComparer.OrdinalIgnoreCase))return;
+                            draft=draft with{Tracks=EndpointAudio.MoveWithinFlow(draft.Tracks,current[from],current[to],to>from)};
+                            Render();
+                            reorderingAudio = false;
+                            Edited();
+                        }, () => reorderingAudio = true, _ => reorderingAudio = false);
                     var flowPicker = Words(flow == EndpointFlow.Playback ? "Add playback output" : "Add microphone", "");
                     var available = endpoints.Where(e => e.Flow == flow &&
                         !draft.Tracks.Any(t => StringComparer.OrdinalIgnoreCase.Equals(t.DeviceId, e.Id))).ToArray();
@@ -309,7 +351,7 @@ internal sealed partial class NativeSettingsView
                 var micSwitch = SwitchControl("Record microphone", "RecordMicrophone", draft.RecordMic, out var mic);
                 micSwitch.Margin = new Thickness(16, 0, 0, 0);
                 micCard.Children.Add(DeviceLine(MicrophoneIcon, Words("Microphone",
-                    "Optional inputs. Choose the Windows default or exact microphone devices; the recorder deduplicates the default alias."), micSwitch));
+                    "Optional inputs. Choose the Windows default, specific microphones, or both. Each resolved device is captured at most once."), micSwitch));
                 var inputs = new StackPanel { IsEnabled = draft.RecordMic, Margin = new Thickness(46, 6, 0, 0) };
                 var separateSwitch = SourceSwitch("Separate microphone tracks", "SeparateMicrophoneTracks", draft.SeparateMic, out var separate);
                 AutomationProperties.SetAutomationId(separate, "SeparateMicrophoneTracks");
@@ -320,7 +362,7 @@ internal sealed partial class NativeSettingsView
                     inputs.IsEnabled = draft.RecordMic;
                     micState.Text = !draft.RecordMic ? "Microphone off; saved input selections retained."
                         : draft.Mics.Count == 0 ? "No microphone selected. Add an input to record microphone audio."
-                        : draft.SeparateMic ? "Separate tracks when multiple distinct inputs are selected." : "Selected microphones share one Mic track.";
+                        : draft.SeparateMic ? "Reserve a separate track for each selected microphone input." : "Selected microphones share one Mic track.";
                     UpdateSummary();
                 }
                 separate.Checked += (_, _) => { if (!Locked()) { draft = draft with { SeparateMic = true }; UpdateMic(); Edited(); } };

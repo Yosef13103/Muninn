@@ -45,6 +45,46 @@ public sealed class AppVolumeTests(MediaFixture media)
     }
 
     [Fact]
+    public void Cached_notification_survives_temporary_STA_and_subscriber_failure()
+    {
+        AppVolume.ReleaseSession();
+        (float Level,bool Muted)? original=null;
+        Exception? error=null;
+        var thread=new Thread(()=>
+        {
+            try{original=AppVolume.Read();}
+            catch(Exception ex){error=ex;}
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(10)));
+        Assert.Null(error);
+        if(original==null || AppVolume.OpenSession() is not {} mixer)return;
+        using var reported=new ManualResetEventSlim();
+        Action broken=()=>throw new InvalidOperationException("Fixture subscriber");
+        Action changed=reported.Set;
+        AppVolume.ChangedElsewhere+=broken;
+        AppVolume.ChangedElsewhere+=changed;
+        try
+        {
+            AppVolume.SetLevel(.31f);
+            Assert.False(reported.Wait(500),"Own change reported as external.");
+            var context=Guid.NewGuid();
+            mixer.Volume.SetMasterVolume(.73f,ref context);
+            Assert.True(reported.Wait(3000),"STA lifetime lost the mixer notification.");
+            Assert.Equal(.73f,AppVolume.Read()!.Value.Level,.001f);
+        }
+        finally
+        {
+            AppVolume.ChangedElsewhere-=broken;
+            AppVolume.ChangedElsewhere-=changed;
+            AppVolume.SetLevel(original.Value.Level);
+            AppVolume.SetMuted(original.Value.Muted);
+            AppVolume.ReleaseSession();
+        }
+    }
+
+    [Fact]
     public void Apps_with_audio_are_listed()
     {
         if (AppVolume.OpenSession() is null) return; // opening our session makes this process one of them

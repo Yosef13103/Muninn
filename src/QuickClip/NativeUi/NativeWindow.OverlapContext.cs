@@ -27,7 +27,7 @@ public partial class NativeWindow
     private string? offerSignature;
     private string noticeSignature="";
 
-    private bool NoticesAllowed=>offset==0&&Search.Text.Length==0&&!favoritesOnly&&filter is "all" or "game" or "combined";
+    private bool NoticesAllowed=>Search.Text.Length==0&&!favoritesOnly&&filter is "all" or "game" or "combined";
 
     private void CancelOverlapContext()=>overlapContext?.Cancel();
 
@@ -47,12 +47,13 @@ public partial class NativeWindow
     internal async Task RefreshOverlapContextAsync()
     {
         if(closed)return;
+        if(overlapReviewActive){overlapContextDeferred=true;return;}
         CancelOverlapContext();
         using var cancel=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);overlapContext=cancel;
         try
         {
             var summaries=await session.CombinedSummariesAsync(cancel.Token);
-            if(closed||cancel.IsCancellationRequested)return;
+            if(closed||cancel.IsCancellationRequested||overlapReviewActive||!ReferenceEquals(overlapContext,cancel))return;
             combinedSummaries=summaries;
             foreach(var update in combinedBadges.ToArray())update();
             // Offers describe one exact library, not one filtered view. A content
@@ -62,10 +63,11 @@ public partial class NativeWindow
                 string.Join(",",summaries.Select(s=>s.ResultId));
             if(signature!=offerSignature)
             {
-                overlapOffers=[];ApplyOverlapNotices();
-                if(summary.Total<2||libraryMutation||session.MutationActive)return;
+                // Preserve the last verified offers until their replacement arrives.
+                if(summary.Total<2){overlapOffers=[];offerSignature=signature;ApplyOverlapNotices();return;}
+                if(libraryMutation||session.MutationActive)return;
                 var review=await session.ReviewOverlapsAsync(null,cancel.Token);
-                if(closed||cancel.IsCancellationRequested)return;
+                if(closed||cancel.IsCancellationRequested||overlapReviewActive||!ReferenceEquals(overlapContext,cancel))return;
                 // Only a real repeated range is "the same moment".
                 overlapOffers=review.Groups.Where(g=>NativeOverlapModel.RepeatedUs(g.Clips)>0).ToArray();
                 offerSignature=signature;
@@ -88,14 +90,23 @@ public partial class NativeWindow
             g.Clips.Any(c=>c.Row.Details.IndexId is Guid id&&ids.Contains(id))).ToArray();
     }
 
-    private string NoticeSignature()=>!NoticesAllowed?"":
-        SessionCombination()?.ResultId+"|"+string.Join(";",clips.GroupBy(c=>LocalDate(c).Date)
-            .SelectMany(day=>OffersFor(day.ToArray()).Select(NativeOverlapModel.Key)));
+    private string NoticeSignature()
+    {
+        if(!NoticesAllowed)return "";
+        var combined=SessionCombination();
+        string top=combined==null?"":combined.ResultId+"|"+CombinedText(combined);
+        return top+"|"+string.Join(";",clips.GroupBy(c=>LocalDate(c).Date).Select(day=>
+        {
+            var offers=OffersFor(day.ToArray());
+            return offers.Length==0?"":day.Key.Ticks+"|"+NativeOverlapModel.Key(offers[0])+"|"+OfferText(offers[0],offers.Length-1);
+        }));
+    }
 
     private void ApplyOverlapNotices()
     {
+        if(overlapReviewActive){overlapContextDeferred=true;return;}
         if(closed||!IsGallery||loading||NoticeSignature()==noticeSignature)return;
-        var anchor=CaptureGalleryAnchor();BuildRows(false);RestoreGalleryAnchor(anchor);
+        BuildRowsCore(false,true);
     }
 
     private void NoteCombined(Guid result,string offerKey)
@@ -121,7 +132,8 @@ public partial class NativeWindow
     private static string CombinedText(LibraryIndex.CombinedSummary combined)
     {
         string length=combined.Duration is double d?$" ({Time(d)})":"";
-        return $"Clips combined. {combined.Members.Length} saves from {combined.Game} became 1 clip{length}. Originals are kept for Undo.";
+        return $"Clips combined. {combined.Members.Length} saves from {combined.Game} became 1 clip{length}. "+
+            (combined.UndoAvailable?"Originals are kept for Undo.":combined.CleanupComplete?"Retained originals deleted.":combined.CleanupStarted?"Original cleanup started; Undo unavailable.":"Undo unavailable.");
     }
 
     private string OfferText(ReplayOverlap.Group group,int more)
@@ -140,7 +152,7 @@ public partial class NativeWindow
             if(combinedSummaries.FirstOrDefault(s=>s.ResultId.ToString("N")==row.Meta) is not {} combined)return new Border();
             var actions=H();
             actions.Children.Add(Btn("Review",async()=>await ReviewCombinedAsync(combined.ResultId),null,"StandardButton",28,"ReviewCombinedNotice"));
-            Append(actions,Btn("Undo",async()=>await UndoCombinedResultAsync(combined.ResultId),null,"GhostButton",28,"UndoCombinedNotice"),6);
+            if(combined.UndoAvailable)Append(actions,Btn("Undo",async()=>await UndoCombinedResultAsync(combined.ResultId),null,"GhostButton",28,"UndoCombinedNotice"),6);
             Append(actions,Dismiss("DismissCombinedNotice",()=>{dismissedCombined.Add(combined.ResultId);ApplyOverlapNotices();}),4);
             return NoticeBanner("OverlapCombinedNotice","sparkle",false,row.Label,actions);
         }
@@ -168,7 +180,7 @@ public partial class NativeWindow
         var glyph=Glyph(icon,16,warning?"Warn":"AccentFg");glyph.HorizontalAlignment=HorizontalAlignment.Center;glyph.VerticalAlignment=VerticalAlignment.Center;
         tile.Child=glyph;grid.Children.Add(tile);
         int split=text.IndexOf(". ",StringComparison.Ordinal)+1;
-        var message=T("",13,"Fg2");message.TextWrapping=TextWrapping.Wrap;message.TextTrimming=TextTrimming.None;message.Margin=new Thickness(12,0,12,0);
+        var message=T("",13,"Fg2");message.TextWrapping=TextWrapping.Wrap;message.TextTrimming=TextTrimming.CharacterEllipsis;message.LineHeight=18;message.LineStackingStrategy=LineStackingStrategy.BlockLineHeight;message.Height=36;message.VerticalAlignment=VerticalAlignment.Center;message.ToolTip=text;message.Margin=new Thickness(12,0,12,0);
         if(split>0)
         {
             var lead=new Run(text[..split]){FontWeight=FontWeights.SemiBold};lead.SetResourceReference(TextElement.ForegroundProperty,"Fg1");
@@ -212,7 +224,7 @@ public partial class NativeWindow
                     overlay.AllowOutsideDismiss=()=>true;
                     var header=new StackPanel{Margin=new Thickness(0,0,0,12)};overlay.FixedHeader=header;
                     header.Children.Add(T("Combined clip",18,"Fg1",true));
-                    var proof=T("Published after the packet check passed. The originals below are kept for Undo.",13,"Fg2");
+                    var proof=T("Published after the packet check passed. "+(combined.UndoAvailable?"Originals are kept for Undo.":combined.CleanupComplete?"Retained originals were deleted.":combined.CleanupStarted?"Cleanup started. Undo is unavailable.":"Undo is unavailable."),13,"Fg2");
                     proof.TextWrapping=TextWrapping.Wrap;proof.Margin=new Thickness(0,4,0,0);Auto(proof,"CombinedVerification",proof.Text);header.Children.Add(proof);
                     var body=new StackPanel();
                     var result=new DockPanel();var art=OverlapThumbnail(clip,artwork.Token,96,54);DockPanel.SetDock(art,Dock.Left);result.Children.Add(art);
@@ -221,7 +233,7 @@ public partial class NativeWindow
                     var detail=T($"{Time(combined.Duration)} · {ClipSize(clip)} · {combined.Members.Length} originals",12,"Fg3");
                     Auto(detail,"CombinedFacts",detail.Text);facts.Children.Add(detail);body.Children.Add(result);
                     var members=Surface("Sunken",12);members.Padding=new Thickness(12,8,12,8);members.Margin=new Thickness(0,12,0,0);
-                    var list=new StackPanel();Auto(list,"CombinedOriginals","Kept originals");members.Child=list;
+                    var list=new StackPanel();Auto(list,"CombinedOriginals","Original recording history");members.Child=list;
                     foreach(var member in combined.Members)
                     {
                         string when=member.CapturedAt==default?"time unknown":member.CapturedAt.ToLocalTime().ToString("T");
@@ -232,7 +244,8 @@ public partial class NativeWindow
                     body.Children.Add(members);
                     var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,14,0,0)};
                     void Choose(string value){choice=value;overlay.Complete();}
-                    actions.Children.Add(Btn("Undo combination",()=>Choose("undo"),"undo","GhostButton",32,"UndoCombinedReview"));
+                    if(combined.UndoAvailable)actions.Children.Add(Btn("Undo combination",()=>Choose("undo"),"undo","GhostButton",32,"UndoCombinedReview"));
+                    if(combined.CleanupSupported&&!combined.CleanupComplete)Append(actions,Btn("Delete retained originals",()=>Choose("purge"),null,"GhostButton",32,"PurgeCombinedOriginals"),8);
                     Append(actions,Btn("Open combined clip",()=>Choose("open"),"play","StandardButton",32,"OpenCombinedReview"),8);
                     var done=Btn("Done",()=>overlay.RequestDismiss(false),null,"PrimaryButton",32,"CloseCombinedReview");Append(actions,done,8);
                     overlay.FixedActions=actions;overlay.InitialFocus=done;return body;
@@ -240,6 +253,7 @@ public partial class NativeWindow
             }
             finally{artwork.Cancel();}
             if(choice=="undo")await UndoCombinedAsync(clip);
+            else if(choice=="purge")await DeleteCombinedOriginalsAsync(resultId);
             else if(choice=="open"&&!closed)await OpenClipAsync(clip,"Watch");
         }
         catch(OperationCanceledException){}

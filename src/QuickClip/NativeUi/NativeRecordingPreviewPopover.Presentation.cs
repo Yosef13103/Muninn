@@ -34,7 +34,7 @@ public partial class NativeWindow
         var view=new ReplayPopoverSnapshot("Waiting for an eligible source",
             "Instant replay is enabled. No recording source is active.",chrome.Ink,chrome.Mark,
             live?facts.Source:ReplaySource.Unknown,live?source:"",live?fps:null,live,null,false,
-            ReplayPopoverAction.Disable,"Turn off",true,"recording","Recording settings");
+            ReplayPopoverAction.Disable,"Turn off instant replay",true,"recording","Recording settings");
         if(chrome.Mark==ReplayMark.Saving)
             return view with{Title="Saving clip",Description=facts.RequestedSeconds is >0?
                 $"Writing the last {Length(facts.RequestedSeconds.Value)} to your clips folder.":"Writing the available replay to your clips folder.",

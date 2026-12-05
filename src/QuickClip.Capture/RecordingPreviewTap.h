@@ -120,6 +120,8 @@ namespace qc
             if (guard) ExpireLocked(now);
         }
 
+        bool IsSampling() const noexcept { return sampling_.load(); }
+
         void Sample(AVFrame* frame, Identity source) noexcept
         {
             if (!sampling_) return; // idle path: no allocation, clock or GPU command
@@ -200,10 +202,11 @@ namespace qc
             uint8_t bytes[4]{};
             if (Dimensions(3440,1440) != std::pair{320,134} ||
                 Dimensions(1080,1920) != std::pair{180,320} || Dimensions(40,20) != std::pair{40,20}) return false;
-            if (tap.Read(7, bytes, 4, info, 1) != Ended || tap.Open(7,a,10) != Waiting) return false;
+            if (tap.IsSampling() || tap.Read(7, bytes, 4, info, 1) != Ended ||
+                tap.Open(7,a,10) != Waiting || !tap.IsSampling()) return false;
             if (tap.Open(7,b,11) != Ended || tap.Open(8,a,11) != Ended) return false;
-            if (tap.Dismiss(7,20) != Waiting || tap.Read(7,bytes,4,info,21) != Ended ||
-                tap.Open(7,a,5019) != Waiting) return false;
+            if (tap.Dismiss(7,20) != Waiting || tap.IsSampling() || tap.Read(7,bytes,4,info,21) != Ended ||
+                tap.Open(7,a,5019) != Waiting || !tap.IsSampling()) return false;
             tap.Expire(10019);
             if (tap.Read(7,bytes,4,info,10020) != Ended || tap.token_ || tap.retained_ || tap.sampling_) return false;
             if (tap.Open(7,a,10021) != Ended || tap.Open(8,b,10021) != Waiting) return false;
@@ -211,7 +214,7 @@ namespace qc
             tap.releaseRequest_ = 7;
             if (tap.Read(8,bytes,4,info,10022) != Waiting) return false;
             tap.Revoke();
-            return tap.Read(8,bytes,4,info,10023) == Ended && !tap.retained_ && !tap.sampling_;
+            return tap.Read(8,bytes,4,info,10023) == Ended && !tap.retained_ && !tap.IsSampling();
         }
 
     private:

@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Diagnostics;
 using QuickClip.Gallery;
 using QuickClip.Library;
 using QuickClip.Media;
@@ -9,6 +10,27 @@ namespace QuickClip.Recording;
 internal static class StandardReplayPublication
 {
     internal enum Stage { NativeSave, Permission, StagingFlush, Rename, ProofValidation, ProofRegistration }
+
+    // Per-save, opt-in timing; no path strings and no per-packet instrumentation.
+    internal sealed class Timing
+    {
+        private long _last = Stopwatch.GetTimestamp();
+        internal double ProofValidationMs { get; private set; }
+        internal double StagingFlushMs { get; private set; }
+        internal double RenameMs { get; private set; }
+        internal double ProofRegistrationMs { get; private set; }
+        private double Lap()
+        {
+            long now = Stopwatch.GetTimestamp();
+            double elapsed = Stopwatch.GetElapsedTime(_last, now).TotalMilliseconds;
+            _last = now;
+            return elapsed;
+        }
+        internal void ProofValidated() => ProofValidationMs = Lap();
+        internal void Flushed() => StagingFlushMs = Lap();
+        internal void Renamed() => RenameMs = Lap();
+        internal void Finished() => ProofRegistrationMs = Lap();
+    }
 
     // Mirrors the native ReplayUnion header (see ReplayUnion.cpp ReadProof).
     // This is a bounded structural check only; the native reader stays authoritative.
@@ -102,7 +124,7 @@ internal static class StandardReplayPublication
     /// registered is removed by identity only.</summary>
     internal static string Publish(ReplaySaveReceipt staged, string directory, string stem,
         Func<bool> authorized, object gate, ReplaySegmentCatalog? catalog,
-        CaptureEngine.ProofOwnership proofOwnership, string? stagedProofPath)
+        CaptureEngine.ProofOwnership proofOwnership, string? stagedProofPath, Timing? timing = null)
     {
         // Where the file this save created currently is; changes only after a verified rename.
         string? ownedProofPath = stagedProofPath;
@@ -146,6 +168,7 @@ internal static class StandardReplayPublication
                 Log.Essential(DiagnosticCategory.Library, Describe(Stage.ProofValidation, null));
             }
 
+            timing?.ProofValidated();
             try
             {
                 using var file = new FileStream(staged.Path, FileMode.Open, FileAccess.Write, FileShare.None);
@@ -156,6 +179,7 @@ internal static class StandardReplayPublication
                 Log.Essential(DiagnosticCategory.Library, Describe(Stage.StagingFlush, ex));
                 throw;
             }
+            timing?.Flushed();
             string path;
             try
             {
@@ -170,6 +194,7 @@ internal static class StandardReplayPublication
                     Describe(IsPermissionRefusal(ex) ? Stage.Permission : Stage.Rename, ex));
                 throw;
             }
+            timing?.Renamed();
             if (!proofValid || catalog == null || stagedProofPath == null ||
                 mediaStamp is not { Identity: not null })
                 return path;
@@ -231,6 +256,7 @@ internal static class StandardReplayPublication
             {
                 Log.Essential(DiagnosticCategory.Library, Describe(Stage.ProofRegistration, ex));
             }
+            finally { timing?.Finished(); }
         }
     }
 

@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -249,13 +250,63 @@ namespace qc
     /// The default output's own sample rate, which per-app captures keep exactly when they're made at it.
     int DefaultOutputRate();
 
+    // One registry per legacy graph. Explicit selections retain priority even
+    // while disconnected or while their capture thread is waiting to retry.
+    class LegacyMicEndpointClaims
+    {
+        struct CompareId
+        {
+            bool operator()(const std::wstring& left, const std::wstring& right) const
+            {
+                return _wcsicmp(left.c_str(), right.c_str()) < 0;
+            }
+        };
+        using Ids = std::set<std::wstring, CompareId>;
+    public:
+        explicit LegacyMicEndpointClaims(const std::vector<std::wstring>& explicitIds)
+            : explicitIds_(explicitIds.begin(), explicitIds.end()) {}
+
+        class Lease
+        {
+        public:
+            explicit Lease(LegacyMicEndpointClaims* claims) : claims_(claims) {}
+            ~Lease()
+            {
+                if (!entry_) return;
+                std::lock_guard guard(claims_->lock_);
+                claims_->active_.erase(*entry_);
+            }
+            Lease(const Lease&) = delete;
+            Lease& operator=(const Lease&) = delete;
+
+            bool TryClaim(const std::wstring& resolvedId, bool useDefault)
+            {
+                if (!claims_) return true;
+                if (entry_ || resolvedId.empty()) return false;
+                std::lock_guard guard(claims_->lock_);
+                if (useDefault && claims_->explicitIds_.find(resolvedId) != claims_->explicitIds_.end()) return false;
+                const auto [entry, inserted] = claims_->active_.insert(resolvedId);
+                if (inserted) entry_ = entry;
+                return inserted;
+            }
+        private:
+            LegacyMicEndpointClaims* const claims_;
+            std::optional<Ids::iterator> entry_;
+        };
+    private:
+        const Ids explicitIds_;
+        std::mutex lock_;
+        Ids active_;
+    };
+
     /// One WASAPI capture stream at `rate` feeding a sink. Reconnects by itself if the device goes away.
     class AudioSource
     {
     public:
         AudioSource(SourceKind kind, DWORD pid, std::wstring deviceId, int rate, std::unique_ptr<AudioSink> sink, int track = -1,
             bool logSignal = false, DWORD testDurationMs = 0,
-            std::optional<int64_t> isolatedProcessStarted = std::nullopt);
+            std::optional<int64_t> isolatedProcessStarted = std::nullopt,
+            std::shared_ptr<LegacyMicEndpointClaims> legacyMicClaims = {});
         ~AudioSource();
         AudioSource(const AudioSource&) = delete;
         AudioSource& operator=(const AudioSource&) = delete;
@@ -266,7 +317,8 @@ namespace qc
 
     private:
         void Run();
-        HRESULT CaptureOnce(ULONGLONG deadline);
+        HRESULT CaptureOnce(ULONGLONG deadline, bool& receivedPacket);
+        HRESULT CaptureStream(ULONGLONG deadline, bool& receivedPacket);
         bool ProcessCurrent() const { return !processLease_ || processLease_->Current(); }
 
         SourceKind kind_;
@@ -285,6 +337,7 @@ namespace qc
         QcAudioSignal signal_{};
         int64_t lastPacketUs_ = 0, recentPeakUs_ = 0;
         std::unique_ptr<ProcessAudioLease> processLease_;
+        const std::shared_ptr<LegacyMicEndpointClaims> legacyMicClaims_;
         HANDLE stop_ = nullptr;
         std::thread thread_;
     };

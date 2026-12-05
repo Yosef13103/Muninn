@@ -15,7 +15,7 @@ internal static class MpvSoftwarePreview
     internal const int FrameIntervalMs=67;
     // fullClip is the explicit play-only preview: the whole file once, with its
     // default audio track. Hover stays muted and looping.
-    internal static void Run(PlaybackSource source,Action<BitmapSource> publish,CancellationToken token,Action<double>? observePosition=null,bool fullClip=false)
+    internal static void Run(PlaybackSource source,Action<BitmapSource> publish,CancellationToken token,Action<double>? observePosition=null,bool fullClip=false,MpvRetainedControls? controls=null,Action? validate=null)
     {
         using var reads=source.Reads;
         if(source.Input==null)return;
@@ -36,14 +36,16 @@ internal static class MpvSoftwarePreview
             player.SetProperty("ab-loop-a",0d);
             player.SetProperty("ab-loop-b",5d);
         }
+        int width=controls==null?Width:960,height=controls==null?Height:540,strideBytes=width*4;
+        long lastValidation=0;
         IntPtr context=IntPtr.Zero, raw=IntPtr.Zero,size=IntPtr.Zero,stride=IntPtr.Zero,format=IntPtr.Zero,block=IntPtr.Zero;
         try
         {
             context=player.CreateSoftwareRenderContext();
-            raw=Marshal.AllocHGlobal(Stride*Height+63);
+            raw=Marshal.AllocHGlobal(strideBytes*height+63);
             var buffer=new IntPtr((raw.ToInt64()+63)&~63L);
-            size=Marshal.AllocHGlobal(8);Marshal.WriteInt32(size,Width);Marshal.WriteInt32(size,4,Height);
-            stride=Marshal.AllocHGlobal(IntPtr.Size);Marshal.WriteIntPtr(stride,new IntPtr(Stride));
+            size=Marshal.AllocHGlobal(8);Marshal.WriteInt32(size,width);Marshal.WriteInt32(size,4,height);
+            stride=Marshal.AllocHGlobal(IntPtr.Size);Marshal.WriteIntPtr(stride,new IntPtr(strideBytes));
             format=Marshal.StringToCoTaskMemUTF8("bgr0");
             block=Marshal.AllocHGlobal(4);Marshal.WriteInt32(block,0);
             // render.h: BLOCK_FOR_TARGET_TIME=12, SW_SIZE=17, SW_FORMAT=18,
@@ -54,11 +56,15 @@ internal static class MpvSoftwarePreview
             int ready=0,failed=0;
             player.PreviewReadyOrFailed+=(_,error)=>{if(error<0)Interlocked.Exchange(ref failed,1);else Interlocked.Exchange(ref ready,1);};
             if(player.LoadPlayback(source.Input,null,token)==0)throw new InvalidOperationException("Hover media open failed.");
+            controls?.Pump(player,false); // apply initial volume/mute before starting audio
             player.SetProperty("pause",false);
             long started=Environment.TickCount64;bool published=false;
             while(!token.IsCancellationRequested)
             {
-                if(Volatile.Read(ref failed)!=0)throw new InvalidOperationException("Hover decoder failed.");
+                if(Volatile.Read(ref failed)!=0)throw new InvalidOperationException("Media decoder failed.");
+                if(validate!=null&&Environment.TickCount64-lastValidation>=1000)
+                {validate();lastValidation=Environment.TickCount64;}
+                controls?.Pump(player,Volatile.Read(ref ready)!=0);
                 // Pull at most 15 frames/sec. mpv remains the authoritative decoder.
                 // Without advanced-control, no callback or synchronous UI wait is needed.
                 if((mpv_render_context_update(context)&1)!=0)
@@ -67,12 +73,12 @@ internal static class MpvSoftwarePreview
                     if(result<0)throw new InvalidOperationException("Hover render failed: "+ErrorString(result));
                     if(Volatile.Read(ref ready)!=0)
                     {
-                        var frame=BitmapSource.Create(Width,Height,96,96,PixelFormats.Bgr32,null,buffer,Stride*Height,Stride);
+                        var frame=BitmapSource.Create(width,height,96,96,PixelFormats.Bgr32,null,buffer,strideBytes*height,strideBytes);
                         frame.Freeze();token.ThrowIfCancellationRequested();publish(frame);published=true;
                     }
                 }
                 if(!published&&Environment.TickCount64-started>8000)throw new TimeoutException("Hover decoder did not render.");
-                if(token.WaitHandle.WaitOne(FrameIntervalMs))break;
+                if(token.WaitHandle.WaitOne(controls==null?FrameIntervalMs:33))break;
             }
         }
         finally

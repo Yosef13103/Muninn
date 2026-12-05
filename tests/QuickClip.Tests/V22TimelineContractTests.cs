@@ -242,12 +242,12 @@ public sealed class V22TimelineContractTests
                     Filled(d,g.Rect,ink)));
                 Assert.Contains(drawing,d=>Filled(d,new Rect(x,h-3,9,3),ink));
                 Assert.Contains(drawing,d=>Filled(d,new Rect(y-9,0,9,3),ink));
-                // The moving strip body follows the same endpoints in its
-                // original packed row until commit; no measure-height churn.
-                int row=NativeTimeline.IndicatorRows(parts.Ranges)[1];
-                var strip=NativeTimeline.IndicatorRect(row,x,y,item.ActualWidth,true,2);
+                // Repack the actual working overlaps during the held drag.
+                var rows=NativeTimeline.IndicatorRows(model.VisualRanges);
+                int count=rows.Max()+1;
+                var strip=NativeTimeline.IndicatorRect(rows[1],x,y,item.ActualWidth,true,count);
                 Assert.Contains(drawing,d=>Filled(d,strip,ink));
-                Assert.Equal(NativeTimeline.HeightForParts(parts.Ranges),item.ActualHeight);
+                Assert.Equal(NativeTimeline.HeightForParts(model.VisualRanges),item.ActualHeight);
             }
             foreach(var lane in lanes.Cast<FrameworkElement>().Append(added))
             {
@@ -304,6 +304,66 @@ public sealed class V22TimelineContractTests
         Assert.Same(model.Ranges,model.VisualRanges);Assert.Equal(parts.Parts,edit.Parts.Parts);
         Assert.Equal(0,changes);Assert.Equal(0,history);Assert.Equal(0,scope);Assert.False(edit.CanUndo);
         Assert.Equal(6,model.Position);Assert.Equal(1,finalSeeks);
+    });
+
+    [Theory]
+    [InlineData("Quick", false)]
+    [InlineData("Advanced", false)]
+    [InlineData("Quick", true)]
+    [InlineData("Advanced", true)]
+    public Task Held_trim_reflows_both_rendered_part_strips_when_overlap_starts_and_ends(string mode,bool initiallyOverlapping)=>OnSta(()=>
+    {
+        // Reproduce the actual reported case: two differently coloured parts,
+        // crossing from separated to overlapping and back without mouse-up.
+        var parts=EditorParts.FromLegacy([new(1,4),new(initiallyOverlapping?3:5,8)],null).Select(1);
+        var info=new EditSourceInfo(12,640,360,[new(1,"Game",1)]);
+        using var edit=new NativeEditView(info,parts.Project(new EditSelection(parts.Ranges,null,[],"mp4","high",null)),null!,"fixture",default);
+        var model=edit.Timeline;model.Snap=false;
+        var quick=edit.QuickFooter;var advanced=edit.AdvancedTimeline;
+        var q=Descendants<NativeTimeline>(quick).Single();var a=Descendants<NativeTimeline>(advanced).Single();
+        var ruler=mode=="Quick"?q:a;
+        void RenderAndCheck(bool stacked)
+        {
+            foreach(var surface in new[]{quick,advanced})
+            {
+                surface.Measure(new Size(1000,420));surface.Arrange(new Rect(0,0,1000,420));surface.UpdateLayout();
+                new RenderTargetBitmap(1000,420,96,96,PixelFormats.Pbgra32).Render(surface);
+            }
+            foreach(var item in new[]{q,a})
+            {
+                var drawings=VisualTreeHelper.GetDrawing(item).Children.OfType<GeometryDrawing>().ToArray();
+                for(int i=0;i<2;i++)
+                {
+                    var range=model.VisualRanges[i];var ink=Assert.IsType<SolidColorBrush>(EditorPalette.Range(parts.Parts[i].Color,item));
+                    double x=model.TimeToX(range.Start,item.ActualWidth)+1,y=model.TimeToX(range.End,item.ActualWidth)-1;
+                    double expectedY= i==1&&stacked?8:3;double wrongY=expectedY==3?8:3;
+                    bool At(GeometryDrawing d,double row)=>d.Pen==null&&d.Brush is SolidColorBrush b&&b.Color==ink.Color&&d.Geometry is RectangleGeometry g&&Math.Abs(g.Rect.X-x)<.001&&Math.Abs(g.Rect.Y-row)<.001&&Math.Abs(g.Rect.Width-(y-x))<.001&&Math.Abs(g.Rect.Height-(i==1?5:4))<.001;
+                    Assert.Contains(drawings,d=>At(d,expectedY));
+                    Assert.DoesNotContain(drawings,d=>At(d,wrongY));
+                }
+                Assert.Equal(44,item.ActualHeight);
+            }
+        }
+        int commits=0;edit.Changed+=()=>commits++;
+        RenderAndCheck(initiallyOverlapping);
+        double width=ruler.ActualWidth;var start=new Point(model.TimeToX(parts.Selected.Range.Start,width),25);
+        Assert.True(ruler.BeginPointerGesture(start,width,ModifierKeys.None));
+        foreach(double seconds in new[]{3d,4d,5d,3.5d,4.5d,2.5d,5.5d})
+        {
+            ruler.UpdatePointerGesture(new Point(model.TimeToX(seconds,width),start.Y),width);
+            Assert.True(ruler.Gesturing);Assert.Equal(seconds,model.VisualRanges[1].Start,7);
+            Assert.Equal(parts.Ranges,edit.Selection.Ranges);Assert.Equal(0,commits);Assert.False(edit.CanUndo);
+            RenderAndCheck(seconds<4);
+        }
+        ruler.CancelGesture();RenderAndCheck(initiallyOverlapping);
+        Assert.False(ruler.Gesturing);Assert.Equal(parts.Ranges,model.Ranges);Assert.Equal(0,commits);
+        Assert.True(ruler.BeginPointerGesture(start,width,ModifierKeys.None));
+        double final=initiallyOverlapping?5:3;
+        ruler.UpdatePointerGesture(new Point(model.TimeToX(final,width),start.Y),width);
+        RenderAndCheck(final<4);
+        ruler.FlushGesture();RenderAndCheck(final<4);
+        Assert.Equal(1,commits);Assert.Equal(final,edit.Selection.Ranges[1].Start,7);Assert.True(edit.CanUndo);
+        edit.Undo();RenderAndCheck(initiallyOverlapping);
     });
 
     private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject

@@ -166,6 +166,24 @@ public sealed class OwnedUtilityFixtureTests
     }
 
     [Fact]
+    public void Failed_or_revoked_observation_cannot_rearm_owned_fixture()
+    {
+        var beforeStart = new OwnedFixtureFence();
+        Assert.False(beforeStart.CheckCurrent(() => false));
+        Assert.True(beforeStart.Revoked);
+        Assert.False(beforeStart.TryBegin());
+        Assert.False(beforeStart.CheckCurrent(() => throw new Exception("Revoked verifier must not run")));
+
+        var active = new OwnedFixtureFence();
+        Assert.True(active.TryBegin());
+        Assert.True(active.CheckCurrent(() => true));
+        Assert.False(active.CheckCurrent(() => { active.Revoke(); return true; }));
+        Assert.True(active.Attempted);
+        Assert.True(active.Revoked);
+        Assert.False(active.CheckCurrent(() => true));
+    }
+
+    [Fact]
     public void Retained_exclusive_handle_required_and_protected_profile_rejects_before_isolation_callback()
     {
         // These are disposable lock files, never the actual runtime lock.

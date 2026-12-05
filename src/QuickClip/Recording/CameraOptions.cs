@@ -59,6 +59,8 @@ internal sealed record CameraOptions
         personal && recordingEnabled && authorizedGraph && PreferenceStatus == CameraStatus.Waiting;
 
     internal bool ToggleAllowed => Enabled && HasDevice;
+    internal bool CanPreview => HasDevice;
+    internal bool SameConsent(CameraOptions other) => DeviceId == other.DeviceId && Enabled == other.Enabled && Visible == other.Visible;
 
     private bool HasDevice => DeviceId is { Length: > 0 } id && !id.Contains('\0');
 

@@ -145,12 +145,17 @@ public sealed class NativeNotificationRichTests
                 Toggle("Notifywhenclipissaved", false);
                 var feedback = ClipFeedback.From(settings, ClipEvent.Saved, "fixture");
                 Assert.Null(feedback.BannerOverlay);
-                Assert.NotNull(feedback.ImageOverlay);
+                Assert.Null(feedback.ImageOverlay);
                 Assert.False(feedback.Windows);
-                Assert.True(feedback.Sound);
+                Assert.False(feedback.Sound);
+                var accepted = ClipFeedback.From(settings, ClipEvent.SaveAccepted, "fixture");
+                Assert.NotNull(accepted.ImageOverlay);
+                Assert.True(accepted.Sound);
+                Assert.False(accepted.Windows);
                 Toggle("Clipnotifications", false);
-                Assert.Null(ClipFeedback.From(settings, ClipEvent.Saved, "fixture").ImageOverlay);
-                Assert.True(ClipFeedback.From(settings, ClipEvent.Saved, "fixture").Sound);
+                Assert.Null(ClipFeedback.From(settings, ClipEvent.SaveAccepted, "fixture").ImageOverlay);
+                Assert.True(ClipFeedback.From(settings, ClipEvent.SaveAccepted, "fixture").Sound);
+                Assert.False(ClipFeedback.From(settings, ClipEvent.Saved, "fixture").Sound);
                 Toggle("Clipnotifications", true);
                 Toggle("Notifywhenclipissaved", true);
                 Toggle("Windowsnotification", false);
@@ -169,7 +174,7 @@ public sealed class NativeNotificationRichTests
                     settings.ClipOverlay.ShowResolution || settings.ClipOverlay.ShowFps);
                 Assert.True(settings.ClipOverlay.ShowHotkey);
                 Assert.Equal(37, settings.ClipSoundVolume);
-                foreach (string id in new[] { "AuditionDefaultSound", "AuditionCustomSound", "TestClipSound",
+                foreach (string id in new[] { "AuditionDefaultSound", "AuditionCustomSound",
                     "PreviewConfiguredSaveFeedback", "PreviewCompactBanner", "PreviewSavedBanner", "PreviewSavedImage",
                     "PreviewRecordingIcons", "PreviewCaptureHealthWarning" })
                 {

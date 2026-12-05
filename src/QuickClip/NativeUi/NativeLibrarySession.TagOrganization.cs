@@ -31,6 +31,13 @@ internal sealed partial class NativeLibrarySession
         return ReadAsync(() => Library.PageAsync(page, PersonalLibrary.Current.OrganizationRevision, ct), ct);
     }
 
+    internal Task<NativeGalleryWindow> GalleryWindowAsync(int requested,string query,bool newest,bool favorite,
+        string filter,string value,IReadOnlyList<GalleryTagFilter> tags,bool matchAll,NativeGalleryWindow? previous,CancellationToken ct)
+    {
+        var page=CreatePageQuery(0,query,newest,favorite,filter,value,tags,matchAll);
+        return ReadAsync(()=>Library.NativeWindowAsync(page,requested,previous,ct),ct);
+    }
+
     internal Task<LibraryTagDefinition[]> AvailableGalleryTagsAsync(string filter, string value, CancellationToken ct)
     {
         var query = CreatePageQuery(0, "", true, false, filter, value);

@@ -34,7 +34,7 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
         await foreach (var result in _index.Value.RemuxBatchAsync(plan, Recording.ReplaySegmentCatalog.Current,
             () => AppSettings.Current, Media.MediaJobs.Current, token).ConfigureAwait(false))
         {
-            if (result.Output != null) Interlocked.Increment(ref _organizationRevision);
+            if (result.IndexChanged) Interlocked.Increment(ref _organizationRevision);
             yield return result;
         }
     }
@@ -52,12 +52,16 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
             !Path.GetExtension(media.Path).Equals(".mkv", StringComparison.OrdinalIgnoreCase)) return null;
         var result = await _index.Value.RemuxFreshRecordingAsync(media, details, Recording.ReplaySegmentCatalog.Current,
             () => AppSettings.Current, Media.MediaJobs.Current, token).ConfigureAwait(false);
-        if (result?.Output != null || result?.RecoveryPending == true) Interlocked.Increment(ref _organizationRevision);
+        if (result?.IndexChanged == true) Interlocked.Increment(ref _organizationRevision);
         return result;
     }
 
     internal Recording.ReplayOverlapService ReplayOverlaps => new(_index.Value, Recording.ReplaySegmentCatalog.Current);
     internal Task<bool> UndoReplayUnionAsync(Guid resultId, CancellationToken token) => _index.Value.UndoReplayUnionAsync(AppSettings.Current, token, resultId);
+    internal Task<LibraryIndex.OriginalCleanup> PurgeCombinedOriginalsAsync(Guid id, CancellationToken token) =>
+        OrganizationChangedAsync(_index.Value.PurgeCombinedOriginalsAsync(id, AppSettings.Current, true, token));
+    internal Task CleanupDueReplayOriginalsAsync(CancellationToken token) =>
+        _index.Value.CleanupDueReplayOriginalsAsync(AppSettings.Current, DateTime.UtcNow, token);
     internal Task<LibraryIndex.CombinedSummary[]> ReadCombinedSummariesAsync(CancellationToken token) => _index.Value.ReadCombinedSummariesAsync(token);
 
     internal async Task<(List<ClipItem> Clips, LibraryScanResult Scan)> LoadAsync(
@@ -71,6 +75,7 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
         LibraryScanResult scan;
         try
         {
+            await ReplayDiskAdmission.Current.WaitForBackgroundAsync(root, "library indexing", token).ConfigureAwait(false);
             id = await index.RegisterRootAsync(root, exclusions: exclusions, cancellationToken: token, updateExclusions: true);
             progress?.Invoke("Indexing Gallery", null);
             Action<int, int>? report = progress == null ? null : (visited, indexed) =>
@@ -79,6 +84,7 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
             if (scopes != null)
                 foreach (string scope in scopes.Skip(1))
                 {
+                    await ReplayDiskAdmission.Current.WaitForBackgroundAsync(root, "library indexing", token).ConfigureAwait(false);
                     var next = await index.ReconcileAsync(id, new(RelativeDirectory: scope), token, report);
                     if (!next.Complete) scan = next;
                 }
@@ -292,6 +298,23 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
         finally { _scanGate.Release(); }
     }
 
+    internal Task<PhysicalFolderTagPlan[]> PlanPhysicalFolderTagsAsync(ClipAnnotationTarget[] targets, string? folder, CancellationToken token, bool undo = false)
+    {
+        if (!Enabled) throw new LibraryConflictException("Folder tags require the library index.");
+        return _index.Value.PlanPhysicalFolderTagsAsync(targets, folder, AppSettings.Current, token, undo);
+    }
+    internal async Task<int> ApplyPhysicalFolderTagsAsync(ClipAnnotationTarget[] targets, string? folder,
+        PhysicalFolderTagPlan[] confirmed, CancellationToken token, bool undo = false)
+    {
+        if (!Enabled) throw new LibraryConflictException("Folder tags require the library index.");
+        await _scanGate.WaitAsync(token);
+        try
+        {
+            return await OrganizationChangedAsync(_index.Value.ApplyPhysicalFolderTagsAsync(targets, folder, confirmed, () => AppSettings.Current, token, undo: undo));
+        }
+        finally { _scanGate.Release(); }
+    }
+
     internal Task<LibraryTagDefinition[]> ReadTagDefinitionsAsync(CancellationToken token) =>
         Enabled ? _index.Value.ReadTagDefinitionsAsync(token) : Task.FromResult(Array.Empty<LibraryTagDefinition>());
     internal Task<LibraryTagDefinition> CreateTagDefinitionAsync(LibraryTagDefinition definition, CancellationToken token)
@@ -340,6 +363,8 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
         string titleId, CancellationToken token)
     {
         if (!Enabled) return null;
+        var existing = await _index.Value.ReadDiscoveredTitleFolderAsync(game.Id, titleId, token).ConfigureAwait(false);
+        if (existing.HasValue) return existing;
         if (await _index.Value.EnsureDiscoveredTitleFoldersAsync([game], token).ConfigureAwait(false) > 0)
             Interlocked.Increment(ref _organizationRevision);
         return await _index.Value.ReadDiscoveredTitleFolderAsync(game.Id, titleId, token).ConfigureAwait(false);

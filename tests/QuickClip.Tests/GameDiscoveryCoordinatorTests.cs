@@ -185,6 +185,36 @@ public sealed class GameDiscoveryCoordinatorTests : IDisposable
     }
 
     [Fact]
+    public async Task Cold_opt_out_all_store_preferences_and_restart_never_create_passive_scan()
+    {
+        GameCatalogSettings state = new() { AutoScan = false, DiscoverSteam = false, DiscoverEpic = false,
+            DiscoverGog = false, EnabledLaunchers = [] };
+        int scans = 0;
+        GameDiscoveryCoordinator Coordinator() => new(() => state, (next, _) => state = next,
+            request => { scans++; return GameCatalogService.CreateScan(request, () => [], () => null); });
+        using (var coordinator = Coordinator())
+        {
+            coordinator.Start();
+            await coordinator.RequestAsync();
+            state = StoreDiscoveryPreferences.SetAll(state, true);
+            await coordinator.SettingsChangedAsync();
+            await coordinator.RequestAsync();
+            Assert.Equal(0, scans);
+            Assert.Empty(GameCatalogRuntime.Rows(state));
+        }
+        state = AppSettings.Parse(new AppSettings { Games = state }.ToJson()).Games;
+        Assert.False(state.AutoScan);
+        using (var restarted = Coordinator())
+        {
+            restarted.Start();
+            await restarted.RequestAsync();
+            await restarted.SettingsChangedAsync();
+            Assert.Equal(0, scans);
+            Assert.Empty(GameCatalogRuntime.Rows(state));
+        }
+    }
+
+    [Fact]
     public async Task Absent_optional_launcher_does_not_warn_or_change_source_claim_safety()
     {
         string missingManifests = Path.Combine(_fixture.FullName, "MissingEpic");

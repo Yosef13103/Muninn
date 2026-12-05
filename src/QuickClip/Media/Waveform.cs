@@ -136,6 +136,7 @@ internal static class Waveform
         {
             using var p = Process.Start(Proc.StartInfo(Deps.FFmpeg, args));
             if (p == null) return;
+            using var owned=LiveOwnedProcesses.Track(p);
             try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
             await ReadPeaksAsync(p, data, progress, ct);
         }

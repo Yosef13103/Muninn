@@ -21,7 +21,7 @@ internal static class ShareCopy
 
     /// <summary>How to make the copy. A clip that's already small enough H.264 keeps its video and only has its audio mixed.</summary>
     public static ExportRequest Plan(MediaInfo clip, string output, string encoderId, double limitMB = LimitMB, bool allowCopy = true,
-        bool motionBlur = true)
+        bool motionBlur = true, bool phoneCompatible = false)
     {
         if (clip.Duration <= 0) throw new ExportException("This clip has no length to share.");
         var audio = clip.EditableAudio.Count < clip.Audio.Count ? clip.Audio.Take(1) : clip.Audio;
@@ -37,6 +37,7 @@ internal static class ShareCopy
             AudioBitrateK = AudioKbps,
             EncoderId = encoderId,
             ForceAudioEncode = true,
+            PhoneCompatible = phoneCompatible,
         };
         return Plan(request, encoderId, limitMB, allowCopy, motionBlur);
     }
@@ -46,6 +47,7 @@ internal static class ShareCopy
         var v = request.Media.Video ?? throw new ExportException("Sharing requires a video stream.");
         double fps = v.Fps > MaxFps + 0.01 ? MaxFps : 0;
         bool copy = allowCopy && v.Codec == "h264" && v.Fps > 0 && fps == 0 &&
+            (!request.PhoneCompatible || v.PixelFormat == "yuv420p") &&
             request.Crop == null && request.Start <= 0.0005 && !MultiRangeExportGraph.JoinsRanges(request) &&
             request.Media.Size * request.Duration / request.Media.Duration <= limitMB * TargetSizeExport.BytesPerMB;
         request = request with

@@ -241,6 +241,22 @@ public sealed class ManagedLibraryAreaTests
     }
 
     [Fact]
+    public void Retention_card_has_a_real_seven_day_threshold_and_preserves_elapsed_items()
+    {
+        var now=new DateTimeOffset(2026,12,5,0,0,0,TimeSpan.Zero);
+        var normal=NativeTrashWorkspace.PresentRetention(now.AddDays(30),now);
+        Assert.Equal("30 days left",normal.Label);Assert.False(normal.Urgent);
+        Assert.False(NativeTrashWorkspace.PresentRetention(now.AddDays(7).AddSeconds(1),now).Urgent);
+        var urgent=NativeTrashWorkspace.PresentRetention(now.AddDays(7),now);
+        Assert.Equal("7 days left",urgent.Label);Assert.True(urgent.Urgent);
+        Assert.Equal("1 day left",NativeTrashWorkspace.PresentRetention(now.AddSeconds(1),now).Label);
+        var elapsed=NativeTrashWorkspace.PresentRetention(now,now);
+        Assert.Equal("Retention elapsed",elapsed.Label);Assert.True(elapsed.Urgent);
+        Assert.Contains("Still retained",elapsed.Detail);
+        Assert.Equal("No deadline",NativeTrashWorkspace.PresentRetention(null,now).Label);
+    }
+
+    [Fact]
     public void Retention_countdown_never_reports_zero_before_the_deadline()
     {
         var now=DateTimeOffset.UtcNow;

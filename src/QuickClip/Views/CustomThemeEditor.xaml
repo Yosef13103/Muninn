@@ -5,6 +5,8 @@
         <ResourceDictionary Source="../Themes/Styles.xaml" />
     </UserControl.Resources>
     <StackPanel>
+        <ContentControl x:Name="ColorEditorHost" Visibility="Collapsed" Margin="0,0,0,10" />
+        <StackPanel x:Name="AuthoringBody">
         <Label Content="Theme _name" Target="{Binding ElementName=NameBox}" Padding="0,0,0,4" />
         <TextBox x:Name="NameBox" MaxLength="48" HorizontalAlignment="Left" MinWidth="240"
                  TextChanged="Name_Changed" AutomationProperties.Name="Theme name" />
@@ -107,5 +109,6 @@
             <Button Content="Import and save JSON…" Margin="0,0,6,6" Click="Import_Click" />
             <Button x:Name="ExportButton" Content="Export JSON…" Margin="0,0,0,6" Click="Export_Click" />
         </WrapPanel>
+        </StackPanel>
     </StackPanel>
 </UserControl>

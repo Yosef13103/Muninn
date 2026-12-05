@@ -4,27 +4,27 @@ using QuickClip.Recording.Obs;
 
 namespace QuickClip.ObsHost;
 
-// Explicit desktop-trial mode only. The ordinary stock-module gate remains
-// unchanged. Matches the verified private OBS32.2.2 layout: no installer data
-// at ../../data/obs-plugins, no elevation, private pinned payload and fresh cwd.
+// One game source and a revocation event shared with its native consumer.
 internal sealed class ObsPrivateGameTrial : IDisposable
 {
     private readonly EventWaitHandle _revoked;
     internal uint Width { get; }
     internal uint Height { get; }
     internal uint Fps { get; }
+    internal uint Adapter { get; }
+    private readonly bool _cursor;
 
-    internal ObsPrivateGameTrial(uint width, uint height, uint fps, string eventName)
+    internal ObsPrivateGameTrial(uint width, uint height, uint fps, string eventName, uint adapter, bool cursor)
     {
         (Width, Height, Fps) = (width, height, fps);
+        (Adapter, _cursor) = (adapter, cursor);
         _revoked = EventWaitHandle.OpenExisting(eventName);
         if (_revoked.WaitOne(0)) throw new InvalidOperationException("Trial revoked");
     }
 
     // Layout preflight only: never a waiver of the shared stock-module gate
     // or proof that an owned target is isolated.
-    internal static bool Allowed(string runtime, string scratch, bool targetControl,
-        uint width, uint height, uint fps, string? eventName)
+    internal static bool ValidTargetScope(bool targetControl, uint width, uint height, uint fps, string? eventName)
     {
         if (!targetControl || width is < 16 or > 8192 || height is < 16 or > 4320 ||
             (width & 7) != 0 || (height & 1) != 0 || (ulong)width * height > 35_389_440 ||
@@ -33,6 +33,13 @@ internal sealed class ObsPrivateGameTrial : IDisposable
             !Guid.TryParseExact(eventName[25..], "N", out _)) return false;
         using var identity = WindowsIdentity.GetCurrent();
         if (new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return false;
+        return true;
+    }
+
+    internal static bool Allowed(string runtime, string scratch, bool targetControl,
+        uint width, uint height, uint fps, string? eventName)
+    {
+        if (!ValidTargetScope(targetControl, width, height, fps, eventName)) return false;
         var parent = Directory.GetParent(scratch);
         var root = parent?.Parent;
         if (parent is null || root is null || parent.Name != "host" || Path.GetFileName(scratch) != "cwd" ||
@@ -56,37 +63,62 @@ internal sealed class ObsPrivateGameTrial : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    internal IObsTargetCapture? Capture(IntPtr obs, ObsGameTarget target, Func<bool> admitted, Action<uint> emitHandle)
+    internal IObsTargetCapture? Capture(IntPtr obs, ObsGameTarget target, Func<bool> admitted,
+        Action<uint> emitHandle, Action<string> emit) => CaptureCore(obs, target, admitted, emitHandle, null, emit);
+
+    // Only a separately admitted contained host may supply this publisher.
+    // This method does not waive the stock-module gate or initialize a module.
+    internal IObsTargetCapture? CaptureNt(IntPtr obs, ObsGameTarget target, Func<bool> admitted, ObsSceneNtPublisher publisher) =>
+        CaptureCore(obs, target, admitted, null, publisher, null);
+
+    private IObsTargetCapture? CaptureCore(IntPtr obs, ObsGameTarget target, Func<bool> admitted,
+        Action<uint>? emitHandle, ObsSceneNtPublisher? publisher, Action<string>? emit)
     {
         if (_revoked.WaitOne(0) || !admitted()) return null;
         var selector = ObsExactSelector.TryCreate(target);
-        if (selector is null) return null;
+        if (selector is null) { emit?.Invoke("game-frame-stage selector-refused"); return null; }
+        ObsHookTarget? hook = new(target);
         // This is a single-target trial, never an automatic capture-any fallback.
         bool Current() => !_revoked.WaitOne(0) && admitted() && selector.IsCurrent();
+        bool HookFree()
+        {
+            if (hook!.IsFree()) return true;
+            emit?.Invoke("game-hook-busy");
+            return false;
+        }
         ObsGameScene? scene = null;
         ObsSharedFrame? texture = null;
         try
         {
-            scene = ObsGameScene.Start(obs,selector.Value,Width,Height,Current);
-            texture = new ObsSharedFrame(obs,scene,Width,Height,(IntPtr)target.Hwnd);
+            if (!HookFree()) return null;
+            scene = ObsGameScene.Start(obs, selector.Value, Width, Height, Current, HookFree, _cursor);
+            texture = new ObsSharedFrame(obs, scene, Width, Height, (IntPtr)target.Hwnd, publisher,
+                publisher == null ? hook : null, _revoked);
+            if (emitHandle != null && !texture.WaitForGameFrame(TimeSpan.FromSeconds(12)))
+            {
+                emit?.Invoke("game-frame-stage " + texture.StartupStageCode);
+                emit?.Invoke(texture.IsValid ? "game-frame-timeout" : "game-frame-refused");
+                return null;
+            }
             if (!Current() || !texture.IsValid) return null;
-            var lease = new Lease(scene,texture,_revoked);
-            emitHandle(texture.Handle);
-            scene = null; texture = null;
+            var lease = new Lease(scene, texture, _revoked, hook);
+            emitHandle?.Invoke(texture.Handle);
+            scene = null; texture = null; hook = null;
             return lease;
         }
         finally
         {
-            if (scene is not null || texture is not null)
+            if (scene is not null || texture is not null) _revoked.Set();
+            try { texture?.Dispose(); }
+            finally
             {
-                _revoked.Set();
-                try { texture?.Dispose(); }
-                finally { scene?.Dispose(); }
+                try { scene?.Dispose(); }
+                finally { hook?.Dispose(); }
             }
         }
     }
 
-    private sealed class Lease(ObsGameScene scene,ObsSharedFrame texture,EventWaitHandle revoked): IObsTargetCapture
+    private sealed class Lease(ObsGameScene scene, ObsSharedFrame texture, EventWaitHandle revoked, ObsHookTarget hook) : IObsTargetCapture
     {
         private bool _disposed;
         public bool IsValid => !_disposed && texture.IsValid && scene.IsValid && !revoked.WaitOne(0);
@@ -97,7 +129,11 @@ internal sealed class ObsPrivateGameTrial : IDisposable
             // Signal native consumer before detaching or freeing any GPU resource.
             revoked.Set();
             try { texture.Dispose(); }
-            finally { scene.Dispose(); }
+            finally
+            {
+                try { scene.Dispose(); }
+                finally { hook.Dispose(); }
+            }
         }
     }
 

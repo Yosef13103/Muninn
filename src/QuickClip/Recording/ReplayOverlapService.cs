@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using QuickClip.Gallery;
@@ -11,24 +12,25 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
 {
     internal sealed record Published(Guid Id, MediaSource Media, MediaSource Playback, SharedReplayManifest Manifest);
 
-    // Live work is opportunistic and substantially more bounded than deliberate/offline union.
-    // Count even covered originals, which the native verifier still has to read in full.
+    // Native union streams payloads. Resident packet timing/digest tables and proof
+    // records, rather than the size of the files on disk, determine the live budget.
     internal const int MaxLiveStandardClips = 8;
-    internal const long MaxLiveStandardInputBytes = 128L * 1024 * 1024;
     internal const long MaxLiveStandardPackets = 100_000;
-    internal static readonly TimeSpan LiveStandardDeadline = TimeSpan.FromSeconds(10);
-    // Reject guaranteed oversize groups using durable media stamps before reading packet proofs.
-    // This is only a cheap rejection; the full proof/packet budget remains mandatory.
-    internal static bool WithinLiveStandardMediaBudget(IEnumerable<long> sizes)
+    internal const long MaxLiveProofBytes = 8L * 1024 * 1024;
+
+    internal static TimeSpan? LiveStandardDeadline(IEnumerable<long> sizes)
     {
-        long remaining = MaxLiveStandardInputBytes;
+        long total = 0;
         int count = 0;
         foreach (long size in sizes)
         {
-            if (++count > MaxLiveStandardClips || size <= 0 || size >= remaining) return false;
-            remaining -= size;
+            if (++count > MaxLiveStandardClips || size <= 0 || size > long.MaxValue - total) return null;
+            total += size;
         }
-        return count >= 2;
+        if (count < 2) return null;
+        // Scheduling estimate, not a file-size refusal: allow streamed verification
+        // and output passes at a conservative effective input throughput.
+        return TimeSpan.FromSeconds(Math.Min(60, 10 + Math.Ceiling(total / (32d * 1024 * 1024))));
     }
 
     internal static bool WithinLiveStandardBudget(ReplayOverlap.Group group)
@@ -36,12 +38,13 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
         if (group.Clips.Length is < 2 or > MaxLiveStandardClips ||
             group.Clips.Any(clip => !clip.IsStandard || clip.PacketSources.Length != 1) ||
             group.RawSourcePackets > MaxLiveStandardPackets) return false;
-        long remaining = MaxLiveStandardInputBytes;
+        long remaining = MaxLiveProofBytes;
         foreach (var packet in group.Clips.SelectMany(clip => clip.PacketSources))
         {
-            long media = packet.Source.Media.Stamp.Bytes, proof = packet.Proof.Stamp.Bytes;
-            if (media <= 0 || proof <= 0 || media > remaining || proof > remaining - media) return false;
-            remaining -= media + proof;
+            long proof = packet.Proof.Stamp.Bytes;
+            if (packet.Source.Media.Stamp.Bytes <= 0 || packet.PacketCount <= 0 ||
+                proof <= 0 || proof > remaining) return false;
+            remaining -= proof;
         }
         return true;
     }
@@ -56,7 +59,13 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
         }
         var root = await index.RegisterRootAsync(save.Root, exclusions: settings.LibraryExclusions,
             cancellationToken: token).ConfigureAwait(false);
-        try { return await index.IndexRecordedReplayAsync(root, save, token).ConfigureAwait(false); }
+        try
+        {
+            if (await index.IndexRecordedReplayAsync(root, save, token).ConfigureAwait(false)) return true;
+            // A concurrent automatic remux may commit between proof admission and indexing.
+            // A false result, like a stale path exception, must revalidate the exact committed alias.
+            return save.IsStandard && await IsIndexedRemuxAsync(save, settings, token).ConfigureAwait(false);
+        }
         catch (Exception ex) when (save.IsStandard && (LibraryFiles.IsAccessError(ex) || ex is ExportException))
         { return await IsIndexedRemuxAsync(save,settings,token).ConfigureAwait(false); }
     }
@@ -177,11 +186,11 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
     }
 
     private async Task<StandardBindings> ReadStandardBindingsAsync(IEnumerable<string> paths,Guid? previous,
-        IReadOnlyDictionary<string,MediaSource>? retained,CancellationToken token)
+        IReadOnlyDictionary<string,MediaSource>? retained,CancellationToken token, bool deferRemuxHashes = false)
     {
         var requested=paths.Distinct(SavedRecordingFolders.Paths).ToArray();
         if(requested.Length==0)return new(new(SavedRecordingFolders.Paths),new(SavedRecordingFolders.Paths),[]);
-        var bindings=await index.ReadRemuxProofBindingsAsync(requested,previous,token).ConfigureAwait(false);
+        var bindings=await index.ReadRemuxProofBindingsAsync(requested,previous,token, deferRemuxHashes).ConfigureAwait(false);
         var physical=new Dictionary<string,MediaSource>(SavedRecordingFolders.Paths);
         if(retained!=null)foreach(var entry in retained)physical.Add(entry.Key,entry.Value);
         foreach(var binding in bindings)physical.Add(binding.Original.Path,binding.Retained);
@@ -267,9 +276,22 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
         CancellationToken token) =>
         (await CombineWithPublicationAsync(selection, settings, limitSeconds, token).ConfigureAwait(false)).Id;
 
-    internal Task<Published> CombineWithPublicationAsync(ReplayOverlap.Group selection, AppSettings settings,
-        int limitSeconds, CancellationToken token) =>
-        CombineCoreAsync(selection, null, settings, limitSeconds, null, token);
+    internal async Task<Published> CombineWithPublicationAsync(ReplayOverlap.Group selection, AppSettings settings,
+        int limitSeconds, CancellationToken token)
+    {
+        var result = await CombineCoreAsync(selection, null, settings, limitSeconds, null, token).ConfigureAwait(false);
+        // Publication has committed; cleanup failure must not report the combination as failed.
+        await CleanupDueAsync(settings, CancellationToken.None, result: result.Id).ConfigureAwait(false);
+        return result;
+    }
+
+    internal async Task CleanupDueAsync(AppSettings settings, CancellationToken token, Guid? session = null, Guid? result = null)
+    {
+        try { await index.CleanupDueReplayOriginalsAsync(settings, DateTime.UtcNow, token, session, result).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is OperationCanceledException or LibraryConflictException or ExportException or InvalidDataException or Microsoft.Data.Sqlite.SqliteException ||
+            LibraryFiles.IsAccessError(ex))
+        { Log.Failure(DiagnosticCategory.Library, "Combined original cleanup deferred", ex); }
+    }
 
     internal Task<Published> CombineRecordedAsync(ReplayOverlap.Group selection, Published? previous,
         AppSettings settings, int limitSeconds, Action<Action> commit, CancellationToken token) =>
@@ -295,7 +317,7 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
                     .ConfigureAwait(false) != null)
                 throw new LibraryConflictException("The previous combined replay has an edit draft.");
             if (first.IsStandard)
-                return await CombineStandardAsync(group, previous, commit, token).ConfigureAwait(false);
+                return await CombineStandardAsync(group, previous, commit, token, settings.CombinedOriginalRetentionDays >= 0).ConfigureAwait(false);
             var originalPaths = MediaSource.HoldVerifiedPaths(originals, token);
             using var originalReads = originalPaths.Reads;
             var sealedSelections = catalog.VerifyUnionSelections(group.Clips.Select(clip => clip.Manifest).ToArray(), token);
@@ -349,7 +371,7 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
                     staging = ClipNaming.ReserveStagingPath(stablePool, ".mp4");
                 }
                 long decodeStart = VerifyOrPack(mediaPaths, proofPaths, first.Manifest.Epoch,
-                    group.FirstUs, group.LastUs, staging, token);
+                    group.FirstUs, group.LastUs, staging, token, background: commit != null);
                 if (staging != null)
                 {
                     string name = $"union-{id:N}.mp4";
@@ -397,12 +419,15 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
         }, token);
 
     private async Task<Published> CombineStandardAsync(ReplayOverlap.Group group, Published? previous,
-        Action<Action>? commit, CancellationToken token)
+        Action<Action>? commit, CancellationToken token, bool cleanupEligible)
     {
+        long verificationStarted = Log.Enabled ? Stopwatch.GetTimestamp() : 0;
         var first = group.Clips[0];
         var retained = previous == null ? null :
             await index.ReadRetainedReplayInputsAsync(previous.Id, token).ConfigureAwait(false);
-        var bindings = await ReadStandardBindingsAsync(group.Clips.Select(clip=>clip.Media.Path),previous?.Id,retained,token).ConfigureAwait(false);
+        // Hash remux bindings once here, under the same pins used for native packing.
+        var bindings = await ReadStandardBindingsAsync(group.Clips.Select(clip=>clip.Media.Path),
+            previous?.Id, retained, token, deferRemuxHashes: true).ConfigureAwait(false);
         var registered = bindings.Entries;
         // Contributing originals first, then the originals the plan claims they cover.
         var contributing = group.Contributing;
@@ -425,14 +450,16 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
             .Concat(packets.Select(p => p.Proof)).ToArray(), token);
         using var reads = verified.Reads;
         // Pin public MP4 bytes (or a predecessor's retained MP4) separately from native packet inputs.
-        var mapped = bindings.Proofs.Where(b=>group.Clips.Any(c=>c.Media==b.Output)).ToArray();
+        var mapped = bindings.Proofs.Where(binding =>
+            packets.Any(packet => packet.Source.Media == binding.Original) ||
+            group.Clips.Any(clip => clip.Media == binding.Output)).ToArray();
         var publicReads = mapped.Select(b=>ReplaySegmentCatalog.PhysicalStandardMedia(b.Output,retained)).ToArray();
         using var heldOutputs = MediaSource.HoldVerifiedReads(publicReads,token);
         foreach(var binding in mapped)
         {
-            using var kept=binding.Retained.OpenVerified();
-            using var proof=binding.Receipt.Proof.OpenVerified();
-            using var output=ReplaySegmentCatalog.PhysicalStandardMedia(binding.Output,retained).OpenVerified();
+            using var kept=binding.Retained.OpenVerified(sequential: true);
+            using var proof=binding.Receipt.Proof.OpenVerified(sequential: true);
+            using var output=ReplaySegmentCatalog.PhysicalStandardMedia(binding.Output,retained).OpenVerified(sequential: true);
             if(LibraryFiles.HashMedia(kept,token)!=binding.Receipt.OriginalSha256 ||
                 LibraryFiles.HashMedia(proof,token)!=binding.Receipt.ProofSha256 ||
                 LibraryFiles.HashMedia(output,token)!=binding.Receipt.StageSha256)
@@ -457,10 +484,11 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
         {
             int count = packets.Count;
             long decodeStart;
+            long packStarted = verificationStarted != 0 ? Stopwatch.GetTimestamp() : 0;
             try
             {
                 decodeStart = VerifyOrPack(verified.Paths[..count], verified.Paths[count..], first.Manifest.Epoch,
-                    group.FirstUs, group.LastUs, staging, token, covered);
+                    group.FirstUs, group.LastUs, staging, token, covered, background: commit != null);
             }
             catch (CoveredSourceNotRedundantException) when (covered > 0)
             {
@@ -470,12 +498,14 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
                     throw new ExportException(ReplayOverlap.SourcePacketLimitMessage);
                 freeSpace(stableFolder, packets.Sum(p => p.Source.Media.Stamp.Bytes));
                 decodeStart = VerifyOrPack(verified.Paths[..count], verified.Paths[count..], first.Manifest.Epoch,
-                    group.FirstUs, group.LastUs, staging, token);
+                    group.FirstUs, group.LastUs, staging, token, background: commit != null);
             }
             if (decodeStart != group.FirstUs)
                 throw new ExportException("The originals do not begin at the verified replay boundary.");
+            long flushStarted = verificationStarted != 0 ? Stopwatch.GetTimestamp() : 0;
             using (var file = new FileStream(staging, FileMode.Open, FileAccess.Write, FileShare.None))
                 file.Flush(flushToDisk: true);
+            long flushFinished = verificationStarted != 0 ? Stopwatch.GetTimestamp() : 0;
             var packed = MediaSource.Capture(stagingPath);
             if (!created.Stamp.SameOccupant(packed.Stamp))
                 throw new LibraryConflictException("The combined staging file changed.");
@@ -499,6 +529,7 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
                     .ToArray(),
             };
             Guid id;
+            long registrationStarted = verificationStarted != 0 ? Stopwatch.GetTimestamp() : 0;
             try
             {
                 // Native packing completed under exact read handles. The catalog
@@ -506,16 +537,21 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
                 reads.Dispose();
                 heldOutputs.Dispose();
                 id = await index.PublishReplayUnionAsync(group, timeline, result, result, token,
-                    previous: previous, commit: commit, staged: staged).ConfigureAwait(false);
+                    previous: previous, commit: commit, staged: staged, cleanupEligible: cleanupEligible).ConfigureAwait(false);
             }
             catch (Exception ex) when (LibraryFiles.IsAccessError(ex) || ex is Microsoft.Data.Sqlite.SqliteException or
                 InvalidDataException or LibraryConflictException or ExportException)
             {
-                Log.Failure(DiagnosticCategory.Library, "Combined replay registration failed", ex);
-                if (!index.ReplayStoragePending)
+                bool pending = index.ReplayStoragePending;
+                Log.OperationEvent(DiagnosticCategory.Library, $"Combined replay registration failed. Recovery pending: {pending}.",
+                    DiagnosticSeverity.Error, ex.HResult);
+                if (!pending)
                     throw new LibraryConflictException("Could not register the combined clip. Nothing changed; the original clips remain available.");
                 throw new LibraryConflictException("Replay storage recovery needs attention. The media has been retained.");
             }
+            if (verificationStarted != 0)
+                Log.OperationEvent(DiagnosticCategory.Library, FormattableString.Invariant(
+                    $"Replay combination: verify and prepare {Stopwatch.GetElapsedTime(verificationStarted, packStarted).TotalMilliseconds:F0} ms, pack {Stopwatch.GetElapsedTime(packStarted, flushStarted).TotalMilliseconds:F0} ms, disk flush {Stopwatch.GetElapsedTime(flushStarted, flushFinished).TotalMilliseconds:F0} ms, registration and recovery {Stopwatch.GetElapsedTime(registrationStarted).TotalMilliseconds:F0} ms, result bytes {result.Stamp.Bytes}."));
             // The index owns visibility. Never leave an orphan details sidecar on a refused commit.
             ClipDetailsStore.TryWrite(result.Path, details);
             return new Published(id, result, result, timeline);
@@ -586,15 +622,34 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
         throw new InvalidDataException("The original source is outside the QuickClip pool.");
     }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentThread();
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool SetThreadPriority(IntPtr thread, int priority);
+
     /// <summary>The last <paramref name="covered"/> originals are only verified: each of their
     /// in-range packets must already be kept with identical timing and bytes.</summary>
     internal static long VerifyOrPack(string[] media, string[] proofs, long epoch, long firstUs, long lastUs,
-        string? destination, CancellationToken token, int covered = 0)
+        string? destination, CancellationToken token, int covered = 0, bool background = false)
     {
         CaptureEngine.Initialize();
         var error = new char[1024];
-        int status = qc_combine_shared_replay_with_covered(media, proofs, media.Length, covered, epoch, firstUs, lastUs, destination,
-            out long decodeStart, () => token.IsCancellationRequested ? 1 : 0, error, error.Length);
+        int status;
+        long decodeStart;
+        // Windows background mode reduces CPU and disk I/O priority for this
+        // synchronous native call only. Never carry thread priority across await.
+        bool lowered = background && SetThreadPriority(GetCurrentThread(), 0x10000);
+        try
+        {
+            status = qc_combine_shared_replay_with_covered(media, proofs, media.Length, covered, epoch, firstUs, lastUs, destination,
+                out decodeStart, () => token.IsCancellationRequested ? 1 : 0, error, error.Length);
+        }
+        finally
+        {
+            if (lowered) SetThreadPriority(GetCurrentThread(), 0x20000);
+        }
         token.ThrowIfCancellationRequested();
         string message = new string(error).TrimEnd('\0');
         if (status == 2) throw new CoveredSourceNotRedundantException(message);
@@ -602,10 +657,31 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
         return decodeStart;
     }
 
+    // Only MediaRemuxProof should use this admission path in production:
+    // full registered original, exact standalone stage verification and
+    // retained proof identity. Replay union remains on VerifyOrPack.
+    internal static long VerifyCompleteOriginalForRemux(string media,string proof,long epoch,long firstUs,long lastUs,
+        string? destination,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        CaptureEngine.Initialize();
+        var error=new char[1024];
+        int status=qc_verify_complete_replay_for_remux(media,proof,epoch,firstUs,lastUs,destination,
+            out long decodeStart,()=>token.IsCancellationRequested?1:0,error,error.Length);
+        token.ThrowIfCancellationRequested();
+        if(status!=1)throw new ExportException(new string(error).TrimEnd('\0'));
+        return decodeStart;
+    }
+
     internal sealed class CoveredSourceNotRedundantException(string message) : Exception(message);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int Cancel();
+
+    [DllImport("QuickClipCapture.dll", CharSet = CharSet.Unicode)]
+    private static extern int qc_verify_complete_replay_for_remux(
+        string media,string proof,long epoch,long fromUs,long toUs,string? destination,
+        out long decodeStartUs,Cancel cancelled,[Out] char[] error,int errorLength);
 
     [DllImport("QuickClipCapture.dll", CharSet = CharSet.Unicode)]
     private static extern int qc_combine_shared_replay_with_covered(

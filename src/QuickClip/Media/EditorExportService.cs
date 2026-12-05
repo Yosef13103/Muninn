@@ -128,7 +128,7 @@ internal static partial class EditorExportService
         return id;
     }
     internal static bool SupportsSize(Container c)=>c.HasVideo&&!c.IsGif&&c.VideoFamilies.Length>0;
-    internal static ExportRequest Plan(MediaInfo media, ClipDetails details, EditSelection selection, string destination, IReadOnlyList<(string Path,AudioStreamInfo Info)>? verifiedSounds=null,ExportSizeChoice? sizeChoice=null)
+    internal static ExportRequest Plan(MediaInfo media, ClipDetails details, EditSelection selection, string destination, IReadOnlyList<(string Path,AudioStreamInfo Info)>? verifiedSounds=null,ExportSizeChoice? sizeChoice=null,bool mixAudio=true)
     {
         var source = Describe(media);
         var parts=selection.NativeParts;
@@ -185,7 +185,7 @@ internal static partial class EditorExportService
             Media = media, OutputPath = destination, Container = container,
             Start = ranges.Min(r=>r.Start), End = ranges.Max(r=>r.End), Ranges = ranges.Length > 1 ? ranges : null,
             OrderedPartCrops = parts!=null&&ranges.Length>1?parts.Parts.Select(p=>p.Crop).ToArray():null,
-            Crop = parts!=null&&ranges.Length>1?null:crop, Tracks = tracks.ToArray(), MergeAudio = tracks.Count > 1, VideoMode = VideoMode.Encode,
+            Crop = parts!=null&&ranges.Length>1?null:crop, Tracks = tracks.ToArray(), MergeAudio = tracks.Count > 1 && (mixAudio || container.SingleAudioTrack), VideoMode = VideoMode.Encode,
             EncoderId = encoder, Quality = selection.Quality == "size" ? "high" : selection.Quality,
             ForceAudioEncode = true, CaptureTime = details.CapturedAt, ClipTitle = details.Title
         };

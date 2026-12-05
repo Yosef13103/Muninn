@@ -117,7 +117,7 @@ public sealed class ManagedLibraryControlTests
     {
         var first=new NativeTrashJournal.Entry(Guid.NewGuid(),Guid.NewGuid(),"First",@"C:\Fixture\First.mp4",DateTimeOffset.Now,42,true,false,null)
             {CanPurge=true,CanPlay=true,ExpiresAt=DateTimeOffset.UtcNow.AddDays(3),Game="Fixture",DurationSeconds=9};
-        var second=first with{Id=Guid.NewGuid(),Title="Second",CanPlay=false};
+        var second=first with{Id=Guid.NewGuid(),Title="Second",CanPlay=false,TrashedAt=first.TrashedAt.AddMinutes(-1)};
         var entries=new[]{first,second};
         var order=new List<string>();Guid[] restored=[],purged=[];
         var view=new NativeTrashWorkspace(_=>Task.FromResult(entries),(ids,_)=>
@@ -130,7 +130,7 @@ public sealed class ManagedLibraryControlTests
             return Task.FromResult(new NativeLibrarySession.TrashOperation(Guid.Empty,ids.Length,[],false));
         },work=>work(CancellationToken.None),()=>{},()=>{},CancellationToken.None,
         (_,_)=>Task.FromResult<System.Windows.Media.Imaging.BitmapImage?>(null),
-        async(_,_,token)=>
+        async(_,_,token,controls)=>
         {
             order.Add("play");
             try{await Task.Delay(Timeout.Infinite,token);}
@@ -139,6 +139,21 @@ public sealed class ManagedLibraryControlTests
         await view.LoadAsync();await Drain();
         var list=Find<ListBox>(view,"TrashEntries");
         Assert.Equal(2,list.Items.Count);
+        foreach(var card in list.Items.Cast<Border>())
+        {
+            Assert.Equal(new[]{"Play","Restore","Permanently delete"},card.ContextMenu.Items.Cast<MenuItem>().Select(x=>x.Header.ToString()));
+            Assert.False(card.AllowDrop);
+        }
+        Find<TextBox>(view,"TrashSearch").Text="Second";await Drain();
+        Assert.Single(list.Items);Assert.StartsWith("Second, ",AutomationProperties.GetName((Border)list.Items[0]));
+        Find<TextBox>(view,"TrashSearch").Text="";await Drain();
+        Assert.Equal(2,list.Items.Count);
+        var sort=Find<ComboBox>(view,"TrashSort");
+        Assert.StartsWith("First, ",AutomationProperties.GetName((Border)list.Items[0]));
+        sort.SelectedIndex=1;await Drain();
+        Assert.StartsWith("Second, ",AutomationProperties.GetName((Border)list.Items[0]));
+        sort.SelectedIndex=0;await Drain();
+        Assert.StartsWith("First, ",AutomationProperties.GetName((Border)list.Items[0]));
         Assert.False(Find<Button>(view,"TrashPlay:"+second.Id.ToString("N")).IsEnabled);
         Assert.Contains(Walk(view).OfType<TextBlock>(),t=>t.Text.StartsWith("3 days left"));
         // A card action replaces a multi-selection with that card alone.
@@ -149,6 +164,19 @@ public sealed class ManagedLibraryControlTests
         Assert.Equal([second.Id],purged);
         Click(view,"TrashPlay:"+first.Id.ToString("N"));await Drain();
         Assert.Equal(["play"],order);Assert.Empty(restored);
+        var player=Find<NativeRetainedPlayer>(view,"TrashReadOnlyPlayer");
+        Assert.Equal(Visibility.Visible,player.Visibility);
+        Assert.NotNull(Find<Slider>(player,"TrashPlaybackSeek"));
+        Assert.NotNull(Find<Slider>(player,"TrashPlaybackVolume"));
+        Assert.NotNull(Find<CheckBox>(player,"TrashPlaybackMute"));
+        Assert.NotNull(Find<ComboBox>(player,"TrashPlaybackSpeed"));
+        Assert.Equal(new[]{"TrashClosePreview","TrashPlaybackToggle","TrashPlaybackBack","TrashPlaybackForward"},
+            Walk(player).OfType<Button>().Select(AutomationProperties.GetAutomationId));
+        // A stale hidden Gallery action cannot restore while the player is active.
+        Click(view,"TrashRestore:"+first.Id.ToString("N"));Assert.Empty(restored);
+        Click(player,"TrashClosePreview");await Drain();
+        for(int i=0;i<20&&player.Visibility!=Visibility.Collapsed;i++)await Drain();
+        Assert.Equal(Visibility.Collapsed,player.Visibility);
         Click(view,"TrashRestore:"+first.Id.ToString("N"));
         for(int i=0;i<20&&restored.Length==0;i++)await Drain();
         // The decoder and its lease are released before the journal is asked to restore.

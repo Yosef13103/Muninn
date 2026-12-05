@@ -1,0 +1,122 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using QRCoder;
+using QuickClip.Media;
+
+namespace QuickClip.NativeUi;
+
+public partial class NativeWindow
+{
+    private async Task SendToPhoneAsync(string[] ids, LanShareSession.Selection[]? images=null)
+    {
+        if (closed || transition || modalDepth > 0 || ids.Length+(images?.Length??0) is < 1 or > 32 ||
+            ids.Distinct(StringComparer.Ordinal).Count() != ids.Length ||
+            NativePreviewGate.Protected || Application.Current is not App { NativeProduction: true }) return;
+        var adapters = LanShareSession.Adapters();
+        if (adapters.Count == 0) { Notify("No available private IPv4 network. Connect to your trusted LAN."); return; }
+        LanShareSession? sessionTransfer = null;
+        var submitted = new List<Guid>();
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        Task? preparing = null;
+        try
+        {
+            await ShowInWindowOverlayAsync("Send to phone", 520, overlay =>
+            {
+                var body = new StackPanel();
+                overlay.FixedHeader = T("Send to phone", 18, "Fg1", true);
+                var intro = T($"{ids.Length} selected saved clip(s), {images?.Length??0} screenshot(s). Muninn prepares phone-compatible MP4 copies without changing the originals. Choose a network interface.", 13, "Fg2");
+                intro.TextWrapping = TextWrapping.Wrap;
+                intro.Margin = new Thickness(0, 12, 0, 12); body.Children.Add(intro);
+                var network = new ComboBox { ItemsSource = adapters.Select(a => $"{a.Name} · {a.Address}").ToArray(), MinHeight = 32 };
+                Auto(network, "PhoneNetwork", "Private network interface"); body.Children.Add(network);
+                var consent = new CheckBox { Content = "I trust this local network. HTTP is not encrypted.", Margin = new Thickness(0, 12, 0, 8) };
+                Auto(consent, "PhoneConsent", "Confirm trusted network and unencrypted HTTP"); body.Children.Add(consent);
+                var warning = T("Anyone on this network who obtains the QR link can access these selected files until expiry or close. No cloud upload or firewall changes. If Windows blocks the connection, use another transfer method.", 12, "Fg2");
+                warning.TextWrapping = TextWrapping.Wrap; body.Children.Add(warning);
+                var status = T("", 12, "Fg2"); status.TextWrapping = TextWrapping.Wrap; status.Margin = new Thickness(0, 12, 0, 8); body.Children.Add(status);
+                var qr = new Image { Width = 230, Height = 230, Stretch = System.Windows.Media.Stretch.Uniform, Visibility = Visibility.Collapsed };
+                Auto(qr, "PhoneQr", "Scan the temporary local transfer QR code"); body.Children.Add(qr);
+                var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+                var close = Btn("Close / revoke", () =>
+                {
+                    cancel.Cancel();
+                    if (!overlay.Busy) overlay.RequestDismiss(false);
+                }, null, "StandardButton", 32, "PhoneRevoke");
+                actions.Children.Add(close);
+                Button? start = null;
+                async Task PrepareAsync(LanShareSession.Adapter adapter)
+                {
+                    overlay.Busy = true;
+                    start!.IsEnabled = network.IsEnabled = consent.IsEnabled = false;
+                    try
+                    {
+                        await LanShareSession.PrepareAndAdmitAsync(ids.Length, images ?? [], async i =>
+                        {
+                            status.Text = $"Preparing clip {i + 1} of {ids.Length}…";
+                            // The ordinary verified saved-share job also flattens shared replay manifests.
+                            var job = await session.Editor.QueueSavedShareAsync(ids[i],
+                                new SharingProfile(Guid.NewGuid(), "Phone", 4000), cancel.Token, phoneCompatible: true);
+                            submitted.Add(job.Id);
+                            return await job.Completion.WaitAsync(cancel.Token);
+                        }, selected => sessionTransfer = LanShareSession.Start(adapter, selected, true), cancel.Token);
+                        // QR content is confined to this overlay; never emit it in a log, toast or job.
+                        using var generator = new QRCodeGenerator();
+                        using var data = generator.CreateQrCode(sessionTransfer!.Address.AbsoluteUri, QRCodeGenerator.ECCLevel.M);
+                        using var renderer = new PngByteQRCode(data);
+                        using var bytes = new MemoryStream(renderer.GetGraphic(6));
+                        var picture = new BitmapImage();
+                        picture.BeginInit(); picture.CacheOption = BitmapCacheOption.OnLoad; picture.StreamSource = bytes; picture.EndInit(); picture.Freeze();
+                        qr.Source = picture; qr.Visibility = Visibility.Visible;
+                        timer.Tick += (_, _) =>
+                        {
+                            if (sessionTransfer?.Active != true)
+                            {
+                                timer.Stop(); qr.Source = null; qr.Visibility = Visibility.Collapsed;
+                                status.Text = "Session expired. Close and start a new one to share again.";
+                            }
+                            else status.Text = $"Scan with your phone on the same network. Expires in {Math.Max(0, (int)Math.Ceiling((sessionTransfer.ExpiresAt - DateTimeOffset.UtcNow).TotalSeconds / 60))} min.";
+                        };
+                        status.Text = "Scan with your phone on the same network. Session expires in 10 min.";
+                        timer.Start();
+                    }
+                    catch (OperationCanceledException) { status.Text = "Transfer cancelled."; }
+                    catch (Exception)
+                    {
+                        // Exception strings from networking are intentionally not logged.
+                        status.Text = "Could not prepare the selected media or open a local transfer. No external upload occurred.";
+                        if (sessionTransfer != null) { await sessionTransfer.DisposeAsync(); sessionTransfer = null; }
+                    }
+                    finally
+                    {
+                        overlay.Busy = false;
+                        if (cancel.IsCancellationRequested) overlay.RequestDismiss(false);
+                    }
+                }
+                start = Btn("Prepare and start", () =>
+                {
+                    if (network.SelectedIndex < 0 || consent.IsChecked != true || preparing != null) return;
+                    preparing = PrepareAsync(adapters[network.SelectedIndex]);
+                }, null, "PrimaryButton", 32, "PhoneStart");
+                start.IsEnabled = false;
+                network.SelectionChanged += (_, _) => start.IsEnabled = network.SelectedIndex >= 0 && consent.IsChecked == true && preparing == null;
+                consent.Checked += (_, _) => start.IsEnabled = network.SelectedIndex >= 0 && preparing == null;
+                consent.Unchecked += (_, _) => start.IsEnabled = false;
+                start.Margin = new Thickness(8, 0, 0, 0); actions.Children.Add(start);
+                overlay.FixedActions = actions; overlay.InitialFocus = network;
+                overlay.AllowOutsideDismiss = () => false;
+                return body;
+            });
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            cancel.Cancel(); timer.Stop();
+            foreach (var job in submitted) MediaJobs.Current.Cancel(job);
+            if (preparing != null) await preparing;
+            if (sessionTransfer != null) await sessionTransfer.DisposeAsync();
+        }
+    }
+}

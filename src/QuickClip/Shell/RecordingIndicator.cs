@@ -26,7 +26,7 @@ internal sealed class RecordingIndicator : IDisposable
         settings.ShowGameRecordingIndicator && settings.AllowRecordingIconsInCapture;
 
     internal string Status => _overlay.IndicatorFailure ?? (_overlay.IsVisible
-        ? "Visible on the display. The HUD may appear in whole-display footage."
+        ? "Visible on the display. The HUD may appear in whole-display footage. " + _healthSignal.Detail
         : "Icons appear during replay recording after you enable them.");
 
     internal RecordingIndicator()
@@ -181,8 +181,26 @@ internal sealed class RecordingIndicator : IDisposable
                 Refresh();
                 return;
             }
-            _healthSignal.Observe(_epoch, Environment.TickCount64, stats.Running != 0,
+            bool changed = _healthSignal.Observe(_epoch, Environment.TickCount64, stats.Running != 0,
                 stats.Fps, targetFps, stats.DroppedFrames);
+            // Only state transitions, not a per-second logging loop. Existing
+            // opt-in diagnostics retain numeric evidence without titles or paths.
+            if (changed && _healthSignal.LastReading is {} sample)
+            {
+                if (_healthSignal.State == CaptureHealthState.MissingFrames)
+                {
+                    Log.Event(DiagnosticCategory.Capture, sample.SlotLoss
+                        ? "Recording HUD: recent missing slots" : "Recording HUD: below target throughput",
+                        DiagnosticSeverity.Warning);
+                    Log.Event(DiagnosticCategory.Capture, "Recording HUD actual FPS x10",
+                        code: (int)Math.Clamp(Math.Round(sample.ActualFps*10),0,int.MaxValue));
+                    Log.Event(DiagnosticCategory.Capture, "Recording HUD target FPS",code:sample.TargetFps);
+                    Log.Event(DiagnosticCategory.Capture, "Recording HUD newly missed slots",
+                        code:(int)Math.Clamp(sample.MissedSlots,0,int.MaxValue));
+                }
+                else if (_healthSignal.State == CaptureHealthState.Healthy)
+                    Log.Event(DiagnosticCategory.Capture,"Recording HUD healthy");
+            }
             _overlay.UpdateRecordingIndicatorHealth(_healthSignal.State);
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)

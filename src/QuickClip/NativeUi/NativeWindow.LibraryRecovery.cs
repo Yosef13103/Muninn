@@ -11,6 +11,7 @@ public partial class NativeWindow
 {
     private bool RecoveryAvailable=>IsGallery&&libraryReady&&!libraryMutation&&!session.MutationActive&&!transition&&!closed&&activeClip==null&&modalDepth==0;
     private CancellationTokenSource? recoveryCancellation;
+    private TaskCompletionSource? recoveryIdle;
     private bool RecoveryAllowsJobs => recoveryCancellation != null && session.ObservableGalleryJob;
     private Button? recoveryCancelButton;
     private bool recoveryBusyVisible,recoveryPublicationPending;
@@ -35,6 +36,8 @@ public partial class NativeWindow
         libraryMutation=true;CancelOverlapContext();UpdateMarkAllSeenAction();UpdateRemuxAction();
         using var cancel=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         recoveryCancellation=cancel;
+        var idle=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        recoveryIdle=idle;
         using var feedback=CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
         bool changed=false;
         var busy=PublishDelayedRecoveryFeedbackAsync(Task.Delay(400,feedback.Token),feedback.Token,()=>{
@@ -46,10 +49,18 @@ public partial class NativeWindow
         catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Native recovery rejected",ex);if(!closed)Notify(ex is ExportException or LibraryConflictException?ex.Message:"Operation could not be completed safely.");}
         finally
         {
-            feedback.Cancel();await busy;
-            recoveryCancellation=null;libraryMutation=false;SetRecoveryBusy(false);
-            changed|=recoveryPublicationPending;recoveryPublicationPending=false;
-            if(changed&&!closed&&IsGallery)await RefreshAsync(true,preserveScroll:true,background:true);
+            try
+            {
+                feedback.Cancel();await busy;
+                recoveryCancellation=null;libraryMutation=false;SetRecoveryBusy(false);
+                changed|=recoveryPublicationPending;recoveryPublicationPending=false;
+                if(changed&&!closed&&IsGallery)await RefreshAsync(true,preserveScroll:true,background:true);
+            }
+            finally
+            {
+                if(ReferenceEquals(recoveryIdle,idle))recoveryIdle=null;
+                idle.TrySetResult();
+            }
         }
     }
     // The delay can finish while its dispatcher continuation is still queued.
@@ -82,7 +93,11 @@ public partial class NativeWindow
     }
     private NativeTrashWorkspace BuildTrashWorkspace()=>new(session.TrashInventoryAsync,session.RestoreTrashAsync,
         session.PurgeTrashAsync,RunTrashWorkspaceAsync,()=>Navigate("Clips"),()=>recoveryCancellation?.Cancel(),lifetime.Token,
-        session.TrashThumbnailAsync,session.PlayTrashAsync);
+        session.TrashThumbnailAsync,(id,publish,ct,controls)=>session.PlayTrashAsync(id,publish,ct,controls),
+        ()=>AppSettings.Current.TrashRetentionDays,days=>NativeSettingCommit.Change(
+            ()=>AppSettings.Current.TrashRetentionDays,v=>AppSettings.Current.TrashRetentionDays=v,days));
+    private Task DrainTrashWorkspaceAsync()=>OtherWorkspace.Content is NativeTrashWorkspace trash
+        ?trash.DrainAsync():Task.CompletedTask;
     private async Task RunTrashWorkspaceAsync(Func<CancellationToken,Task> action)
     {
         if(closed||page!="Recently Deleted"||libraryMutation||session.MutationActive||transition||modalDepth>0)
@@ -108,9 +123,26 @@ public partial class NativeWindow
         })==true;
     }
 
+    private async Task DeleteCombinedOriginalsAsync(Guid id)
+    {
+        if(!RecoveryAvailable)return;
+        if(!await ConfirmLibraryOverlayAsync("Delete retained originals permanently",
+            "Keep the combined clip, but permanently remove its redundant retained originals and earlier combined versions. Undo combination will no longer be available. Referenced or locked files are protected.",
+            "Delete originals permanently"))return;
+        await RunGalleryRecoveryAsync("Deleting redundant originals",async ct=>{
+            var result=await session.PurgeCombinedOriginalsAsync(id,ct);
+            Notify($"{result.Deleted} files deleted; {result.FileBytes:N0} file bytes, {result.AllocatedBytes:N0} allocated bytes reclaimed."
+                +(result.Complete?"":" Some originals could not be removed. Retry from Review.")
+                +(result.AlreadyMissing>0?$" {result.AlreadyMissing} already missing; not credited.":""));
+            return true;
+        });
+    }
+
     private async Task UndoCombinedAsync(ClipDto clip)
     {
         if(!RecoveryAvailable||!clip.Combined)return;
+        if((await session.CombinedSummariesAsync(lifetime.Token)).FirstOrDefault(s=>s.ResultId==clip.IndexId)?.UndoAvailable!=true)
+        {Notify("Undo combination is no longer available.");return;}
         if(!await ConfirmLibraryOverlayAsync("Undo combination","Restore the original clips in the library? The combined result remains retained for recovery.","Restore originals"))return;
         await RunGalleryRecoveryAsync("Restoring combined originals",async ct=>{bool changed=await session.UndoOverlapAsync(clip.Id,ct);Notify(changed?"Original clips restored.":"No active combination could be restored.");return changed;});
     }

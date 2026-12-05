@@ -58,7 +58,7 @@ internal sealed partial class LibraryIndex
                 SELECT c.id,c.root_id,c.path,r.category,c.captured_ticks,c.captured_offset,c.date_source,c.game,c.title,
                     c.game_id,c.duration_ticks,c.bytes,{EffectiveAvailability},c.legacy_metadata,c.favorite,c.revision,c.original_id,c.session_id
                 FROM clips c JOIN roots r ON r.id=c.root_id
-                {where} ORDER BY {order} {direction},c.id LIMIT $limit OFFSET $offset;
+                {where} ORDER BY {order} {direction},c.id {(query.Sort == ClipSort.CapturedAt ? direction : "ASC")} LIMIT $limit OFFSET $offset;
                 """, values.ToArray());
             using var reader = command.ExecuteReader();
             var rows = ImmutableArray.CreateBuilder<IndexedClip>();

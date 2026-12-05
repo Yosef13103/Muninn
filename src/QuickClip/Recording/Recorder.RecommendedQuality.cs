@@ -34,8 +34,8 @@ internal sealed partial class Recorder
         RecordingQualityPreferences expected, RecordingQualityPreferences requested,
         RecordingEncoderCapabilities capabilities, bool running, Func<RecordingQualityPreferences, bool> persist)
     {
-        if (settings.RecordingEnabled || running)
-            return RecordingPreferenceResult.Rejected("Turn Instant Replay off before applying recommended quality.");
+        if (running)
+            return RecordingPreferenceResult.Rejected("Stop active capture before applying recommended quality.");
         if (RecordingQualityPreferences.Read(settings) != expected)
             return RecordingPreferenceResult.Rejected("Recording preferences changed; check capabilities again.");
         if (RecordingQualityPreferences.Recommend(capabilities) != requested)

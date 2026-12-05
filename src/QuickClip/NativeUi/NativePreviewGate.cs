@@ -31,6 +31,11 @@ internal static class NativePreviewGate
         try
         {
             if (!Path.IsPathFullyQualified(path) || !Path.IsPathFullyQualified(root)) return false;
+            // Import/copy stages use a pinned volume-GUID path, not a mutable
+            // drive alias. Resolve only against the already admitted logical
+            // root; never accept an arbitrary device path or relax containment.
+            if (path.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase))
+                return IsStableContained(path, root, directory, allowMissing);
             path = Path.GetFullPath(path);
             root = Path.GetFullPath(root);
             string relative = Path.GetRelativePath(root, path);
@@ -50,6 +55,28 @@ internal static class NativePreviewGate
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         { return false; }
+    }
+
+    private static bool IsStableContained(string path, string root, bool directory, bool allowMissing)
+    {
+        using var rootHandle = Library.LibraryFiles.OpenSafeDirectory(root);
+        string physicalRoot = Path.TrimEndingDirectorySeparator(Library.LibraryFiles.StablePath(rootHandle));
+        if (string.Equals(path, physicalRoot, StringComparison.OrdinalIgnoreCase)) return directory;
+        string prefix = physicalRoot + Path.DirectorySeparatorChar;
+        if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+        string suffix = path[prefix.Length..];
+        if (suffix.Split(Path.DirectorySeparatorChar).Any(part => !Discovery.CatalogPaths.SafeLeaf(part))) return false;
+        string logical = Path.Combine(root, suffix);
+        if (!IsContained(logical, root, directory, allowMissing)) return false;
+
+        // Check the actual existing parent by handle as well as its logical
+        // ancestors. This binds both spellings to the same physical directory.
+        string? parent = directory && Directory.Exists(logical) ? logical : Path.GetDirectoryName(logical);
+        if (parent == null) return false;
+        using var parentHandle = Library.LibraryFiles.OpenSafeDirectory(parent);
+        string expected = Path.GetRelativePath(root, parent) is "." ? physicalRoot :
+            Path.Combine(physicalRoot, Path.GetRelativePath(root, parent));
+        return string.Equals(Library.LibraryFiles.StablePath(parentHandle), expected, StringComparison.OrdinalIgnoreCase);
     }
 
     internal static bool PermitsScan(Discovery.CatalogRequest request, Func<string, bool> allowedRoot) =>

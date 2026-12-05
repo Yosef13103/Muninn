@@ -10,6 +10,7 @@ public sealed class NativeTitleLayout:Panel
 {
     internal Action<double>? Prepare {get;set;}
     internal Func<bool>? ShowSearch {get;set;}
+    internal Func<double,double>? SearchBoundary {get;set;}
     internal Action<NativeWindow.SearchGeometry>? ConfigureSearch {get;set;}
     private (double Brand,double Actions,NativeWindow.SearchGeometry Search) MeasureSlots(double width,double height)
     {
@@ -18,7 +19,7 @@ public sealed class NativeTitleLayout:Panel
         InternalChildren[0].Measure(unbounded);InternalChildren[2].Measure(unbounded);
         double actions=Math.Min(width,InternalChildren[2].DesiredSize.Width);
         double brand=Math.Min(Math.Max(0,width-actions),InternalChildren[0].DesiredSize.Width);
-        var search=NativeWindow.ComputeSearchGeometry(width,brand+18,actions+12,ShowSearch?.Invoke()==true);
+        var search=NativeWindow.ComputeSearchGeometry(width,Math.Max(brand+18,SearchBoundary?.Invoke(width)??0),actions+12,ShowSearch?.Invoke()==true);
         ConfigureSearch?.Invoke(search);
         InternalChildren[1].Measure(new Size(search.LaneVisible?search.Field:0,height));
         return (brand,actions,search);
@@ -94,6 +95,7 @@ public partial class NativeWindow
     {
         TitleBar.Prepare=PrepareTitleSlots;
         TitleBar.ShowSearch=()=>IsGallery;
+        TitleBar.SearchBoundary=w=>(w<=950?56:68)+(IsGallery&&(w>1100||drawer)?(dense?228:248):0);
         TitleBar.ConfigureSearch=ApplySearchGeometry;
         TitleBar.SizeChanged+=(_,_)=>UpdateCaptionHeight();
         TitleBar.IsVisibleChanged+=(_,_)=>{if(!TitleBar.IsVisible)RetireRecordingPreview();UpdateCaptionHeight();};
@@ -123,9 +125,9 @@ public partial class NativeWindow
     /// <summary>Pure title-bar search placement: centred in the window, clamped between brand (left) and actions (right).</summary>
     internal static SearchGeometry ComputeSearchGeometry(double width,double left,double right,bool gallery)
     {
-        double field=Math.Min(460,Math.Max(0,width-left-right));
-        double x=Math.Clamp((width-field)/2,left,Math.Max(left,width-right-field));
-        return new SearchGeometry(field,x,field>=330,gallery&&field>=90);
+        double field=Math.Min(320,Math.Max(0,width-left-right));
+        double x=left;
+        return new SearchGeometry(field,x,field>=240,gallery&&field>=90);
     }
 
     private void PrepareTitleSlots(double availableWidth)

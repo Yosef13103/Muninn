@@ -1,7 +1,7 @@
 # CI-only: exercises the real packaged installer under a disposable Windows runner.
 # SUBST verifies non-system drive-letter handling, not physical-drive ACL behavior.
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true') {
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Run this smoke test only on a disposable GitHub Actions runner.'
 }
 $root = Split-Path -Parent $PSScriptRoot

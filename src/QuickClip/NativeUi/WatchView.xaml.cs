@@ -48,7 +48,7 @@ public partial class WatchView : UserControl
     private readonly Slider volume,advVolume;
     internal NativePointerSlider Seek{get;}
     private bool seeking=>Seek.PointerDragging;
-    private readonly Canvas markers=new(){IsHitTestVisible=false};
+    private readonly Canvas markers=new(){IsHitTestVisible=false,ClipToBounds=true};
     private readonly TextBlock watchClock=new(),watchTotal=new(),quickClock=new(),advClock=new(),advTotal=new();
     private readonly FrameworkElement watchTransport,advancedTransport,quickLead,watchSide;
     private readonly Border inspectorHost=new(){Margin=new Thickness(10,0,12,0)};
@@ -76,6 +76,8 @@ public partial class WatchView : UserControl
     internal WatchView()
     {
         InitializeComponent();
+        PartBadge.ClipToBounds=true;
+        PartText.TextTrimming=TextTrimming.CharacterEllipsis;
         ResolutionBadge.Click+=(_,_)=>Requested?.Invoke("resetViewport",null);
         CropDone.Click+=(_,_)=>Requested?.Invoke("cropDone",null);
         CropLock.Click+=(_,_)=>Requested?.Invoke("cropLock",null);
@@ -355,8 +357,8 @@ public partial class WatchView : UserControl
     /// <summary>.vbadge: "Part A · 9.6 s" or "Not in any part · left out"; changes only when the containing part changes.</summary>
     private void UpdatePartBadge(double position)
     {
-        var ranges=currentEditor?.Selection.Ranges??[];
-        if(currentMode=="Watch"||currentEditor==null||ranges.Length<2){if(PartBadge.Visibility!=Visibility.Collapsed)PartBadge.Visibility=Visibility.Collapsed;lastPartIndex=-2;return;}
+        var ranges=markerRanges;
+        if(currentMode=="Watch"||currentEditor==null||ranges.Length<2||ranges.Length!=currentEditor.Parts.Parts.Length){if(PartBadge.Visibility!=Visibility.Collapsed)PartBadge.Visibility=Visibility.Collapsed;lastPartIndex=-2;return;}
         int selected=currentEditor.SelectedPart;
         int index=position>=ranges[selected].Start-1e-6&&position<=ranges[selected].End+1e-6?selected:Array.FindLastIndex(ranges,r=>position>=r.Start-1e-6&&position<=r.End+1e-6);
         if(index==lastPartIndex&&PartBadge.Visibility==Visibility.Visible)return;
@@ -372,7 +374,9 @@ public partial class WatchView : UserControl
     /// <summary>Kept parts on the Watch scrub (.mk), from the actual edit selection.</summary>
     internal void SetMarkers(IReadOnlyList<MediaRange> ranges,EditorParts? parts=null)
     {
-        bool rulerHeightChanged=NativeTimeline.HeightForParts(markerRanges)!=NativeTimeline.HeightForParts(ranges);
+        double rulerExtraHeight=currentEditor?.TimelineExtraHeight??0;
+        bool rulerHeightChanged=markerRulerExtraHeight!=rulerExtraHeight;
+        markerRulerExtraHeight=rulerExtraHeight;
         markerRanges=ranges.ToArray();
         markerColors=parts?.Parts.Select(p=>p.Color).ToArray()??Enumerable.Range(0,ranges.Count).ToArray();
         LayoutMarkers();
@@ -387,15 +391,27 @@ public partial class WatchView : UserControl
     }
     private int[] markerColors=[];
     private MediaRange[] markerRanges=[];
+    private double markerRulerExtraHeight;
     private void LayoutMarkers()
     {
-        markers.Children.Clear();if(duration<=0||markers.ActualWidth<=0)return;
-        if(markerRanges.Length==1&&markerRanges[0].Start<=0.001&&markerRanges[0].End>=duration-0.001)return;
-        for(int i=0;i<markerRanges.Length;i++)
+        double width=markers.ActualWidth;
+        int count=duration>0&&width>0 ? markerRanges.Length : 0;
+        if(count==1&&markerRanges[0].Start<=0.001&&markerRanges[0].End>=duration-0.001)count=0;
+        if(markers.Children.Count>count)markers.Children.RemoveRange(count,markers.Children.Count-count);
+        for(int i=0;i<count;i++)
         {
-            double a=markerRanges[i].Start/duration*markers.ActualWidth,b=markerRanges[i].End/duration*markers.ActualWidth;
-            var mk=NativeEditView.Swatch(markerColors[i]);mk.Width=Math.Max(1,b-a);mk.Height=5;mk.CornerRadius=new CornerRadius(2.5);mk.Opacity=.55;
-            Canvas.SetLeft(mk,a);Canvas.SetTop(mk,(markers.ActualHeight-5)/2);markers.Children.Add(mk);
+            double a=Math.Clamp(markerRanges[i].Start/duration*width,0,Math.Max(0,width-1));
+            double b=Math.Clamp(markerRanges[i].End/duration*width,0,width);
+            if(i==markers.Children.Count)
+            {
+                var marker=NativeEditView.Swatch(markerColors[i],5);
+                marker.Opacity=.55;
+                markers.Children.Add(marker);
+            }
+            var mk=(Border)markers.Children[i];
+            if(markerColors[i]==0)mk.SetResourceReference(Border.BackgroundProperty,"Warn");else mk.Background=EditorPalette.Range(markerColors[i]);
+            mk.Width=Math.Min(width-a,Math.Max(1,b-a));
+            Canvas.SetLeft(mk,a);Canvas.SetTop(mk,(markers.ActualHeight-5)/2);
         }
     }
     internal void SetVideoAspect(int width,int height){Fit.Aspect=width>0&&height>0?(double)width/height:0;}
@@ -437,10 +453,30 @@ public partial class WatchView : UserControl
     internal void SetMode(string mode,NativeEditView? editor,bool animate=false)
     {
         if(currentEditor!=null&&ReferenceEquals(currentEditor.QuickLead.Content,quickLead))currentEditor.QuickLead.Content=null;
+        if(currentEditor!=null)currentEditor.Timeline.RangePreviewChanged-=PresentWorkingParts;
+        ResetPartBadgeWidth();
         currentMode=mode;currentEditor=editor;lastPartIndex=-2;
+        if(currentEditor!=null)currentEditor.Timeline.RangePreviewChanged+=PresentWorkingParts;
         if(mode=="Quick Edit"&&editor!=null)editor.QuickLead.Content=quickLead;
         if(editor!=null)SetMarkers(editor.Selection.Ranges,editor.Parts);
         Apply(animate);PresentClock(lastPosition);
+    }
+    private void PresentWorkingParts()
+    {
+        if(currentEditor==null)return;
+        var timeline=currentEditor.Timeline;
+        if(ReferenceEquals(timeline.VisualRanges,timeline.Ranges))ResetPartBadgeWidth();
+        else if(double.IsNaN(PartBadge.Width)&&PartBadge.ActualWidth>0)
+        {
+            PartBadge.Width=PartBadge.ActualWidth;
+            PartText.MaxWidth=PartText.ActualWidth;
+        }
+        SetMarkers(timeline.VisualRanges,currentEditor.Parts);
+    }
+    private void ResetPartBadgeWidth()
+    {
+        PartBadge.ClearValue(WidthProperty);
+        PartText.ClearValue(MaxWidthProperty);
     }
     internal void SetVideoCropMode(bool active,bool locked=false)
     {
@@ -458,6 +494,7 @@ public partial class WatchView : UserControl
     {
         motion.Complete();
         if(currentEditor!=null&&ReferenceEquals(currentEditor.QuickLead.Content,quickLead))currentEditor.QuickLead.Content=null;
+        if(currentEditor!=null)currentEditor.Timeline.RangePreviewChanged-=PresentWorkingParts;
         currentEditor=null;EditSlot.Content=null;SideHost.Content=null;inspectorHost.Child=null;TransportHost.Content=null;
         Requested=null;VideoRectChanged=null;LayoutFrame=null;
         Queue.Items.Clear();Details.Children.Clear();markers.Children.Clear();
@@ -551,7 +588,7 @@ public partial class WatchView : UserControl
             EditSlot.VerticalContentAlignment=VerticalAlignment.Stretch;ApplyEditRow();
         }
         bool changing=incoming||surface==null&&EditSlot.Content!=null;
-        if(!animate||!changing){if(!changing&&motion.Current(editKey)!=null)return;motion.Cancel(editKey);Release();return;}
+        if(!animate||!IsVisible||ActualWidth<=0||LayoutMotion.ReducedMotion||!changing){if(!changing&&motion.Current(editKey)!=null)return;motion.Cancel(editKey);Release();return;}
         double to=0;
         if(surface!=null)
         {
@@ -601,7 +638,7 @@ public partial class WatchView : UserControl
         if(timelineHeight==null)return;double from=EditSlot.ActualHeight;timelineHeight=null;
         AutomationProperties.SetItemStatus(timelineGrip,"Default timeline height");
         ApplyEditRow();FitTimeline();
-        if(currentMode!="Advanced"||EditSlot.Content==null||LayoutMotion.ReducedMotion)return;
+        if(currentMode!="Advanced"||EditSlot.Content==null||!IsVisible||ActualWidth<=0||LayoutMotion.ReducedMotion)return;
         double to=Math.Min(Natural(EditSlot,LayoutRoot.ActualWidth),MaxDefaultTimeline);
         motion.Animate(editKey,from,to,v=>{EditRow.MaxHeight=double.PositiveInfinity;EditRow.Height=new GridLength(Math.Max(0,v));},ApplyEditRow,TransitionMs);
     }

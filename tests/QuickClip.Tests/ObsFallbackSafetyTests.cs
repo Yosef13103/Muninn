@@ -27,14 +27,17 @@ public sealed class ObsFallbackSafetyTests
     }
 
     [Fact]
-    public void Explicit_obs_request_without_containment_never_initializes_native_or_falls_back()
+    public void Explicit_obs_request_only_starts_obs_and_never_falls_back()
     {
         int validations = 0;
         var result = Recorder.StartRequestedObsGame(() => { validations++; return null; },
-            _ => throw new InvalidOperationException("A refused request cannot start any capture backend."));
+            backend =>
+            {
+                Assert.Equal(CaptureEngine.MonitorBackend.ObsGame, backend);
+                return new("OBS game frames unavailable", ObsUnavailable: true);
+            });
         Assert.Equal(1, validations);
-        Assert.Equal(ObsStockModuleGate.PrivateTrialRefusal, result.Error);
-        Assert.NotNull(result.Error);
+        Assert.Equal("OBS game frames unavailable", result.Error);
         Assert.Null(result.FallbackReason);
 
         var stale = Recorder.StartRequestedObsGame(() => "The exact game owner changed.",
@@ -46,7 +49,7 @@ public sealed class ObsFallbackSafetyTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Ordinary_obs_selection_requires_individual_permission_and_refuses_without_containment(bool windowOptions)
+    public void Ordinary_obs_selection_requires_individual_permission(bool windowOptions)
     {
         var settings = new AppSettings
         {
@@ -59,9 +62,10 @@ public sealed class ObsFallbackSafetyTests
         Assert.True(CaptureSourcePolicy.AllowsGameDisplay(settings, "fixture", windowOptions));
         var restored = AppSettings.Parse(settings.ToJson());
         Assert.Equal(AutomaticGameCaptureSource.ObsGameHook, restored.AutomaticGameCaptureSource);
-        Assert.Equal(ObsStockModuleGate.PrivateTrialRefusal,
-            CaptureSourcePolicy.StartGame(restored.AutomaticGameCaptureSource, () => null,
-                _ => throw new InvalidOperationException("Unavailable hook must never start a capture backend")).Error);
+        var calls = new List<CaptureEngine.MonitorBackend>();
+        Assert.Null(CaptureSourcePolicy.StartGame(restored.AutomaticGameCaptureSource, () => null,
+            Recording(calls, default)).Error);
+        Assert.Equal(CaptureEngine.MonitorBackend.ObsGame, Assert.Single(calls));
         CaptureSourcePolicy.SetDisplayPermission(restored, "fixture", false);
         Assert.False(CaptureSourcePolicy.AllowsGameDisplay(restored, "fixture", windowOptions));
         Assert.Equal(windowOptions, CaptureSourcePolicy.CanSelectGameSource(AutomaticGameCaptureSource.GameWindowOnly, windowOptions));

@@ -10,6 +10,17 @@ namespace QuickClip.Tests;
 [Collection("WPF controls")]
 public sealed class NativeTrashWorkspaceTests
 {
+
+    [Fact]
+    public void Thumbnail_viewport_does_not_admit_offscreen_or_zero_area_cards()
+    {
+        var viewport=new Rect(0,0,1000,420);
+        Assert.True(NativeTrashWorkspace.ThumbnailInViewport(viewport,new Rect(0,350,240,150)));
+        Assert.False(NativeTrashWorkspace.ThumbnailInViewport(viewport,new Rect(0,500,240,150)));
+        Assert.False(NativeTrashWorkspace.ThumbnailInViewport(viewport,new Rect(0,-200,240,150)));
+        Assert.False(NativeTrashWorkspace.ThumbnailInViewport(viewport,new Rect(0,0,0,150)));
+    }
+
     private static IEnumerable<T> Descendants<T>(DependencyObject root) where T:DependencyObject
     {
         if(root is T current)yield return current;
@@ -62,7 +73,13 @@ public sealed class NativeTrashWorkspaceTests
         }
         Choose("First");
         Assert.True(Find<Button>(view,"TrashDeletePermanent").IsEnabled);
-        Assert.Contains("still retained",Find<TextBlock>(view,"TrashDetails").Text);
+        Assert.Contains("still retained",Find<TextBlock>(view,"TrashDetails").Text,StringComparison.OrdinalIgnoreCase);
+        var receiptCard=Assert.IsType<Border>(Assert.Single(list.SelectedItems.Cast<object>()));
+        var retention=Find<Border>(receiptCard,"TrashRetention:"+first.Id.ToString("N"));
+        var retentionText=Descendants<TextBlock>(retention).ToArray();
+        Assert.Contains(retentionText,t=>t.Text=="Retention elapsed");
+        Assert.Contains(retentionText,t=>t.Text.Contains("still retained",StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(((SolidColorBrush)view.FindResource("Err")).Color,((SolidColorBrush)retention.BorderBrush).Color);
         Click(view,"TrashDeletePermanent");Assert.Empty(purged);
         Click(view,"TrashKeepFiles");Assert.Empty(purged);
         Click(view,"TrashDeletePermanent");

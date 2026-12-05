@@ -202,7 +202,9 @@ internal sealed class GameDiscoveryCoordinator : IDisposable
         {
             bool affected = !_plans.TryGetValue(key, out var old) || old.Signature != plan.Signature;
             if (affected) changed = true;
-            if (scheduleChanges && !stoppedAutomatic && (affected || (startedAutomatic && !_completed.ContainsKey(key))))
+            // A provider/folder setting only changes the available plans. With automatic
+            // discovery off, only an explicit RequestAsync(manual: true) may enqueue one.
+            if (scheduleChanges && state.AutoScan && !stoppedAutomatic && (affected || (startedAutomatic && !_completed.ContainsKey(key))))
                 Queue(plan);
         }
         if (_pending.Count == 0) _paused = false;

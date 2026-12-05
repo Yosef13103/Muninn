@@ -25,7 +25,8 @@ internal sealed partial class Recorder
     // Transition-only diagnostic codes (never window titles, PIDs or call data):
     // 1 = game/desktop priority, 2 = awaiting fresh probe,
     // 3 = awaiting call evidence, 4 = window/policy ineligible,
-    // 5 = retry backoff, 6 = eligible starting, 7 = capturing, 8 = display denied.
+    // 5 = retry backoff, 6 = eligible starting, 7 = capturing, 8 = display denied,
+    // 9 = waiting for a drawable window before starting a new capture.
     private void TraceDiscordGate(int gate)
     {
         if (_discordGate == gate) return;
@@ -71,6 +72,7 @@ internal sealed partial class Recorder
                 if (_observedGame != null || ManualDesktopRequested) return "Waiting for game or desktop recording";
                 if (_discordGate == 8) return "Discord capture blocked by recording display permissions";
                 if (_discordGate == 5) return "Discord capture interrupted; retrying automatically.";
+                if (_discordGate == 9) return "Waiting for a visible Discord window to start recording";
                 if (_discordActive && CaptureEngine.GetDiscordLayout() is { } layout)
                     return layout.DrawableCount == 0 ? (layout.Placeholder != 0 ? "Recording Discord placeholder" :
                         "Waiting for a Discord window frame") :
@@ -237,6 +239,18 @@ internal sealed partial class Recorder
                 _ => 4
             });
             if (_discordActive) StopGraph();
+            return;
+        }
+
+        // A minimized window may still be eligible by identity and call
+        // evidence. The compositor will not publish an initial placeholder.
+        // Wait normally instead of repeatedly launching a graph that cannot
+        // start. Keep the established session's placeholder path untouched.
+        if (!_discordActive && !DiscordGroupPolicy.CanStartWithDrawable(decision,ActivityProbe.IsDrawable))
+        {
+            _discordDisplays.Clear();
+            ClearDiscordRetry();
+            TraceDiscordGate(9);
             return;
         }
 

@@ -68,7 +68,6 @@ internal sealed partial class NativeSettingsView
 
         private NativeFeedbackStage stage = null!;
         private NativeBannerSample actual = null!;
-        private TextBlock motion = null!;
         private NativeFeedbackSample thumbnail = null!;
         private Action? refreshSound;
         private Action? stopSound;
@@ -100,8 +99,8 @@ internal sealed partial class NativeSettingsView
             BuildSound();
             BuildBanner();
             BuildImage();
-            BuildStatusIcons();
             BuildEvents();
+            BuildStatusIcons();
             Sync();
             view.search.TextChanged += (_, _) =>
             {
@@ -258,10 +257,6 @@ internal sealed partial class NativeSettingsView
             });
             Put(group, body, split, "Saved banner sample Saved image sample Actual size Placement", false);
 
-            motion = Sub("Play sample shows the configured entrance here only.");
-            AutomationProperties.SetAutomationId(motion, "BannerSampleMotion");
-            AutomationProperties.SetLiveSetting(motion, AutomationLiveSetting.Polite);
-            Put(group, body, motion, "Play sample", false);
         }
 
         private void PreviewEventOnDisplay(BannerKind value)
@@ -279,12 +274,6 @@ internal sealed partial class NativeSettingsView
             Sync();
         }
 
-        private string Play()
-        {
-            if (layer == FeedbackLayer.Hud) return "Status icon examples are static. The live missed-frames icon pulses if Windows animations are enabled.";
-            return actual.Play(SystemParameters.ClientAreaAnimation);
-        }
-
         private static (string Chip, string Title, string Dot) Example(BannerKind kind) => kind switch
         {
             BannerKind.Saved => ("Clip saved", "Clip saved", "Ok"),
@@ -294,8 +283,8 @@ internal sealed partial class NativeSettingsView
             BannerKind.DesktopStopped => ("Desktop stop", "Desktop recording stopped", "Fg3"),
             BannerKind.Failed => ("Save failed", "Clip not saved", "Err"),
             BannerKind.Inactive => ("Save inactive", "No active recording", "Warn"),
-            BannerKind.Interrupted => ("Interrupted", "QuickClip recording interrupted", "Err"),
-            BannerKind.Recovered => ("Recovered", "QuickClip recording restored", "Ok"),
+            BannerKind.Interrupted => ("Interrupted", $"{AppProfile.Name} recording interrupted", "Err"),
+            BannerKind.Recovered => ("Recovered", $"{AppProfile.Name} recording restored", "Ok"),
             BannerKind.ProposedJobDone => ("Export done", "Export finished", "Ok"),
             BannerKind.ProposedJobFailed => ("Export failed", "Export failed", "Err"),
             _ => ("Low space", "Low space on the recording drive", "Warn"),
@@ -309,7 +298,7 @@ internal sealed partial class NativeSettingsView
             BannerKind.DesktopStopped => "Manual desktop capture has ended.",
             BannerKind.Failed => "The replay buffer is not available.",
             BannerKind.Inactive => "Turn instant replay on, then save a clip.",
-            BannerKind.Interrupted => "Capture has not recovered. QuickClip is retrying automatically. The old replay buffer was cleared.",
+            BannerKind.Interrupted => $"Capture has not recovered. {AppProfile.Name} is retrying automatically. The old replay buffer was cleared.",
             BannerKind.Recovered => "Capture resumed on an authorized display with a fresh replay buffer.",
             BannerKind.ProposedJobDone => "Example clip · saved to Exports",
             BannerKind.ProposedJobFailed => "Example clip · open Jobs to retry",
@@ -318,7 +307,8 @@ internal sealed partial class NativeSettingsView
         };
 
         private static bool Proposed(BannerKind kind) =>
-            kind is BannerKind.ProposedJobDone or BannerKind.ProposedJobFailed or BannerKind.ProposedLowSpace;
+            kind is BannerKind.ProposedJobDone or BannerKind.ProposedJobFailed or BannerKind.ProposedLowSpace or
+                BannerKind.JobProgress or BannerKind.JobCancelled or BannerKind.JobAttention or BannerKind.CriticalSpace;
 
         private static bool Critical(BannerKind kind) => kind is BannerKind.Interrupted or BannerKind.Recovered;
 
@@ -551,7 +541,7 @@ internal sealed partial class NativeSettingsView
         private void BuildChannels()
         {
             var cards = new NativeSettingsColumnsPanel
-                { MinColumnWidth = 190, MaxColumns = 4, ColumnGap = 8, RowGap = 8, Margin = new Thickness(0, 0, 0, 12) };
+                { MinColumnWidth = 190, MaxColumns = 5, ColumnGap = 8, RowGap = 8, Margin = new Thickness(0, 0, 0, 12) };
             var group = NewGroup("Feedback channels", cards, cards);
 
             void Channel(string title, FeedbackIcons.Icon icon, string description, string label, string id,
@@ -603,6 +593,10 @@ internal sealed partial class NativeSettingsView
                 "Windowsnotification", () => settings.ClipWindowsNotification,
                 v => SetFlag("Windows notification", () => settings.ClipWindowsNotification, x => settings.ClipWindowsNotification = x, v),
                 () => settings.ClipWindowsNotification ? "On" : "Off", true);
+            Channel("Status icons", FeedbackIcons.Record, "Recording indicators may appear in display recordings.",
+                "Show recording status icons", "RecordingStatusIconsChannel",
+                () => RecordingIndicator.IsEnabled(settings), SetStatusIcons,
+                () => RecordingIndicator.IsEnabled(settings) ? "On" : "Off", false);
         }
 
         private bool SetSavedImage(bool value) => SetOverlay("Show saved image",
@@ -627,6 +621,8 @@ internal sealed partial class NativeSettingsView
                     $"{NativeFeedbackSample.AnchorWords(o.Anchor.ToString())} · {o.Animation} · {o.Seconds:0.##} s · " +
                     $"{Math.Round(o.Opacity * 100)}% · size {o.Size:0.##}";
             });
+
+            AddLocalAppearance(group, body, false);
 
             var (top, topRight) = Columns(body);
             const string recordedHelp = "Off suppresses the saved banner everywhere, including on your screen. " +
@@ -691,12 +687,42 @@ internal sealed partial class NativeSettingsView
                 v => SetOverlay("Banner display", x => x with { Display = v })));
             ResetRow(group, drawer);
 
-            // Local entrance audition belongs beside its configuration, not in the shared stage toolbar.
             var actions = Actions(
-                LocalButton("Play banner sample", "PlayBannerSample", () => { Show(FeedbackLayer.Banner); motion.Text=Play(); }),
                 LiveButton("Preview compact banner", "PreviewCompactBanner", FeedbackIcons.Open, () => host.Preview.CompactBanner()),
                 LiveButton("Preview saved banner", "PreviewSavedBanner", FeedbackIcons.Open, () => host.Preview.SavedBanner()));
-            Put(group, body, actions, "Play banner sample Preview compact banner Preview saved banner", false);
+            Put(group, body, actions, "Preview compact banner Preview saved banner", false);
+        }
+
+        private void AddLocalAppearance(GroupUi group, Panel body, bool image)
+        {
+            var sample = new NativeBannerSample(image ? "LocalImageAppearance" : "LocalBannerAppearance",
+                image ? "Saved image appearance" : "Saved banner appearance");
+            var status = Sub("Preview only. Replay the entrance using the play icon.");
+            AutomationProperties.SetAutomationId(status, image ? "ImageSampleMotion" : "BannerSampleMotion");
+            AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+            var replay = Plain("", image ? "PlayImageSample" : "PlayBannerSample", "NtButtonGhost");
+            replay.Content = Glyph(FeedbackIcons.Play, "Fg2", 14);
+            replay.Margin = new Thickness(8, 0, 0, 0);
+            replay.Padding = new Thickness(8, 0, 8, 0);
+            AutomationProperties.SetName(replay, image ? "Replay image entrance" : "Replay banner entrance");
+            Explain(replay, "Replay the configured entrance here only.");
+            replay.Click += (_, _) => status.Text = sample.Play(SystemParameters.ClientAreaAnimation);
+            sample.AddEntranceAction(replay);
+            var local = new StackPanel();
+            local.Children.Add(sample);
+            local.Children.Add(status);
+            updates.Add(() =>
+            {
+                if (image)
+                {
+                    var overlay = Overlay();
+                    var options = overlay.Image();
+                    sample.Present(ImageElement(), options.Opacity,
+                        $"{(CurrentFrame() == null ? "Synthetic placeholder (asset not decoded)" : AssetName())} / {overlay.ImageFit} / {NativeFeedbackSample.AnchorWords(options.Anchor.ToString())} / {options.Animation} / {options.Seconds:0.##} s", options);
+                }
+                else sample.Update(BannerOptions(BannerKind.Saved), BannerKind.Saved, "Clip saved", NativeBannerSample.ExampleDetails);
+            });
+            Put(group, body, local, image ? "Saved image appearance replay entrance" : "Saved banner appearance replay entrance", false);
         }
 
         private void ResetRow(GroupUi group, Panel parent)
@@ -746,6 +772,7 @@ internal sealed partial class NativeSettingsView
                     $"{NativeFeedbackSample.AnchorWords(i.Anchor.ToString())} · {i.Seconds:0.##} s";
             });
             AssetCard(group, body);
+            AddLocalAppearance(group, body, true);
 
             var (left, right) = Columns(body);
             const string fitHelp = "Contain shows the whole image; Cover fills and crops.";
@@ -788,9 +815,8 @@ internal sealed partial class NativeSettingsView
             Put(group, drawer, FormatTable(), "Format status GIF PNG JPEG WebP WebM", false);
 
             Put(group, body, Actions(
-                LocalButton("Play sample", "PlayImageSample", () => { Show(FeedbackLayer.Image); motion.Text = Play(); }),
                 LiveButton("Preview saved image", "PreviewSavedImage", FeedbackIcons.Open, () => host.Preview.SavedImage())),
-                "Play sample Preview saved image", false);
+                "Preview saved image", false);
         }
 
         private void AssetCard(GroupUi group, Panel body)
@@ -1066,17 +1092,16 @@ internal sealed partial class NativeSettingsView
         {
             var bundled = LiveButton("Play Muninn default", "AuditionDefaultSound", FeedbackIcons.Play, null);
             var custom = LiveButton("Play custom sound", "AuditionCustomSound", FeedbackIcons.Play, null);
-            var selected = LiveButton("Test selected sound", "TestClipSound", FeedbackIcons.Volume, null);
             bool busy = false;
             void Update()
             {
                 bool allowed = host.Preview.Available && !busy && settings.ClipSoundVolume > 0;
-                bundled.IsEnabled = selected.IsEnabled = allowed;
+                bundled.IsEnabled = allowed;
                 custom.IsEnabled = allowed && !string.IsNullOrWhiteSpace(settings.ClipSoundFilePath);
                 string reason = !host.Preview.Available ? "Audio audition requires the admitted live host. This sample is silent."
                     : settings.ClipSoundVolume == 0 ? "Volume is 0%."
                     : "Explicit audio audition using configured volume/output; does not alter your choice.";
-                foreach (var button in new[] { bundled, custom, selected }) Explain(button, reason);
+                foreach (var button in new[] { bundled, custom }) Explain(button, reason);
             }
             async Task Audition(string? path)
             {
@@ -1096,12 +1121,11 @@ internal sealed partial class NativeSettingsView
             {
                 if (!string.IsNullOrWhiteSpace(settings.ClipSoundFilePath)) await Audition(settings.ClipSoundFilePath);
             };
-            selected.Click += async (_, _) => await Audition(settings.ClipSoundFilePath);
             updates.Add(Update);
             var layout = new StackPanel();
-            layout.Children.Add(Actions(bundled, custom, selected));
+            layout.Children.Add(Actions(bundled, custom));
             layout.Children.Add(Sub("Auditions use the live recorder host and play out loud."));
-            Put(group, body, layout, "Sound audition Play Muninn default Play custom sound Test selected sound", false);
+            Put(group, body, layout, "Sound audition Play Muninn default Play custom sound", false);
         }
 
         private void Volume(GroupUi group, Panel parent)
@@ -1199,7 +1223,8 @@ internal sealed partial class NativeSettingsView
             updates.Add(() => status.Text = "Current icon status: " + (iconStatus.Length > 0 ? iconStatus : host.Preview.IconStatus) +
                 "  From the recorder HUD service.");
             var line = new DockPanel();
-            var info = Glyph(FeedbackIcons.Info, "Fg2", 14);
+            var info = new NativeSettingsInfoButton("RecordingIconStatus:Help", "About recording icon status",
+                "Current status comes from the recorder HUD service. Local sample icons are illustrations; use explicit live previews to see the actual overlay.");
             info.Margin = new Thickness(0, 1, 10, 0);
             info.VerticalAlignment = VerticalAlignment.Top;
             line.Children.Add(info);
@@ -1228,8 +1253,8 @@ internal sealed partial class NativeSettingsView
             {
                 var e = Events();
                 int on = new[] { e.Saved, e.ReplayEnabled, e.GameStarted, e.DesktopStarted, e.DesktopStopped, e.Failed,
-                    settings.ShowInactiveSaveNotifications }.Count(value => value);
-                return $"{on} of 7 on · critical interruption alerts always use the enabled channels";
+                    settings.ShowInactiveSaveNotifications,e.JobProgress,e.JobCompletion,e.JobFailure,e.StorageWarnings }.Count(value => value);
+                return $"{on} of 11 on · critical interruption alerts always use the enabled channels";
             });
 
             void EventRow(Panel parent, BannerKind example, string label, string shown, string help, Func<bool> read,
@@ -1294,20 +1319,31 @@ internal sealed partial class NativeSettingsView
             AutomationProperties.SetAutomationId(notSetting, "SettingsUnavailable:Alertmeifrecordingstops");
             AutomationProperties.SetName(notSetting, "Alert me if recording stops, not a setting");
             Line(group, notes, "Alert me if recording stops", stopHelp, notSetting);
-            var proposed = Tag("Proposed", "Warn");
-            AutomationProperties.SetAutomationId(proposed, "NotificationProposed:JobAndStorage");
-            AutomationProperties.SetName(proposed, "Job and storage notices, proposed, not implemented");
-            Line(group, notes, "Job and storage notices",
-                "Export finished, export failed and low-space designs can be drawn below. No preference or live banner exists yet.",
-                proposed, last: true);
-
-            var designs = Enum.GetValues<BannerKind>().Where(Proposed).ToArray();
-            string designSearch = string.Join(' ', designs.Select(k => Example(k).Chip));
-            var drawer = Drawer(body, "Proposed designs", "ProposedDesignsDrawer", () => "Not implemented", designSearch);
-            var designChips = new WrapPanel { Margin = new Thickness(0, 4, 0, -6) };
-            KeyboardNavigation.SetDirectionalNavigation(designChips, KeyboardNavigationMode.Contained);
-            foreach (var value in designs) designChips.Children.Add(EventChip(value));
-            Put(group, drawer, designChips, "Proposed designs " + designSearch, false);
+            var jobHeading=Text("Job and storage notices","Fg1",13,FontWeights.SemiBold);
+            Put(group,body,jobHeading,"Job storage notices",false);
+            Put(group,body,Sub("In-app banners follow live jobs and available recording-drive capacity. The master notification switch controls banners; Jobs and activity history remain available."),"Job storage notices",false);
+            void NoticeSetting(string label,string id,Func<bool> read,Func<ClipEventOptions,bool,ClipEventOptions> change)
+            {
+                Line(group,body,label,null,Switch(label,id,"Show in-app notice",read,v=>SetEvent(label,change,v)));
+            }
+            NoticeSetting("Job progress","JobProgressNotices",()=>Events().JobProgress,(x,v)=>x with {JobProgress=v});
+            NoticeSetting("Job completion and cancellation","JobCompletionNotices",()=>Events().JobCompletion,(x,v)=>x with {JobCompletion=v});
+            NoticeSetting("Job failures and recovery","JobFailureNotices",()=>Events().JobFailure,(x,v)=>x with {JobFailure=v});
+            NoticeSetting("Storage warnings","StorageWarningNotices",()=>Events().StorageWarnings,(x,v)=>x with {StorageWarnings=v});
+            Put(group,body,Sub("Examples only - no job runs, no files are opened and no storage changes occur."),"Job storage banner previews",false);
+            var examples=new WrapPanel();
+            AutomationProperties.SetAutomationId(examples,"JobStorageBannerPreviews");
+            foreach(var notice in new JobStorageNotice[]
+            {
+                new("preview",BannerKind.JobProgress,"Export running","Example clip.mp4",ShellActivityTarget.Jobs,Fraction:.42,Working:true),
+                new("preview",BannerKind.ProposedJobDone,"Remux completed","Example clip.mp4",ShellActivityTarget.Jobs,Reveal:true),
+                new("preview",BannerKind.ProposedJobFailed,"Export failed","Not enough available space. Free space and retry.",ShellActivityTarget.Jobs,Retry:true),
+                new("preview",BannerKind.JobCancelled,"Share cancelled","No successful output reported.",ShellActivityTarget.Jobs),
+                new("preview",BannerKind.ProposedLowSpace,"Low storage space","3.8% available. Saving clips or exports may fail.",ShellActivityTarget.Storage),
+                new("preview",BannerKind.CriticalSpace,"Critical storage space","No available write space. Free space before saving.",ShellActivityTarget.Storage)
+            })
+                examples.Children.Add(new JobStorageBannerCard(notice){Width=300,Margin=new Thickness(0,0,8,8)});
+            Put(group,body,examples,"Job storage banner previews progress completed failed cancelled critical",false);
         }
 
         // ------------------------------------------------------------ device pickers
@@ -1824,17 +1860,6 @@ internal sealed partial class NativeSettingsView
             button.Margin = new Thickness(0, 0, 8, 6);
             AutomationProperties.SetAutomationId(button, id);
             AutomationProperties.SetName(button, label);
-            return button;
-        }
-
-        private Button LocalButton(string label, string id, Action act)
-        {
-            var button = Plain(label, id, "NtButton");
-            var content = IconWords(button, FeedbackIcons.Play, label);
-            // The two saved-image/banner sample actions already say what they play.
-            if(id is not ("PlayBannerSample" or "PlayImageSample"))content.Children.Add(KindTag("Here only", live: false));
-            button.Content = content;
-            button.Click += (_, _) => act();
             return button;
         }
 

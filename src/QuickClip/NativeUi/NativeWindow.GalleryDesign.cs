@@ -35,7 +35,9 @@ public partial class NativeWindow
         var image=new Image{Source=bitmap,Width=20,Height=20,Stretch=Stretch.Uniform,VerticalAlignment=VerticalAlignment.Center};
         Auto(image,"MuninnBrand","Muninn");return image;
     }
-    internal static string GalleryAge(ClipDto clip,DateTime utcNow)=>clip.FileCreatedAtUtc==default?"Unknown age":TimeAgo.Format(clip.FileCreatedAtUtc,utcNow);
+    internal static DateTimeOffset? GalleryCaptureInstant(ClipDto clip)=>clip.CaptureInstant??
+        (DateTimeOffset.TryParse(clip.CapturedAt,System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.AssumeUniversal,out var instant)?instant:null);
+    internal static string GalleryAge(ClipDto clip,DateTime utcNow)=>GalleryCaptureInstant(clip) is {} instant?TimeAgo.Format(instant.UtcDateTime,utcNow):"Unknown age";
     internal static bool GalleryIsNew(ClipDto clip,DateTime utcNow)=>QuickClip.Library.LibraryNewBadgePolicy.IsNew(clip.FileCreatedAtUtc,clip.NewSeen,utcNow);
     private readonly Dictionary<FrameworkElement,Action<DateTime>> visibleAges=new();
     private void TrackGalleryAge(FrameworkElement element,Action<DateTime> update)
@@ -51,7 +53,7 @@ public partial class NativeWindow
     }
     private void AttachGalleryAge(TextBlock text,ClipDto clip)
     {
-        text.ToolTip=clip.FileCreatedAtUtc==default?$"Footage captured: {LocalDate(clip):F}":$"Footage captured: {LocalDate(clip):F}\nFile created: {clip.FileCreatedAtUtc.ToLocalTime():F}\nRelative age uses the local file creation time.";
+        text.ToolTip=clip.FileCreatedAtUtc==default?$"Footage captured: {LocalDate(clip):F}":$"Footage captured: {LocalDate(clip):F}\nFile created: {clip.FileCreatedAtUtc.ToLocalTime():F}\nRelative age uses the capture timestamp.";
         TrackGalleryAge(text,now=>{var value=$"{clip.Game} \u00b7 {GalleryAge(clip,now)} \u00b7 {ClipSize(clip)}";if(text.Text!=value)text.Text=value;});
     }
     private void AttachNewBadge(Border badge,ClipDto clip)=>TrackGalleryAge(badge,now=>badge.Visibility=GalleryIsNew(clip,now)&&!(clip.IndexId is {} id&&seenThisWindow.Contains(id))?Visibility.Visible:Visibility.Collapsed);
@@ -175,7 +177,7 @@ public partial class NativeWindow
         if(Math.Abs(old-target)>.01)element.BeginAnimation(OpacityProperty,new DoubleAnimation(old,target,TimeSpan.FromMilliseconds(120)){FillBehavior=FillBehavior.Stop},HandoffBehavior.SnapshotAndReplace);
     }
 
-    private void AttachGalleryGameArtwork(Border host,string name)
+    private void AttachGalleryGameArtwork(Border host,string name,string? exactId=null)
     {
         if(string.IsNullOrWhiteSpace(name))return;
         CancellationTokenSource? pending=null;
@@ -188,7 +190,7 @@ public partial class NativeWindow
                 await imageSlots.WaitAsync(ct.Token);
                 try
                 {
-                    var artwork=await gameActions.GetGalleryArtworkAsync(name,ct.Token);
+                    var artwork=await gameActions.GetGalleryArtworkAsync(name,ct.Token,exactId);
                     if(artwork!=null&&!ct.IsCancellationRequested&&host.IsLoaded&&!closed)
                         host.Child=new Image{Source=artwork,Stretch=System.Windows.Media.Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,IsHitTestVisible=false};
                 }

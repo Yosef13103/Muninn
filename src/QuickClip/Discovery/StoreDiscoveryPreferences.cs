@@ -15,6 +15,15 @@ internal static class StoreDiscoveryPreferences
         Providers.Contains(provider) &&
         (provider is CatalogSource.Steam or CatalogSource.Epic or CatalogSource.Gog || LocalLaunchers.IsSupported(provider));
 
+    // Materialize the old effective store grants before changing the periodic scan policy.
+    // Opting out of background discovery does not revoke an already enabled catalog.
+    internal static GameCatalogSettings SetAutoScan(GameCatalogSettings state,bool enabled) => state with
+    {
+        AutoScan=enabled,
+        DiscoverSteam=state.DiscoverSteam??state.AutoScan,
+        DiscoverEpic=state.DiscoverEpic??state.AutoScan
+    };
+
     internal static GameCatalogSettings Set(GameCatalogSettings state,CatalogSource provider,bool enabled)
     {
         if(!IsSupported(provider))throw new ArgumentException("Unsupported store discovery provider.");

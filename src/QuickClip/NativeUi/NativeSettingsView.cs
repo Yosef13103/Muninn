@@ -154,6 +154,7 @@ internal sealed partial class NativeSettingsView : UserControl
         if (setupGuide != null) page.Children.Add(setupGuideSlot);
 
         BuildRecording(page, model, settings, overlap);
+        BuildDesktopCapture(page, settings);
         BuildQuality(page, model, settings, fps);
         BuildCapture(page, settings);
         BuildAudio(page, settings);
@@ -165,6 +166,7 @@ internal sealed partial class NativeSettingsView : UserControl
         BuildGeneral(page, model, settings, openMode, setupGuide);
         BuildAppearance(page, model, theme, dense, scale);
         ApplySettingsSizing(settings.NativeSettingsScale);
+        BuildResourceStatus(page);
         BuildDiagnostics(page);
 
         emptyTitle.HorizontalAlignment = HorizontalAlignment.Center;
@@ -187,7 +189,7 @@ internal sealed partial class NativeSettingsView : UserControl
         var nav = new StackPanel { Margin = new Thickness(8, 0, 8, 12) };
         NavItem(nav, AllKey, "All settings", false);
         NavHead(nav, "Capture");
-        AddNav(nav, "recording", "quality", "capture", "audio", "camera");
+        AddNav(nav, "recording", "desktop", "quality", "capture", "audio", "camera");
         nav.Children.Add(GamesEntry());
         NavHead(nav, "Feedback");
         AddNav(nav, "notifications");
@@ -196,7 +198,9 @@ internal sealed partial class NativeSettingsView : UserControl
         NavHead(nav, "Library");
         AddNav(nav, "storage", "sharing");
         NavHead(nav, "App");
-        AddNav(nav, "appearance", "general", "diagnostics");
+        AddNav(nav, "appearance", "general");
+        NavHead(nav, "Diagnostics");
+        AddNav(nav, "status", "diagnostics");
 
         search.SetResourceReference(StyleProperty, "SearchTextBox");
         search.Tag = "Search settings";
@@ -227,7 +231,7 @@ internal sealed partial class NativeSettingsView : UserControl
         sidebar.Child = sideLayout;
         sidebar.BorderThickness = new Thickness(0, 0, 1, 0);
         sidebar.CornerRadius=new CornerRadius(12,0,0,0);
-        sidebar.SetResourceReference(Border.BackgroundProperty, "Side");
+        sidebar.SetResourceReference(Border.BackgroundProperty, "WorkspaceSidebar");
         sidebar.SetResourceReference(Border.BorderBrushProperty, "Line");
         AutomationProperties.SetName(sidebar, "Settings categories");
         sidebarSearchSlot.Child = search;
@@ -248,7 +252,7 @@ internal sealed partial class NativeSettingsView : UserControl
         content.Children.Add(narrowBar);
         Grid.SetRow(scroller, 1);
         content.Children.Add(scroller);
-        content.SetResourceReference(Panel.BackgroundProperty, "Panel");
+        content.SetResourceReference(Panel.BackgroundProperty, "WorkspaceCanvas");
 
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -335,18 +339,12 @@ internal sealed partial class NativeSettingsView : UserControl
             ? "How far back Save Clip reaches. Changing the length may restart active replay."
             : "How far back Save Clip reaches. Session preference; no replay buffer runs here.";
         ClipLengthRow(replay, clipLength, settings);
-        Unavailable(replay, "Pause while the game is minimized", "The replay so far is kept.",
-            "There is no setting for this in the preview.");
-
-        var desktop = Group(section, "Desktop recording");
-        BuildDesktopEligibility(desktop, settings);
-        BuildDisplayPermissions(desktop, settings, recordingPage: true);
-        BuildRecordingManualDesktop(desktop, settings);
+        BuildMinimizedGameSuspension(replay,settings);
 
         RecordingSummary(section, settings);
 
         var saved = Group(section, "Saved clips");
-        const string overlapHelp = "Combine while recording attempts a bounded, proof-verified combination after each durable save. If unsafe or busy, clips stay separate. Combine after recording waits for the session to end.";
+        const string overlapHelp = "Combine while recording attempts a bounded, proof-verified combination after each durable save. Desktop saves exceeding the live budget wait for the recording to end. Other unsafe or busy clips stay separate. Combine after recording waits for the session to end.";
         var modes = (model.OverlapModes ?? Array.Empty<string>())
             .Distinct(StringComparer.Ordinal)
             .Select(mode => (mode, mode=="ExtendPrevious"?"Combine while recording":Humanize(mode), true))
@@ -362,6 +360,65 @@ internal sealed partial class NativeSettingsView : UserControl
         var companion = Group(section, "Discord companion");
         BuildDiscordPolicy(companion, settings);
         BuildUtilityRules(Group(section, "Utility priority"), settings);
+    }
+
+    private void BuildMinimizedGameSuspension(GroupUi group,AppSettings settings)
+    {
+        var enabled=SwitchControl("Suspend minimized games","SuspendMinimizedGames",settings.SuspendMinimizedGames,out var enabledToggle);
+        var linked=SwitchControl("Match replay duration","LinkMinimizedTimeoutToReplay",settings.LinkMinimizedTimeoutToReplay,out var linkToggle);
+        var custom=new TextBox{Width=86,Text=Math.Clamp(settings.MinimizedGameTimeoutSeconds,1,MinimizedGameSuspension.MaxCustomSeconds).ToString(CultureInfo.InvariantCulture)};
+        AutomationProperties.SetName(custom,"Minimized timeout in seconds");
+        AutomationProperties.SetAutomationId(custom,"MinimizedGameTimeoutSeconds");
+        var apply=ActionButton("Apply","ApplyMinimizedGameTimeout");
+        var input=new StackPanel{Orientation=Orientation.Horizontal};
+        input.Children.Add(custom);input.Children.Add(Text("seconds","Fg2",12,FontWeights.Normal));input.Children.Add(apply);
+        var status=Text("","Fg2",12,FontWeights.Normal);status.TextWrapping=TextWrapping.Wrap;
+        var controls=new StackPanel();controls.Children.Add(input);controls.Children.Add(status);
+        bool updating=false;
+        bool Valid()=>int.TryParse(custom.Text,NumberStyles.None,CultureInfo.InvariantCulture,out int seconds)&&MinimizedGameSuspension.ValidCustomSeconds(seconds);
+        void Sync()
+        {
+            updating=true;
+            try
+            {
+                enabledToggle.IsChecked=settings.SuspendMinimizedGames;linkToggle.IsChecked=settings.LinkMinimizedTimeoutToReplay;
+                linkToggle.IsEnabled=settings.SuspendMinimizedGames;
+                custom.IsEnabled=settings.SuspendMinimizedGames&&!settings.LinkMinimizedTimeoutToReplay;
+                apply.IsEnabled=custom.IsEnabled&&Valid();
+                status.Text=!settings.SuspendMinimizedGames?"Suspension disabled.":settings.LinkMinimizedTimeoutToReplay?
+                    "Uses your replay duration automatically.":!Valid()?"Enter 1–3600 seconds.":$"Saved timeout: {MinimizedGameSuspension.TimeoutSeconds(settings)} seconds.";
+            }finally{updating=false;}
+        }
+        enabledToggle.Click+=(_,_)=>{
+            if(updating)return;
+            Report("Suspend minimized games",NativeSettingCommit.Change(()=>settings.SuspendMinimizedGames,v=>settings.SuspendMinimizedGames=v,enabledToggle.IsChecked==true));
+            Sync();
+        };
+        linkToggle.Click+=(_,_)=>{
+            if(updating)return;
+            Report("Match replay duration",NativeSettingCommit.Change(()=>settings.LinkMinimizedTimeoutToReplay,v=>settings.LinkMinimizedTimeoutToReplay=v,linkToggle.IsChecked==true));
+            Sync();
+        };
+        custom.TextChanged+=(_,_)=>{if(!updating)Sync();};
+        apply.Click+=(_,_)=>{
+            if(!Valid()||!custom.IsEnabled)return;
+            int seconds=int.Parse(custom.Text,CultureInfo.InvariantCulture);
+            Report("Minimized timeout",NativeSettingCommit.Change(()=>settings.MinimizedGameTimeoutSeconds,v=>settings.MinimizedGameTimeoutSeconds=v,seconds,valid:MinimizedGameSuspension.ValidCustomSeconds));
+            custom.Text=settings.MinimizedGameTimeoutSeconds.ToString(CultureInfo.InvariantCulture);Sync();
+        };
+        Row(group,"Suspend minimized games","Stop an active game-hook recording after the timeout. Unsaved replay is discarded; restoring the game starts a fresh buffer. Applications and Discord are excluded. Other capture methods may stop sooner for safety.",enabled);
+        Row(group,"Match replay duration","Use the configured replay length as the minimized timeout.",linked);
+        Row(group,"Custom minimized timeout","1 second to 60 minutes. Applies without restarting an active game.",controls);
+        Sync();
+    }
+
+    private void BuildDesktopCapture(Panel page, AppSettings settings)
+    {
+        var section = Section(page, "desktop", "Desktop Capture",
+            "Record your chosen display when no game is recording.");
+        var desktop = Group(section, "Desktop recording");
+        BuildDesktopEligibility(desktop, settings);
+        BuildDisplayPermissions(desktop, settings, recordingPage: true);
     }
 
     private void BuildQuality(Panel page, NativeSettingsModel model, AppSettings settings, Action<int> fps)
@@ -437,6 +494,7 @@ internal sealed partial class NativeSettingsView : UserControl
     {
         var section = Section(page, "capture", "Capture & displays", "Where Muninn is allowed to record, and how.");
 
+        BoolRow(Group(section, "Cursor"), "Capture cursor", "Include the mouse pointer in recordings.", () => settings.CaptureCursor, value => settings.CaptureCursor = value);
         BuildDisplayPermissions(Group(section, "Displays"), settings);
         BuildCaptureMethods(Group(section, "Capture Methods"), settings);
     }
@@ -526,11 +584,11 @@ internal sealed partial class NativeSettingsView : UserControl
             "Where clips live, how long deleted ones are kept, and tidy-up tools.");
         var usage=Group(section,"Storage usage");
         var cards=new StorageUsageCards();
-        var status=SubText("Select Measure to read the current index and configured shared source pools.");
+        var status=SubText("Storage usage updates automatically when this section opens.");
         AutomationProperties.SetAutomationId(status,"StorageUsageResult");
         AutomationProperties.SetLiveSetting(status,AutomationLiveSetting.Polite);
         status.TextWrapping=TextWrapping.Wrap;
-        var measure=ActionButton("Measure","MeasureStorage");
+        var measure=ActionButton("Refresh","MeasureStorage");
         measure.IsEnabled=readStorage!=null;
         HeadedRow(usage,"Verified file lengths","Shared files are deduplicated by identity. Not allocated disk space or reclaimable bytes. Recovery is not included in the total.",
             measure,cards,status);
@@ -550,9 +608,33 @@ internal sealed partial class NativeSettingsView : UserControl
         HeadedRow(retention,"Keep deleted clips","Disabled hides Deleted and stops new retained deletions. Re-enable to recover existing files. Expiry follows the current setting; no automatic deletion.",
             keep,QuickChoices(keep,"TrashretentionChoice","Trash retention",new[]{0,7,14,30}.Select(days=>
                 (Array.IndexOf(retentionDays,days),days.ToString(CultureInfo.InvariantCulture),RetentionLabel(days))).ToArray()));
+        var originalDays=new[]{-1,0,1,7,30};
+        var originalKeep=new ComboBox{MinWidth=170,ItemsSource=new[]{"Never","Immediately","1 day","7 days","30 days"},
+            SelectedIndex=Array.IndexOf(originalDays,AppSettings.Current.CombinedOriginalRetentionDays)};
+        AutomationProperties.SetName(originalKeep,"Combined original retention");
+        AutomationProperties.SetAutomationId(originalKeep,"CombinedOriginalRetention");
+        bool changingOriginalRetention=false;
+        originalKeep.SelectionChanged+=async (_,_)=>{
+            if(changingOriginalRetention||originalKeep.SelectedIndex<0)return;
+            changingOriginalRetention=true;originalKeep.IsEnabled=false;
+            try
+            {
+                int requested=originalDays[originalKeep.SelectedIndex];
+                bool accepted=requested<0||Window.GetWindow(this) is NativeWindow owner&&
+                    await owner.ConfirmLibraryOverlayAsync("Automatically delete combined originals?",
+                    "This permanently removes redundant originals of new combinations after the selected interval, measured from successful combination. Live extensions keep originals until recording stops. Existing combinations are not silently enrolled. Undo becomes unavailable after cleanup starts.","Enable automatic deletion");
+                if(accepted)accepted=NativeSettingCommit.Change(()=>AppSettings.Current.CombinedOriginalRetentionDays,
+                    v=>AppSettings.Current.CombinedOriginalRetentionDays=v,requested);
+                Report("Combined original retention",accepted);
+            }
+            finally{originalKeep.SelectedIndex=Array.IndexOf(originalDays,AppSettings.Current.CombinedOriginalRetentionDays);
+                originalKeep.IsEnabled=true;changingOriginalRetention=false;}
+        };
+        HeadedRow(retention,"Combined original retention","Never keeps originals for Undo. Automatic expiry applies to newly published combinations only; referenced media is protected.",originalKeep);
         Unavailable(retention, "Storage limit", null, "There is no setting for this in the preview.");
         CancellationTokenSource? running=null;
-        measure.Click+=async(_,_)=>{
+        bool autoRequested=false, restartOnReturn=false;
+        async Task MeasureAsync(){
             if(readStorage==null||running!=null)return;
             using var cts=new CancellationTokenSource();running=cts;measure.IsEnabled=false;
             status.Text="Measuring verified files...";cards.Reset();
@@ -561,18 +643,34 @@ internal sealed partial class NativeSettingsView : UserControl
                 var result=await readStorage(cts.Token);
                 if(cts.IsCancellationRequested){status.Text="Measurement cancelled.";return;}
                 cards.Show(result);
-                status.Text=$"Indexed files: {result.IndexedFiles:N0} - {Fmt.Size(result.IndexedBytes)}\n"+
-                    $"Shared pool files: {result.PoolFiles:N0} - {Fmt.Size(result.PoolBytes)}\n"+
-                    $"Unique verified total: {Fmt.Size(result.UniqueBytes)}\n"+
-                    $"Retained replacement files (separate): {Fmt.Size(result.RecoveryBytes)}\n"+
-                    $"Recently Deleted retained files (separate): {Fmt.Size(result.TrashRetainedBytes)}"+
-                    (result.Partial?$"\nPartial: {result.UnavailableEntries} unavailable; {Fmt.Size(result.UnverifiedBytes)} unidentified"+(result.Truncated?"; scan limit reached":""):"");
+                status.Text=result.Partial
+                    ? $"Partial: {result.UnavailableEntries} unavailable; {Fmt.Size(result.UnverifiedBytes)} unidentified"+(result.Truncated?"; scan limit reached":"")
+                    : "Measurement up to date.";
             }
             catch(OperationCanceledException){status.Text="Measurement cancelled.";}
             catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Storage measurement failed",ex);status.Text="Storage measurement unavailable. Try again.";}
-            finally{running=null;measure.IsEnabled=readStorage!=null;}
-        };
-        cards.Unloaded+=(_,_)=>running?.Cancel();
+            finally
+            {
+                running=null;measure.IsEnabled=readStorage!=null;
+                if(restartOnReturn)
+                {
+                    restartOnReturn=false;
+                    if(cards.IsLoaded&&cards.IsVisible)await MeasureAsync();
+                }
+            }
+        }
+        async Task AutoMeasureAsync()
+        {
+            if(!cards.IsLoaded||!cards.IsVisible||autoRequested)return;
+            autoRequested=true;
+            if(running!=null){restartOnReturn=running.IsCancellationRequested;return;}
+            await MeasureAsync();
+        }
+        void HideMeasurement(){autoRequested=false;restartOnReturn=false;running?.Cancel();}
+        measure.Click+=async(_,_)=>await MeasureAsync();
+        cards.Loaded+=async(_,_)=>await AutoMeasureAsync();
+        cards.IsVisibleChanged+=async(_,_)=>{if(!cards.IsVisible)HideMeasurement();else await AutoMeasureAsync();};
+        cards.Unloaded+=(_,_)=>HideMeasurement();
     }
 
     internal static bool ApplyShareDefaults(AppSettings settings,Guid id,double? limit)
@@ -588,91 +686,17 @@ internal sealed partial class NativeSettingsView : UserControl
     {
         var section = Section(page, "sharing", "Sharing",
             "Defaults for Share and Export. Your recordings are never changed by sharing.");
-        var group = Group(section, "Default share");
-        // The actual sharing service reads SharingProfiles.Default, not the
-        // legacy ShareSizeMB field when named profiles exist.
-        var profiles=new ComboBox{MinWidth=170};var limit=new ComboBox{MinWidth=170};
-        AutomationProperties.SetAutomationId(profiles,"DefaultShareProfile");AutomationProperties.SetName(profiles,"Default share profile");
-        AutomationProperties.SetAutomationId(limit,"Sharesizelimit");AutomationProperties.SetName(limit,"Share size limit");
-        profiles.SelectedValuePath=nameof(SharingProfile.Id);
-        var choices=new NativeSettingsColumnsPanel{MinColumnWidth=170,MaxColumns=4,ColumnGap=8,RowGap=8};
-        AutomationProperties.SetAutomationId(choices,"DefaultShareProfileChoices");
-        KeyboardNavigation.SetDirectionalNavigation(choices,KeyboardNavigationMode.Contained);
-        var profileTiles = new Dictionary<Guid, RadioButton>();
-        bool updating=false;
-        Action? refreshOrder = null;
-        // The real saved profiles, in their saved order. Tiles only move the selector above.
-        void RefreshChoices(SharingProfile[] rows,Guid current)
-        {
-            // Reuse the actual profile controls when changing the size or order.
-            var ids = rows.Select(row => row.Id).ToHashSet();
-            foreach (var id in profileTiles.Keys.Where(id => !ids.Contains(id)).ToArray())
-            {
-                choices.Children.Remove(profileTiles[id]);
-                profileTiles.Remove(id);
-            }
-            for (int i = 0; i < rows.Length; i++)
-            {
-                var row = rows[i];
-                string size = $"Fits {row.LimitMB:0.##} MB";
-                if (!profileTiles.TryGetValue(row.Id, out var tile))
-                {
-                    var id = row.Id;
-                    tile = ChoiceTile(row.Name, size);
-                    profileTiles.Add(id, tile);
-                    AutomationProperties.SetAutomationId(tile, "DefaultShareProfileChoice:" + id);
-                    tile.Checked += (_, _) => { if (!updating && profiles.ItemsSource is SharingProfile[] listed) profiles.SelectedIndex = Array.FindIndex(listed, item => item.Id == id); };
-                }
-                var words = (StackPanel)tile.Content;
-                ((TextBlock)words.Children[0]).Text = row.Name;
-                ((TextBlock)words.Children[1]).Text = size;
-                AutomationProperties.SetName(tile, $"Default share profile: {row.Name}, {size}");
-                if (choices.Children.IndexOf(tile) != i)
-                {
-                    if (choices.Children.Contains(tile)) choices.Children.Remove(tile);
-                    choices.Children.Insert(i, tile);
-                }
-            }
-            foreach (var row in rows) profileTiles[row.Id].IsChecked = row.Id == current;
-        }
-        void RefreshProfiles()
-        {
-            updating=true;
-            try
-            {
-                var current=SharingProfiles.Default(settings);
-                var rows=SharingProfiles.Get(settings);
-                if(profiles.ItemsSource is not SharingProfile[] listed||!listed.SequenceEqual(rows))profiles.ItemsSource=rows;
-                profiles.SelectedIndex=Array.FindIndex(rows,row=>row.Id==current.Id);
-                RefreshChoices(rows,current.Id);
-                limit.ItemsSource=ShareSizes.Append(current.LimitMB).Distinct().Order().Select(v=>new ComboBoxItem{Tag=v,Content=$"{v:0.##} MB"}).ToArray();
-                limit.SelectedItem=limit.Items.Cast<ComboBoxItem>().Single(x=>Equals(x.Tag,current.LimitMB));
-                refreshOrder?.Invoke();
-            }
-            finally{updating=false;}
-        }
-        profiles.SelectionChanged+=(_,_)=>{
-            if(updating||profiles.SelectedItem is not SharingProfile profile)return;
-            Report("Share profile",ApplyShareDefaults(settings,profile.Id,null));
-            RefreshProfiles();
-        };
-        limit.SelectionChanged+=(_,_)=>{
-            if(updating||limit.SelectedItem is not ComboBoxItem{Tag:double value})return;
-            Report("Share size",ApplyShareDefaults(settings,SharingProfiles.Default(settings).Id,value));
-            RefreshProfiles();
-        };
-        RefreshProfiles();
-        HeadedRow(group,"Default profile","Used by the real Share media job.",profiles,choices);
-        Row(group,"Share size limit","Target size for the selected default profile.",limit);
+        var order=Group(section,"Sharing profiles");
+        BuildShareOrder(order,settings);
 
-        var order=Group(section,"Profile order");
-        refreshOrder=BuildShareOrder(order,settings,RefreshProfiles);
         var export=Group(section,"Sharing and export");
-        BoolRow(export,"Motion blur when sharing","Use the existing share motion-blur preference.",()=>settings.ShareMotionBlur,value=>settings.ShareMotionBlur=value);
-        Unavailable(export, "Mix enabled tracks into one audio stream", null,
-            "Not remembered as a default: the editor starts unmerged.");
-        Unavailable(export, "After exporting", null, "There is no setting for this in the preview.");
-        PairCards(order,export);
+        BoolRow(export,"Motion blur when sharing","Blend frames when supported high-frame-rate footage is reduced to 60 fps (for example, 120 fps to 60 fps). Turn off for sharper individual frames. The original is unchanged.",()=>settings.ShareMotionBlur,value=>settings.ShareMotionBlur=value);
+        BoolRow(export,"Mix enabled tracks into one audio stream","For new exports. Most players play only one track. Turn off to keep separate tracks in supported formats. Share always mixes; replacing a clip preserves editable stems.",()=>settings.NativeExportMixAudio,value=>settings.NativeExportMixAudio=value);
+        const string afterHelp="After all new export files are successfully saved and verified. Copy puts the video files on the clipboard, not a link. Share and replacement are unchanged.";
+        Row(export,"After exporting",afterHelp,Select("After exporting",afterHelp,
+            new[]{AppSettings.ExportNothing,AppSettings.ExportReveal,AppSettings.ExportCopy},v=>v,
+            ()=>settings.NativeAfterExport,v=>settings.NativeAfterExport=v));
+        // Full-width profile list keeps the three add fields in one row.
     }
 
     private void BuildGeneral(
@@ -782,7 +806,7 @@ internal sealed partial class NativeSettingsView : UserControl
         AddRow(themes, ThemeTiles(model.Theme, theme), "Theme", "Light Dark Onyx colours", visual: true);
 
 
-        var custom = Group(section, "Custom theme");
+        var custom = Group(section, "Custom theme", showHeading: false);
         BuildCustomThemes(custom, theme);
         var layout = Group(section, "Layout");
         const string densityHelp = "Compact fits more on screen.";
@@ -917,18 +941,22 @@ internal sealed partial class NativeSettingsView : UserControl
         var icon = new ShapePath
         {
             Data = System.Windows.Media.Geometry.Parse(IconData(key)),
-            Width = 15,
-            Height = 15,
+            Width = 16,
+            Height = 16,
             Stretch = System.Windows.Media.Stretch.Uniform,
             StrokeThickness = 1.4,
             StrokeLineJoin = System.Windows.Media.PenLineJoin.Round,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 10, 0),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            StrokeStartLineCap = System.Windows.Media.PenLineCap.Round,
+            StrokeEndLineCap = System.Windows.Media.PenLineCap.Round,
         };
         icon.SetBinding(System.Windows.Shapes.Shape.StrokeProperty,
             new System.Windows.Data.Binding(nameof(Foreground)) { Source = owner });
-        DockPanel.SetDock(icon, Dock.Left);
-        content.Children.Add(icon);
+        var iconSlot = new Grid { Width = 22, Height = 22, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
+        iconSlot.Children.Add(icon);
+        DockPanel.SetDock(iconSlot, Dock.Left);
+        content.Children.Add(iconSlot);
         if (key == "games" && tag is not null)
         {
             var arrow = new ShapePath
@@ -978,6 +1006,7 @@ internal sealed partial class NativeSettingsView : UserControl
         "sharing" => "M10,5 H5 V19 H19 V14 M14,4 H20 V10 M20,4 L11,13",
         "general" => "M4,7 H20 M4,12 H20 M4,17 H20 M9,5 V9 M15,10 V14 M8,15 V19",
         "appearance" => "M12,3 A9,9 0 1 0 12,21 C15,21 11,15 16,15 H21 V12 C21,7 17,3 12,3 Z",
+        "status" => "M3,12 H7 L10,5 L14,19 L17,12 H21",
         "diagnostics" => "M12,3 A9,9 0 1 1 11.9,3 Z M12,11 V17 M12,7 V8",
         _ => "M4,4 H10 V10 H4 Z M14,4 H20 V10 H14 Z M4,14 H10 V20 H4 Z M14,14 H20 V20 H14 Z",
     };
@@ -1093,6 +1122,7 @@ internal sealed partial class NativeSettingsView : UserControl
         sidebar.HorizontalAlignment = HorizontalAlignment.Left;
         sidebar.Visibility = !narrow || drawerOpen ? Visibility.Visible : Visibility.Collapsed;
         sidebarSearchSlot.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        sidebar.SetResourceReference(Border.BackgroundProperty, narrow ? "WorkspaceDrawer" : "WorkspaceSidebar");
         narrowBar.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
         if(scroller.Content is FrameworkElement page)page.Margin=new Thickness(32,narrow?0:24,32,48);
         scrim.Visibility = drawerOpen ? Visibility.Visible : Visibility.Collapsed;
@@ -1127,7 +1157,7 @@ internal sealed partial class NativeSettingsView : UserControl
         return section;
     }
 
-    private static GroupUi Group(SectionUi section, string label)
+    private static GroupUi Group(SectionUi section, string label, bool showHeading = true)
     {
         // A Grid host stretches its card to the height of a neighbouring card.
         Panel host = Carded(section.Key) && section.Key != "notifications" ? new Grid() : new StackPanel();
@@ -1141,7 +1171,7 @@ internal sealed partial class NativeSettingsView : UserControl
         {
             var cardContent = new StackPanel();
             heading.Margin = new Thickness(16, 12, 16, 4);
-            cardContent.Children.Add(heading);
+            if (showHeading) cardContent.Children.Add(heading);
             card.Child = null;
             cardContent.Children.Add(rows);
             card.Child = cardContent;
@@ -1152,7 +1182,7 @@ internal sealed partial class NativeSettingsView : UserControl
         }
         else
         {
-            host.Children.Add(heading);
+            if (showHeading) host.Children.Add(heading);
             host.Children.Add(card);
         }
         section.Root.Children.Add(host);

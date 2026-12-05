@@ -81,7 +81,7 @@ internal sealed class ThemeResources
         var choice = ThemeChoiceFrom(settings.Theme);
         if (choice != ThemeChoice.Custom) return (choice, null);
         var custom = ReadSaved(settings.CustomThemeJson);
-        return custom != null && !custom.ReadabilityWarnings().Any()
+        return custom is { CanApply: true }
             ? (ThemeChoice.Custom, custom)
             : (ThemeChoice.Dark, null);
     }

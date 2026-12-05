@@ -216,8 +216,11 @@ public sealed partial class NativeSettingsPresentationTests
         var feedback = Find<RadioButton>(view, "SettingsCategory:notifications");
         var nav = Assert.IsType<StackPanel>(capture.Parent);
         Assert.Same(nav, feedback.Parent);
-        Assert.Equal(new[] { "Capture", "Feedback", "Controls", "Library", "App" },
+        Assert.Equal(new[] { "Capture", "Feedback", "Controls", "Library", "App", "Diagnostics" },
             nav.Children.OfType<TextBlock>().Select(header => header.Text).ToArray());
+        var diagnosticsHeader = Assert.Single(nav.Children.OfType<TextBlock>().Where(header => header.Text == "Diagnostics"));
+        Assert.True(nav.Children.IndexOf(Find<RadioButton>(view, "SettingsCategory:status")) > nav.Children.IndexOf(diagnosticsHeader));
+        Assert.True(nav.Children.IndexOf(Find<RadioButton>(view, "SettingsCategory:diagnostics")) > nav.Children.IndexOf(diagnosticsHeader));
         var games = Find<Button>(view, "SettingsCategory:games");
         Assert.True(nav.Children.IndexOf(games) < nav.Children.IndexOf(feedback));
         feedback.IsChecked = true;
@@ -244,8 +247,8 @@ public sealed partial class NativeSettingsPresentationTests
 
         Find<RadioButton>(view, "CapturemethodChoice:DesktopDuplication").IsChecked = true;
         Assert.Equal(CaptureEngine.MonitorBackend.DesktopDuplication, settings.CaptureBackend);
-        Assert.Equal(2, Find<ComboBox>(view, "Capturemethod").SelectedIndex);
-        Assert.Equal(CaptureSourcePolicy.MonitorWgcAvailable, Find<RadioButton>(view, "CapturemethodChoice:GraphicsCapture").IsEnabled);
+        Assert.Equal(1, Find<ComboBox>(view, "Capturemethod").SelectedIndex);
+        Assert.DoesNotContain(Walk(view), item => System.Windows.Automation.AutomationProperties.GetAutomationId(item) == "CapturemethodChoice:GraphicsCapture");
         Assert.NotNull(Find<RadioButton>(view, "GameCaptureMethodChoice:DisplayDuplication"));
         Assert.NotNull(Find<RadioButton>(view, "GameCaptureMethodChoice:ObsGameHook"));
         Assert.DoesNotContain(Walk(view), item => AutomationProperties.GetAutomationId(item).StartsWith("CaptureMethodSample:"));
@@ -398,7 +401,7 @@ public sealed partial class NativeSettingsPresentationTests
         Assert.False(Find<ToggleButton>(view, "Instantreplay").IsEnabled);
         var desktop = Find<ToggleButton>(view, "Desktoprecording");
         Assert.False(desktop.IsEnabled);
-        Assert.Equal(settings.DesktopCaptureEnabled, desktop.IsChecked == true);
+        Assert.Equal(settings.PersistentDesktopEnabled, desktop.IsChecked == true);
         Assert.Contains("Read-only", AutomationProperties.GetHelpText(desktop));
     });
 
@@ -438,8 +441,8 @@ public sealed partial class NativeSettingsPresentationTests
             ["audio"] = ["AudioRoutingMode", "AudioRouteChoice:Simple", "AudioRouteChoice:Exact", "AudioRefreshDevices", "AudioApplyRouting", "AudioDraftSummary"],
             ["hotkeys"] = ["HotkeyAssign:SaveClip", "HotkeyClear:ToggleMaster", "HotkeyReset:ToggleCameraVisibility", "OpenKeysWorkspace"],
             ["storage"] = ["MeasureStorage", "StorageUsageCards", "StorageUsageResult", "Trashretention", "TrashretentionChoice:30"],
-            ["sharing"] = ["DefaultShareProfile", "DefaultShareProfileChoices", "Sharesizelimit", "ShareProfileOrder", "ShareProfileUp", "Motionblurwhensharing"],
-            ["appearance"] = ["ImportThemeJson", "ExportThemeJson", "NewThemeJson", "CopyThemePrompt", "Theme:Onyx", "CustomThemeJson",
+            ["sharing"] = ["ShareProfileName", "ShareProfileLimit", "ShareProfileAdd", "ShareProfileOrder", "ShareProfileUp", "Motionblurwhensharing"],
+            ["appearance"] = ["ImportThemeJson", "ExportThemeJson", "NewThemeJson", "CopyThemePrompt", "Theme:Onyx", "ThemeAdvancedJson",
                 "SavedCustomThemes", "ThemeColorHex", "SaveCustomTheme", "Denselayout", "Interfacescale:1"],
             ["general"] = ["Startintray", "Openmode:Watch", "Defaulteditormode", "DefaulteditormodeChoice:Advanced",
                 "DefaultexportactionChoice:New clip", "ExternalPlayerPreferences", "SettingsVersion", "SettingsBrandTagline"],
@@ -575,7 +578,7 @@ public sealed partial class NativeSettingsPresentationTests
         Assert.Equal(Fmt.Size(1024), Value("StorageRecovery"));
         Assert.Equal(Fmt.Size(2048), Value("StorageTrash"));
         Assert.Equal(Visibility.Visible, Find<TextBlock>(view, "StorageUsagePartial").Visibility);
-        Assert.Contains("Unique verified total", Value("StorageUsageResult"));
+        Assert.DoesNotContain("Unique verified total", Value("StorageUsageResult"));
         Assert.Contains("Partial: 2 unavailable", Value("StorageUsageResult"));
         Arrange(view, 1212);
         Render(view, "storage-measured-Dark-1280", 1212);
@@ -603,52 +606,86 @@ public sealed partial class NativeSettingsPresentationTests
     });
 
     [Fact]
-    public Task Share_tiles_follow_real_profiles_through_selection_reorder_and_rejection() => WithSettings(settings =>
+    public Task Share_priority_migrates_saved_default_and_requires_explicit_default_change() => WithSettings(settings =>
+    {
+        var before=(settings.ShareProfiles,settings.DefaultShareProfile,settings.ShareSizeMB,settings.RecordingEnabled);
+        try
+        {
+            var a=new SharingProfile(Guid.NewGuid(),"First fixture",10);
+            var b=new SharingProfile(Guid.NewGuid(),"Second fixture",42.5);
+            settings.RecordingEnabled=false;
+            settings.ShareProfiles=[a,b];settings.DefaultShareProfile=b.Id.ToString();settings.ShareSizeMB=42.5;
+            var view=View();
+            var list=Find<System.Windows.Controls.ListBox>(view,"ShareProfileOrder");
+            Assert.Equal(new[]{b,a},list.Items.Cast<SharingProfile>());
+            Assert.Equal(new[]{a,b},SharingProfiles.Get(settings)); // no save on construction
+            list.SelectedIndex=1;
+            Assert.Equal(b.Id,SharingProfiles.Default(settings).Id); // selection is editing only
+            Assert.False(Find<Button>(view,"ShareProfileUp").IsEnabled);
+            Click(view,"ShareProfileUp");
+            Assert.Equal(new[]{a,b},SharingProfiles.Get(settings));
+            Assert.Equal(b.Id,SharingProfiles.Default(settings).Id);
+            Click(view,"ShareProfileSetDefault");
+            Assert.Equal(a.Id,SharingProfiles.Default(settings).Id);
+            Assert.Equal(a.Id,((SharingProfile)list.SelectedItem).Id);
+            var cap=Find<TextBox>(view,"ShareProfileLimit");
+            cap.Text="25";Click(view,"ShareProfileEdit");
+            Assert.Equal(25,SharingProfiles.Default(settings).LimitMB);
+            Assert.Equal(a.Id,SharingProfiles.Default(settings).Id);
+            AppSettings.SaveDisabled=false;
+            try{list.SelectedIndex=1;Click(view,"ShareProfileUp");}
+            finally{AppSettings.SaveDisabled=true;}
+            Assert.Equal(a.Id,SharingProfiles.Default(settings).Id);
+            Assert.Equal(new[]{a.Id,b.Id},SharingProfiles.Get(settings).Select(p=>p.Id));
+        }
+        finally
+        {
+            AppSettings.SaveDisabled=true;
+            (settings.ShareProfiles,settings.DefaultShareProfile,settings.ShareSizeMB,settings.RecordingEnabled)=before;
+        }
+    });
+
+    [Fact]
+    public Task VII03_Share_controls_do_not_select_first_custom_and_support_explicit_default_and_cancel() => WithSettings(settings =>
     {
         var before = (settings.ShareProfiles, settings.DefaultShareProfile, settings.ShareSizeMB, settings.RecordingEnabled);
         try
         {
-            var a = new SharingProfile(Guid.NewGuid(), "First fixture", 10);
-            var b = new SharingProfile(Guid.NewGuid(), "Second fixture", 42.5);
             settings.RecordingEnabled = false;
-            settings.ShareProfiles = [a, b];
-            settings.DefaultShareProfile = a.Id.ToString();
-            settings.ShareSizeMB = 10;
+            settings.ShareProfiles = null;
+            settings.DefaultShareProfile = null;
+            settings.ShareSizeMB = 19;
             var view = View();
-            var tiles = Find<NativeSettingsColumnsPanel>(view, "DefaultShareProfileChoices");
-            RadioButton Tile(SharingProfile profile) => Find<RadioButton>(tiles, "DefaultShareProfileChoice:" + profile.Id);
-            Assert.Equal(2, tiles.Children.Count);
-            Assert.True(Tile(a).IsChecked);
-            var originalB = Tile(b);
-            Tile(b).IsChecked = true;
-            Assert.Equal(b.Id, SharingProfiles.Default(settings).Id);
-            Assert.Equal(b.Id, Find<ComboBox>(view, "DefaultShareProfile").SelectedValue);
-            Assert.False(Tile(a).IsChecked);
-
-            Find<System.Windows.Controls.ListBox>(view, "ShareProfileOrder").SelectedIndex = 1;
+            var list = Find<ListBox>(view, "ShareProfileOrder");
+            var name = Find<TextBox>(view, "ShareProfileName");
+            var cap = Find<TextBox>(view, "ShareProfileLimit");
+            name.Text = "First custom"; cap.Text = "40"; Click(view, "ShareProfileAdd");
+            var first = Assert.IsType<SharingProfile>(list.SelectedItem);
+            Assert.Equal("First custom", first.Name);
+            Assert.Null(settings.DefaultShareProfile);
+            Assert.Contains("No selected default", Find<TextBlock>(view, "ShareProfileDefaultStatus").Text);
+            Assert.Equal(19, settings.ShareSizeMB);
+            name.Text = "Copy of first"; Click(view, "ShareProfileAdd");
+            var copy = Assert.IsType<SharingProfile>(list.SelectedItem);
+            Assert.NotEqual(first.Id, copy.Id);
+            Assert.Null(settings.DefaultShareProfile);
             Click(view, "ShareProfileUp");
-            Assert.Equal([b.Id, a.Id], SharingProfiles.Get(settings).Select(p => p.Id));
-            Assert.Same(originalB, tiles.Children[0]);
-            Assert.True(Tile(b).IsChecked);
-
-            AppSettings.SaveDisabled = false;
-            try { Tile(a).IsChecked = true; }
-            finally { AppSettings.SaveDisabled = true; }
-            Assert.Equal(b.Id, SharingProfiles.Default(settings).Id);
-            Assert.True(Tile(b).IsChecked);
-            Assert.False(Tile(a).IsChecked);
-            Assert.Equal(b.Id, Find<ComboBox>(view, "DefaultShareProfile").SelectedValue);
-            Assert.Contains("was not changed", Find<TextBlock>(view, "SettingsStatus").Text);
-
-            var limit = Find<ComboBox>(view, "Sharesizelimit");
-            limit.SelectedItem = limit.Items.Cast<ComboBoxItem>().Single(item => Equals(item.Tag, 25d));
-            Assert.Equal(25, SharingProfiles.Default(settings).LimitMB);
-            Assert.Contains("Fits 25 MB", AutomationProperties.GetName(Tile(b)));
-            Assert.Same(originalB, Tile(b));
+            Click(view, "ShareProfileUp");
+            Assert.Null(settings.DefaultShareProfile);
+            Assert.Equal(copy.Id, SharingProfiles.Get(settings)[0].Id);
+            Click(view, "ShareProfileSetDefault");
+            Assert.Equal(copy.Id, SharingProfiles.SelectedDefaultId(settings));
+            name.Text = "Unsaved edit"; cap.Text = "55";
+            var reopened = View(); // leaving without Save changes discards inline form draft
+            Assert.Equal("Copy of first", SharingProfiles.Default(settings).Name);
+            Assert.Equal(40, SharingProfiles.Default(settings).LimitMB);
+            Click(reopened, "ShareProfileClearDefault");
+            Assert.Null(settings.DefaultShareProfile);
+            Assert.Contains("No selected default", Find<TextBlock>(reopened, "ShareProfileDefaultStatus").Text);
+            Assert.Null(SharingProfiles.SelectedDefaultId(AppSettings.Parse(settings.ToJson())));
         }
         finally
         {
-            AppSettings.SaveDisabled = true;
             (settings.ShareProfiles, settings.DefaultShareProfile, settings.ShareSizeMB, settings.RecordingEnabled) = before;
         }
     });
@@ -683,7 +720,8 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.Contains(menu,m=>AutomationProperties.GetAutomationId(m)=="ShareCustomSize");
             Assert.DoesNotContain(menu,m=>AutomationProperties.GetAutomationId(m)=="SaveExportNew");
             order.SelectedIndex=0;Click(view,"ShareProfileDelete");
-            Assert.Equal(rows[1].Id,SharingProfiles.Default(settings).Id);
+            Assert.Null(SharingProfiles.SelectedDefaultId(settings));
+            Assert.NotEqual(rows[1].Id,SharingProfiles.Default(settings).Id);
             for(int remaining=order.Items.Count;remaining>1;remaining--)
             {
                 order.SelectedIndex=remaining-1;Click(view,"ShareProfileDelete");
@@ -728,12 +766,6 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.Equal("Session-only settings", Find<TextBlock>(view, "DiagnosticsStatus:Capabilities").Text);
 
             string? theme = settings.Theme;
-            Find<TextBox>(view, "CustomThemeJson").Text = "{}";
-            Click(view, "NewThemeJson");
-            Assert.Contains("My theme", Find<TextBox>(view, "CustomThemeJson").Text);
-            Assert.Equal(Visibility.Visible, Find<TextBlock>(view, "ThemeFileStatus").Visibility);
-            Assert.Equal(theme, settings.Theme);
-
             Find<RadioButton>(view, "SettingsCategory:appearance").IsChecked = true;
             Arrange(view, 1212);
             var page = Find<StackPanel>(view, "SettingsPage");
@@ -741,11 +773,65 @@ public sealed partial class NativeSettingsPresentationTests
             var expansion = Find<System.Windows.Controls.Primitives.ToggleButton>(view, "CustomThemeExpansion");
             Assert.False(expansion.IsChecked == true);
             expansion.IsChecked = true;
+            view.ThemeFileAccess = new NativeThemeFileAccess(_ => {}, () => null, () => null, () => false, (_, _, _) => Task.FromResult(true));
+            Find<TextBox>(view, "CustomThemeJson").Text = "{}";
+            Click(view, "NewThemeJson");
+            Assert.Contains("My theme", Find<TextBox>(view, "CustomThemeJson").Text);
+            Assert.Equal(Visibility.Visible, Find<TextBlock>(view, "ThemeDraftStatus").Visibility);
+            Assert.Equal(theme, settings.Theme);
             Arrange(view, 1212);
             Assert.True(Bounds(Find<Border>(view, "ThemeDraftPreview"), page).Bottom <= Bounds(Find<System.Windows.Controls.Primitives.ToggleButton>(view, "Denselayout"), page).Top + 1);
-            Assert.True(Bounds(Find<TextBox>(view, "CustomThemeJson"), page).Right <= Bounds(Find<ComboBox>(view, "SavedCustomThemes"), page).Left);
+            Assert.False(Find<Expander>(view, "ThemeAdvancedJson").IsExpanded);
         }
         finally { (settings.NativeDefaultEditorMode, settings.NativeDefaultExportAction,settings.GalleryEditorAutoplay) = before; }
+    });
+
+    [Fact]
+    public Task FB1203_actual_sharing_cards_render_while_held_and_reversed() => WithSettings(settings =>
+    {
+        var saved=(settings.ShareProfiles,settings.DefaultShareProfile,settings.ShareSizeMB,settings.RecordingEnabled);
+        try
+        {
+            var a=new SharingProfile(Guid.NewGuid(),"Discord - 10 MB",10);
+            var b=new SharingProfile(Guid.NewGuid(),"High quality - 50 MB",50);
+            var c=new SharingProfile(Guid.NewGuid(),"Archive - 100 MB",100);
+            settings.RecordingEnabled=false;
+            settings.ShareProfiles=[a,b,c];settings.DefaultShareProfile=a.Id.ToString();settings.ShareSizeMB=10;
+            var view=View();
+            Find<RadioButton>(view,"SettingsCategory:sharing").IsChecked=true;
+            var root=new System.Windows.Documents.AdornerDecorator{Child=view};
+            using var source=new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Disposable sharing cards",1212,900){WindowStyle=0});
+            source.RootVisual=root;
+            Arrange(root,1212);
+            var list=Find<ListBox>(view,"ShareProfileOrder");
+            var rows=Enumerable.Range(0,3).Select(i=>(Row:(FrameworkElement)list.ItemContainerGenerator.ContainerFromIndex(i)!,Index:i)).ToArray();
+            Assert.All(rows,row=>Assert.NotNull(row.Row));
+            Rect card=Bounds(rows[1].Row,list), top=Bounds(rows[0].Row,list), bottom=Bounds(rows[2].Row,list);
+            var grab=new Point(card.Right-14,card.Top+card.Height/2);
+            void Frame(string phase)
+            {
+                string? dir=Environment.GetEnvironmentVariable("MUNINN_REORDER_EVIDENCE");
+                if(string.IsNullOrEmpty(dir))return;
+                Arrange(root,1212);
+                var image=new RenderTargetBitmap(1212,900,96,96,PixelFormats.Pbgra32);
+                image.Render(root);
+                var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(image));
+                using var file=File.Create(Path.Combine(dir,"sharing-"+phase+".png"));png.Save(file);
+            }
+            Frame("before");
+            using var preview=new NativeLiveReorder.ReorderPreview(list,rows[1].Row,1,grab,animate:false);
+            preview.Update(grab+new Vector(-12,5),rows);Frame("held-between");
+            Assert.Equal(new Rect(card.Location+new Vector(0,5),card.Size),preview.LiftedBounds); Assert.Equal(preview.LiftedBounds,Bounds(rows[1].Row,list)); Assert.Equal(1d,rows[1].Row.Opacity);
+            preview.Update(new Point(grab.X-8,bottom.Top+bottom.Height/2+1),rows);Frame("held-down");
+            Assert.Equal(2,preview.Target);
+            preview.Update(new Point(grab.X-8,top.Top+top.Height/2-1),rows.Skip(1));Frame("held-up");
+            Assert.Equal(1,preview.Target);
+            Assert.Equal(new[]{a,b,c},SharingProfiles.Get(settings));
+            preview.Complete(NativeLiveReorder.EndReason.Escape,(_,_)=>throw new InvalidOperationException("Canceled drag persisted"),_=>{});
+            Frame("canceled");
+            Assert.Equal(new[]{a,b,c},SharingProfiles.GetPriorityOrder(settings));
+        }
+        finally{(settings.ShareProfiles,settings.DefaultShareProfile,settings.ShareSizeMB,settings.RecordingEnabled)=saved;}
     });
 
     [Fact]
@@ -755,7 +841,7 @@ public sealed partial class NativeSettingsPresentationTests
         var search = Find<TextBox>(view, "SettingsSearch");
         foreach (var (query, id) in new[]
         {
-            ("Audio routing", "AudioRoutingMode"), ("Keep deleted clips", "Trashretention"), ("Default profile", "DefaultShareProfile"),
+            ("Audio routing", "AudioRoutingMode"), ("Keep deleted clips", "Trashretention"), ("Default profile", "ShareProfileOrder"),
             ("Export JSON", "ExportThemeJson"), ("External player", "ExternalPlayerPreferences"), ("Shortcut guide", "OpenKeysWorkspace"),
         })
         {

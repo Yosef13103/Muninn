@@ -62,7 +62,7 @@ internal sealed record ReplaySaveFailure(string Message, bool Inactive)
         new(state.Error ?? (state.Mode switch
         {
             RecordingMode.Off when !state.Running => "Recording is turned off.",
-            RecordingMode.Armed when !state.Running => "No recording is active. Start an eligible game or turn on manual desktop capture.",
+            RecordingMode.Armed when !state.Running => "No recording is active. Start an eligible game or enable Desktop Capture.",
             _ => "No decodable replay is available for the current recording source."
         }),
             personal && !state.Running && state.Error == null && state.Mode is RecordingMode.Off or RecordingMode.Armed);
@@ -70,7 +70,10 @@ internal sealed record ReplaySaveFailure(string Message, bool Inactive)
 
 internal sealed record RecorderDiagnosticsSnapshot(bool Busy, bool SamplingRequested, bool SamplingActive,
     bool MasterEnabled, RecorderState? State, string? ActiveEncoder, CaptureEngine.Stats? Stats,
-    string? VideoTiming, string? LastSaveTiming, string? Message);
+    string? VideoTiming, string? LastSaveTiming, string? Message)
+{
+    internal RecordingVideoOptions? ActiveVideo { get; init; }
+}
 
 internal sealed partial class Recorder
 {
@@ -123,7 +126,7 @@ internal sealed partial class Recorder
             }
             return new RecorderDiagnosticsSnapshot(false, settings.RecordingDiagnostics,
                 IsRunning && _activeDiagnostics, settings.RecordingEnabled, state, IsRunning ? _activeEncoderId : null,
-                stats, timing, LastSaveTiming, message);
+                stats, timing, LastSaveTiming, message) { ActiveVideo = IsRunning ? _activeVideoOptions : null };
         }
         finally { Monitor.Exit(_gate); }
     });

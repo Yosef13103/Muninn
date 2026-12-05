@@ -7,13 +7,18 @@ internal enum OverlayAnchor { TopLeft, TopCenter, TopRight, MiddleLeft, Center, 
 internal enum OverlayAnimation { Ripple, Fade, Slide, None, Grow, SoftPop, Lift }
 internal enum OverlayStyle { Compact, Badge, Detailed, ImageOnly }
 internal enum OverlayImageFit { Contain, Cover }
-internal enum ClipEvent { ReplayEnabled, Saved, DesktopStarted, DesktopStopped, Failed, Inactive, GameStarted }
+internal enum ClipEvent { ReplayEnabled, Saved, DesktopStarted, DesktopStopped, Failed, Inactive, GameStarted, SaveAccepted }
 internal sealed record ClipEventOptions(bool ReplayEnabled = true, bool Saved = true, bool DesktopStarted = true,
     bool DesktopStopped = true, bool Failed = true, bool GameStarted = true)
 {
+    public bool JobProgress { get; init; } = true;
+    public bool JobCompletion { get; init; } = true;
+    public bool JobFailure { get; init; } = true;
+    public bool StorageWarnings { get; init; } = true;
+
     internal bool Allows(ClipEvent kind, bool inactive) => kind switch
     {
-        ClipEvent.ReplayEnabled => ReplayEnabled, ClipEvent.GameStarted => GameStarted, ClipEvent.Saved => Saved, ClipEvent.DesktopStarted => DesktopStarted,
+        ClipEvent.ReplayEnabled => ReplayEnabled, ClipEvent.GameStarted => GameStarted, ClipEvent.Saved or ClipEvent.SaveAccepted => Saved, ClipEvent.DesktopStarted => DesktopStarted,
         ClipEvent.DesktopStopped => DesktopStopped, ClipEvent.Failed => Failed, ClipEvent.Inactive => inactive, _ => false,
     };
 }
@@ -126,7 +131,7 @@ internal sealed record ClipOverlayOptions
         var options = Migrate();
         // Preserve the legacy preference as a hold on the saved banner until the
         // user allows it to appear in recordings.
-        if (!options.Enabled || (kind == ClipEvent.Saved && options.HideSavedBannerFromCapture)) return null;
+        if (!options.Enabled || (kind is (ClipEvent.Saved or ClipEvent.SaveAccepted) && options.HideSavedBannerFromCapture)) return null;
         return options.Banner(kind == ClipEvent.Saved && options.Style == OverlayStyle.Detailed);
     }
 
@@ -191,9 +196,10 @@ internal sealed record ClipFeedback(bool Success, bool Sound, bool Windows, bool
         bool visualMaster = !AppProfile.IsPersonal || settings.ClipNotificationsEnabled;
         bool status = allowed && visualMaster;
         var banner = AppProfile.IsPersonal && status ? settings.ClipOverlay?.ForEvent(kind) : null;
-        var image = AppProfile.IsPersonal && visualMaster ? settings.ClipOverlay?.ImageForEvent(kind) : null;
+        var image = AppProfile.IsPersonal && visualMaster && kind == ClipEvent.SaveAccepted
+            ? settings.ClipOverlay?.ImageForEvent(ClipEvent.Saved) : null;
         return new(kind is not (ClipEvent.Failed or ClipEvent.Inactive),
-            kind == ClipEvent.Saved && settings.ClipSound,
+            kind == (AppProfile.IsPersonal ? ClipEvent.SaveAccepted : ClipEvent.Saved) && settings.ClipSound,
             status && settings.ClipWindowsNotification,
             banner != null || image != null,
             kind switch
@@ -203,6 +209,7 @@ internal sealed record ClipFeedback(bool Success, bool Sound, bool Windows, bool
                 ClipEvent.DesktopStarted => "Desktop recording started",
                 ClipEvent.DesktopStopped => "Desktop recording stopped",
                 ClipEvent.Saved => "Clip saved",
+                ClipEvent.SaveAccepted => "Saving clip",
                 ClipEvent.Inactive => "No active recording",
                 _ => "Clip not saved",
             }, message) { BannerOverlay = banner, ImageOverlay = image };

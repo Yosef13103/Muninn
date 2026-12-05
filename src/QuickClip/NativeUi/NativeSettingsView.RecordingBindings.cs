@@ -80,7 +80,7 @@ internal sealed partial class NativeSettingsView
         }
 
         AddRow(group, CreateEncoderPanel(() => RecordingEncoderPreferences.Read(settings),
-            () => NativeWindow.LiveRecorderAllowed, () => settings.RecordingEnabled,
+            () => NativeWindow.LiveRecorderAllowed, () => Recorder.Instance.BufferStatus is { Available.TotalSeconds: > 0 },
             () => App.Host!.ReadRecordingEncoderCapabilitiesAsync(),
             (expected, requested) => App.Host!.RequestRecordingEncoderAsync(expected, requested),
             async () => Window.GetWindow(this) is NativeWindow window &&
@@ -236,6 +236,9 @@ internal sealed partial class NativeSettingsView
         internal Func<FrameworkElement, string?>? PickPicture { get; init; }
         internal Func<NativeCameraRows, FrameworkElement>? Compose { get; init; }
         internal Action<Action>? Present { get; init; }
+        internal Func<CameraOptions, long>? BeginPreview { get; init; }
+        internal Func<long, byte[], int[], CaptureEngine.CameraPreview>? ReadPreview { get; init; }
+        internal Action<long>? EndPreview { get; init; }
     }
 
     private static readonly (string Name, double Value)[] CameraRatios =
@@ -264,6 +267,9 @@ internal sealed partial class NativeSettingsView
                 return dialog.ShowDialog(Window.GetWindow(owner)) == true ? dialog.FileName : null;
             },
             Present = Present,
+            BeginPreview = expected => App.Host!.BeginSettingsCameraPreview(expected),
+            ReadPreview = (token, pixels, info) => App.Host!.ReadSettingsCameraPreview(token, pixels, info),
+            EndPreview = token => App.Host!.EndSettingsCameraPreview(token),
             Compose = rows =>
             {
                 var choose = Group(section, "Camera in recordings");
@@ -398,7 +404,7 @@ internal sealed partial class NativeSettingsView
         previewContent.Children.Add(previewLabel);
         previewToggle.Content = previewContent;
         ToolTipService.SetShowOnDisabled(previewToggle, true);
-        previewToggle.ToolTip = "Available while an authorized recording is using the camera. It never opens the camera itself.";
+        previewToggle.ToolTip = "Open only the selected camera for this page, or reuse its authorized recording stream. Does not start recording.";
         AutomationProperties.SetHelpText(previewToggle, previewToggle.ToolTip.ToString()!);
         var choosePicture = ActionButton("Choose picture…", "CameraSamplePicture");
         ToolTipService.SetShowOnDisabled(choosePicture, true);
@@ -412,10 +418,20 @@ internal sealed partial class NativeSettingsView
         previewActions.Children.Add(choosePicture);
         previewActions.Children.Add(removePicture);
         previewActions.Children.Add(CameraInfo("CameraInfo:Preview", "About live preview",
-            "Uses an already authorized recording; never opens a camera. Leaving this page clears it. A display recording may include this preview."));
+            "Explicit video-only preview of the selected device. Leaving this page stops it. No preview media is saved. A display recording may include this preview."));
         var previewStatus = new NativeCameraNotice("RecordingCameraPreviewStatus");
         var pictureStatus = new NativeCameraNotice("CameraSamplePictureStatus");
-        var preview = new NativeRecordingCameraPreview(readPreview);
+        long previewToken = 0;
+        CameraCanvas? liveCanvas = null;
+        bool explicitSession = host.BeginPreview != null && host.ReadPreview != null && host.EndPreview != null;
+        var preview = new NativeRecordingCameraPreview(
+            (pixels, info) => explicitSession && previewToken != 0 && pixels != null && info != null
+                ? host.ReadPreview!(previewToken, pixels, info) : readPreview(pixels, info),
+            explicitSession, () => Canvas());
+        var matchCamera = ActionButton("Match camera aspect", "CameraRatio:Device");
+        matchCamera.HorizontalAlignment = HorizontalAlignment.Left;
+        matchCamera.Visibility = Visibility.Collapsed;
+        matchCamera.ToolTip = "Resize the overlay to match the live camera format, keeping its anchored edges where possible.";
         preview.Image.HorizontalAlignment = HorizontalAlignment.Left;
         preview.Image.Margin = new Thickness(0, 6, 0, 0);
         var previewColumn = new StackPanel();
@@ -424,18 +440,18 @@ internal sealed partial class NativeSettingsView
         previewColumn.Children.Add(previewActions);
         previewColumn.Children.Add(pictureStatus);
         previewColumn.Children.Add(previewStatus);
-        previewColumn.Children.Add(preview.Image);
+        previewColumn.Children.Add(matchCamera);
 
         // ---- Composition: controls column
         var ratioButtons = new List<RadioButton>();
         var ratioHost = CameraSegments(CameraRatios.Select(r => (r.Name, r.Name, "Preview ratio " + r.Name)),
-            "CameraRatio:", ratioButtons);
+            "CameraRatio:", ratioButtons, compact: true);
         var canvasSize = SubText("");
         AutomationProperties.SetAutomationId(canvasSize, "CameraCanvasSize");
         var ratio = new StackPanel();
-        ratio.Children.Add(CameraWords("Recording ratio", "Preview ratio; follows Video quality › Aspect.", null));
+        ratio.Children.Add(CameraWords("Recording ratio", "Edit on any preview ratio. Overlay pixel size is preserved where it fits; placement follows available space. Recording ratio is unchanged.", null));
         ratioHost.Margin = new Thickness(0, 6, 0, 0);
-        ratioHost.HorizontalAlignment = HorizontalAlignment.Stretch;
+        ratioHost.HorizontalAlignment = HorizontalAlignment.Left;
         ratio.Children.Add(ratioHost);
         var actualRatio=ActionButton("Use recording ratio","CameraRatio:Actual");
         actualRatio.HorizontalAlignment=HorizontalAlignment.Left;actualRatio.Visibility=Visibility.Collapsed;
@@ -488,6 +504,10 @@ internal sealed partial class NativeSettingsView
         var size = new StackPanel();
         size.Children.Add(CameraLine(sizeWords, sizeHost));
         size.Children.Add(customFields.Panel);
+        var aspectLock = Toggle("Lock camera aspect ratio for size fields", "CameraAspectLock", "Preserve the frame shape for presets and numeric size edits. Drag corners proportionally by default; Shift frees them.", false);
+        previewColumn.Children.Add(CameraLine(CameraWords("Lock aspect for sizes", null, null), aspectLock));
+        aspectLock.Checked += (_, _) => composition.LockAspect = true;
+        aspectLock.Unchecked += (_, _) => composition.LockAspect = false;
 
         var mirror = Toggle("Mirror camera", "Mirrorcamera", "", cap.Saved.Mirror);
         var mirrorRow = CameraLine(CameraWords("Mirror", null, null), mirror);
@@ -514,7 +534,7 @@ internal sealed partial class NativeSettingsView
 
         var rows = new NativeCameraRows(show, deviceBlock, previewColumn, ratio, placementRow, size, mirrorRow, cropRow, exactRow);
 
-        CameraCanvas Canvas() => CameraCanvas.From(display?.Width ?? CameraCanvas.Reference.Width,
+        CameraCanvas Canvas() => liveCanvas ?? CameraCanvas.From(display?.Width ?? CameraCanvas.Reference.Width,
             display?.Height ?? CameraCanvas.Reference.Height, AppSettings.Current.RecordAspect, AppSettings.Current.RecordResolution);
         CameraAnchor AnchorFor(CameraOptions options, CameraCanvas canvas) => chosen ?? CameraPlacement.Anchor(options, canvas);
         string? SizeKey(CameraOptions options, CameraCanvas canvas) => customSize ? null :
@@ -529,8 +549,14 @@ internal sealed partial class NativeSettingsView
         void ClearPreview()
         {
             preview.StopRequest();
+            composition.SetLivePicture(null, 0, 0);
+            var token = previewToken;
+            previewToken = 0;
+            if (token != 0) host.EndPreview?.Invoke(token);
+            matchCamera.Visibility = Visibility.Collapsed;
             if (previewLabel.Text != "Show live preview") previewLabel.Text = "Show live preview";
             previewStatus.Show("");
+            if (liveCanvas != null) { liveCanvas = null; RenderLayout(); }
         }
         void Enable()
         {
@@ -542,15 +568,15 @@ internal sealed partial class NativeSettingsView
             retryOff.Visibility = suspended && !showing ? Visibility.Visible : Visibility.Collapsed;
             retryOff.IsEnabled = ready && suspended && !showing;
             bool layout = LayoutReady();
-            mirror.IsEnabled = crop.IsEnabled = layout;
+            mirror.IsEnabled = crop.IsEnabled = aspectLock.IsEnabled = layout;
             composition.Editable = layout;
             widthBox.IsEnabled = heightBox.IsEnabled = xBox.IsEnabled = yBox.IsEnabled = layout;
             foreach (var (cell, button) in anchorButtons)
                 button.IsEnabled = layout && cell != new CameraAnchor(CameraEdge.Center, CameraEdge.Center);
             foreach (var button in sizeButtons) button.IsEnabled = layout;
             choosePicture.IsEnabled = ready;
-            previewToggle.IsEnabled = OnPage() && ready && !suspended && cap.Saved.PreferenceStatus == CameraStatus.Waiting;
-            if (!previewToggle.IsEnabled) ClearPreview();
+            previewToggle.IsEnabled = OnPage() && ready && !suspended && (explicitSession ? VerifiedDevice() : cap.Saved.PreferenceStatus == CameraStatus.Waiting);
+            if (!OnPage() || suspended || (explicitSession && !VerifiedDevice())) ClearPreview();
         }
         // Pixel wording and fields for one rectangle: the saved one, or the one under the pointer.
         void Readout(CameraOptions options)
@@ -582,14 +608,24 @@ internal sealed partial class NativeSettingsView
                 string recording = matching ?? $"{canvas.Width}×{canvas.Height}";
                 if (ratioOverride == matching) ratioOverride = null;
                 double previewAspect = ratioOverride == null ? actual : CameraRatios.First(r => r.Name == ratioOverride).Value;
+                int shortSide = Math.Min(canvas.Width, canvas.Height);
+                CameraCanvas Alternate(double a) => new((int)Math.Round(shortSide * Math.Max(1, a)), (int)Math.Round(shortSide / Math.Min(1, a)));
+                var displayed = ratioOverride == null ? canvas : Alternate(previewAspect);
+                var possible = CameraRatios.Select(r => Alternate(r.Value)).Append(canvas).ToArray();
+                var envelope = new CameraCanvas(possible.Max(c => c.Width), possible.Max(c => c.Height));
+                var illustrated = CameraPlacement.ProjectEditable(options, canvas, displayed);
+                bool adjusted = ratioOverride != null && (CameraPlacement.Pixels(illustrated, displayed).Width != CameraPlacement.Pixels(options, canvas).Width || CameraPlacement.Pixels(illustrated, displayed).Height != CameraPlacement.Pixels(options, canvas).Height || CameraPlacement.OffsetX(illustrated, displayed, from.Horizontal) != CameraPlacement.OffsetX(options, canvas, from.Horizontal) || CameraPlacement.OffsetY(illustrated, displayed, from.Vertical) != CameraPlacement.OffsetY(options, canvas, from.Vertical));
+                composition.Editable = LayoutReady();
                 composition.Show(options, canvas, from, previewAspect, ratioOverride == null
-                    ? $"Recording {recording} · illustration" : $"Preview {ratioOverride} · recording is {recording}");
+                    ? $"Recording {recording} · illustration" : $"Preview {ratioOverride} · recording is {recording}", displayed, envelope);
                 for (int i = 0; i < ratioButtons.Count; i++)
                     ratioButtons[i].IsChecked = CameraRatios[i].Name == (ratioOverride ?? matching);
                 actualRatio.Visibility=ratioOverride!=null?Visibility.Visible:Visibility.Collapsed;
                 canvasSize.Text = display == null
                     ? $"Pixels: {canvas.Width} × {canvas.Height} reference canvas (display not read)"
                     : $"Pixels: {canvas.Width} × {canvas.Height} canvas of display {QuickClip.Views.SettingsView.DisplayNumber(display.DeviceName, 1)} ({display.Width} × {display.Height})";
+                if (liveCanvas != null) canvasSize.Text = $"Pixels: {canvas.Width} x {canvas.Height} actual recording output";
+                if (adjusted) canvasSize.Text += " | Alternate preview projection; readouts are recording pixels.";
                 string? key = SizeKey(options, canvas);
                 for (int i = 0; i < sizeButtons.Count; i++)
                     sizeButtons[i].IsChecked = i < CameraSizes.Length ? CameraSizes[i].Key == key : key == null;
@@ -611,12 +647,12 @@ internal sealed partial class NativeSettingsView
             }
             finally { syncingChoices = nested; }
         }
-        void ShowStatus(CameraStatus reported)
+        void ShowStatus(CameraStatus reported, bool? awaitingRecording = null)
         {
             if (protectedPage) { status.Show(""); return; }
-            status.Show(CameraStatusMessage(reported, suspended),
+            status.Show(CameraStatusMessage(reported, suspended, awaitingRecording, VerifiedDevice()),
                 suspended || reported is CameraStatus.Unavailable or CameraStatus.Unsupported,
-                warning:reported is CameraStatus.Waiting or CameraStatus.ChooseDevice);
+                warning:reported == CameraStatus.ChooseDevice);
         }
         void ShowInventory()
         {
@@ -667,7 +703,7 @@ internal sealed partial class NativeSettingsView
             var report = layoutOnly ? layoutResult : result;
             // Editors disable while the write is pending; return keyboard focus to the same one.
             var focused = Keyboard.FocusedElement as UIElement;
-            ClearPreview();
+            if (!layoutOnly || !explicitSession) ClearPreview();
             result.Show("");
             layoutResult.Show("");
             SetRecordingBindingBusy(true);
@@ -741,9 +777,9 @@ internal sealed partial class NativeSettingsView
             };
         }
         Boxes(widthBox, () => (CameraPlacement.MinimumPixels(Canvas().Width), Canvas().Width),
-            (options, canvas, from, value) => CameraPlacement.Resize(options, canvas, from, value, null));
+            (options, canvas, from, value) => composition.LockAspect ? CameraPlacement.ScaleLocked(options, from, value / (canvas.Width * options.Width)) : CameraPlacement.Resize(options, canvas, from, value, null));
         Boxes(heightBox, () => (CameraPlacement.MinimumPixels(Canvas().Height), Canvas().Height),
-            (options, canvas, from, value) => CameraPlacement.Resize(options, canvas, from, null, value));
+            (options, canvas, from, value) => composition.LockAspect ? CameraPlacement.ScaleLocked(options, from, value / (canvas.Height * options.Height)) : CameraPlacement.Resize(options, canvas, from, null, value));
         Boxes(xBox, () => CameraPlacement.OffsetRange(cap.Saved.Width, Canvas().Width, AnchorFor(cap.Saved, Canvas()).Horizontal),
             (options, canvas, from, value) => CameraPlacement.Place(options, canvas, from, value,
                 CameraPlacement.OffsetY(options, canvas, from.Vertical)) with { Y = options.Y });
@@ -791,11 +827,8 @@ internal sealed partial class NativeSettingsView
         }
         void Tick()
         {
-            if (!OnPage() || recordingBindingBusy)
-            {
-                ClearPreview();
-                return;
-            }
+            if (!OnPage()) { ClearPreview(); return; }
+            if (recordingBindingBusy) { if (!cap.Saved.SameConsent(readSaved())) ClearPreview(); return; }
             if (cap.Saved != readSaved())
             {
                 ClearPreview();
@@ -807,29 +840,48 @@ internal sealed partial class NativeSettingsView
             {
                 // At most one native preview read per tick. Status-only reads never allocate pixels.
                 CameraStatus reported;
-                if (preview.Requested && !suspended && cap.Saved.PreferenceStatus == CameraStatus.Waiting)
+                bool awaitingRecording;
+                if (preview.Requested && !suspended && (explicitSession ? cap.Saved.CanPreview : cap.Saved.PreferenceStatus == CameraStatus.Waiting))
                 {
                     bool live = preview.PollRequested(() => OnPage() && !recordingBindingBusy && !suspended && cap.Saved == readSaved(), cap.Saved, Environment.TickCount64);
-                    reported = preview.LastStatus;
+                    var recordingPreview = explicitSession ? readPreview(null, null) : preview.Frame;
+                    reported = explicitSession ? recordingPreview.Status : preview.LastStatus;
+                    awaitingRecording = explicitSession ? recordingPreview.AwaitingRecording : preview.AwaitingRecording;
+                    var frame = preview.Frame;
+                    if (live && !frame.SettingsOnly && liveCanvas != new CameraCanvas(frame.CanvasWidth, frame.CanvasHeight))
+                    {
+                        liveCanvas = new(frame.CanvasWidth, frame.CanvasHeight);
+                        RenderLayout();
+                    }
+                    composition.SetLivePicture(live ? preview.Image.Source : null, frame.FormatWidth, frame.FormatHeight);
+                    matchCamera.Visibility = live && frame.FormatWidth > 0 && frame.FormatHeight > 0
+                        ? Visibility.Visible : Visibility.Collapsed;
                     if (live) previewStatus.Show(preview.Description);
                     else if(preview.Requested)
-                        previewStatus.Show("Waiting for camera frame…",warning:true);
+                        previewStatus.Show("Opening the selected camera or waiting for a fresh frame...", warning:true);
                     else
                     {
+                        var failure = preview.LastStatus;
                         ClearPreview();
-                        previewStatus.Show(reported==CameraStatus.Waiting
-                            ? "No fresh camera frame. Try live preview again."
-                            : "Live preview stopped. Check camera status.",error:reported is CameraStatus.Unavailable or CameraStatus.Unsupported,warning:reported==CameraStatus.Waiting);
+                        previewStatus.Show(failure switch
+                        {
+                            CameraStatus.Unsupported => "Preview unavailable for this recording or engine. Stop recording or enable its selected camera first.",
+                            CameraStatus.Unavailable => "Camera unavailable: check device connection, Windows camera permissions or another app using it.",
+                            CameraStatus.Waiting => "No fresh camera frame within five seconds. Try again.",
+                            _ => "Live preview stopped."
+                        }, error: failure is CameraStatus.Unavailable or CameraStatus.Unsupported, warning: failure == CameraStatus.Waiting);
                     }
                 }
                 else
                 {
                     if (preview.Requested) ClearPreview();
-                    reported = readPreview(null, null).Status;
+                    var recordingPreview = readPreview(null, null);
+                    reported = recordingPreview.Status;
+                    awaitingRecording = recordingPreview.AwaitingRecording;
                 }
                 if (cap.Probed && cap.Saved.DeviceId != null && !VerifiedDevice() && reported == CameraStatus.Waiting)
                     reported = CameraStatus.Unavailable;
-                ShowStatus(reported);
+                ShowStatus(reported, awaitingRecording);
             }
             catch (Exception)
             {
@@ -839,7 +891,8 @@ internal sealed partial class NativeSettingsView
         }
 
         panel = host.Compose?.Invoke(rows) ?? CameraCards(rows);
-        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(125) };
+        // Avoid repeatedly polling at the same phase of a 24/30/60 FPS encoder.
+        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(137) };
         timer.Tick += (_, _) => { if (!OnPage()) { timer.Stop(); ClearPreview(); Enable(); } else { AutoInventory(); Tick(); } };
         void AutoInventory()
         {
@@ -924,7 +977,7 @@ internal sealed partial class NativeSettingsView
         for (int i = 0; i < ratioButtons.Count; i++)
         {
             string name = CameraRatios[i].Name;
-            // Illustration only: the recording aspect is set under Video quality.
+            // Preview canvas only: the recording aspect is set under Video quality.
             ratioButtons[i].Checked += (_, _) => { if (!syncingChoices) { ratioOverride = name; RenderLayout(); } };
         }
         for (int i = 0; i < sizeButtons.Count; i++)
@@ -940,7 +993,7 @@ internal sealed partial class NativeSettingsView
                 var canvas = Canvas();
                 var from = AnchorFor(cap.Saved, canvas);
                 chosen = from;
-                await Layout(options => CameraPlacement.Preset(options, from, value));
+                await Layout(options => composition.LockAspect ? CameraPlacement.ScaleLocked(options, from, value / options.Width) : CameraPlacement.Preset(options, from, value));
             };
         }
         foreach (var (cell, button) in anchorButtons)
@@ -953,6 +1006,7 @@ internal sealed partial class NativeSettingsView
                 await Layout(options => CameraPlacement.Place(options, Canvas(), cell, 0, 0));
             };
         }
+        composition.NativeFormatUnavailable += () => layoutResult.Show("Show live preview to restore the negotiated camera size.", warning: true);
         composition.Dragging += options =>
         {
             // A moved overlay is described from its nearest edges, also while it is still moving.
@@ -1004,10 +1058,24 @@ internal sealed partial class NativeSettingsView
             if (preview.Requested) ClearPreview();
             else
             {
+                if (explicitSession)
+                {
+                    previewToken = host.BeginPreview!(cap.Saved);
+                    if (previewToken == 0) { previewStatus.Show("Camera preview is not authorized.", error: true); return; }
+                }
                 preview.BeginRequest(cap.Saved,Environment.TickCount64);
                 previewLabel.Text = "Stop live preview";
                 Tick();
             }
+        };
+        matchCamera.Click += async (_, _) =>
+        {
+            var frame = preview.Frame;
+            if (!OnPage() || frame.FormatWidth <= 0 || frame.FormatHeight <= 0 || cap.Saved != readSaved()) return;
+            var canvas = Canvas();
+            aspectLock.IsChecked = true;
+            await Layout(options => CameraPlacement.MatchFormat(options, canvas, AnchorFor(options, canvas),
+                frame.FormatWidth, frame.FormatHeight));
         };
         Render();
         host.Present?.Invoke(() =>
@@ -1027,8 +1095,8 @@ internal sealed partial class NativeSettingsView
         _ => $"{offset:+0;-0} px from {(horizontal ? "horizontal" : "vertical")} centre",
     };
 
-    private static string CameraStatusMessage(CameraStatus status, bool suspended) => suspended
-        ? "Camera authorization may be suspended. Turn camera off before showing again."
+    internal static string CameraStatusMessage(CameraStatus status, bool suspended, bool? awaitingRecording = null, bool deviceVerified = false) => suspended
+        ? "Camera access is suspended. Turn the camera off, then on again."
         : status switch
         {
             CameraStatus.Off => "Camera off.",
@@ -1036,8 +1104,9 @@ internal sealed partial class NativeSettingsView
             CameraStatus.ChooseDevice => "Choose a camera.",
             CameraStatus.Unavailable => "Camera unavailable or disconnected.",
             CameraStatus.Unsupported => "Camera PiP is unsupported by the active engine or encoder.",
-            CameraStatus.Live => "Camera live in authorized recording.",
-            _ => "Waiting for an authorized recording with camera video.",
+            CameraStatus.Live => "Camera is live in your recording.",
+            CameraStatus.Waiting when awaitingRecording != false => deviceVerified ? "Camera ready. It will appear when recording starts." : "Camera configured. It will appear when recording starts.",
+            _ => "Waiting for camera video. You can check it using live preview.",
         };
 
     // ---------------------------------------------------------------- camera presentation blocks
@@ -1100,26 +1169,7 @@ internal sealed partial class NativeSettingsView
     // Compact help: hover, or focus and press, for the longer explanation.
     private static Button CameraInfo(string id, string name, string text)
     {
-        var glyph = new TextBlock { Text = "i", FontSize = 11, FontWeight = FontWeights.SemiBold,
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        glyph.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
-        var surface = new FrameworkElementFactory(typeof(Border), "surface");
-        surface.SetValue(Border.CornerRadiusProperty, new CornerRadius(9));
-        surface.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-        surface.SetValue(Border.BackgroundProperty, System.Windows.Media.Brushes.Transparent);
-        surface.SetResourceReference(Border.BorderBrushProperty, "Line2");
-        surface.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
-        var template = new ControlTemplate(typeof(Button)) { VisualTree = surface };
-        var focused = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
-        focused.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension("AccentFg"), "surface"));
-        template.Triggers.Add(focused);
-        var button = new Button
-        {
-            Content = glyph, Template = template, Width = 18, Height = 18, MinWidth = 0, Padding = new Thickness(0),
-            Margin = new Thickness(6, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        var help = new StackPanel { MaxWidth = 320 };
+        UIElement? illustration = null;
         if (id == "CameraInfo:Position")
         {
             // A miniature recording canvas and inset camera rectangle: geometry, not camera pixels.
@@ -1130,35 +1180,21 @@ internal sealed partial class NativeSettingsView
             offsets.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "AccentFg");
             diagram.Children.Add(frame); diagram.Children.Add(offsets);
             AutomationProperties.SetName(diagram, "Illustration of camera offsets from the right and bottom edges");
-            help.Children.Add(diagram);
+            illustration = diagram;
         }
-        help.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
-        var tip = new System.Windows.Controls.ToolTip
-        {
-            Content = help,
-            PlacementTarget = button,
-        };
-        button.ToolTip = tip;
-        ToolTipService.SetShowDuration(button, 60000);
-        button.Click += (_, _) => tip.IsOpen = !tip.IsOpen;
-        button.LostKeyboardFocus += (_, _) => tip.IsOpen = false;
-        button.MouseLeave += (_, _) => tip.IsOpen = false;
-        button.Unloaded += (_, _) => tip.IsOpen = false;
-        AutomationProperties.SetAutomationId(button, id);
-        AutomationProperties.SetName(button, name);
-        AutomationProperties.SetHelpText(button, text);
-        return button;
+        return new NativeSettingsInfoButton(id, name, text, illustration);
     }
 
     private static Border CameraSegments(IEnumerable<(string Key, string Label, string Name)> choices, string id,
-        List<RadioButton> buttons)
+        List<RadioButton> buttons, bool compact = false)
     {
-        var panel = new WrapPanel();
+        Panel panel = compact ? new UniformGrid { Rows = 1 } : new WrapPanel();
         KeyboardNavigation.SetDirectionalNavigation(panel, KeyboardNavigationMode.Contained);
         foreach (var (key, label, name) in choices)
         {
             var button = SegmentButton(label);
-            button.Padding = new Thickness(8, 0, 8, 0);
+            button.Padding = new Thickness(compact ? 2 : 8, 0, compact ? 2 : 8, 0);
+            if (compact) button.MinWidth = 0;
             AutomationProperties.SetAutomationId(button, id + key);
             AutomationProperties.SetName(button, name);
             panel.Children.Add(button);
@@ -1269,7 +1305,8 @@ internal sealed class NativeCameraNotice : Grid
 }
 
 // Reusable bounded buffers; no capture ownership.
-internal sealed class NativeRecordingCameraPreview(Func<byte[]?, int[]?, CaptureEngine.CameraPreview> read)
+internal sealed class NativeRecordingCameraPreview(Func<byte[]?, int[]?, CaptureEngine.CameraPreview> read,
+    bool explicitSession = false, Func<CameraCanvas>? selectedCanvas = null)
 {
     private byte[]? pixels;
     private int[]? info;
@@ -1277,6 +1314,8 @@ internal sealed class NativeRecordingCameraPreview(Func<byte[]?, int[]?, Capture
     internal Image Image { get; } = new() { Height = 180, Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed, ClipToBounds = true };
     internal string Description { get; private set; } = "";
     internal CameraStatus LastStatus { get; private set; } = CameraStatus.Off;
+    internal CaptureEngine.CameraPreview Frame { get; private set; }
+    internal bool AwaitingRecording { get; private set; }
     private CameraOptions? requestedOptions;
     private long lastFresh;
     internal bool Requested=>requestedOptions!=null;
@@ -1284,14 +1323,14 @@ internal sealed class NativeRecordingCameraPreview(Func<byte[]?, int[]?, Capture
     internal void BeginRequest(CameraOptions options,long now)
     {
         StopRequest();
-        if(options.PreferenceStatus==CameraStatus.Waiting){requestedOptions=options;lastFresh=now;}
+        if(explicitSession ? options.CanPreview : options.PreferenceStatus==CameraStatus.Waiting){requestedOptions=options;lastFresh=now;}
     }
     internal void StopRequest(){requestedOptions=null;Clear();}
     // Waiting includes nonblocking native lock contention and a not-yet-fresh frame.
     // Never keep old pixels, but do not drop an explicit request on one busy read.
     internal bool PollRequested(Func<bool> admitted,CameraOptions options,long now)
     {
-        if(requestedOptions!=options||!admitted()){LastStatus=CameraStatus.Off;StopRequest();return false;}
+        if(requestedOptions==null || (explicitSession ? !requestedOptions.SameConsent(options) : requestedOptions!=options)||!admitted()){LastStatus=CameraStatus.Off;StopRequest();return false;}
         try
         {
             bool live=Poll(admitted,options);
@@ -1303,13 +1342,19 @@ internal sealed class NativeRecordingCameraPreview(Func<byte[]?, int[]?, Capture
     }
     internal bool Poll(Func<bool> admitted, CameraOptions options)
     {
-        if (!admitted() || options.PreferenceStatus != CameraStatus.Waiting) { LastStatus = CameraStatus.Off; Clear(); return false; }
+        if (!admitted() || (explicitSession ? !options.CanPreview : options.PreferenceStatus != CameraStatus.Waiting)) { LastStatus = CameraStatus.Off; Clear(); return false; }
         pixels ??= new byte[CaptureEngine.CameraPreviewCapacity];
         info ??= new int[4];
         CaptureEngine.CameraPreview frame;
         try { frame = read(pixels, info); }
         catch { LastStatus = CameraStatus.Unavailable; Clear(); throw; }
+        if (frame.SettingsOnly && selectedCanvas != null)
+        {
+            var canvas = selectedCanvas();
+            frame = frame with { CanvasWidth = canvas.Width, CanvasHeight = canvas.Height };
+        }
         LastStatus = admitted() ? frame.Status : CameraStatus.Off;
+        AwaitingRecording = LastStatus == CameraStatus.Waiting && frame.AwaitingRecording;
         if (LastStatus != CameraStatus.Live || frame.Width is <= 0 or > 320 ||
             frame.Height is <= 0 or > 320 || frame.CanvasWidth <= 0 || frame.CanvasHeight <= 0)
         {
@@ -1337,11 +1382,15 @@ internal sealed class NativeRecordingCameraPreview(Func<byte[]?, int[]?, Capture
         if (Image.RenderTransform is not ScaleTransform transform || transform.ScaleX != (options.Mirror ? -1 : 1))
             Image.RenderTransform = new ScaleTransform(options.Mirror ? -1 : 1, 1);
         Image.Visibility = Visibility.Visible;
-        Description = $"Live PiP: {frame.Width} x {frame.Height} / recording {frame.CanvasWidth} x {frame.CanvasHeight}";
+        Frame = frame;
+        Description = frame.SettingsOnly ? $"Live camera {frame.FormatWidth} x {frame.FormatHeight} (preview only)" : frame.FormatWidth > 0 && frame.FormatHeight > 0
+            ? $"Camera {frame.FormatWidth} × {frame.FormatHeight} · recording {frame.CanvasWidth} × {frame.CanvasHeight}"
+            : $"Live PiP · recording {frame.CanvasWidth} × {frame.CanvasHeight}";
         return true;
     }
     internal void Clear()
     {
+        Frame = default;
         Image.Source = null;
         bitmap = null;
         if (pixels != null) Array.Clear(pixels);

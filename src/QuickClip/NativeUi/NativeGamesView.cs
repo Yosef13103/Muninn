@@ -55,7 +55,7 @@ internal sealed class NativeGamesView:UserControl
         public ImageSource? Artwork{get=>artwork;set{if(ReferenceEquals(artwork,value))return;artwork=value;Changed(nameof(Artwork));Changed(nameof(HasArtwork));}}
         public bool HasArtwork=>artwork!=null;
         public string AccessibleName=>$"{Name}, {State}";
-        public string HelpText=>string.Join(". ",new[]{"Found via "+providerLabel,"Profile: "+recording,Reason}.Where(x=>x.Length>0));
+        public string HelpText=>string.Join(". ",new[]{"Source: "+providerLabel,"Profile: "+recording,Reason}.Where(x=>x.Length>0));
         internal bool Update(NativeGameRow next,string label,string profile)
         {
             if(next==game&&label==providerLabel&&profile==recording)return false;
@@ -279,15 +279,16 @@ internal sealed class NativeGamesView:UserControl
     private readonly Grid header=new();
     private readonly WrapPanel headerActions=new(){HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Center};
     private readonly Button sidebarToggle,closeFilters,allSources,addFolder,scan,pause,refresh,add,closeDetails;
-    private readonly ToggleButton discordToggle=new(){Width=36,Height=20},desktopToggle=new(){Width=36,Height=20},autoScan=new(){Width=36,Height=20};
+    private readonly ToggleButton discordToggle=new(){Width=36,Height=20},autoScan=new(){Width=36,Height=20};
     private readonly Button discordSettings,utilitySettings;
     private Action? openUtilitySettings;
     private Action? openDiscordSettings;
-    private readonly ContentControl discordPill=new(),desktopPill=new();
+    private Action? openDiscordFirstEnable;
+    private readonly ContentControl discordPill=new();
     private readonly Grid appGrid=new(){HorizontalAlignment=HorizontalAlignment.Left};
     private readonly Grid discoveryGrid=new(){VerticalAlignment=VerticalAlignment.Center};
     private readonly Grid discoverySearch=new();
-    private readonly Border discordCard,desktopCard;
+    private readonly Border discordCard;
     private readonly Border tableHeader=new(){Height=32,Padding=new Thickness(12,0,12,0)};
     private readonly GameTablePanel tableHeaderCells=new(){VerticalAlignment=VerticalAlignment.Center};
     private readonly TextBlock headerSource,headerRecording;
@@ -395,15 +396,19 @@ internal sealed class NativeGamesView:UserControl
         discordToggle.SetResourceReference(StyleProperty,"MuninnSettingsSwitch");
         AutomationProperties.SetAutomationId(discordToggle,"GameDiscordCapture");AutomationProperties.SetName(discordToggle,"Discord capture");
         AutomationProperties.SetHelpText(discordToggle,"Discord edition and capture mode stay in Recording settings.");
-        discordToggle.Click+=(_,_)=>{if(!refreshing)Run(new(NativeGameCommandKind.SetDiscord,Value:(discordToggle.IsChecked==true).ToString()));};
+        discordToggle.Click+=(_,_)=>{
+            if(refreshing)return;
+            bool desired=discordToggle.IsChecked==true;
+            if(desired && openDiscordFirstEnable!=null && NativeWindow.LiveRecorderAllowed &&
+                NativeDiscordSettings.ShouldOfferBorderChoice(AppSettings.Current,Environment.OSVersion.Version.Build<20348))
+            {
+                discordToggle.IsChecked=false;
+                openDiscordFirstEnable();
+                return;
+            }
+            Run(new(NativeGameCommandKind.SetDiscord,Value:desired.ToString()));
+        };
         AutomationProperties.SetAutomationId(discordPill,"GameDiscordStatus");
-        desktopCard=AppCard("Desktop recording","Manual only. Uses an explicitly allowed display.","display",false,desktopPill,desktopToggle);
-        desktopToggle.SetResourceReference(StyleProperty,"MuninnSettingsSwitch");
-        AutomationProperties.SetAutomationId(desktopToggle,"GameDesktopCapture");AutomationProperties.SetName(desktopToggle,"Desktop capture eligibility");
-        AutomationProperties.SetHelpText(desktopToggle,"Enabling permits a later manual request; it does not start recording or allow displays.");
-        desktopToggle.Click+=(_,_)=>{if(!refreshing)Run(new(NativeGameCommandKind.SetDesktopCaptureEnabled,Value:(desktopToggle.IsChecked==true).ToString()));};
-        AutomationProperties.SetAutomationId(desktopCard,"DesktopAppCard");Grid.SetRow(desktopCard,1);desktopCard.Margin=new Thickness(0,10,0,0);appGrid.Children.Add(desktopCard);
-        AutomationProperties.SetAutomationId(desktopPill,"GameDesktopStatus");
         apps.Children.Add(appGrid);
         // V2.1 .gsec/.stores: independent discovery, batch actions and catalogue filtering.
         storesCollapse=Btn("Game stores","GameStoresCollapse",()=>SetStoresOpen(!storesOpen),"SmallGhostButton","Collapse game stores","chevd");
@@ -469,7 +474,7 @@ internal sealed class NativeGamesView:UserControl
         var layer=new Grid();listPanel.Child=layer;
         layer.RowDefinitions.Add(new(){Height=GridLength.Auto});layer.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
         AutomationProperties.SetAutomationId(tableHeader,"GameTableHeader");
-        headerSource=HeaderLabel("Found via");headerRecording=HeaderLabel("Profile");
+        headerSource=HeaderLabel("Source");headerRecording=HeaderLabel("Profile");
         tableHeaderCells.Children.Add(new Border());tableHeaderCells.Children.Add(HeaderLabel("Name"));tableHeaderCells.Children.Add(headerSource);
         tableHeaderCells.Children.Add(headerRecording);tableHeaderCells.Children.Add(HeaderLabel("Status"));tableHeaderCells.Children.Add(HeaderLabel("Record"));tableHeaderCells.Children.Add(new Border());
         tableHeader.Child=tableHeaderCells;layer.Children.Add(tableHeader);
@@ -536,9 +541,10 @@ internal sealed class NativeGamesView:UserControl
     // The recording owner supplies the real popup/navigation callback. Do not
     // expose a dead settings action before the host has bound that contract.
     internal FrameworkElement DiscordSettingsAnchor => discordSettings;
-    internal void BindDiscordSettings(Action? open)
+    internal void BindDiscordSettings(Action? open, Action? firstEnable = null)
     {
         openDiscordSettings=open;
+        openDiscordFirstEnable=firstEnable;
         discordSettings.Visibility=open==null?Visibility.Collapsed:Visibility.Visible;
         discordSettings.IsEnabled=open!=null&&!busy&&!disposed;
         InvalidateMeasure();
@@ -612,7 +618,7 @@ internal sealed class NativeGamesView:UserControl
             scan.IsEnabled=!scanning&&!busy;pause.IsEnabled=scanning&&!busy;refresh.IsEnabled=!busy;
             add.IsEnabled=bindings!=null&&!busy;addFolder.IsEnabled=bindings!=null&&!busy;autoScan.IsEnabled=bindings!=null&&!busy;
             var auto=bindings?.AutoScan()??false;if(autoScan.IsChecked!=auto)autoScan.IsChecked=auto;
-            discordToggle.IsEnabled=bindings!=null&&!busy;desktopToggle.IsEnabled=bindings!=null&&!busy;discordSettings.IsEnabled=openDiscordSettings!=null&&!busy;utilitySettings.IsEnabled=openUtilitySettings!=null&&!busy;RefreshAppStatus();
+            discordToggle.IsEnabled=bindings!=null&&!busy;discordSettings.IsEnabled=openDiscordSettings!=null&&!busy;utilitySettings.IsEnabled=openUtilitySettings!=null&&!busy;RefreshAppStatus();
             var sources=bindings?.Sources()??[];
             // Keep the visual tree and focus stable across enable/busy/scan updates.
             if(!renderedSources.Select(s=>s.Id).SequenceEqual(sources.Select(s=>s.Id),StringComparer.OrdinalIgnoreCase))
@@ -786,8 +792,7 @@ internal sealed class NativeGamesView:UserControl
         {
             var apps=bindings?.Apps();
             var on=apps?.DiscordEnabled??false;if(discordToggle.IsChecked!=on)discordToggle.IsChecked=on;
-            var desktopOn=apps?.DesktopEnabled??false;if(desktopToggle.IsChecked!=desktopOn)desktopToggle.IsChecked=desktopOn;
-            SetPill(discordPill,apps?.DiscordStatus??"Unavailable");SetPill(desktopPill,apps?.DesktopStatus??"Manual only");
+            SetPill(discordPill,apps?.DiscordStatus??"Unavailable");
         }
         finally{refreshing=was;}
     }
@@ -960,11 +965,7 @@ internal sealed class NativeGamesView:UserControl
         double width=managementScroll.ComputedVerticalScrollBarVisibility==Visibility.Visible&&managementScroll.ViewportWidth>0
             ?Math.Min(outer,managementScroll.ViewportWidth):outer;
         sourceRows.Columns=StoreColumns(width);
-        bool sideBySide=width>=1050;
-        double cardWidth=sideBySide?520:Math.Min(520,width);
-        discordCard.Width=cardWidth;desktopCard.Width=cardWidth;
-        Grid.SetRow(desktopCard,sideBySide?0:1);Grid.SetColumn(desktopCard,sideBySide?1:0);
-        desktopCard.Margin=sideBySide?new Thickness(10,0,0,0):new Thickness(0,10,0,0);
+        discordCard.Width=Math.Min(520,width);
     }
     private void ListScrolled(object sender,ScrollChangedEventArgs e)
     {
@@ -1017,6 +1018,10 @@ internal sealed class NativeGamesView:UserControl
         var template=new DataTemplate(typeof(Row));
         var cells=new FrameworkElementFactory(typeof(GameTablePanel));
         cells.SetBinding(GameTablePanel.CompactProperty,new Binding(nameof(Row.Compact)));
+        // A virtualizing list can retain an old horizontal extent when a sibling
+        // detail column opens. Use the header's actual content viewport for
+        // both row measure and arrange, including recycled row containers.
+        cells.SetBinding(FrameworkElement.WidthProperty,new Binding(nameof(FrameworkElement.ActualWidth)){Source=tableHeaderCells,Mode=BindingMode.OneWay});
         cells.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
         // 28-DIP artwork column: real artwork (80-DIP decode, aspect fit, never upscaled) over a prototype swatch fallback.
         var tile=new FrameworkElementFactory(typeof(Grid));
@@ -1268,6 +1273,13 @@ internal sealed class NativeGamesView:UserControl
         record.ToolTip=game.CaptureEnabled?"Stop automatically recording this game":"Automatically record this game when it is ready";
         record.Click+=(_,_)=>Run(new(NativeGameCommandKind.ToggleCapture,id));detailActions.Add(record);
         AddDetail(FieldRow("Record this game",record,"Fg1"));
+        var location=new StackPanel();
+        location.Children.Add(Txt("Recording location",12,"Fg2",true,17));
+        string destination=data?.SaveLocation??"Recording location unavailable.";
+        var path=Txt(destination,12,"Fg1",false,17);
+        path.TextWrapping=TextWrapping.Wrap;path.ToolTip=destination;
+        AutomationProperties.SetAutomationId(path,"GameDetailSaveLocation");
+        location.Children.Add(path);AddDetail(DetailSection(location));
         if(data==null)
         {
             AddDetail(Txt(error??"Game details unavailable. Refresh the catalogue.",12,error!=null?"Err":"Fg2"));
@@ -1430,6 +1442,8 @@ internal sealed class NativeGamesView:UserControl
         var id=row.Id;
         void Push(Button b){b.Margin=new Thickness(0,0,6,6);b.VerticalAlignment=VerticalAlignment.Center;wrap.Children.Add(b);detailActions.Add(b);}
         Push(Btn("Show clips",NativeGameCommandKind.ShowClips.ToString(),()=>Run(new(NativeGameCommandKind.ShowClips,id)),"StandardButton","Show clips for "+row.Name,null,true));
+        Push(Btn("Save location…", NativeGameCommandKind.EditSaveLocation.ToString(),
+            () => Run(new(NativeGameCommandKind.EditSaveLocation, id)), "SmallGhostButton", "Edit save location for " + row.Name));
         Push(Btn("Rename\u2026",NativeGameCommandKind.Rename.ToString(),()=>Run(new(NativeGameCommandKind.Rename,id)),"SmallGhostButton","Rename "+row.Name));
         Push(Btn("Custom icon\u2026",NativeGameCommandKind.ChooseArtwork.ToString(),()=>Run(new(NativeGameCommandKind.ChooseArtwork,id)),"SmallGhostButton","Choose custom icon for "+row.Name));
         if(data?.HasArtworkOverride==true)
@@ -1484,7 +1498,7 @@ internal sealed class NativeGamesView:UserControl
         if(ReferenceEquals(a,b))return true;
         if(a==null||b==null)return false;
         return a.Id==b.Id&&a.Manual==b.Manual&&a.ProfileId==b.ProfileId&&a.HasArtworkOverride==b.HasArtworkOverride&&
-            a.CanEditProfile==b.CanEditProfile&&a.CanAssignProfile==b.CanAssignProfile&&
+            a.CanEditProfile==b.CanEditProfile&&a.CanAssignProfile==b.CanAssignProfile&&a.SaveLocation==b.SaveLocation&&
             a.Profiles.SequenceEqual(b.Profiles)&&a.Executables.SequenceEqual(b.Executables);
     }
 

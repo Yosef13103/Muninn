@@ -8,22 +8,27 @@ namespace QuickClip.Shell;
 /// </summary>
 internal static class AppVolume
 {
-    // Tags our own changes so the change notification can tell them from the mixer's.
     private static readonly Guid OwnChange = Guid.NewGuid();
+    private static readonly object Gate = new();
     private static string? _deviceId;
     private static ISimpleAudioVolume? _volume;
     private static IAudioSessionControl? _control;
     private static SessionEvents? _events;
-    private static volatile bool _disconnected;
 
-    /// <summary>
-    /// Raised on a background thread when the level or mute is changed outside QuickClip (e.g. in the volume
-    /// mixer) or the session goes away; call <see cref="Refresh"/> and <see cref="Read"/> to pick it up.
-    /// </summary>
+    /// <summary>Raised off the WASAPI callback thread; read the current session after notification.</summary>
     public static event Action? ChangedElsewhere;
 
-    /// <summary>The level (0 to 1) and mute state, or null when there's no output device.</summary>
-    public static (float Level, bool Muted)? Read()
+    // A temporary STA (for example a closed editor or a hidden test window) must
+    // not own the cached COM subscription. MTA operations share one apartment and
+    // are serialized. COM notifications themselves never wait for this gate.
+    private static T OnMta<T>(Func<T> operation)
+    {
+        T Run() { lock (Gate) return operation(); }
+        return Thread.CurrentThread.GetApartmentState() == ApartmentState.MTA
+            ? Run() : Task.Run(Run).GetAwaiter().GetResult();
+    }
+
+    public static (float Level, bool Muted)? Read() => OnMta<(float, bool)?>(() =>
     {
         if (Session() is not { } volume) return null;
         try
@@ -38,9 +43,9 @@ internal static class AppVolume
             Forget();
             return null;
         }
-    }
+    });
 
-    public static void SetLevel(float level)
+    public static void SetLevel(float level) => OnMta(() =>
     {
         try
         {
@@ -52,9 +57,10 @@ internal static class AppVolume
             Log.Failure(DiagnosticCategory.Audio, "Setting the app volume failed", ex);
             Forget();
         }
-    }
+        return true;
+    });
 
-    public static void SetMuted(bool muted)
+    public static void SetMuted(bool muted) => OnMta(() =>
     {
         try
         {
@@ -66,37 +72,43 @@ internal static class AppVolume
             Log.Failure(DiagnosticCategory.Audio, "Muting the app failed", ex);
             Forget();
         }
-    }
+        return true;
+    });
 
-    /// <summary>Follows a change of default output device, or reopens a session that was disconnected.</summary>
-    public static void Refresh()
+    public static void Refresh() => OnMta(() =>
     {
         try
         {
             using var device = DefaultDevice();
-            if (_disconnected || device?.Id != _deviceId) Forget();
+            if (_events?.Disconnected == true || device?.Id != _deviceId) Forget();
         }
         catch (Exception ex)
         {
             Log.Failure(DiagnosticCategory.Audio, "Checking the output device failed", ex);
             Forget();
         }
-    }
+        return true;
+    });
+
+    internal static void ReleaseSession() => OnMta(() => { Forget(); return true; });
 
     private static ISimpleAudioVolume? Session()
     {
+        if (_events?.Disconnected == true) Forget();
         if (_volume != null) return _volume;
         try
         {
             if (OpenSession() is not { } session) return null;
             var events = new SessionEvents();
             session.Control.RegisterAudioSessionNotification(events);
-            (_deviceId, _control, _volume, _events) = (session.DeviceId, session.Control, session.Volume, events);
+            (_deviceId, _control, _volume) = (session.DeviceId, session.Control, session.Volume);
+            Volatile.Write(ref _events, events);
             return session.Volume;
         }
         catch (Exception ex)
         {
             Log.Failure(DiagnosticCategory.Audio, "Opening the app's audio session failed", ex);
+            Forget();
             return null;
         }
     }
@@ -109,7 +121,6 @@ internal static class AppVolume
         var iid = typeof(IAudioSessionManager).GUID;
         device.Com.Activate(ref iid, CoreAudio.ClsctxAll, IntPtr.Zero, out object o);
         var manager = (IAudioSessionManager)o;
-        // A null session GUID is the process's default session, the one mpv's output joins.
         manager.GetAudioSessionControl(IntPtr.Zero, 0, out var control);
         manager.GetSimpleAudioVolume(IntPtr.Zero, 0, out var volume);
         return (device.Id, control, volume);
@@ -117,13 +128,15 @@ internal static class AppVolume
 
     private static void Forget()
     {
+        // Retire the generation before unregistering. A late callback cannot
+        // disconnect or report a change on a newer default-device session.
+        var events = Interlocked.Exchange(ref _events, null);
         try
         {
-            if (_control != null && _events != null) _control.UnregisterAudioSessionNotification(_events);
+            if (_control != null && events != null) _control.UnregisterAudioSessionNotification(events);
         }
         catch { }
-        (_deviceId, _control, _volume, _events) = (null, null, null, null);
-        _disconnected = false;
+        (_deviceId, _control, _volume) = (null, null, null);
     }
 
     private sealed class Device(IMMDevice com) : IDisposable
@@ -146,33 +159,44 @@ internal static class AppVolume
         var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
         try
         {
-            // Fails with E_NOTFOUND when no output device is connected.
             return enumerator.GetDefaultAudioEndpoint(CoreAudio.DataFlowRender, CoreAudio.RoleMultimedia, out var device) < 0 ? null : new Device(device);
         }
-        finally
-        {
-            Marshal.ReleaseComObject(enumerator);
-        }
+        finally { Marshal.ReleaseComObject(enumerator); }
     }
 
     private sealed class SessionEvents : IAudioSessionEvents
     {
+        internal volatile bool Disconnected;
         public int OnDisplayNameChanged(IntPtr name, IntPtr context) => 0;
         public int OnIconPathChanged(IntPtr path, IntPtr context) => 0;
         public int OnChannelVolumeChanged(uint count, IntPtr volumes, uint changed, IntPtr context) => 0;
         public int OnGroupingParamChanged(IntPtr param, IntPtr context) => 0;
         public int OnStateChanged(int state) => 0;
 
+        private void Notify()
+        {
+            if (!ReferenceEquals(Volatile.Read(ref _events), this)) return;
+            ThreadPool.UnsafeQueueUserWorkItem(static (SessionEvents sender) =>
+            {
+                if (!ReferenceEquals(Volatile.Read(ref _events), sender)) return;
+                var handlers = ChangedElsewhere;
+                if (handlers == null) return;
+                foreach (Action handler in handlers.GetInvocationList())
+                    try { handler(); }
+                    catch (Exception ex) { Log.Failure(DiagnosticCategory.Audio, "Volume notification subscriber failed", ex); }
+            }, this, preferLocal: false);
+        }
+
         public int OnSimpleVolumeChanged(float level, int muted, IntPtr context)
         {
-            if (context == IntPtr.Zero || Marshal.PtrToStructure<Guid>(context) != OwnChange) ChangedElsewhere?.Invoke();
+            if (context == IntPtr.Zero || Marshal.PtrToStructure<Guid>(context) != OwnChange) Notify();
             return 0;
         }
 
         public int OnSessionDisconnected(int reason)
         {
-            _disconnected = true;
-            ChangedElsewhere?.Invoke();
+            Disconnected = true;
+            Notify();
             return 0;
         }
     }

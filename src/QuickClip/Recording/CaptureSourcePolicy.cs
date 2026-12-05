@@ -1,10 +1,13 @@
 namespace QuickClip.Recording;
 
+internal enum AutomaticObsFallback { None, GameWindow, WholeDisplay, Unknown }
+
 internal enum AutomaticGameCaptureSource { Automatic = 0, GameWindowOnly = 1, AllowDisplayFallback = 2, ObsGameHook = 3, DisplayDuplication = 4 }
 
 // FallbackReason means game-window WGC was replaced by a display. HookRefusal separately keeps why
 // Automatic skipped the OBS hook, so skipping it is never reported as a WGC failure.
-internal readonly record struct GameCaptureStart(string? Error, string? FallbackReason = null, string? HookRefusal = null);
+internal readonly record struct GameCaptureStart(string? Error, string? FallbackReason = null, string? HookRefusal = null,
+    AutomaticObsFallback? AppliedObsFallback = null);
 
 // Evaluated at the moment each source is considered, never cached across a fallback.
 internal sealed record AutomaticGameRoute(bool WindowOptionsAvailable, Func<string?> HookRefusal, Func<string?> DisplayRefusal);
@@ -22,7 +25,7 @@ internal static class CaptureSourcePolicy
         ? "Windows may show a capture border. Border removal requires OS consent; Muninn does not request or bypass it."
         : "Windows shows a system capture border; this build does not support the border-removal consent API.";
     internal static bool ExplicitGameWindowOptionsAvailable =>
-        GameWindowOptionsAvailable;
+        SupportsExplicitGameWindow(Environment.OSVersion.Version.Build);
 
     internal static AutomaticGameCaptureSource EffectiveGameSource(AutomaticGameCaptureSource configured, bool legacyObsRequested) =>
         legacyObsRequested ? AutomaticGameCaptureSource.ObsGameHook : configured;
@@ -38,6 +41,8 @@ internal static class CaptureSourcePolicy
         if (source is AutomaticGameCaptureSource.GameWindowOnly or AutomaticGameCaptureSource.AllowDisplayFallback)
             return explicitWgcAvailable && (windowOptionsAvailable ? AllowsRecordingDisplay(settings, identity) :
                 HasExplicitDisplayPermission(settings, identity));
+        if (settings.AutomaticObsFallback.HasValue)
+            return HasExplicitDisplayPermission(settings, identity);
         return windowOptionsAvailable ? AllowsRecordingDisplay(settings, identity) :
             source == AutomaticGameCaptureSource.Automatic && HasExplicitDisplayPermission(settings, identity);
     }
@@ -114,12 +119,38 @@ internal static class CaptureSourcePolicy
             "Automatic display capture requires individual permission for the game's display.";
 
     internal static string AutomaticSourceLabel(bool windowOptionsAvailable, bool hookAvailable) =>
-        "Automatic (" + (hookAvailable ? "OBS game hook, then " : "") +
-        (windowOptionsAvailable ? "game window only)" : "individually authorized display)");
+        hookAvailable ? "Automatic (borderless game hook)" : "Automatic (borderless game hook unavailable)";
 
-    internal static string AutomaticSourceNote(bool windowOptionsAvailable) => windowOptionsAvailable
-        ? "Automatic prefers a qualified OBS game hook, then the exact game window with Windows Graphics Capture (capture border). It never records the whole display; capture stops if the window is covered, minimized or hidden."
-        : "Automatic prefers a qualified OBS game hook, then desktop duplication of the game's individually authorized display, including anything else visible there. Explicit game-window WGC is available on supported Windows 10 builds, with the visible yellow system capture border that cannot be removed.";
+    internal static bool AllowsAutomaticObsFallback(AutomaticObsFallback fallback, bool windowAvailable) =>
+        fallback == AutomaticObsFallback.WholeDisplay ||
+        fallback == AutomaticObsFallback.GameWindow && windowAvailable;
+
+    internal static string AutomaticSourceNote(bool windowOptionsAvailable) =>
+        "Automatic prefers OBS game capture, then the exact game window (WGC, Windows border) when available, then an individually allowed display (DXGI). " +
+        "Whole-display capture includes other visible content. You can restrict or disable fallback." +
+        (windowOptionsAvailable ? "" : " Game-window WGC is unavailable on this Windows build.");
+
+    internal static AutomaticObsFallback ResolveAutomaticObsFallback(AutomaticObsFallback? choice, bool windowAvailable) =>
+        choice switch
+        {
+            null or AutomaticObsFallback.GameWindow when windowAvailable => AutomaticObsFallback.GameWindow,
+            null or AutomaticObsFallback.WholeDisplay => AutomaticObsFallback.WholeDisplay,
+            _ => AutomaticObsFallback.None,
+        };
+
+    internal static bool MayContinueAutomaticObsFallback(AppSettings settings, string? identity,
+        AutomaticObsFallback applied, bool windowAvailable, bool legacyObsRequested) =>
+        settings.RecordingEnabled && !legacyObsRequested &&
+        settings.AutomaticGameCaptureSource == AutomaticGameCaptureSource.Automatic &&
+        identity != null && (applied switch
+        {
+            AutomaticObsFallback.GameWindow => windowAvailable &&
+                (settings.AutomaticObsFallback is null or AutomaticObsFallback.GameWindow or AutomaticObsFallback.WholeDisplay) &&
+                (settings.AutomaticObsFallback == null ? AllowsRecordingDisplay(settings, identity) : HasExplicitDisplayPermission(settings, identity)),
+            AutomaticObsFallback.WholeDisplay => (settings.AutomaticObsFallback is null or AutomaticObsFallback.WholeDisplay) &&
+                HasExplicitDisplayPermission(settings, identity),
+            _ => false,
+        });
 
     private static GameCaptureStart StartAutomaticGame(AutomaticGameRoute route, Func<string?> validate,
         Func<CaptureEngine.MonitorBackend, CaptureEngine.StartResult> start)
@@ -220,11 +251,19 @@ internal static class CaptureSourcePolicy
         var previous = (settings.RecordMonitor, settings.RecordMonitorIdentity);
         settings.RecordMonitor = selected.DeviceName;
         settings.RecordMonitorIdentity = selected.CaptureIdentity;
-        if (persist(settings))
+        try
         {
-            if (previous != (settings.RecordMonitor, settings.RecordMonitorIdentity))
-                settings.InvalidateManualDesktopIntents();
-            return true;
+            if (persist(settings))
+            {
+                if (previous != (settings.RecordMonitor, settings.RecordMonitorIdentity))
+                    settings.InvalidateManualDesktopIntents();
+                return true;
+            }
+        }
+        catch
+        {
+            (settings.RecordMonitor, settings.RecordMonitorIdentity) = previous;
+            throw;
         }
         (settings.RecordMonitor, settings.RecordMonitorIdentity) = previous;
         return false;
@@ -235,11 +274,19 @@ internal static class CaptureSourcePolicy
         var previous = (settings.RecordMonitor, settings.RecordMonitorIdentity);
         settings.RecordMonitor = "";
         settings.RecordMonitorIdentity = null;
-        if (persist(settings))
+        try
         {
-            if (previous != (settings.RecordMonitor, settings.RecordMonitorIdentity))
-                settings.InvalidateManualDesktopIntents();
-            return true;
+            if (persist(settings))
+            {
+                if (previous != (settings.RecordMonitor, settings.RecordMonitorIdentity))
+                    settings.InvalidateManualDesktopIntents();
+                return true;
+            }
+        }
+        catch
+        {
+            (settings.RecordMonitor, settings.RecordMonitorIdentity) = previous;
+            throw;
         }
         (settings.RecordMonitor, settings.RecordMonitorIdentity) = previous;
         return false;
@@ -249,6 +296,36 @@ internal static class CaptureSourcePolicy
     {
         // Resolve the unique physical path, not its transient GDI name.
         return Monitors.FindPhysicalDisplay(monitors, settings.RecordMonitorIdentity);
+    }
+
+    internal static MonitorInfo? ResolveManualDefault(AppSettings settings, IReadOnlyList<MonitorInfo> connected)
+    {
+        // Keep a valid explicit preference. Never migrate a transient GDI name
+        // into a physical identity or treat broad legacy permission as consent.
+        if (StoredManualTarget(settings, connected) is { CaptureIdentity: { } stored } preferred &&
+            HasExplicitDisplayPermission(settings, stored))
+            return preferred;
+
+        return connected
+            .Where(display => display.CaptureIdentity is { } identity &&
+                HasExplicitDisplayPermission(settings, identity) &&
+                Monitors.FindPhysicalDisplay(connected, identity) == display)
+            .OrderByDescending(display => display.IsPrimary)
+            .ThenBy(display => display.CaptureIdentity, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault();
+    }
+
+    // Persist a replacement only from uniquely identified, individually allowed
+    // connected displays. With none eligible retain the historical preference
+    // (not an active default), so reconnecting the same physical display is safe.
+    internal static bool TryNormalizeManualDefault(AppSettings settings, IReadOnlyList<MonitorInfo> connected,
+        Func<AppSettings, bool> persist, bool persistUnchanged = false)
+    {
+        var selected = ResolveManualDefault(settings, connected);
+        if (selected == null || (StringComparer.OrdinalIgnoreCase.Equals(settings.RecordMonitorIdentity, selected.CaptureIdentity) &&
+            StringComparer.OrdinalIgnoreCase.Equals(settings.RecordMonitor, selected.DeviceName)))
+            return !persistUnchanged || persist(settings);
+        return TrySelectManualTarget(settings, selected, persist);
     }
 
     internal static MonitorInfo? SelectMonitor(IReadOnlyList<MonitorInfo> monitors, string device, bool requireSelected)

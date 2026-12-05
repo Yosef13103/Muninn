@@ -36,7 +36,7 @@ public sealed class NativeGalleryStabilityTests
             Assert.Same(rows,list.ItemsSource);
             Set(window,"clips",clips.Select((c,i)=>i==0?c with{Favorite=true}:c).ToArray());
             Call(window,"BuildRowsCore",false,true);
-            Assert.NotSame(rows,list.ItemsSource);
+            Assert.Same(rows,list.ItemsSource);
             Assert.True(list.Items.Cast<NativeGalleryRow>().First(r=>r.Kind=="cards").Clips[0].Favorite);
             await Dispatcher.Yield();
         }
@@ -125,5 +125,78 @@ public sealed class NativeGalleryStabilityTests
             Assert.False(window.IsVisible);
         }
         finally{host.RootVisual=null;Set(window,"galleryZoomPending",false);Call(window,"DisposeWindow");}
+    });
+
+    [Fact]
+    public Task Delayed_older_clip_reconciles_rows_without_reset_and_cards_follow_data_order()=>NativeOverlayTests.Sta(async()=>{
+        var window=new NativeWindow();
+        using var host=new HwndSource(new HwndSourceParameters("Muninn chronology fixture"){WindowStyle=0,Width=1440,Height=1600});
+        try
+        {
+            Set(window,"libraryReady",true);Set(window,"loading",false);Set(window,"gallerySkeletonVisible",false);
+            Set(window,"width",1440d);Set(window,"customGalleryWidth",180);
+            var recent=Enumerable.Range(0,10).Select(i=>Clip(i) with
+            {CapturedAt=new DateTimeOffset(2026,11,30,12,0,0,TimeSpan.Zero).AddMinutes(-i).ToString("O"),IndexId=Guid.NewGuid()}).ToArray();
+            var older=Clip(10) with {CapturedAt="2026-11-29T12:00:00Z",IndexId=Guid.NewGuid()};
+            var late=Clip(11) with {CapturedAt="2026-11-30T11:55:30Z",IndexId=Guid.NewGuid()};
+            var initial=recent.Append(older).ToArray();
+            Set(window,"clips",initial);Call(window,"BuildRows",false);
+            var list=(ListBox)window.FindName("GalleryList");
+            var source=Assert.IsType<System.Collections.ObjectModel.ObservableCollection<NativeGalleryRow>>(list.ItemsSource);
+            var unchanged=source.Last(r=>r.Kind=="cards");
+            var selected=Assert.IsType<HashSet<string>>(typeof(NativeWindow).GetField("selection",Private)!.GetValue(window));
+            selected.Add(older.Id);
+            var changes=new List<System.Collections.Specialized.NotifyCollectionChangedAction>();
+            source.CollectionChanged+=(_,e)=>changes.Add(e.Action);
+            var expected=recent.Take(5).Append(late).Concat(recent.Skip(5)).Append(older).ToArray();
+            Set(window,"clips",expected);Call(window,"BuildRowsCore",false,true);
+            Assert.Same(source,list.ItemsSource);Assert.Same(unchanged,source.Last(r=>r.Kind=="cards"));
+            Assert.Contains(older.Id,selected);Assert.NotEmpty(changes);
+            Assert.DoesNotContain(System.Collections.Specialized.NotifyCollectionChangedAction.Reset,changes);
+            Assert.DoesNotContain(source,r=>r.Kind.StartsWith("skeleton"));
+            async Task CheckRendered(ClipDto[] order)
+            {
+                var panel=new StackPanel();panel.Resources.MergedDictionaries.Add(window.Resources);
+                var cards=new List<(string Id,FrameworkElement Card)>();
+                foreach(var row in source.Where(r=>r.Kind=="cards"))
+                {
+                    var grid=Assert.IsType<Grid>(window.RenderRow(row));panel.Children.Add(grid);
+                    for(int i=0;i<row.Clips.Length;i++)
+                    {
+                        var card=Assert.IsType<StackPanel>(grid.Children[i]);
+                        var poster=Assert.IsType<Grid>(card.Children[0]);
+                        var button=Assert.IsType<Button>(poster.Children[0]);
+                        Assert.Equal(row.Clips[i].Title,System.Windows.Automation.AutomationProperties.GetName(button));
+                        cards.Add((row.Clips[i].Id,card));
+                    }
+                }
+                host.RootVisual=panel;
+                await Dispatcher.Yield(DispatcherPriority.Loaded);
+                panel.Measure(new Size(1440,1600));panel.Arrange(new Rect(0,0,1440,1600));panel.UpdateLayout();
+                Assert.All(cards,c=>{Assert.True(c.Card.ActualWidth>0);Assert.True(c.Card.ActualHeight>0);});
+                var positions=cards.Select(c=>(c.Id,Point:c.Card.TranslatePoint(new Point(0,0),panel)))
+                    .OrderBy(c=>c.Point.Y).ThenBy(c=>c.Point.X).Select(c=>c.Id);
+                Assert.Equal(order.Select(c=>c.Id),positions);
+                // Updating a realized poster must not affect order or row membership.
+                foreach(var c in cards.AsEnumerable().Reverse())
+                {
+                    var fill=(Rectangle)((Button)((Grid)((StackPanel)c.Card).Children[0]).Children[0]).Content;
+                    var bitmap=BitmapSource.Create(1,1,96,96,PixelFormats.Bgra32,null,new byte[]{1,2,3,255},4);
+                    bitmap.Freeze();fill.Fill=new ImageBrush(bitmap);
+                }
+                panel.UpdateLayout();
+                Assert.Equal(order.Select(c=>c.Id),cards.OrderBy(c=>c.Card.TranslatePoint(new Point(),panel).Y)
+                    .ThenBy(c=>c.Card.TranslatePoint(new Point(),panel).X).Select(c=>c.Id));
+                host.RootVisual=null;
+            }
+            await CheckRendered(expected);
+            changes.Clear();var reverse=expected.Reverse().ToArray();
+            Set(window,"clips",reverse);Call(window,"BuildRowsCore",false,true);
+            Assert.Same(source,list.ItemsSource);
+            Assert.DoesNotContain(System.Collections.Specialized.NotifyCollectionChangedAction.Reset,changes);
+            await CheckRendered(reverse);
+            Assert.Contains(older.Id,selected);Assert.False(window.IsVisible);
+        }
+        finally{host.RootVisual=null;Call(window,"DisposeWindow");}
     });
 }

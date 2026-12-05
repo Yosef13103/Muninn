@@ -18,6 +18,7 @@ public sealed partial class NativeSettingsPresentationTests
         var before = (settings.Theme, settings.CustomThemeJson, settings.SavedCustomThemes);
         bool accept = true;
         int writes = 0;
+        string? requested = null;
         try
         {
             var first = new ThemeDocument("First", ThemePalette.Get(ThemeChoice.Dark));
@@ -27,34 +28,35 @@ public sealed partial class NativeSettingsPresentationTests
             settings.SavedCustomThemes = [SavedThemes.Encode(first), SavedThemes.Encode(second)];
             var view = View();
             view.ThemeFileAccess = new NativeThemeFileAccess(_ => {}, () => null, () => null,
-                () => { writes++; return accept; }, (_, _, _) => Task.FromResult(true));
-            var library = Find<ComboBox>(view, "SavedCustomThemes");
-            var name = Find<TextBox>(view, "SavedThemeRenameName");
+                () => { writes++; return accept; }, (_, _, _) => Task.FromResult(true), RenameText: _ => requested);
+            Find<ToggleButton>(view, "CustomThemeExpansion").IsChecked = true;
+            Find<ToggleButton>(view, "SavedCustomThemes").IsChecked = true;
             var draft = Find<TextBox>(view, "CustomThemeJson");
             var status = Find<TextBlock>(view, "ThemeDraftStatus");
+            void Rename(string saved, string name)
+            {
+                requested = name;
+                var button = Walk(view).OfType<Button>().Single(b =>
+                    System.Windows.Automation.AutomationProperties.GetName(b) == "Rename " + saved);
+                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            }
             draft.Text = "unsaved independent draft";
-            library.SelectedItem = "Second";
-            Assert.Equal("Second", name.Text);
-            name.Text = "first";
-            Click(view, "RenameSavedTheme");
+            Rename("Second", "first");
             Assert.Contains("already uses", status.Text);
             Assert.Equal(0, writes);
-            name.Text = "Second revised";
             accept = false;
-            Click(view, "RenameSavedTheme");
+            Rename("Second", "Second revised");
             Assert.Contains("not saved", status.Text);
             Assert.Equal(1, writes);
             Assert.Equal("Second", ThemeResources.ReadSaved(settings.SavedCustomThemes[1])!.Name);
             accept = true;
-            Click(view, "RenameSavedTheme");
+            Rename("Second", "Second revised");
             Assert.Equal(2, writes);
-            Assert.Equal("Second revised", library.SelectedItem);
+            Assert.Contains(Walk(view), item => System.Windows.Automation.AutomationProperties.GetName(item) == "Rename Second revised");
             Assert.Equal(SavedThemes.Encode(second with { Name = "Second revised" }), settings.SavedCustomThemes[1]);
             Assert.Equal(SavedThemes.Encode(first), settings.CustomThemeJson);
             Assert.Equal("unsaved independent draft", draft.Text);
-            library.SelectedItem = "First";
-            name.Text = "First revised";
-            Click(view, "RenameSavedTheme");
+            Rename("First", "First revised");
             Assert.Equal(3, writes);
             Assert.Equal("Custom", settings.Theme);
             Assert.Equal(SavedThemes.Encode(first with { Name = "First revised" }), settings.CustomThemeJson);

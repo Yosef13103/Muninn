@@ -50,7 +50,7 @@ public sealed class LibraryNewBadgeTests
             // Simulate a v9 database: additive migration must preserve rows.
             using(var connection=new LibraryDatabase(db).Open())
             {
-                LibraryDatabase.Execute(connection,null,"DROP TABLE clip_reference_collections; DROP TABLE reference_collections; ALTER TABLE clips DROP COLUMN new_seen; PRAGMA user_version=9;");
+                LibraryDatabase.Execute(connection,null,"DROP TABLE physical_folder_tags; DROP TABLE remux_restores; DROP TABLE remux_proof_bindings; DROP TABLE remux_retained_media; DROP TABLE replay_retained_media; ALTER TABLE replay_unions DROP COLUMN cleanup_complete; ALTER TABLE replay_unions DROP COLUMN cleanup_started; ALTER TABLE replay_unions DROP COLUMN cleanup_eligible; DROP TABLE clip_reference_collections; DROP TABLE reference_collections; ALTER TABLE clips DROP COLUMN new_seen; PRAGMA user_version=9;");
             }
             index=new LibraryIndex(db,null,_=>new ClipHeader(4,null));
             var migrated=Assert.Single(await index.ReadGalleryAsync(rootId,null));

@@ -2,6 +2,7 @@ using System.Windows;
 using QuickClip.Gallery;
 using QuickClip.Library;
 using QuickClip.Views;
+using QuickClip.Recording;
 
 namespace QuickClip.Tests;
 
@@ -36,6 +37,27 @@ public sealed class SavedRecordingFoldersTests : IDisposable
         (reloaded.ClipsFolder, reloaded.AdditionalClipSources) = SavedRecordingFolders.PlanChange(reloaded, old);
         Assert.Equal(old, reloaded.ClipsFolder);
         Assert.Equal(next, Assert.Single(SavedRecordingFolders.Additional(reloaded)));
+    }
+
+    [Fact]
+    public void Opt_out_and_remove_additional_source_change_scope_only_and_rollback_refusal()
+    {
+        var old=MakeFolder("old");var next=MakeFolder("next");var extra=MakeFolder("extra");
+        var media=Path.Combine(old,"test.mp4");File.WriteAllText(media,"fixture");
+        var other=Path.Combine(extra,"other.mp4");File.WriteAllText(other,"fixture2");
+        var settings=new AppSettings { ClipsFolder=old,AdditionalClipSources=[extra] };
+        var plan=SavedRecordingFolders.PlanChange(settings,next,keepPrevious:false);
+        Assert.Equal(next,plan.Destination);Assert.Equal(new[]{extra},plan.Sources);
+        (settings.ClipsFolder,settings.AdditionalClipSources)=plan;
+        Assert.False(SavedRecordingFolders.ContainsMedia(settings,media));
+        Assert.True(SavedRecordingFolders.ContainsMedia(settings,other));
+        Assert.False(Recorder.TryRemoveRecordingSource(settings,extra,_=>false,next));
+        Assert.Equal(new[]{extra},settings.AdditionalClipSources);
+        Assert.False(Recorder.TryRemoveRecordingSource(settings,next,_=>throw new Exception("primary cannot be removed"),next));
+        Assert.False(Recorder.TryRemoveRecordingSource(settings,extra,_=>throw new Exception("stale command"),old));
+        Assert.True(Recorder.TryRemoveRecordingSource(settings,extra,_=>true,next));
+        Assert.Empty(AppSettings.Parse(settings.ToJson()).AdditionalClipSources);
+        Assert.Equal("fixture",File.ReadAllText(media));Assert.Equal("fixture2",File.ReadAllText(other));
     }
 
     [Fact]

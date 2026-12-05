@@ -110,7 +110,17 @@ internal static partial class ClipNaming
     internal static (string Path, FileStream Stream) OpenStagingFile(string directory, string extension)
     {
         string path = Path.GetFullPath(Path.Combine(directory, $".quickclip-tmp-{Guid.NewGuid():N}{extension}"));
-        if (path.Length > MaxPath) throw new IOException("Choose a shorter output directory for this clip.");
+        // Internal publication uses a pinned volume-GUID path, not a mutable drive alias.
+        // Its extended root is longer than a DOS root but represents the same directory.
+        // Keep the conservative 240-character DOS-equivalent budget for user paths.
+        int budgetLength = path.Length;
+        string? root = Path.GetPathRoot(path);
+        const string volumePrefix = @"\\?\Volume{";
+        if (root != null && root.StartsWith(volumePrefix, StringComparison.OrdinalIgnoreCase) &&
+            root.EndsWith(@"}\", StringComparison.Ordinal) &&
+            Guid.TryParseExact(root.AsSpan(volumePrefix.Length, root.Length - volumePrefix.Length - 2), "D", out _))
+            budgetLength -= root.Length - 3;
+        if (budgetLength > MaxPath) throw new IOException("Choose a shorter output directory for this clip.");
         return (path, new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65536,
             FileOptions.Asynchronous | FileOptions.SequentialScan));
     }

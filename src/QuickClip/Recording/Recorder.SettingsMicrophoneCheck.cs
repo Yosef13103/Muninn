@@ -12,7 +12,7 @@ internal sealed partial class Recorder
         try
         {
             if (!hostAdmitted() || !AppProfile.IsPersonal || AppSettings.SaveDisabled ||
-                AppSettings.Current.RecordingEnabled || IsRunning || !CaptureEngine.IsAvailable ||
+                IsRunning || !CaptureEngine.IsAvailable ||
                 string.IsNullOrWhiteSpace(endpointId) || endpointId.Length >= 512)
                 return (Denied, 0);
             int result = CaptureEngine.StartMicrophoneSample(endpointId, out long token);

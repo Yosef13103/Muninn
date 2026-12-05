@@ -5,7 +5,8 @@ namespace QuickClip.Library;
 
 internal sealed partial class LibraryIndex
 {
-    // Active union results and their originals require the union workflow.
+    // Self-contained active MP4 union results may be trashed independently. Shared
+    // manifests and retained members still require their reference-aware workflow.
     internal Task ValidateTrashAsync(Guid id,long revision,MediaSource source,CancellationToken token)=>
         Run(token,ct=>{
             using var read=source.OpenVerified();
@@ -15,7 +16,13 @@ internal sealed partial class LibraryIndex
                 WHERE c.id=$id AND c.revision=$revision AND c.path_key=$path
                   AND c.file_id=$identity AND c.created_ticks=$created AND c.modified_ticks=$modified AND c.bytes=$bytes
                   AND c.hidden=0 AND c.availability=0 AND r.availability=0
-                  AND NOT EXISTS(SELECT 1 FROM replay_unions u WHERE u.clip_id=c.id)
+                  AND NOT EXISTS(SELECT 1 FROM replay_unions u WHERE u.clip_id=c.id
+                    AND NOT (u.active=1 AND u.result_path=u.media_path AND u.result_path=c.path
+                      AND u.result_identity=c.file_id AND u.result_created=c.created_ticks
+                      AND u.result_modified=c.modified_ticks AND u.result_bytes=c.bytes
+                      AND u.media_identity=u.result_identity AND u.media_created=u.result_created
+                      AND u.media_modified=u.result_modified AND u.media_bytes=u.result_bytes))
+                  AND NOT EXISTS(SELECT 1 FROM replay_retained_media k WHERE k.clip_id=c.id)
                   AND NOT EXISTS(SELECT 1 FROM replay_union_members m JOIN replay_unions u ON u.clip_id=m.union_id
                     WHERE u.active=1 AND m.clip_id=c.id AND m.file_id=c.file_id AND m.created_ticks=c.created_ticks
                       AND m.modified_ticks=c.modified_ticks AND m.bytes=c.bytes);
@@ -56,6 +63,16 @@ internal sealed partial class LibraryIndex
                 """,("$id",Id(id)),("$path",path),("$key",LibraryFiles.PathKey(path)),("$identity",before.Identity),
                 ("$created",before.Created),("$newCreated",restored.Created),("$modified",before.Modified),("$bytes",before.Bytes));
             if(changed!=1)throw new LibraryConflictException("Original index identity cannot be restored automatically. Media is retained.");
+            // A rename can tunnel creation time. Rebind the exact self-contained union too;
+            // otherwise the restored result fails its durable publication-stamp check.
+            Execute(db,tx,"""
+                UPDATE replay_unions SET result_created=$newCreated,media_created=$newCreated
+                WHERE clip_id=$id AND active=1 AND result_path=$path COLLATE NOCASE AND media_path=result_path
+                  AND result_identity=$identity AND media_identity=$identity
+                  AND result_created IN ($created,$newCreated) AND media_created=result_created
+                  AND result_modified=$modified AND media_modified=$modified AND result_bytes=$bytes AND media_bytes=$bytes;
+                """,("$id",Id(id)),("$path",path),("$identity",before.Identity),
+                ("$created",before.Created),("$newCreated",restored.Created),("$modified",before.Modified),("$bytes",before.Bytes));
             if(before!=restored)
                 Execute(db,tx,$"""
                     INSERT INTO edit_drafts(file_id,created_ticks,modified_ticks,bytes,version,start,end,payload)

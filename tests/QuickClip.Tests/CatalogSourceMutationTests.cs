@@ -135,8 +135,11 @@ public sealed class CatalogSourceMutationTests
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         state = state with { Request = new() { GameRoots = [new(folder)] } };
         var changed = coordinator.SettingsChangedAsync();
+        // Adding a specific folder is an explicit scoped user action, not a passive
+        // store preference. Match the actual AddSourceRoot command's manual request.
+        var explicitFolder = coordinator.RequestAsync(manual: true, sourceKey: new CatalogScope(CatalogSource.Folder, folder).Key);
         release.Set();
-        await Task.WhenAll(scanning, changed).WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.WhenAll(scanning, changed, explicitFolder).WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(1, providerReads);
         Assert.Equal(2, state.SourceClaims!.Value.Length);
         Assert.Equal(2, GameCatalogRuntime.Rows(state).Length);

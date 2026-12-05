@@ -216,14 +216,16 @@ public sealed class NativeFeedbackAdmissionTests
         var drawn = Walk(stage).OfType<TextBlock>().ToArray();
         Assert.DoesNotContain(stage.StatusLine, drawn);
         Assert.DoesNotContain(drawn, text => text.Text.Contains(stage.Label) || text.Text == stage.Status);
-        // The banner section owns the single local animation audition; the stage has no duplicate.
-        Assert.Single(Walk(view).OfType<Button>(), b => AutomationProperties.GetAutomationId(b) == "PlayBannerSample");
+        // The banner preview owns its inline animation action; no standalone audition remains.
+        var local = Find<NativeBannerSample>(view, "LocalBannerAppearance");
+        Assert.Single(Walk(local).OfType<Button>(), b => AutomationProperties.GetAutomationId(b) == "PlayBannerSample");
+        Assert.DoesNotContain(Walk(view).OfType<Button>(), b => AutomationProperties.GetAutomationId(b) == "TestClipSound");
         Assert.DoesNotContain(Walk(view).OfType<Button>(), b => AutomationProperties.GetAutomationId(b) == "PlayBannerSectionSample");
 
         var row = (WrapPanel)Find<RadioButton>(view, "NotificationEvent:Saved").Parent;
         Assert.DoesNotContain(row.Children.Cast<RadioButton>(), chip =>
             AutomationProperties.GetAutomationId(chip).Contains("Proposed", StringComparison.Ordinal));
-        Assert.False(Find<ToggleButton>(view, "ProposedDesignsDrawer").IsChecked);
+        Assert.Equal(6,Find<WrapPanel>(view,"JobStorageBannerPreviews").Children.Count);
         foreach (var (id, read) in new (string, Func<AppSettings, bool>)[]
         {
             ("Notifywhenclipissaved", s => s.ClipEvents.Saved), ("Notifywhenreplayisenabled", s => s.ClipEvents.ReplayEnabled),
@@ -254,12 +256,12 @@ public sealed class NativeFeedbackAdmissionTests
         Find<ToggleButton>(view, "Playasound").IsChecked = true;
         Find<Slider>(view, "Soundvolume").Value = 40;
         Find<RadioButton>(view, "SampleHudWarning").IsChecked = true;
-        foreach (var value in Enum.GetValues<BannerKind>()) Find<RadioButton>(view, "NotificationEvent:" + value).IsChecked = true;
+        foreach (var value in Enum.GetValues<BannerKind>().Where(v=>v<=BannerKind.Recovered)) Find<RadioButton>(view, "NotificationEvent:" + value).IsChecked = true;
         Invoke(view, "PlayBannerSample");
         await Drain();
         Assert.Equal(listed, host.Calls.Count);
         Assert.Equal(40, settings.ClipSoundVolume);
-        Invoke(view, "TestClipSound");
+        Invoke(view, "AuditionDefaultSound");
         await Drain();
         Assert.Equal("audition", Assert.Single(host.Calls.Skip(listed)));
     });

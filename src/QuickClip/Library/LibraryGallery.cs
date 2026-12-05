@@ -14,7 +14,7 @@ internal sealed partial class LibraryIndex
         string? exactTag = null, string[]? replayPaths = null) =>
         Run(token, cancellation =>
         {
-            new ReplayStorageJournal(_database).RecoverIfPending();
+            NewReplayJournal().RecoverIfPending();
             using var connection = _database.Open();
             using var transaction = connection.BeginTransaction(deferred: true);
             var activeUnions = path == null && replayPaths == null
@@ -49,7 +49,7 @@ internal sealed partial class LibraryIndex
                                 AND m.modified_ticks=c.modified_ticks AND m.bytes=c.bytes)))
                     AND ($tag IS NULL OR EXISTS(SELECT 1 FROM clip_tags ct JOIN tags t ON t.id=ct.tag_id
                         WHERE ct.clip_id=c.id AND t.name_key=$tag AND t.game_id=''))
-                ORDER BY c.captured_ticks DESC,c.id;
+                ORDER BY c.captured_ticks DESC,c.id DESC;
                 """, ("$root", root?.ToString("N")), ("$path", path == null ? null : LibraryFiles.PathKey(path)),
                 ("$tag", exactTag == null ? null : LibraryFiles.TextKey(exactTag)),
                 ("$unions", JsonSerializer.Serialize(activeUnions)),

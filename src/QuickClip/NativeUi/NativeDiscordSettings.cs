@@ -18,7 +18,10 @@ namespace QuickClip.NativeUi;
 /// No capture, probe or private asset read on construction.</summary>
 internal static class NativeDiscordSettings
 {
-    internal static Task<bool?> OpenAsync(NativeWindow owner, FrameworkElement anchor) =>
+    internal static bool ShouldOfferBorderChoice(AppSettings settings, bool windows10) => windows10 &&
+        !settings.DiscordCaptureEnabled && !settings.DiscordBorderChoiceMade && !settings.DiscordCloakedMirror;
+
+    internal static Task<bool?> OpenAsync(NativeWindow owner, FrameworkElement anchor, bool enableRequested = false) =>
         owner.ShowInWindowOverlayAsync("Discord recording", 760, overlay =>
         {
             bool live = NativeWindow.LiveRecorderAllowed;
@@ -43,7 +46,7 @@ internal static class NativeDiscordSettings
                     return dialog.ShowDialog(owner) == true ? dialog.FileName : null;
                 } : null,
                 live ? path => NativeWindow.LiveRecorderAllowed ? DiscordPlaceholderImage.TryLoad(path) : null : null,
-                Environment.OSVersion.Version.Build < 20348, busy => { overlay.Busy = busy; done.IsEnabled = !busy; }, overlay, done);
+                Environment.OSVersion.Version.Build < 20348, busy => { overlay.Busy = busy; done.IsEnabled = !busy; }, overlay, done, enableRequested);
             done.HorizontalAlignment = HorizontalAlignment.Right;
             done.Click += (_, _) => overlay.RequestDismiss(false);
 
@@ -58,7 +61,7 @@ internal static class NativeDiscordSettings
         Func<(string Status, bool Manual)>? readStatus,
         Func<string?>? chooseImage,
         Func<string?, BitmapSource?>? decodeImage,
-        bool mirrorAvailable, Action<bool>? busyChanged = null, NativeOverlaySession? overlay = null, Button? done = null)
+        bool mirrorAvailable, Action<bool>? busyChanged = null, NativeOverlaySession? overlay = null, Button? done = null, bool enableRequested = false)
     {
         var root = new StackPanel();
         AutomationProperties.SetAutomationId(root, "DiscordSettingsContent");
@@ -82,9 +85,31 @@ internal static class NativeDiscordSettings
         policy.Children.Add(manualButton);
         policy.Children.Add(Word("For Manual, apply the policy first, then use Start/Stop Discord capture here. There is no dedicated Discord shortcut. Game and manual desktop recording retain priority.", "Fg2"));
 
-        var mirrorCard = Card(root, "Experimental");
-        var mirror = Switch(mirrorCard, "Experimental borderless DWM mirror", "DiscordCloakedMirror");
-        mirrorCard.Children.Add(Word("Windows 10 normally shows a capture outline. Experimental cloaked mirroring uses the same authorized windows; compatibility and GPU cost vary.", "Warn"));
+        var borderChoice = Card(root, "Choose how Discord looks while recording");
+        borderChoice.Children.Add(Word("Windows 10 normally shows a yellow border around captured windows. Choose the mode you prefer.", "Fg2"));
+        var examples = new Grid();
+        examples.ColumnDefinitions.Add(new ColumnDefinition());
+        examples.ColumnDefinitions.Add(new ColumnDefinition());
+        var standardChoice = Action("Stay with yellow borders", "DiscordStandardBorderChoice");
+        var experimentalChoice = Action("No yellow borders (Experimental)", "DiscordExperimentalBorderChoice");
+        void AddExample(int column, bool experimental, Button button, string description)
+        {
+            var tile = new StackPanel { Margin = new Thickness(0, 0, column == 0 ? 8 : 0, 0) };
+            tile.Children.Add(BorderExample(experimental));
+            tile.Children.Add(button);
+            tile.Children.Add(Word(description, "Fg2"));
+            Grid.SetColumn(tile, column);
+            examples.Children.Add(tile);
+        }
+        AddExample(0, false, standardChoice, "Standard capture. Windows displays its recording outline.");
+        AddExample(1, true, experimentalChoice, "Avoids the outline when supported. Compatibility and GPU cost can vary.");
+        borderChoice.Children.Add(examples);
+        var selectedBorder = Word("", "Fg1", 13, true);
+        borderChoice.Children.Add(selectedBorder);
+        ((Border)borderChoice.Parent).Visibility = Visibility.Collapsed;
+        var mirrorCard = Card(root, "Capture appearance");
+        var mirror = Switch(mirrorCard, "No yellow borders (Experimental)", "DiscordCloakedMirror");
+        mirrorCard.Children.Add(Word("Uses the same permitted Discord windows. Experimental capture may not work on every PC.", "Fg2"));
         ((Border)mirrorCard.Parent).Visibility = mirrorAvailable ? Visibility.Visible : Visibility.Collapsed;
 
         var layout = Card(root, "Windows and layout");
@@ -163,13 +188,14 @@ internal static class NativeDiscordSettings
         DiscordConfiguration baseline = DiscordConfiguration.FromSettings(settings);
         string imagePath = baseline.Composition.DiscordPlaceholderImagePath;
         bool updating = false, busy = false;
+        bool borderChoiceMade = baseline.BorderChoiceMade;
         DiscordConfiguration Draft() => new(enabled.IsChecked == true,
             mode.SelectedIndex >= 0 ? modes[mode.SelectedIndex] : baseline.Mode,
             edition.SelectedIndex >= 0 ? editions[edition.SelectedIndex] : "",
             mirrorAvailable ? mirror.IsChecked == true : baseline.CloakedMirror,
             new(main.IsChecked == true, popouts.IsChecked == true, (int)Math.Round(width.Value),
                 aspect.SelectedIndex == 0 ? AppSettings.DiscordStandardLayoutAspectRatio : AppSettings.DiscordDefaultLayoutAspectRatio,
-                placeholderMode.SelectedIndex == 1 ? AppSettings.DiscordImagePlaceholder : AppSettings.DiscordMessagePlaceholder, imagePath));
+                placeholderMode.SelectedIndex == 1 ? AppSettings.DiscordImagePlaceholder : AppSettings.DiscordMessagePlaceholder, imagePath)) { BorderChoiceMade = borderChoiceMade };
 
         void RefreshStatus()
         {
@@ -260,7 +286,12 @@ internal static class NativeDiscordSettings
             browse.IsEnabled = editing && custom && chooseImage != null && decodeImage != null;
             show.IsEnabled = !busy && custom && decodeImage != null && imagePath.Length != 0;
             remove.IsEnabled = editing && custom && imagePath.Length != 0;
-            apply.IsEnabled = editing && draft != baseline;
+            bool offer = mirrorAvailable && !baseline.Enabled && !baseline.BorderChoiceMade && !baseline.CloakedMirror && draft.Enabled;
+            ((Border)borderChoice.Parent).Visibility = offer ? Visibility.Visible : Visibility.Collapsed;
+            ((Border)mirrorCard.Parent).Visibility = mirrorAvailable && !offer ? Visibility.Visible : Visibility.Collapsed;
+            standardChoice.IsEnabled = experimentalChoice.IsEnabled = editing;
+            selectedBorder.Text = borderChoiceMade ? (draft.CloakedMirror ? "Selected: Experimental" : "Selected: Standard") : "Choose a mode before applying.";
+            apply.IsEnabled = editing && draft != baseline && (!offer || borderChoiceMade);
             discard.IsEnabled = editing && draft != baseline;
             divider.IsEnabled = editing; RefreshStatus();
         }
@@ -277,6 +308,7 @@ internal static class NativeDiscordSettings
         {
             updating = true;
             baseline = DiscordConfiguration.FromSettings(settings);
+            borderChoiceMade = baseline.BorderChoiceMade;
             var c = baseline.Composition;
             enabled.IsChecked = baseline.Enabled;
             edition.SelectedIndex = Array.IndexOf(editions, baseline.Edition);
@@ -299,7 +331,11 @@ internal static class NativeDiscordSettings
             if (placeholderMode.SelectedIndex != 1) SetImage(null, imageStatus.Text);
             Draw(); RefreshActions();
         }
-        foreach (var toggle in new[] { enabled, main, popouts, mirror })
+        standardChoice.Click += (_, _) => { if (!busy) { borderChoiceMade = true; mirror.IsChecked = false; Change(); } };
+        experimentalChoice.Click += (_, _) => { if (!busy) { borderChoiceMade = true; mirror.IsChecked = true; Change(); } };
+        mirror.Checked += (_, _) => { if (!updating) borderChoiceMade = true; Change(); };
+        mirror.Unchecked += (_, _) => { if (!updating) borderChoiceMade = true; Change(); };
+        foreach (var toggle in new[] { enabled, main, popouts })
         { toggle.Checked += (_, _) => Change(); toggle.Unchecked += (_, _) => Change(); }
         foreach (var combo in new[] { edition, mode, aspect, placeholderMode, scenario }) combo.SelectionChanged += (_, _) => Change();
         width.ValueChanged += (_, _) => Change();
@@ -384,7 +420,42 @@ internal static class NativeDiscordSettings
         }
         if(overlay!=null)overlay.AllowOutsideDismiss=()=>!busy&&Draft()==baseline;
         LoadSaved();
+        if (enableRequested && commit != null) { enabled.IsChecked = true; Change(); }
         return root;
+    }
+
+    // Synthetic diagram only; no captured windows or device reads.
+    private static FrameworkElement BorderExample(bool experimental)
+    {
+        var canvas = new Canvas { Width = 260, Height = 136, Background = new SolidColorBrush(Color.FromRgb(32, 35, 43)), ClipToBounds = true };
+        void Box(double x, double y, double width, double height, Color color, double radius = 3)
+        {
+            var b = new Border { Width = width, Height = height, Background = new SolidColorBrush(color), CornerRadius = new CornerRadius(radius) };
+            Canvas.SetLeft(b, x); Canvas.SetTop(b, y); canvas.Children.Add(b);
+        }
+        Box(18, 15, 224, 106, Color.FromRgb(48, 49, 60), 6);
+        Box(21, 18, 218, 17, Color.FromRgb(61, 63, 79));
+        var name = new TextBlock { Text = "Discord", Foreground = Brushes.White, FontSize = 11 };
+        Canvas.SetLeft(name, 29); Canvas.SetTop(name, 19); canvas.Children.Add(name);
+        Box(24, 39, 40, 75, Color.FromRgb(36, 38, 50));
+        for (int i = 0; i < 3; i++) Box(30, 44 + 20*i, 13, 13, Color.FromRgb(110, 111, 214), 6);
+        for (int i = 0; i < 3; i++)
+        {
+            Box(75, 44 + 20*i, 12, 12, Color.FromRgb(120, 123, 151), 6);
+            Box(94, 47 + 20*i, 112 - 12*i, 5, Color.FromRgb(115, 118, 135));
+        }
+        if (!experimental)
+        {
+            var outline = new Border { Width = 228, Height = 110, BorderBrush = Brushes.Gold, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(6) };
+            Canvas.SetLeft(outline, 16); Canvas.SetTop(outline, 13); canvas.Children.Add(outline);
+        }
+        else
+        {
+            Box(142, 72, 106, 55, Color.FromRgb(81, 84, 104), 5);
+            Box(146, 76, 98, 11, Color.FromRgb(116, 120, 143));
+            Box(151, 94, 68, 5, Color.FromRgb(156, 160, 179));
+        }
+        return new Viewbox { Child = canvas, Stretch = Stretch.Uniform, MaxHeight = 136, Margin = new Thickness(0, 6, 0, 4) };
     }
 
     private static void Auto(DependencyObject item, string id, string name)

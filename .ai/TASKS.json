@@ -833,7 +833,7 @@
       ],
       "effort": "medium",
       "status": "implemented",
-      "candidate": null,
+      "candidate": "working_tree_uncommitted",
       "gates": {
         "local": "pass",
         "ci": "pending",
@@ -843,10 +843,12 @@
       "evidence": [
         "Three audit fixtures reproduced on c8b60a08bd49c8fe91a50f9bfdabba56f424ba3b and passed after the contrast, status color and shared fallback fixes.",
         "Strict Personal Release build passed. Focused tests passed 62/62, off-screen WPF passed 1/1, and serial headless passed 1101 with 25 skips. One registry-writing fixture was excluded.",
-        "Exact local candidate and raw checks are recorded in .quickclip-local/agent/theme-gradient-audit-fixes/validation.md."
+        "Earlier local audit evidence is recorded in .quickclip-local/agent/theme-gradient-audit-fixes/validation.md.",
+        "VII-07 corrected native card on detached c612db60ad982d8af2540053e67c00f1c5cfb263 plus the donor overlay. Strict Personal Release build passed. Theme and Settings filter recorded 135 passed, 1 interactive skip and 0 failed. Offscreen WPF renders and binary/source proof are in 7. Evidence/vii-07-native-1203/correction/verification.md.",
+        "VII-07 scoped gradient reflow passed strict Personal Release qualification and the Theme and Settings filter with 135 passed, 1 interactive skip and 0 failed. Fresh six-stop, 800-DIP, 620-DIP and linked renders, before and after geometry, and matching binary/source proof are in 7. Evidence/vii-07-native-1203/reflow/verification.md."
       ],
       "blocker": null,
-      "next_action": "Owner visual acceptance and screenshots are pending, including keyboard focus, narrow layouts, scaling and Windows High Contrast."
+      "next_action": "Review the gradient reflow captures. Owner visual acceptance and interactive focus, display scaling and Windows High Contrast checks remain pending."
     },
     {
       "id": "W2-F07",

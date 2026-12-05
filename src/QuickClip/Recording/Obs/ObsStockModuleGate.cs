@@ -14,6 +14,56 @@ internal static class ObsStockModuleGate
 {
     internal const string WinCapture = "win-capture";
 
+    internal const string BundledVersion = "32.2.2";
+    internal const string BundledCoreHash = "9B9A76F64A1D27262209F1CFBEAF6D57A175CC4E823C71882BB7D5B5AB99BDCF";
+    internal static string BundledRuntime(string appDirectory) =>
+        Path.GetFullPath(Path.Combine(appDirectory, "obs-trial", "runtime"));
+
+    // Historical installed OBS diagnostic.
+    internal const string InstalledVersion = "33.0.0";
+    internal const string InstalledSetupApproval = "obs-33.0.0-normal-initialization-v1";
+    internal const string InstalledCoreHash = "8A3ADD506F0B77B3BDEB96700E616191239F9C3718182571BBE59B9EE2ACE7DD";
+    internal static string InstalledRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "obs-studio");
+    internal static bool HasInstalledApproval(string? approval) => approval == InstalledSetupApproval;
+    internal const string InstalledSetupDescription =
+        "Use the installed OBS 33.0.0 game-capture module. Normal OBS initialization may update compatibility data, run its graphics helpers and maintain its shared hook files, permissions and Vulkan registration. This does not enable recording by itself.";
+
+    private const string InstalledData = "core/win-capture/data/";
+    private const string Hook64Sha256 = "C37F441229C321DAFC98DC7F2176ACC778AAE3B967941FD21A3B6A23865021C2";
+    private static readonly (string Path, string Sha256)[] InstalledPins =
+    [
+        ("bin/64bit/obs.dll", "8A3ADD506F0B77B3BDEB96700E616191239F9C3718182571BBE59B9EE2ACE7DD"),
+        ("bin/64bit/libobs-d3d11.dll", "4FD19906C7AF1E9DA6517060CFC0F754FCC2E27CDA3CB4E031EF0D36A818F664"),
+        ("core/win-capture/win-capture.dll", "1C30ED824212102A7457F22C1301D84FB2475AA0F2A90F9952FC360FAFAB0DA0"),
+        (InstalledData + "graphics-hook64.dll", Hook64Sha256),
+    ];
+    private static readonly string[] SharedFiles =
+        ["graphics-hook64.dll", "graphics-hook32.dll", "obs-vulkan64.json", "obs-vulkan32.json"];
+
+    // Read-only preflight for the supported installed layout. Core and x64 hook pins identify
+    // the reviewed candidate. Shared-file parity alone cannot qualify the runtime or authorize init.
+    internal static IReadOnlyList<string> InstalledLayoutRefusals(
+        Func<string, string?> installedHash, Func<string, string?> sharedHash)
+    {
+        var refusals = new List<string>();
+        foreach (var (path, expected) in InstalledPins)
+            if (!StringComparer.OrdinalIgnoreCase.Equals(installedHash(path), expected))
+                refusals.Add("installed:" + path);
+
+        foreach (string file in SharedFiles)
+        {
+            string? expected = file == "graphics-hook64.dll" ? Hook64Sha256 : installedHash(InstalledData + file);
+            if (expected is not { Length: 64 } || !expected.All(Uri.IsHexDigit))
+            {
+                refusals.Add("installed:" + InstalledData + file);
+                continue;
+            }
+            if (!StringComparer.OrdinalIgnoreCase.Equals(sharedHash(file), expected))
+                refusals.Add("shared:" + file);
+        }
+        return refusals;
+    }
+
     // P17 demonstrated private OpenGL capture on one historical host. The
     // current host has no trusted containment broker for module initialization
     // or exact owned-source isolation. Pins, a scratch cwd and a refusing proxy

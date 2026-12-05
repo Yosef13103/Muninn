@@ -2,7 +2,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using QuickClip.Recording;
-using QuickClip.Recording.Obs;
+
 using ComboBox = System.Windows.Controls.ComboBox;
 using Backend = QuickClip.Recording.CaptureEngine.MonitorBackend;
 
@@ -15,34 +15,80 @@ internal sealed partial class NativeSettingsView
         int build = Environment.OSVersion.Version.Build;
         string border = CaptureSourcePolicy.WgcBorderNote(build);
         bool gameWgc = CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable;
-        bool monitorWgc = CaptureSourcePolicy.MonitorWgcAvailable;
 
         var games = new (AutomaticGameCaptureSource Value, string Label, string Hint, bool Available)[]
         {
-            (AutomaticGameCaptureSource.Automatic, "Automatic", CaptureSourcePolicy.GameWindowOptionsAvailable ? "Game window" : "Allowed game display", true),
-            (AutomaticGameCaptureSource.ObsGameHook, "OBS", "Game hook (blocked)", true),
+            (AutomaticGameCaptureSource.Automatic, "Automatic", "OBS → game window → allowed display", true),
+            (AutomaticGameCaptureSource.ObsGameHook, "OBS", "Bundled game capture only", true),
             (AutomaticGameCaptureSource.GameWindowOnly, "WGC", "Game window only", gameWgc),
             (AutomaticGameCaptureSource.DisplayDuplication, "DXGI", "Allowed game display", true)
         };
         var manual = new (Backend Value, string Label, string Hint, bool Available)[]
         {
             (Backend.Automatic, "Automatic", "DXGI (stable beta)", true),
-            (Backend.GraphicsCapture, "WGC", "Allowed monitor", monitorWgc),
             (Backend.DesktopDuplication, "DXGI", "Allowed monitor", true)
         };
-        AddMethods("Game capture", "Stable beta retains the established Automatic route. OBS and new WGC routing require separate qualification. Explicit methods never fall back.",
+        AddMethods("Game capture", CaptureSourcePolicy.AutomaticSourceNote(gameWgc) +
+            " Explicit methods never fall back.",
             "AutomaticGameCaptureSource", "GameCaptureMethodChoice", games, () => settings.AutomaticGameCaptureSource,
             value => App.Host!.RequestGameCaptureSourceAsync(value),
             value => settings.AutomaticGameCaptureSource = value, 155, 4,
-            "OBS: " + (ObsStockModuleGate.PrivateTrialRefusal ?? "Ordinary transport requires qualification.") +
+            "OBS: records the authorized game through bundled OBS Game Capture." +
             "\nWGC: " + border + "\nDXGI: records the individually permitted display, including other visible content.");
         AddMethods("Manual desktop capture", "Used on the next deliberate desktop recording. No game method or OBS is used.",
             "Capturemethod", "CapturemethodChoice", manual, () => settings.CaptureBackend,
             value => App.Host!.RequestManualCaptureMethodAsync(value),
-            value => settings.CaptureBackend = value, 112, 3,
+            value => settings.CaptureBackend = value, 155, 2,
             "WGC: " + border + "\nNew monitor WGC is reserved for the experimental build until runtime qualification. Stable Automatic uses DXGI.");
-        BoolRow(group, "Capture cursor", "Include the mouse pointer in recordings.",
-            () => settings.CaptureCursor, value => settings.CaptureCursor = value);
+        var fallback = new ComboBox { MinWidth = 150 };
+        AutomationProperties.SetAutomationId(fallback, "AutomaticObsFallback");
+        AutomationProperties.SetName(fallback, "Automatic fallback");
+        var missingChoice = new ComboBoxItem
+        {
+            Content = "Automatic (recommended)",
+            IsEnabled = false
+        };
+        var unknownChoice = new ComboBoxItem { Content = "Unrecognized choice (stay off)", IsEnabled = false };
+        fallback.Items.Add(missingChoice);
+        fallback.Items.Add(unknownChoice);
+        fallback.Items.Add(new ComboBoxItem { Tag = AutomaticObsFallback.None, Content = "Stay off" });
+        fallback.Items.Add(new ComboBoxItem { Tag = AutomaticObsFallback.GameWindow, Content = gameWgc ? "Game-window WGC" : "Game-window WGC (unavailable)", IsEnabled = gameWgc });
+        fallback.Items.Add(new ComboBoxItem { Tag = AutomaticObsFallback.WholeDisplay, Content = "Window, then allowed display" });
+        ComboBoxItem SavedFallback() => AppSettings.Current.AutomaticObsFallback is { } saved
+            ? fallback.Items.Cast<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, saved)) ?? unknownChoice
+            : missingChoice;
+        fallback.SelectedItem = SavedFallback();
+        bool applyingFallback = false;
+        fallback.SelectionChanged += async (_, _) =>
+        {
+            if (applyingFallback) return;
+            var selected = fallback.SelectedItem as ComboBoxItem;
+            bool selectable = selected?.IsEnabled == true;
+            applyingFallback = true;
+            fallback.IsEnabled = false;
+            bool accepted = false;
+            try
+            {
+                if (!selectable || selected?.Tag is not AutomaticObsFallback requested ||
+                    requested == AppSettings.Current.AutomaticObsFallback || !NativeWindow.LiveRecorderAllowed) return;
+                if (Recorder.Instance.State is { Running: true, Mode: RecordingMode.GameTriggered } && Recorder.Instance.BufferStatus is { Available.TotalSeconds: > 0 } && settings.AutomaticGameCaptureSource == AutomaticGameCaptureSource.Automatic &&
+                    !(Window.GetWindow(this) is NativeWindow window && await window.ConfirmOperationOverlayAsync(
+                        "Change Automatic fallback?", "Changing the fallback can discard unsaved replay.",
+                        "Apply change", warning: true, confirmId: "ConfirmLibraryOperation"))) return;
+                if (NativeWindow.LiveRecorderAllowed) accepted = await App.Host!.RequestAutomaticObsFallbackAsync(requested);
+            }
+            catch (Exception ex) { Log.Failure(DiagnosticCategory.Settings, "Automatic fallback change rejected", ex); }
+            finally
+            {
+                fallback.SelectedItem = SavedFallback();
+                fallback.IsEnabled = true;
+                applyingFallback = false;
+                Report("Automatic fallback", accepted);
+                if (accepted) DisplaySelectionChanged?.Invoke();
+            }
+        };
+        Row(group, "Automatic fallback", "Automatic tries the game window first. Whole-display DXGI requires individual display permission and includes other visible content.", fallback);
+
 
         void AddMethods<T>(string title, string description, string id, string tileId,
             (T Value, string Label, string Hint, bool Available)[] choices, Func<T> read,
@@ -64,9 +110,12 @@ internal sealed partial class NativeSettingsView
             bool busy = false;
             var tiles = ChoiceTiles(picker, tileId, title,
                 choices.Select(c => (c.Value.ToString(), c.Label, c.Available ? c.Hint : "Unavailable in this build")).ToArray(), width, columns);
-            var info = Note(description + "  (i)");
-            info.ToolTip = tooltip;
-            AutomationProperties.SetHelpText(info, info.ToolTip?.ToString() ?? description);
+            var info = new DockPanel();
+            var help = new NativeSettingsInfoButton(id + ":Help", "About " + title.ToLowerInvariant(), tooltip)
+                { Margin = new Thickness(0, 0, 6, 0) };
+            DockPanel.SetDock(help, Dock.Left);
+            info.Children.Add(help);
+            info.Children.Add(Note("Capture method details"));
             picker.SelectionChanged += async (_, _) =>
             {
                 if (syncingMethod || busy || picker.SelectedIndex < 0) return;
@@ -81,7 +130,7 @@ internal sealed partial class NativeSettingsView
                 {
                     if (NativeWindow.LiveRecorderAllowed)
                     {
-                        if (typeof(T) == typeof(AutomaticGameCaptureSource) && settings.RecordingEnabled &&
+                        if (typeof(T) == typeof(AutomaticGameCaptureSource) && Recorder.Instance.State is { Running: true, Mode: RecordingMode.GameTriggered } && Recorder.Instance.BufferStatus is { Available.TotalSeconds: > 0 } &&
                             !(Window.GetWindow(this) is NativeWindow window && await window.ConfirmOperationOverlayAsync(
                                 "Change game capture method?", "Changing this method can discard unsaved replay. Saved clips are unaffected.",
                                 "Apply change", warning: true, confirmId: "ConfirmLibraryOperation"))) return;

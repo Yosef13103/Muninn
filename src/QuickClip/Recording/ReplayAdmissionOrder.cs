@@ -8,7 +8,7 @@ internal interface IReplayAdmissionQueue
 {
     long Version { get; }
     void SavedStandard(Guid session, MediaSource media, ClipDetails details,
-        ReplayOverlapMode mode, int limit, string root, long version, CancellationToken cancellation = default);
+        ReplayOverlapMode mode, int limit, string root, long version, CancellationToken cancellation = default, bool desktop = false);
     void Break(Guid session, long version);
     void End(Guid session);
     void Abort(Guid session);
@@ -24,7 +24,7 @@ internal sealed class ReplayAdmissionOrder(IReplayAdmissionQueue queue)
 {
     /// <summary>Settings and queue state captured at the accepted save boundary.</summary>
     internal sealed record Boundary(Guid Session, long Generation, ReplayOverlapMode Mode, int Limit,
-        string Root, long Version, bool Indexed)
+        string Root, long Version, bool Indexed, bool Desktop = false)
     {
         internal bool Combines => Indexed && Mode is ReplayOverlapMode.ExtendPrevious or ReplayOverlapMode.CombineAfterRecording;
     }
@@ -57,7 +57,7 @@ internal sealed class ReplayAdmissionOrder(IReplayAdmissionQueue queue)
         _queued = boundary.Session;
         // The durable save no longer honors its request token; the queue owns its own shutdown.
         queue.SavedStandard(boundary.Session, media, details, boundary.Mode, boundary.Limit,
-            boundary.Root, boundary.Version);
+            boundary.Root, boundary.Version, desktop: boundary.Desktop);
         return true;
     }
 

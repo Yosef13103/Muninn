@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using QuickClip.Gallery;
 using QuickClip.Library;
@@ -30,6 +31,173 @@ public sealed class NativeProjectClipChooserTests
         while(!ready()&&DateTime.UtcNow<end)await Task.Delay(10);
         Assert.True(ready());
     }
+
+    private static ClipDto Clip(int id,string? title=null,double? duration=65)=>
+        new($"source-{id}",title??$"Clip {id}","Fixture game","2026-12-05T10:20:00.000Z",duration,100,false,false,[],null);
+
+    private static NativeProjectClipChooser Chooser(Func<LibraryPageQuery,CancellationToken,Task<LibraryPageDto>> read,
+        Func<string[],CancellationToken,Task<int>>? add=null,Func<Func<CancellationToken,Task>,Task>? run=null)
+    {
+        var chooser=new NativeProjectClipChooser(read,add??((ids,_)=>Task.FromResult(ids.Length)),run??(work=>work(CancellationToken.None)));
+        chooser.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/Muninn;component/NativeUi/Design.xaml",UriKind.Relative)});
+        chooser.IsExpanded=true;Arrange(chooser,690);return chooser;
+    }
+
+    private static void Arrange(FrameworkElement element,double width)
+    {
+        element.Measure(new Size(width,700));element.Arrange(new Rect(0,0,width,700));element.UpdateLayout();
+    }
+
+    private sealed class DetachedKeySource:PresentationSource
+    {
+        public override Visual RootVisual{get;set;}=null!;
+        public override bool IsDisposed=>false;
+        protected override CompositionTarget GetCompositionTargetCore()=>null!;
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(100)]
+    [InlineData(101)]
+    [InlineData(200)]
+    [InlineData(201)]
+    public Task Pages_are_bounded_and_buttons_follow_exact_boundaries(int total)=>NativeOverlayTests.Sta(async()=>{
+        var requests=new List<LibraryPageQuery>();
+        var chooser=Chooser((q,_)=>{
+            requests.Add(q);return Task.FromResult(new LibraryPageDto(1,total,
+                Enumerable.Range(0,total).Skip(q.Offset).Take(q.Limit).Select(i=>Clip(i)).ToArray()));
+        });
+        var list=Find<ListBox>(chooser,"ProjectClipChoices");
+        var previous=Find<Button>(chooser,"ProjectClipPrevious");var next=Find<Button>(chooser,"ProjectClipNext");
+        Assert.False(previous.IsEnabled);Assert.Equal(Math.Min(total,100),list.Items.Count);
+        if(total==0)Assert.Contains("No library clips",Find<TextBlock>(chooser,"ProjectClipChooserStatus").Text);
+        int at=0;
+        while(next.IsEnabled)
+        {
+            list.SelectedIndex=0;Click(chooser,"ProjectClipNext");at+=100;
+            await WaitFor(()=>Find<TextBox>(chooser,"ProjectClipSearch").IsEnabled);
+            Assert.Empty(list.SelectedItems);Assert.True(previous.IsEnabled);
+            Assert.Equal(Math.Min(total-at,100),list.Items.Count);
+            Assert.StartsWith($"{at+1:N0}–{Math.Min(at+100,total):N0} of {total:N0}",Find<TextBlock>(chooser,"ProjectClipChooserStatus").Text);
+        }
+        Assert.Equal(total>100,next.IsEnabled||previous.IsEnabled);
+        Assert.All(requests,q=>{Assert.Equal(LibraryPageQuery.MaxLimit,q.Limit);Assert.Equal(0,q.Offset%100);});
+        int count=requests.Count;Click(chooser,"ProjectClipNext");Assert.Equal(count,requests.Count);
+        if(previous.IsEnabled){Click(chooser,"ProjectClipPrevious");await WaitFor(()=>Find<TextBox>(chooser,"ProjectClipSearch").IsEnabled);Assert.Equal(at-100,requests[^1].Offset);}
+    });
+
+    [Fact]
+    public Task Shrinking_library_recovers_last_page_with_one_bounded_retry()=>NativeOverlayTests.Sta(async()=>{
+        int total=101;var offsets=new List<int>();
+        var chooser=Chooser((q,_)=>{
+            offsets.Add(q.Offset);return Task.FromResult(new LibraryPageDto(1,total,
+                Enumerable.Range(0,total).Skip(q.Offset).Take(q.Limit).Select(i=>Clip(i)).ToArray()));
+        });
+        total=3;Click(chooser,"ProjectClipNext");
+        await WaitFor(()=>Find<TextBox>(chooser,"ProjectClipSearch").IsEnabled);
+        Assert.Equal(new[]{0,100,0},offsets);Assert.Equal(3,Find<ListBox>(chooser,"ProjectClipChoices").Items.Count);
+        Assert.False(Find<Button>(chooser,"ProjectClipPrevious").IsEnabled);Assert.False(Find<Button>(chooser,"ProjectClipNext").IsEnabled);
+        Assert.StartsWith("1–3 of 3",Find<TextBlock>(chooser,"ProjectClipChooserStatus").Text);
+    });
+
+    [Fact]
+    public Task Search_changes_invalidate_selection_and_ignore_late_results_then_clear_search()=>NativeOverlayTests.Sta(async()=>{
+        var pending=new TaskCompletionSource<LibraryPageDto>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests=new List<LibraryPageQuery>();
+        var chooser=Chooser((q,_)=>{
+            requests.Add(q);return requests.Count==2?pending.Task:Task.FromResult(new LibraryPageDto(1,1,[Clip(1)]));
+        });
+        var list=Find<ListBox>(chooser,"ProjectClipChoices");var search=Find<TextBox>(chooser,"ProjectClipSearch");
+        list.SelectedIndex=0;search.Text="old";
+        Assert.Empty(list.Items);Assert.False(Find<Button>(chooser,"ProjectAddChosenClips").IsEnabled);
+        Click(chooser,"ProjectClipFind");Assert.False(search.IsEnabled);Assert.False(list.IsEnabled);
+        Assert.Contains("Reading",Find<TextBlock>(chooser,"ProjectClipChooserStatus").Text);
+        Click(chooser,"ProjectClipFind");Assert.Equal(2,requests.Count);
+        search.Text="new";pending.SetResult(new LibraryPageDto(1,1,[Clip(99)]));
+        await WaitFor(()=>search.IsEnabled);Assert.Empty(list.Items);
+        Assert.Contains("Search changed",Find<TextBlock>(chooser,"ProjectClipChooserStatus").Text);
+        Click(chooser,"ProjectClipFind");await WaitFor(()=>search.IsEnabled);
+        Assert.Single(list.Items);Assert.Equal("new",requests[^1].Query);
+        Click(chooser,"ProjectClipClearSearch");await WaitFor(()=>search.IsEnabled);
+        Assert.Equal("",search.Text);Assert.Equal("",requests[^1].Query);Assert.Equal(0,requests[^1].Offset);
+        Assert.False(Find<Button>(chooser,"ProjectClipClearSearch").IsEnabled);
+    });
+
+    [Fact]
+    public Task Load_errors_survive_project_runner_handling_and_clear_search_recovers_empty_results()=>NativeOverlayTests.Sta(async()=>{
+        bool fail=false;
+        async Task Run(Func<CancellationToken,Task> work){try{await work(default);}catch(IOException){}}
+        var chooser=Chooser((q,_)=>{
+            if(fail)throw new IOException("Fixture unavailable");
+            return Task.FromResult(new LibraryPageDto(1,q.Query.Length==0?1:0,q.Query.Length==0?[Clip(1)]:[]));
+        },run:Run);
+        var list=Find<ListBox>(chooser,"ProjectClipChoices");var search=Find<TextBox>(chooser,"ProjectClipSearch");
+        list.SelectedIndex=0;fail=true;Click(chooser,"ProjectClipFind");await WaitFor(()=>search.IsEnabled);
+        Assert.Empty(list.Items);Assert.Contains("Could not read",Find<TextBlock>(chooser,"ProjectClipChooserStatus").Text);
+        Assert.False(Find<Button>(chooser,"ProjectAddChosenClips").IsEnabled);
+        Assert.False(Find<Button>(chooser,"ProjectClipNext").IsEnabled);
+        fail=false;search.Text="missing";Click(chooser,"ProjectClipFind");await WaitFor(()=>search.IsEnabled);
+        Assert.Empty(list.Items);Assert.Contains("No matching",Find<TextBlock>(chooser,"ProjectClipChooserStatus").Text);
+        Click(chooser,"ProjectClipClearSearch");await WaitFor(()=>search.IsEnabled);Assert.Single(list.Items);
+    });
+
+    [Fact]
+    public Task Add_uses_exact_ids_in_display_order_reports_actual_count_and_blocks_reentry()=>NativeOverlayTests.Sta(async()=>{
+        string[]? added=null;int calls=0;
+        var pending=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var chooser=Chooser((_,_)=>Task.FromResult(new LibraryPageDto(1,3,[Clip(3),Clip(1),Clip(2)])),(ids,_)=>{
+            added=ids;calls++;return pending.Task;
+        });
+        var list=Find<ListBox>(chooser,"ProjectClipChoices");
+        list.SelectedItems.Add(list.Items[2]);list.SelectedItems.Add(list.Items[0]);
+        Assert.Contains("2 clips selected",Find<TextBlock>(chooser,"ProjectClipSelectionStatus").Text);
+        Click(chooser,"ProjectAddChosenClips");Assert.Equal(new[]{"source-3","source-2"},added);
+        Assert.False(list.IsEnabled);Assert.False(Find<Button>(chooser,"ProjectAddChosenClips").IsEnabled);
+        Click(chooser,"ProjectAddChosenClips");Assert.Equal(1,calls);
+        pending.SetResult(1);await WaitFor(()=>list.IsEnabled);
+        Assert.Empty(list.SelectedItems);Assert.Contains("1 clips added",Find<TextBlock>(chooser,"ProjectClipChooserStatus").Text);
+        Click(chooser,"ProjectClipSelectPage");Assert.Equal(3,list.SelectedItems.Count);
+        Click(chooser,"ProjectClipClearSelection");Assert.Empty(list.SelectedItems);
+    });
+
+    [Fact]
+    public Task Add_failure_does_not_claim_success_when_project_runner_handles_error()=>NativeOverlayTests.Sta(async()=>{
+        async Task Run(Func<CancellationToken,Task> work){try{await work(default);}catch(IOException){}}
+        var chooser=Chooser((_,_)=>Task.FromResult(new LibraryPageDto(1,1,[Clip(1)])),
+            (_,_)=>throw new IOException("Fixture partial add"),Run);
+        var list=Find<ListBox>(chooser,"ProjectClipChoices");list.SelectedIndex=0;Click(chooser,"ProjectAddChosenClips");
+        await WaitFor(()=>list.IsEnabled);
+        Assert.Contains("Add incomplete",Find<TextBlock>(chooser,"ProjectClipChooserStatus").Text);
+        Assert.DoesNotContain("clips added",Find<TextBlock>(chooser,"ProjectClipChooserStatus").Text);
+    });
+
+    [Theory]
+    [InlineData(240)]
+    [InlineData(920)]
+    public Task Rows_fit_narrow_and_wide_layout_with_long_names_metadata_and_theme_tokens(double width)=>NativeOverlayTests.Sta(()=>{
+        string title=new('W',180);
+        var chooser=Chooser((_,_)=>Task.FromResult(new LibraryPageDto(1,2,[Clip(1,title),Clip(2,"",double.NaN) with{Game="",CapturedAt=""}])));
+        chooser.Resources["Fg1"]=Brushes.Black;chooser.Resources["Fg2"]=Brushes.DarkSlateGray;
+        chooser.Resources["Sunken"]=Brushes.White;chooser.Resources["AccentTint"]=Brushes.LightBlue;
+        var list=Find<ListBox>(chooser,"ProjectClipChoices");Arrange(chooser,width);
+        var row=Assert.IsType<ListBoxItem>(list.ItemContainerGenerator.ContainerFromIndex(0));
+        Assert.Contains(title,AutomationProperties.GetName(row));Assert.Contains("Fixture game",AutomationProperties.GetName(row));
+        Assert.Contains("1:05",AutomationProperties.GetName(row));
+        var other=Assert.IsType<ListBoxItem>(list.ItemContainerGenerator.ContainerFromIndex(1));
+        Assert.Contains("Untitled clip",AutomationProperties.GetName(other));Assert.Contains("Unknown game",AutomationProperties.GetName(other));
+        Assert.Contains("Date unavailable",AutomationProperties.GetName(other));Assert.Contains("Duration unavailable",AutomationProperties.GetName(other));
+        Assert.Same(Brushes.White,row.Background);row.IsSelected=true;Assert.Same(Brushes.LightBlue,row.Background);
+        var texts=Children<TextBlock>(row).ToArray();Assert.Contains(texts,t=>t.Text==title&&t.TextTrimming==TextTrimming.CharacterEllipsis);
+        Assert.All(texts,t=>Assert.True(t.ActualWidth<=list.ActualWidth));
+        Assert.True(Find<TextBox>(chooser,"ProjectClipSearch").ActualWidth<=width);
+        Assert.Equal(ScrollBarVisibility.Disabled,ScrollViewer.GetHorizontalScrollBarVisibility(list));
+        var keyboard=new KeyEventArgs(Keyboard.PrimaryDevice,new DetachedKeySource(),0,Key.Space);
+        // Raise a routed key on the row; no physical input or application window.
+        keyboard.RoutedEvent=Keyboard.PreviewKeyDownEvent;row.RaiseEvent(keyboard);
+        Assert.True(keyboard.Handled);Assert.False(row.IsSelected);
+        return Task.CompletedTask;
+    });
 
     [Fact]
     public Task Browse_existing_project_search_add_and_reorder_real_media_without_leaving_project()=>NativeOverlayTests.Sta(async()=>{
@@ -349,13 +517,44 @@ public sealed class NativeProjectClipChooserTests
             await WaitFor(()=>{Arrange();return Children<TextBox>(rootView).Any(x=>AutomationProperties.GetAutomationId(x)=="GalleryTagSearch");});
             Find<TextBox>(rootView,"GalleryTagSearch").Text=suffix;Arrange();
             Check("GalleryTagChoice:"+ta.Id,true);Check("GalleryTagChoice:"+tb.Id,true);
+            Assert.Equal("2 tag(s) selected",Find<TextBlock>(rootView,"GalleryTagSelectedCount").Text);
+            var tagSearch=Find<TextBox>(rootView,"GalleryTagSearch");
+            tagSearch.Text="no-label-in-this-fixture";Arrange();
+            Assert.Empty(Children<CheckBox>(rootView).Where(x=>AutomationProperties.GetAutomationId(x).StartsWith("GalleryTagChoice:")));
+            Assert.Equal("2 tag(s) selected",Find<TextBlock>(rootView,"GalleryTagSelectedCount").Text);
+            tagSearch.Text=suffix;Arrange();
+            Assert.True(Find<CheckBox>(rootView,"GalleryTagChoice:"+ta.Id).IsChecked);
+            Assert.True(Find<CheckBox>(rootView,"GalleryTagChoice:"+tb.Id).IsChecked);
+            foreach(var size in new[]{(650d,420d),(1100d,600d)})
+            {
+                rootView.Measure(new Size(size.Item1,size.Item2));rootView.Arrange(new Rect(0,0,size.Item1,size.Item2));rootView.UpdateLayout();
+                var header=Find<StackPanel>(rootView,"GalleryTagFilterHeader");
+                var footer=Find<Border>(rootView,"GalleryTagFilterFooter");
+                var scroll=Find<ScrollViewer>(rootView,"GalleryTagFilterBody");
+                var apply=Find<Button>(rootView,"GalleryApplyTags");
+                Rect Bounds(FrameworkElement element)=>element.TransformToAncestor(rootView).TransformBounds(new Rect(0,0,element.ActualWidth,element.ActualHeight));
+                var headerBounds=Bounds(header);var footerBounds=Bounds(footer);var actionBounds=Bounds(apply);
+                Assert.True(headerBounds.Height>0&&footerBounds.Height>0&&scroll.ActualHeight>0);
+                Assert.True(footerBounds.Contains(actionBounds.TopLeft)&&footerBounds.Contains(actionBounds.BottomRight));
+                Assert.InRange(footerBounds.Bottom,0,size.Item2-23);
+                if(size.Item2==420)
+                {
+                    Assert.True(scroll.ScrollableHeight>0);scroll.ScrollToEnd();rootView.UpdateLayout();
+                    Assert.True(scroll.VerticalOffset>0);
+                    Assert.InRange(Math.Abs(Bounds(header).Y-headerBounds.Y),0,.1);
+                    Assert.InRange(Math.Abs(Bounds(footer).Y-footerBounds.Y),0,.1);
+                }
+            }
+            Arrange();
             Click(rootView,"GalleryApplyTags");
             await WaitFor(()=>Snapshot().Tags.Length==2&&Displayed().Length==0&&
                 !(bool)typeof(NativeWindow).GetField("loading",flags)!.GetValue(window)!);
             Assert.Empty(await Matching());Arrange();
             Assert.Same(filterButton,Find<Button>(rootView,"GalleryTagFilter"));
             pending=Invoke("ShowGalleryTagFilterAsync");await Open(pending,"GalleryTagSearch");
-            Check("GalleryTagMatchAll",false);Click(rootView,"GalleryApplyTags");await pending.WaitAsync(TimeSpan.FromSeconds(8));
+            Check("GalleryTagMatchAll",false);
+            Assert.Contains("at least one selected tag",Find<TextBlock>(rootView,"GalleryTagMatchMeaning").Text);
+            Click(rootView,"GalleryApplyTags");await pending.WaitAsync(TimeSpan.FromSeconds(8));
             Assert.Equal(new[]{ca.IndexId!.Value,cb.IndexId!.Value}.Order(),await Matching());
             Assert.Equal(new[]{ca.IndexId!.Value,cb.IndexId!.Value}.Order(),Displayed().Select(x=>x.IndexId!.Value).Order());
             // Exercise the production offset correction with the same frozen

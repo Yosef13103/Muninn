@@ -29,3 +29,6 @@ openWakeWord license question is settled.
 `tests/QuickClip.Tests/VoiceFixtureTests.cs` is adapted from Kairos 1.1.2's voice tests (GPL-2.0-or-later,
 used under GPL-3.0). Its opt-in fixtures, Kairos's synthetic Windows text-to-speech WAVs, are not in this
 repository; they are read from a local folder and accepted only with the sizes and SHA-256 hashes pinned there.
+
+### QRCoder
+Local QR encoding uses QRCoder 1.9.0 (MIT); see licenses/QRCoder-LICENSE.txt. No external QR service.

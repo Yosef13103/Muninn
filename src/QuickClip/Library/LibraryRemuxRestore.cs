@@ -62,7 +62,7 @@ internal sealed partial class LibraryIndex
     internal Task<RemuxRetained[]> RemuxInventoryAsync(AppSettings settings,CancellationToken token) =>
         Run(token,cancellation=>
         {
-            var journal=new ReplayStorageJournal(_database);
+            var journal=NewReplayJournal();
             // Report unresolved recovery, rather than hide the retained originals.
             try { journal.RecoverIfPending(); } catch(Exception ex) when(RemuxFailure(ex)) { }
             using var db=_database.Open();
@@ -132,6 +132,8 @@ internal sealed partial class LibraryIndex
                 """,("$op",Id(operation)),("$keep",keep),("$path",item.Original.Path),("$key",LibraryFiles.PathKey(item.Original.Path)),
                 ("$missing", (int)ClipAvailability.Missing),
                 ("$identity",stamp.Identity),("$created",stamp.Created),("$modified",stamp.Modified),("$bytes",stamp.Bytes),("$id",Id(item.ClipId)));
+            Execute(db, tx, "UPDATE physical_folder_tags SET current_path=$new WHERE clip_id=$id AND current_path=$old;",
+                ("$new", item.Original.Path), ("$id", Id(item.ClipId)), ("$old", item.Output.Path));
             // Keep the latest draft (including an explicit clear), while retaining the MP4 draft too.
             Execute(db,tx,$"DELETE FROM edit_drafts WHERE {MatchDraft};",DraftKey(stamp));
             Execute(db,tx,$"""

@@ -42,9 +42,10 @@ internal static class ClipSharing
     }
 
     internal static (Guid Id, Task<MediaJobView> Completion) SubmitShare(string clip, SharingProfile profile,
-        ExportRequest? edits, MediaJobs jobs, MediaSource? expected = null, Func<bool>? allowed = null, IReadOnlyList<MediaSource>? expectedSources = null, IReadOnlyList<MediaSource>? expectedSounds = null)
+        ExportRequest? edits, MediaJobs jobs, MediaSource? expected = null, Func<bool>? allowed = null, IReadOnlyList<MediaSource>? expectedSources = null, IReadOnlyList<MediaSource>? expectedSounds = null,
+        bool phoneCompatible = false)
     {
-        double limit = profile.LimitMB;
+        double limit = ShareDestinations.Limit(profile);
         bool motionBlur = AppSettings.Current.ShareMotionBlur;
             var physicalSources = MediaProcessing.Sources(clip, expectedSounds==null?edits?.Tracks:null);
             if ((expected != null && physicalSources[0] != expected) ||
@@ -87,16 +88,22 @@ internal static class ClipSharing
                                 ? await MediaInfo.ProbeAsync(prepared?.Path ?? clip, ct, localOnly: true)
                                 : edits.Media;
                             var plan = edits == null
-                                ? ShareCopy.Plan(physical, staging, encoder, limit, motionBlur: motionBlur)
+                                ? ShareCopy.Plan(physical, staging, encoder, limit, motionBlur: motionBlur,
+                                    phoneCompatible: phoneCompatible)
                                 : ShareCopy.Plan((expectedSources != null && prepared != null
                                     ? EditorExportService.RemapMaterialized(edits, physical) : edits) with { Media = physical, OutputPath = staging,
-                                    VideoMode = prepared != null ? VideoMode.Encode : edits.VideoMode },
+                                    VideoMode = prepared != null ? VideoMode.Encode : edits.VideoMode,
+                                    PhoneCompatible = phoneCompatible },
                                     encoder, limit, allowCopy: true, motionBlur);
-                            long ceiling = TargetSizeExport.Ceiling(plan, limit);
+                            double effectiveLimit=profile.Destination==ShareDestination.X?Math.Min(limit,plan.Duration*24/8):limit;
+                            if(effectiveLimit<limit)plan=TargetSizeExport.Plan(plan,effectiveLimit,adaptive:true);
+                            plan=ShareDestinations.Constrain(plan,profile);if(profile.Destination!=ShareDestination.Local)plan=TargetSizeExport.Plan(plan,effectiveLimit,adaptive:true);
+                            long ceiling = TargetSizeExport.Ceiling(plan, effectiveLimit);
                             MediaProcessing.CheckFreeSpace(dir, ceiling);
                             await TargetSizeExport.RunAsync(plan, ceiling, "libx264",
                                 new ProgressCallback<(int Attempt, double Progress)>(p => job.Progress(p.Attempt, p.Progress)),
                                 job.Validating, ct, job);
+                            if(profile.Destination!=ShareDestination.Local)ShareDestinations.Verify(await MediaInfo.ProbeAsync(staging,ct,localOnly:true),profile);
                         }, ct);
                         RecordRetention(published, publishedByJob: true);
                         return published;

@@ -11,30 +11,19 @@ namespace QuickClip.NativeUi;
 /// recorder. Isolated and inactive status remains noninteractive.</summary>
 internal sealed class NativeCaptureStatus:Border
 {
-    private Action? previewAction, hoverAction;
-    private readonly System.Windows.Threading.DispatcherTimer hoverTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
-    internal bool HoverPending => hoverTimer.IsEnabled;
-    internal static TimeSpan HoverDelay => TimeSpan.FromMilliseconds(1500);
+    private Action? previewAction;
+    private string resourceDescription="Resource measurements unavailable";
     internal NativeCaptureStatus()
     {
         AutomationProperties.SetAutomationId(this,"CaptureStatus");
         AutomationProperties.SetLiveSetting(this,AutomationLiveSetting.Polite);
-        hoverTimer.Tick += (_, _) =>
-        {
-            hoverTimer.Stop();
-            if (IsMouseOver && IsVisible && IsEnabled) hoverAction?.Invoke();
-        };
-        MouseEnter += (_, _) => { if (hoverAction != null) { hoverTimer.Stop(); hoverTimer.Start(); } };
-        MouseLeave += (_, _) => hoverTimer.Stop();
-        Unloaded += (_, _) => hoverTimer.Stop();
-        IsVisibleChanged += (_, _) => { if (!IsVisible) hoverTimer.Stop(); };
+
     }
-    internal void SetPreviewAction(Action? action, Action? hover = null)
+    internal void SetPreviewAction(Action? action)
     {
         bool wasInteractive=previewAction!=null;
         previewAction=action;
-        hoverAction=action==null?null:hover;
-        if (hoverAction==null) hoverTimer.Stop();
+
         bool interactive=action!=null;
         if(wasInteractive==interactive)return;
         Focusable=interactive;
@@ -49,18 +38,29 @@ internal sealed class NativeCaptureStatus:Border
         var before=AutomationProperties.GetName(this);
         if(before==description)return;
         AutomationProperties.SetName(this,description);
-        ToolTip=description;
+        RefreshToolTip();
         if(UIElementAutomationPeer.FromElement(this) is {} peer)
         {
             peer.RaisePropertyChangedEvent(AutomationElementIdentifiers.NameProperty,before,description);
             peer.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         }
     }
+    internal void SetResourceDescription(string description)
+    {
+        if(resourceDescription==description)return;
+        resourceDescription=description;
+        RefreshToolTip();
+    }
+    private void RefreshToolTip()
+    {
+        var description=AutomationProperties.GetName(this);
+        ToolTip=string.IsNullOrWhiteSpace(description)?resourceDescription:description+"\n"+resourceDescription;
+    }
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
         if(previewAction==null)return;
-        hoverTimer.Stop();Focus();CaptureMouse();e.Handled=true;
+        Focus();CaptureMouse();e.Handled=true;
     }
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
@@ -73,7 +73,7 @@ internal sealed class NativeCaptureStatus:Border
     {
         base.OnKeyDown(e);
         if(previewAction!=null && !e.IsRepeat && (e.Key==Key.Enter||e.Key==Key.Space))
-        {hoverTimer.Stop();e.Handled=true;previewAction();}
+        {e.Handled=true;previewAction();}
     }
     protected override AutomationPeer OnCreateAutomationPeer()=>new StatusPeer(this);
     private sealed class StatusPeer(NativeCaptureStatus owner):FrameworkElementAutomationPeer(owner),IInvokeProvider

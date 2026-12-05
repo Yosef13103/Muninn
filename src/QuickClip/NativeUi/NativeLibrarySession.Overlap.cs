@@ -36,6 +36,11 @@ internal sealed partial class NativeLibrarySession
 
     internal Task<NativeReplayOverlapWorkflow.Review> ReviewOverlapsAsync(string[]? ids,CancellationToken ct)=>
         ReadAsync(()=>OverlapWorkflow().ReviewAsync(ids,ct),ct);
+    internal Task<LibraryIndex.OriginalCleanup> PurgeCombinedOriginalsAsync(Guid id,CancellationToken ct)=>
+        RunMutationAsync(async ()=>{
+            try{return await PersonalLibrary.Current.PurgeCombinedOriginalsAsync(id,ct).ConfigureAwait(false);}
+            finally{Library.Invalidate();Published?.Invoke();}
+        },ct);
     internal Task<LibraryIndex.CombinedSummary[]> CombinedSummariesAsync(CancellationToken ct)=>
         ReadAsync(()=>PersonalLibrary.Current.ReadCombinedSummariesAsync(ct),ct);
     /// <summary>The current opaque card of a combined result, or null once it is no longer visible.</summary>

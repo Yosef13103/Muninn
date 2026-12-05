@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 // Compiled into QuickClip and, as a linked file, into QuickClip.ObsHost: the owner admits a target before it asks,
 // and the host admits it again in its own process and keeps re-checking it, so neither side trusts the other's
 // snapshot. Nothing here captures: it only decides whether one exact window of one exact process lifetime may be
-// named to the host. Stock win-capture 32.2.2 is not loaded (see P4/P17 evidence), so a held target has no source.
+// named to the host. Bundled win-capture runs behind the same target lifetime checks.
 // Kairos (2df7237c) has no counterpart: it runs libobs in-process and names game windows by OBS "window" strings,
 // so this protocol is QuickClip's own; its stock source wiring is reused from Kairos in the later capture slice.
 namespace QuickClip.Recording.Obs;
@@ -139,12 +139,9 @@ internal sealed class ObsTargetControl(bool enabled, IWindowTargetProbe probe, I
     internal const string Release = "untarget";
     internal const string HeldDetail = "source=none capture-module=blocked";
     internal const string CaptureHeldDetail = "source=game capture-module=loaded";
-    private const int MaxDiscarded = 64;
-
-    private readonly Queue<ObsGameTarget> _discardOrder = new();
     private readonly HashSet<ObsGameTarget> _discarded = [];
     private ObsGameTarget? _held;
-    private IWindowWatch? _watch;
+    private CaptureAdmission? _admission;
     private IObsTargetCapture? _capture;
     private long _heldSeq, _lastSeq;
 
@@ -176,27 +173,21 @@ internal sealed class ObsTargetControl(bool enabled, IWindowTargetProbe probe, I
         if (verdict != TargetVerdict.Admitted) return Reply("target-refused", seq, ObsTargetAdmission.Name(verdict));
         IWindowWatch? watch = watcher.Watch(target);
         if (watch is null) return Reply("target-refused", seq, "unwatched");
-        // Re-admitted after the watch is in place, so a destroy after this check cannot go unseen.
-        verdict = watch.Ended ? TargetVerdict.NoWindow : ObsTargetAdmission.Evaluate(target, probe, selfPid);
-        if (verdict != TargetVerdict.Admitted)
-        {
-            watch.Dispose();
-            return Reply("target-refused", seq, ObsTargetAdmission.Name(verdict));
-        }
-        // Keep the watch alive until after the capture has been torn down. Re-check admission
-        // before and after the factory; a failed acquisition cannot acknowledge ownership.
-        bool StillAdmitted() => !watch.Ended && ObsTargetAdmission.Evaluate(target, probe, selfPid) == TargetVerdict.Admitted;
+        var admission = new CaptureAdmission(target, watch, probe, selfPid);
         IObsTargetCapture? capture = null;
         bool transferred = false;
         try
         {
+            verdict = admission.CheckLifetime();
+            if (verdict != TargetVerdict.Admitted)
+                return Reply("target-refused", seq, ObsTargetAdmission.Name(verdict));
             if (createCapture is not null)
             {
-                capture = createCapture(target, StillAdmitted);
-                if (capture is null || !capture.IsValid || !StillAdmitted())
+                capture = createCapture(target, admission.IsCurrent);
+                if (capture is null || !capture.IsValid || !admission.IsCurrent())
                     return Reply("target-refused", seq, "source-unavailable");
             }
-            (_held, _heldSeq, _watch, _capture) = (target, seq, watch, capture);
+            (_held, _heldSeq, _admission, _capture) = (target, seq, admission, capture);
             transferred = true;
             return Reply("target-held", seq, capture is null ? HeldDetail : CaptureHeldDetail);
         }
@@ -204,8 +195,7 @@ internal sealed class ObsTargetControl(bool enabled, IWindowTargetProbe probe, I
         {
             if (!transferred)
             {
-                try { capture?.Dispose(); }
-                finally { watch.Dispose(); }
+                EndCapture(target, admission, capture);
             }
         }
     }
@@ -215,10 +205,10 @@ internal sealed class ObsTargetControl(bool enabled, IWindowTargetProbe probe, I
     {
         if (_held is not ObsGameTarget held) return null;
         string reason;
-        if (_watch!.Ended) reason = "window-destroyed";
+        if (_admission!.Watch.Ended) reason = "window-destroyed";
         else
         {
-            TargetVerdict verdict = ObsTargetAdmission.Evaluate(held, probe, selfPid);
+            TargetVerdict verdict = _admission.CheckLifetime();
             if (verdict == TargetVerdict.Admitted)
             {
                 if (_capture is null || _capture.IsValid) return null;
@@ -227,12 +217,8 @@ internal sealed class ObsTargetControl(bool enabled, IWindowTargetProbe probe, I
             else reason = ObsTargetAdmission.Name(verdict);
         }
         long seq = _heldSeq;
+        _discarded.Add(held);
         Drop();
-        if (_discarded.Add(held))
-        {
-            _discardOrder.Enqueue(held);
-            if (_discardOrder.Count > MaxDiscarded) _discarded.Remove(_discardOrder.Dequeue());
-        }
         return Reply("target-revoked", seq, reason);
     }
 
@@ -247,11 +233,50 @@ internal sealed class ObsTargetControl(bool enabled, IWindowTargetProbe probe, I
 
     private void Drop()
     {
+        if (_held is not ObsGameTarget target) return;
+        var admission = _admission!;
         var capture = _capture;
-        var watch = _watch;
-        (_held, _heldSeq, _watch, _capture) = (null, 0, null, null);
+        (_held, _heldSeq, _admission, _capture) = (null, 0, null, null);
+        EndCapture(target, admission, capture);
+    }
+
+    private void EndCapture(ObsGameTarget target, CaptureAdmission admission, IObsTargetCapture? capture)
+    {
+        admission.Revoke();
         try { capture?.Dispose(); }
-        finally { watch?.Dispose(); }
+        finally
+        {
+            try
+            {
+                if (admission.CheckLifetime() != TargetVerdict.Admitted) _discarded.Add(target);
+            }
+            finally { admission.Watch.Dispose(); }
+        }
+    }
+
+    // This latch retires a managed admission. An asynchronous window watch cannot
+    // make a later OBS selector lookup atomic with the window lifetime check.
+    private sealed class CaptureAdmission(ObsGameTarget target, IWindowWatch watch, IWindowTargetProbe probe, uint selfPid)
+    {
+        private int _revoked;
+        private int _lifetimeFailure;
+        internal IWindowWatch Watch => watch;
+
+        internal TargetVerdict CheckLifetime()
+        {
+            int failed = Volatile.Read(ref _lifetimeFailure);
+            if (failed != 0) return (TargetVerdict)failed;
+            TargetVerdict verdict = watch.Ended ? TargetVerdict.NoWindow : ObsTargetAdmission.Evaluate(target, probe, selfPid);
+            if (watch.Ended) verdict = TargetVerdict.NoWindow;
+            if (verdict != TargetVerdict.Admitted)
+                Interlocked.CompareExchange(ref _lifetimeFailure, (int)verdict, 0);
+            return (TargetVerdict)Volatile.Read(ref _lifetimeFailure);
+        }
+
+        internal bool IsCurrent() => Volatile.Read(ref _revoked) == 0 &&
+            CheckLifetime() == TargetVerdict.Admitted && Volatile.Read(ref _revoked) == 0;
+
+        internal void Revoke() => Volatile.Write(ref _revoked, 1);
     }
 
     private static string Reply(string kind, long seq, string detail) => string.Create(CultureInfo.InvariantCulture, $"{kind} seq={seq} {detail}");

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using QuickClip.Recording.Companion;
 
 namespace QuickClip.Recording;
@@ -8,12 +9,15 @@ internal static partial class CaptureEngine
 {
     internal enum MonitorBackend { Automatic, DesktopDuplication, GraphicsCapture, MonitorOnlyDuplication, MonitorOnlyGraphics, DiscordDwmMirror, GameWindowGraphics, GameDisplayFallback, ObsGame }
     internal enum VideoLoss { None, Interrupted, WindowChanged, WindowMinimized, WindowOccluded, WindowHidden }
-    internal readonly record struct StartResult(string? Error, bool WindowUnavailable = false, bool MonitorUnavailable = false)
+    internal readonly record struct StartResult(string? Error, bool WindowUnavailable = false,
+        bool MonitorUnavailable = false, bool ObsUnavailable = false)
     {
         // Native -1/-2 mean item-only refusal and no adopted graph; neither
         // arbitrary graph errors nor a contradictory success can authorize fallback.
         internal bool WindowRefusedAndReleased => !string.IsNullOrWhiteSpace(Error) && WindowUnavailable && !MonitorUnavailable;
         internal bool MonitorRefusedAndReleased => !string.IsNullOrWhiteSpace(Error) && MonitorUnavailable && !WindowUnavailable;
+        internal bool ObsRefusedAndReleased =>
+            !string.IsNullOrWhiteSpace(Error) && ObsUnavailable && !WindowUnavailable && !MonitorUnavailable;
     }
     internal enum NvencSpeed { BalancedP4, FasterP3, FastestP2 }
     [StructLayout(LayoutKind.Sequential)]
@@ -35,6 +39,85 @@ internal static partial class CaptureEngine
 
     [StructLayout(LayoutKind.Sequential)]
     internal readonly record struct DiscordTile(int Left, int Top, int Right, int Bottom);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct ObsNtGrantV1(uint ProducerPid, ulong ProducerCreated,
+        GameWindow Window, uint AdapterLow, int AdapterHigh, uint Width, uint Height);
+
+    // Native duplicates the transferred handles synchronously. The broker owns the capability
+    // for the capture session and may revoke it even while startup is in progress.
+    internal sealed class ObsNtCapability : IDisposable
+    {
+        private sealed class LeaseHandle : SafeHandleZeroOrMinusOneIsInvalid
+        {
+            internal LeaseHandle() : base(true) { }
+            internal void Adopt(IntPtr value) => SetHandle(value);
+
+            protected override bool ReleaseHandle()
+            {
+                qc_obs_nt_release_v1(handle);
+                return true;
+            }
+        }
+
+        private readonly LeaseHandle _lease;
+        internal SafeHandle Handle => _lease;
+        private ObsNtCapability(LeaseHandle lease) => _lease = lease;
+
+        internal static ObsNtCapability? TryCreate(SafeHandle producer, uint producerPid, ulong producerCreated,
+            SafeHandle source, WindowOwner window, SafeHandle resource, SafeWaitHandle revoked,
+            string displayDevice, string displayIdentity, uint adapterLow, int adapterHigh, uint width, uint height,
+            ulong capturedAtMs, IReadOnlyList<CaptureDisplay>? displays = null)
+        {
+            if (producer.IsClosed || source.IsClosed || resource.IsClosed || revoked.IsClosed ||
+                producer.IsInvalid || source.IsInvalid || resource.IsInvalid || revoked.IsInvalid) return null;
+            var grant = new ObsNtGrantV1(producerPid, producerCreated,
+                new(window.Handle, window.ThreadId, window.ProcessId, window.Started),
+                adapterLow, adapterHigh, width, height);
+            // Allocate the owner before acquiring the native capability.
+            var owner = new ObsNtCapability(new LeaseHandle());
+            try
+            {
+                IntPtr value;
+                if (displays is null)
+                    value = qc_obs_nt_create_v2(producer, source, resource, revoked,
+                        in grant, displayDevice, displayIdentity, capturedAtMs);
+                else
+                {
+                    if (displays.Count is < 1 or > 64) return null;
+                    value = qc_obs_nt_create_v3(producer, source, resource, revoked, in grant,
+                        displayDevice, displayIdentity, capturedAtMs,
+                        displays.SelectMany(d => new[] { d.Device, d.Identity }).ToArray(), displays.Count);
+                }
+                if (value == IntPtr.Zero) return null;
+                owner._lease.Adopt(value);
+                return owner;
+            }
+            catch (EntryPointNotFoundException) { return null; }
+            catch (DllNotFoundException) { return null; }
+            catch (ObjectDisposedException) { return null; }
+        }
+
+        internal bool Refresh(ulong capturedAtMs)
+        {
+            try { return qc_obs_nt_refresh_v2(_lease, capturedAtMs) != 0; }
+            catch (EntryPointNotFoundException) { return false; }
+            catch (ObjectDisposedException) { return false; }
+        }
+
+        internal void Revoke()
+        {
+            if (_lease.IsClosed) return;
+            try { qc_obs_nt_revoke_v1(_lease); }
+            catch (ObjectDisposedException) { }
+        }
+
+        public void Dispose()
+        {
+            Revoke();
+            _lease.Dispose();
+        }
+    }
 
     private const string Dll = "QuickClipCapture.dll";
 
@@ -190,7 +273,7 @@ internal static partial class CaptureEngine
         VideoOptions video, string? displayIdentity, WindowOwner? game, DiscordGroupDecision? companion,
         DiscordCompositionOptions? composition = null, long discordGrantUntil = 0,
         Func<WindowOwner, IntPtr>? discordMonitor = null, Obs.ObsTrialSession? obsTrial = null,
-        IReadOnlyList<CaptureDisplay>? obsDisplays = null)
+        IReadOnlyList<CaptureDisplay>? obsDisplays = null, ObsNtCapability? obsNt = null)
     {
         var strings = new List<IntPtr>();
         IntPtr Uni(string? s) { var p = s == null ? IntPtr.Zero : Marshal.StringToHGlobalUni(s); strings.Add(p); return p; }
@@ -238,18 +321,23 @@ internal static partial class CaptureEngine
             if (companion != null && (game != null || displayIdentity != null || discordMonitor == null || !ValidDiscordGroup(companion)))
                 return new("The authorized companion window group is unavailable.");
             composition ??= DiscordCompositionOptions.Default;
-            if((video.Backend==MonitorBackend.ObsGame)!=(obsTrial is not null) ||
-                (obsTrial is not null && (game is null || companion is not null || displayIdentity is null)))
+            bool hasObs = obsTrial is not null || obsNt is not null;
+            if ((video.Backend == MonitorBackend.ObsGame) != hasObs || (obsTrial is not null && obsNt is not null) ||
+                (hasObs && (game is null || companion is not null || displayIdentity is null)))
                 return new("Invalid private OBS game capture authorization.");
             CaptureDisplay[] grants = obsTrial is null ? [] : obsDisplays?.ToArray() ?? [new CaptureDisplay(monitorDevice, displayIdentity!)];
             if (obsTrial is not null && (grants.Length is < 1 or > 64 || !grants.Any(g =>
                 string.Equals(g.Device, monitorDevice, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(g.Identity, displayIdentity, StringComparison.OrdinalIgnoreCase))))
                 return new("The OBS game's initial display is not authorized.");
-            int started = obsTrial is not null && game is { } obsOwner
-                ? qc_start_obs_game_v2(ref config,tracks,count,ref video,displayIdentity!,
+            int started = obsNt is not null && game is { } ntOwner
+                ? qc_start_obs_nt_v1(ref config, tracks, count, ref video, displayIdentity!,
+                    new(ntOwner.Handle, ntOwner.ThreadId, ntOwner.ProcessId, ntOwner.Started),
+                    obsNt.Handle, error, error.Length)
+                : obsTrial is not null && game is { } obsOwner
+                ? qc_start_obs_game_v3(ref config, tracks, count, ref video, displayIdentity!,
                     new GameWindow(obsOwner.Handle,obsOwner.ThreadId,obsOwner.ProcessId,obsOwner.Started),
-                    obsTrial.TextureHandle,obsTrial.HostPid,obsTrial.EventName,
+                    obsTrial.TextureHandle, obsTrial.HostProcess, obsTrial.HostCreated, obsTrial.Revocation,
                     UniArray(grants.SelectMany(g => new[] { g.Device, g.Identity })), grants.Length, error,error.Length)
                 : companion != null
                 ? qc_start_discord_group(ref config, tracks, count, ref video, DiscordWindows(companion, discordMonitor!),
@@ -261,6 +349,10 @@ internal static partial class CaptureEngine
                     new GameWindow(owner.Handle, owner.ThreadId, owner.ProcessId, owner.Started), error, error.Length)
                 : qc_start_with_display(ref config, tracks, count, ref video, displayIdentity, error, error.Length);
             return started > 0 ? default : new(new string(error).TrimEnd('\0'), started == -1, started == -2);
+        }
+        catch (ObjectDisposedException) when (obsNt is not null)
+        {
+            return new("OBS NT texture authorization was revoked.");
         }
         finally
         {
@@ -392,6 +484,9 @@ internal static partial class CaptureEngine
 
     internal static bool IsDiscordReplayEpochCurrent(ReplayPosition position) =>
         qc_is_discord_replay_epoch_current(position.Session, position.Source) != 0;
+
+    internal static ReplayPosition? GetReplayEpochPositionAt(long requestClockUs, out long sourceStartUs) =>
+        qc_get_replay_epoch_position_at(requestClockUs, out var position, out sourceStartUs) != 0 ? position : null;
 
     internal static ReplayPosition? GetReplayEpochStatus(out long sourceStartUs, out long retainedStartUs) =>
         qc_get_replay_epoch_status(out var position, out sourceStartUs, out retainedStartUs) != 0 ? position : null;
@@ -537,9 +632,36 @@ internal static partial class CaptureEngine
     [DllImport(Dll, CharSet = CharSet.Unicode)] private static extern int qc_start_with_source(ref Config config,
         [In] EndpointConfig[] endpoints, int count, ref VideoOptions video, string? displayIdentity, in GameWindow game,
         [Out] char[] error, int errorLength);
-    [DllImport(Dll, CharSet = CharSet.Unicode)] private static extern int qc_start_obs_game_v2(ref Config config,
+    [DllImport(Dll, CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern IntPtr qc_obs_nt_create_v2(SafeHandle producer, SafeHandle source, SafeHandle resource,
+        SafeWaitHandle revoked, in ObsNtGrantV1 grant, string displayDevice, string displayIdentity, ulong capturedAtMs);
+
+    [DllImport(Dll, CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern IntPtr qc_obs_nt_create_v3(SafeHandle producer, SafeHandle source, SafeHandle resource,
+        SafeWaitHandle revoked, in ObsNtGrantV1 grant, string displayDevice, string displayIdentity, ulong capturedAtMs,
+        [MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPWStr)] string[] displays, int displayCount);
+
+    [DllImport(Dll, ExactSpelling = true)]
+    private static extern int qc_obs_nt_refresh_v2(SafeHandle capability, ulong capturedAtMs);
+
+    [DllImport(Dll, ExactSpelling = true)]
+    private static extern void qc_obs_nt_revoke_v1(SafeHandle capability);
+
+    [DllImport(Dll, ExactSpelling = true)]
+    private static extern void qc_obs_nt_release_v1(IntPtr capability);
+
+    [DllImport(Dll, CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int qc_start_obs_nt_v1(ref Config config, [In] EndpointConfig[] endpoints, int count,
+        ref VideoOptions video, string displayIdentity, in GameWindow game, SafeHandle capability,
+        [Out] char[] error, int errorLength);
+
+    [DllImport(Dll, CharSet = CharSet.Unicode, ExactSpelling = true)]
+    internal static extern int qc_obs_display_adapter(string monitorDevice);
+    [DllImport(Dll, CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int qc_start_obs_game_v3(ref Config config,
         [In] EndpointConfig[] endpoints,int count,ref VideoOptions video,string displayIdentity,in GameWindow game,
-        uint obsTexture,uint obsPid,string obsRevoked,IntPtr obsDisplays,int obsDisplayCount,[Out] char[] error,int errorLength);
+        uint texture, SafeHandle host, ulong hostCreated, SafeHandle revoked, IntPtr displays, int displayCount,
+        [Out] char[] error, int errorLength);
     [DllImport(Dll)] private static extern int qc_video_source_lost();
     [DllImport(Dll)] private static extern int qc_has_video_output();
     [DllImport(Dll)] private static extern int qc_test_authorized_video_invalidation(int stall);
@@ -550,6 +672,7 @@ internal static partial class CaptureEngine
     [DllImport(Dll)] private static extern int qc_try_get_replay_memory_stats(out ReplayMemoryStats stats);
     [DllImport(Dll)] private static extern int qc_get_replay_position(out ReplayPosition position);
     [DllImport(Dll)] private static extern int qc_get_replay_epoch_position(out ReplayPosition position, out long sourceStartUs);
+    [DllImport(Dll)] private static extern int qc_get_replay_epoch_position_at(long requestClockUs, out ReplayPosition position, out long sourceStartUs);
     [DllImport(Dll)] private static extern int qc_is_discord_replay_epoch_current(long session, long source);
     [DllImport(Dll)] private static extern int qc_get_replay_epoch_status(out ReplayPosition position, out long sourceStartUs, out long retainedStartUs);
     [DllImport(Dll, CharSet = CharSet.Unicode)] private static extern int qc_save_replay_epoch_range_with_video(

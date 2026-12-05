@@ -8,6 +8,8 @@ using System.Runtime.InteropServices;
 
 namespace QuickClip.Tests;
 
+// The source reconciliation fixture temporarily replaces process-wide library settings.
+[Collection("Exclusive profile settings")]
 public sealed class BetaLibraryPresentationTests
 {
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
@@ -83,6 +85,33 @@ public sealed class BetaLibraryPresentationTests
         Assert.Equal(summary.NewBadgeIds.Order(),summary.NativeGames.SelectMany(g=>g.NewIds).Order());
         var page=await service.PageAsync(new(0,100,"",true,false),0,default);
         Assert.Equal("Alpha, Zeta",BetaLibraryPresentation.DateGames(page.Items));
+    }
+
+    [Fact]
+    public async Task Gallery_pages_order_recorded_endpoints_not_first_keyframes_and_keep_exact_ties_stable()
+    {
+        using var root=new Scratch("beta-endpoint-order-");
+        var start=new DateTimeOffset(2026,12,4,12,0,0,TimeSpan.Zero);
+        var session=Guid.NewGuid();
+        ClipItem Clip(string name,int startSeconds,double duration,Guid? recording,Guid id)
+        {
+            var path=Path.Combine(root.FullName,name+".mp4");
+            File.WriteAllBytes(path,[1,2,3]);
+            return new(new FileInfo(path),new ClipDetails(start.AddSeconds(startSeconds),"Game",name)
+                {RecordingSessionId=recording,IndexId=id},new ClipHeader(duration,null));
+        }
+        var later=Clip("later",0,65,session,Guid.NewGuid());
+        var earlier=Clip("earlier",5,40,session,Guid.NewGuid());
+        var tie=Clip("tie",0,65,session,Guid.Parse("00000000-0000-0000-0000-000000000001"));
+        var imported=Clip("import",30,3600,null,Guid.NewGuid());
+        ClipItem[] clips=[earlier,imported,tie,later];
+        var service=new LibraryPageService(_=>Task.FromResult(new LibrarySnapshot(clips,1)),()=>1,c=>MediaSource.Capture(c.Path),new SessionMediaRegistry(),()=>[root.FullName]);
+        var newest=(await service.PageAsync(new(0,100,"",true,false),0,default)).Items;
+        Assert.Equal(new[]{"later","tie","earlier","import"},newest.Select(c=>c.Title));
+        var oldest=(await service.PageAsync(new(0,100,"",false,false),0,default)).Items;
+        Assert.Equal(newest.Select(c=>c.Title).Reverse(),oldest.Select(c=>c.Title));
+        service.Invalidate();Array.Reverse(clips);
+        Assert.Equal(newest.Select(c=>c.Id),(await service.PageAsync(new(0,100,"",true,false),0,default)).Items.Select(c=>c.Id));
     }
 
     [Fact]

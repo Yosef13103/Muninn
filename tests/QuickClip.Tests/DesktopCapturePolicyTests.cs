@@ -19,6 +19,31 @@ public sealed class DesktopCapturePolicyTests
     }
 
     [Fact]
+    public void Persistent_intent_roundtrips_and_never_retargets_or_reuses_legacy_eligibility()
+    {
+        var a=new MonitorInfo("DISPLAY1","A",0,0,1280,720){CaptureIdentity="fixture-a"};
+        var b=new MonitorInfo("DISPLAY2","B",1280,0,1280,720){CaptureIdentity="fixture-b"};
+        var settings=AppSettings.Parse("{}");
+        settings.RecordingEnabled=true;
+        settings.AllowedRecordingDisplays=["fixture-a","fixture-b"];
+        Assert.Null(Recorder.PersistentDesktopTarget(settings,[a,b]));
+        Assert.True(settings.TrySave(desktopCaptureEnabled:true,persistentDesktopDisplay:"fixture-a"));
+        var reopened=AppSettings.Parse(settings.ToJson());
+        Assert.Equal(a,Recorder.PersistentDesktopTarget(reopened,[a,b]));
+        Assert.Null(Recorder.PersistentDesktopTarget(reopened,[b]));
+        reopened.AllowedRecordingDisplays=["fixture-b"];
+        Assert.Null(Recorder.PersistentDesktopTarget(reopened,[a,b]));
+        reopened.AllowedRecordingDisplays=["fixture-a","fixture-b"];
+        reopened.RecordingEnabled=false;
+        Assert.Null(Recorder.PersistentDesktopTarget(reopened,[a,b]));
+        Assert.True(reopened.PersistentDesktopEnabled);
+        reopened.RecordingEnabled=true;
+        Assert.Equal(a,Recorder.PersistentDesktopTarget(reopened,[a,b]));
+        Assert.True(reopened.TrySave(desktopCaptureEnabled:false,persistentDesktopDisplay:""));
+        Assert.Null(Recorder.PersistentDesktopTarget(AppSettings.Parse(reopened.ToJson()),[a,b]));
+    }
+
+    [Fact]
     public void Disable_revokes_old_consent_and_enable_requires_fresh_manual_request()
     {
         var settings=new AppSettings{RecordingEnabled=true,DiscordCaptureEnabled=true};

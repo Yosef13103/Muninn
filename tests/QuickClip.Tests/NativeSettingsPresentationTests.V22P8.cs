@@ -24,7 +24,7 @@ public sealed partial class NativeSettingsPresentationTests
         var expected = new List<string> {
             "Clipnotifications", "Windowsnotification", "Showanoticeingame",
             "PreviewConfiguredSaveFeedback", "Playasound", "Soundvolume",
-            "NotificationSoundSample", "AuditionDefaultSound", "AuditionCustomSound", "TestClipSound",
+            "NotificationSoundSample", "AuditionDefaultSound", "AuditionCustomSound",
             "Notifywhenreplayisenabled", "Notifywhengamerecordingstarts", "Notifywhenclipissaved",
             "Notifywhendesktoprecordingstarts", "Notifywhendesktoprecordingstops", "Notifyoncapturefailure",
             "Notifywhensaveisinactive", "SettingsUnavailable:Alertmeifrecordingstops",
@@ -52,7 +52,7 @@ public sealed partial class NativeSettingsPresentationTests
         var missing = expected.Where(id => !ids.Contains(id)).ToArray();
         Assert.True(missing.Length == 0, "Missing existing control IDs: " + string.Join(", ", missing));
         foreach (string id in new[] {"PreviewConfiguredSaveFeedback","AuditionDefaultSound","AuditionCustomSound",
-            "TestClipSound","PreviewRecordingIcons","PreviewCaptureHealthWarning","PreviewCompactBanner",
+            "PreviewRecordingIcons","PreviewCaptureHealthWarning","PreviewCompactBanner",
             "PreviewSavedBanner","PreviewSavedImage"})
         {
             var button = Find<Button>(view,id);

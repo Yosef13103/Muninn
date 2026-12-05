@@ -43,9 +43,9 @@ public partial class NativeWindow
             }
         }
         catch (OperationCanceledException) when (work.IsCancellationRequested) { }
-        catch (Exception ex)
+        catch (Exception)
         {
-            Log.Failure(DiagnosticCategory.Library,"Remux eligibility count unavailable",ex);
+            Log.Event(DiagnosticCategory.Library,"Remux eligibility count unavailable",DiagnosticSeverity.Warning);
             if(key==remuxCountKey)remuxCountKey=null;
         }
         finally
@@ -85,9 +85,9 @@ public partial class NativeWindow
             Auto(list,"RemuxEligibility","Verified remux eligibility");
             foreach(var candidate in plan.Eligible)
                 list.Items.Add(Row(System.IO.Path.GetFileName(candidate.Media.Source.Path),
-                    "Stream copy \u00b7 validated before replacement","\u2192 MP4","Ok"));
+                    candidate.Media.Source.Path+"\nDestination: "+candidate.Media.Destination+"\nStream copy · validated before replacement","→ MP4","Ok"));
             foreach(var rejected in plan.Rejected)
-                list.Items.Add(Row(System.IO.Path.GetFileName(rejected.Path),rejected.Reason,"Skipped","Fg3"));
+                list.Items.Add(Row(System.IO.Path.GetFileName(rejected.Path),rejected.Path+"\n"+rejected.Reason,"Skipped","Fg3"));
             body.Children.Add(list);
             var detail=T("Copy streams \u2192 validate duration, streams and packet counts \u2192 replace in place \u2192 retain the MKV for recovery. Titles, tags and bookmarks stay attached. No duplicate public files. Cancelling preserves completed changes.",12,"Fg2");
             detail.TextWrapping=TextWrapping.Wrap;detail.Margin=new Thickness(0,4,0,12);body.Children.Add(detail);
@@ -123,11 +123,12 @@ public partial class NativeWindow
         {
             var plan = await session.PlanRemuxAsync(ids, token);
             token.ThrowIfCancellationRequested();
-            string blocked = plan.Rejected.Length == 0 ? "" :
-                $" {plan.Rejected.Length:N0} MKV(s) blocked or unavailable. {plan.Rejected[0].Reason}";
             if (plan.Eligible.Length == 0)
             {
-                Notify("No eligible MKV clips found." + blocked);
+                Notify($"No eligible MKV clips found. {plan.Rejected.Length:N0} rejected during preflight.");
+                if (plan.Rejected.Length > 0 && !closed)
+                    await ShowRemuxResultsAsync(NativeLibrarySession.RemuxOutcome.Create(plan, [], false,
+                        PersonalLibrary.Current.RemuxRecoveryPending));
                 return false;
             }
             if (!await ConfirmRemuxPlanAsync(plan, scope)) return false;
@@ -135,13 +136,29 @@ public partial class NativeWindow
             SetRecoveryBusy(true);
             Notify("Remuxing and verifying clips...");
             var result = await session.RemuxAsync(plan, token);
-            var message = $"{result.Published:N0} clip(s) remuxed to MP4.";
-            if (result.Errors.Length > 0) message += $" {result.Errors.Length:N0} failed: {result.Errors[0]}";
-            if (result.Cancelled) message += " Cancelled; completed changes are retained.";
-            if (result.RecoveryPending) message += " Storage recovery needs attention; no further batch items were started.";
-            Notify(message);
-            return result.Published > 0 || result.RecoveryPending;
+            Notify(result.Summary);
+            if (!closed) await ShowRemuxResultsAsync(result);
+            return result.IndexChanged;
         });
         UpdateRemuxAction();
     }
+
+    private Task<bool?> ShowRemuxResultsAsync(NativeLibrarySession.RemuxOutcome result) =>
+        ShowInWindowOverlayAsync("Remux results",720,overlay=>{
+            var layout=new LibraryDialogLayout("RemuxResults");
+            layout.Header.Children.Add(T("Remux results",18,"Fg1",true));
+            var overview=T(result.Summary,13,"Fg2");overview.TextWrapping=TextWrapping.Wrap;
+            layout.Body.Children.Add(overview);
+            var details=new TextBox{Text=result.Details,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,
+                MinHeight=140,MaxHeight=360,AcceptsReturn=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+                Margin=new Thickness(0,10,0,0)};
+            Auto(details,"RemuxFailureDetails","Recording conversion results, paths and reasons");
+            layout.Body.Children.Add(details);
+            var status=T("Select and copy these local details. They contain recording paths. Review storage recovery before retrying a conversion whose output is unavailable.",12,"Fg2");
+            status.TextWrapping=TextWrapping.Wrap;layout.Finish(status);
+            layout.Actions.Children.Add(Btn("Close",overlay.Complete,null,"PrimaryButton",32,"CloseRemuxResults"));
+            overlay.AllowOutsideDismiss=()=>true;
+            overlay.InitialFocus=details;
+            return layout.Root;
+        },contentOwnsScroll:true);
 }

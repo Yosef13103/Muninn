@@ -5,6 +5,12 @@ using QuickClip.Recording;
 
 namespace QuickClip.Tests;
 
+// The sampler deliberately reports unavailable when a tracked helper exits.
+// Keep stable-inventory assertions independent of concurrent media collections.
+[CollectionDefinition("Exclusive resource sampling", DisableParallelization = true)]
+public sealed class ExclusiveResourceSamplingCollection;
+
+[Collection("Exclusive resource sampling")]
 public sealed class MemoryRetentionTests
 {
     private static MediaInfo Info(string path) => new() { Path = path, Duration = 1 };
@@ -169,6 +175,32 @@ public sealed class MemoryRetentionTests
             Assert.Contains(line, await ReadSharedAsync(Path.Combine(scratch.FullName, "development.log")));
         }
         finally { scratch.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void Live_resource_sampler_distinguishes_commit_and_physical_memory()
+    {
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        var memory = LiveResourceSampler.ReadProcessMemory(process);
+        Assert.True(memory.PrivateBytes > 0);
+        Assert.True(memory.WorkingSetBytes > 0);
+        if (memory.PrivateWorkingSetBytes is long resident)
+            Assert.InRange(resident, 1, memory.WorkingSetBytes);
+
+        using var sampler = new LiveResourceSampler();
+        var sample = sampler.Read();
+        Assert.True(sample.PrivateBytes > 0);
+        Assert.True(sample.WorkingSetBytes > 0);
+        var rows = Assert.IsAssignableFrom<IReadOnlyList<LiveResourceSampler.MemoryByProcess>>(sample.Processes);
+        var parent = Assert.Single(rows.Where(row => row.IsParent));
+        Assert.True(parent.PrivateBytes > 0);
+        Assert.Equal(rows.Sum(row => row.PrivateBytes), sample.PrivateBytes);
+        Assert.Equal(rows.Sum(row => row.WorkingSetBytes), sample.WorkingSetBytes);
+        if (sample.PrivateWorkingSetBytes is long total)
+        {
+            Assert.All(rows, row => Assert.NotNull(row.PrivateWorkingSetBytes));
+            Assert.Equal(rows.Sum(row => row.PrivateWorkingSetBytes!.Value), total);
+        }
     }
 
     private static async Task<string> ReadSharedAsync(string path)

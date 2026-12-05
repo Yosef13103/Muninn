@@ -73,7 +73,7 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
         return EditorExportService.Describe(media,defaults);
     }
 
-    internal async Task<WebExportJob> SubmitAsync(string id, EditSelection selection, CancellationToken token, bool share = false, int? partNumber = null, SharingProfile? shareProfile = null, string? exportDestination = null,ExportSizeChoice? sizeChoice=null)
+    internal async Task<WebExportJob> SubmitAsync(string id, EditSelection selection, CancellationToken token, bool share = false, int? partNumber = null, SharingProfile? shareProfile = null, string? exportDestination = null,ExportSizeChoice? sizeChoice=null,bool mixAudio=true)
     {
         if(sizeChoice is {Valid:false}||share&&sizeChoice!=null)throw new ExportException("Invalid one-time export size.");
         if(shareProfile is {} selected && (!share || selected.Id==Guid.Empty || !SharingProfiles.ValidName(selected.Name) || !TargetSizeExport.IsValidLimit(selected.LimitMB)))
@@ -136,7 +136,7 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
         for(int i=0;i<sounds.Count;i++)
             verifiedSounds.Add((soundPin.Paths[i],await sounds[i].VerifyAsync(soundPin.Paths[i],media.Duration,token)));
         var jobSources=sources.Concat(sounds.Select(s=>s.Source)).Distinct().ToArray();
-        var plan = EditorExportService.Plan(media, details, selection, destination,verifiedSounds,sizeChoice);
+        var plan = EditorExportService.Plan(media, details, selection, destination,verifiedSounds,sizeChoice,mixAudio:share||mixAudio);
         // Exported samples already contain the selected gains; do not reapply recording defaults on reopen.
         var exported = RangeExportDetails.ForExport(details, plan) with { InitialAudioMix = null };
         var (current, _) = await library.ResolveEditAsync(id, token);
@@ -185,6 +185,13 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
     // Original QuickClip offered a saved-source share independently of the draft.
     internal async Task<WebExportJob> SubmitSavedShareAsync(string id,SharingProfile profile,CancellationToken token)
     {
+        var queued = await QueueSavedShareAsync(id, profile, token);
+        return Map(jobs.Snapshot().Single(j=>j.Id==queued.Id));
+    }
+
+    internal async Task<(Guid Id, Task<MediaJobView> Completion)> QueueSavedShareAsync(
+        string id, SharingProfile profile, CancellationToken token, bool phoneCompatible = false)
+    {
         if(profile.Id==Guid.Empty||!SharingProfiles.ValidName(profile.Name)||!TargetSizeExport.IsValidLimit(profile.LimitMB))
             throw new ExportException("Invalid share profile.");
         var (source,_)=await library.ResolveEditAsync(id,token);
@@ -193,9 +200,9 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
         var (current,_)=await library.ResolveEditAsync(id,token);
         if(current!=source)throw new BridgeException(BridgeError.NotFound());
         token.ThrowIfCancellationRequested();
-        var queued=ClipSharing.SubmitShare(source.Path,profile,null,jobs,source,
-            ()=>library.CanEditPath(source.Path)&&library.CanUseSharedSources(sources),sources);
-        return Map(jobs.Snapshot().Single(j=>j.Id==queued.Id));
+        return ClipSharing.SubmitShare(source.Path,profile,null,jobs,source,
+            ()=>library.CanEditPath(source.Path)&&library.CanUseSharedSources(sources),sources,
+            phoneCompatible: phoneCompatible);
     }
 
     // An external application cannot decode a logical replay manifest or inherit our read

@@ -227,7 +227,7 @@ internal sealed class NativeFeedbackSample : Border
 
     internal static bool PlacementOverlap(AppSettings settings, IReadOnlyList<ClipNotificationOverlay.Display>? displays)
     {
-        var feedback = ClipFeedback.From(settings, ClipEvent.Saved, "Example");
+        var feedback = ClipFeedback.From(settings, ClipEvent.Saved, "Example") with { ImageOverlay = ClipFeedback.From(settings, ClipEvent.SaveAccepted, "Example").ImageOverlay };
         if (feedback.BannerOverlay is not { } banner || feedback.ImageOverlay is not { } image) return false;
         return displays == null
             ? banner.Anchor == image.Anchor && StringComparer.OrdinalIgnoreCase.Equals(

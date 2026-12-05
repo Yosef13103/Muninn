@@ -211,6 +211,53 @@ public sealed class ObsGameTargetTests
         Assert.Equal(lostDuringCreate ? 1 : 0, resource.Disposals);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Retry_uses_a_new_admission_and_rejects_a_destroyed_window_even_if_its_tuple_is_reused(bool destroyed)
+    {
+        var watcher = new FakeWatcher();
+        Func<bool>? previous = null;
+        var control = new ObsTargetControl(true, new FakeProbe(), watcher, Host, (_, admitted) =>
+        {
+            Assert.True(admitted());
+            if (previous is not null)
+            {
+                Assert.False(previous());
+                return new FakeCapture(() => Assert.False(admitted()));
+            }
+            previous = admitted;
+            watcher.Watches[0].Ended = destroyed;
+            return null;
+        });
+
+        Assert.Equal("target-refused seq=1 source-unavailable", control.Handle(Target.ToCommand(1)));
+        Assert.False(previous!());
+        Assert.Equal(destroyed ? "target-refused seq=2 discarded" : "target-held seq=2 " + ObsTargetControl.CaptureHeldDetail,
+            control.Handle(Target.ToCommand(2)));
+        Assert.Equal(destroyed ? null : "target-released seq=2 stop", control.Stop(false));
+    }
+
+    [Fact]
+    public void Release_disarms_old_frame_callback_and_retires_a_window_destroyed_during_disposal()
+    {
+        var watcher = new FakeWatcher();
+        var control = new ObsTargetControl(true, ProbeWithOther(), watcher, Host, (target, admitted) =>
+            new FakeCapture(() =>
+            {
+                Assert.False(admitted());
+                if (target == Target) watcher.Watches[0].Ended = true;
+            }));
+
+        Assert.Equal("target-held seq=1 " + ObsTargetControl.CaptureHeldDetail, control.Handle(Target.ToCommand(1)));
+        Assert.Equal("target-released seq=1 owner", control.Handle("untarget seq=1"));
+        Assert.Equal("target-refused seq=2 discarded", control.Handle(Target.ToCommand(2)));
+        Assert.Equal("target-held seq=3 " + ObsTargetControl.CaptureHeldDetail, control.Handle(Other.ToCommand(3)));
+        Assert.Equal("target-refused seq=1 stale", control.Handle("untarget seq=1"));
+        Assert.Equal("target-released seq=3 stop", control.Stop(false));
+        Assert.All(watcher.Watches, watch => Assert.True(watch.Disposed));
+    }
+
     [Fact]
     public void Loop_exception_does_not_leak_capture_or_watch()
     {
@@ -395,13 +442,16 @@ public sealed class ObsGameTargetTests
         Assert.True(watcher.Watches[0].Disposed);
 
         probe.Windows[Target.Hwnd] = (Game, Incarnation);
+        Assert.Equal("target-refused seq=3 discarded", control.Handle(Target.ToCommand(3)));
+
+        var restarted = new ObsTargetControl(true, probe, watcher, Host);
         watcher.OnWatch = () => watcher.Watches[^1].Ended = true;
-        Assert.Equal("target-refused seq=3 no-window", control.Handle(Target.ToCommand(3)));
+        Assert.Equal("target-refused seq=1 no-window", restarted.Handle(Target.ToCommand(1)));
         Assert.True(watcher.Watches[1].Disposed);
-        Assert.Null(control.Held);
+        Assert.Null(restarted.Held);
 
         watcher.OnWatch = null;
-        Assert.Equal("target-held seq=4 " + HeldReply, control.Handle(Target.ToCommand(4)));
+        Assert.Equal("target-refused seq=2 discarded", restarted.Handle(Target.ToCommand(2)));
     }
 
     [Fact]

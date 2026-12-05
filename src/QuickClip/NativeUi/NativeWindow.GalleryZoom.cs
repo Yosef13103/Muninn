@@ -15,7 +15,7 @@ public partial class NativeWindow
     private readonly DispatcherTimer zoomSettle=new(){Interval=TimeSpan.FromMilliseconds(180)};
     private int galleryAnchorGeneration;
     private GalleryAnchor? activeZoomAnchor;
-    private sealed record GalleryAnchor(string ClipId,string Kind,double HiddenFraction);
+    private sealed record GalleryAnchor(string ClipId,Guid? IndexId,string Kind,double HiddenFraction);
     private void InitializeGalleryZoom()
     {
         int stored=Math.Clamp(AppSettings.Current.GalleryThumbnailWidth,180,800);
@@ -58,14 +58,14 @@ public partial class NativeWindow
             first=item;top=y;
         }
         return first?.DataContext is NativeGalleryRow row
-            ?new(row.Clips[0].Id,row.Kind,Math.Clamp(-top/first.ActualHeight,0,1)):null;
+            ?new(row.Clips[0].Id,row.Clips[0].IndexId,row.Kind,Math.Clamp(-top/first.ActualHeight,-1,1)):null;
     }
     private void RestoreGalleryAnchor(GalleryAnchor? anchor)
     {
         int generation=++galleryAnchorGeneration;
         if(anchor==null)return;
         var rows=GalleryList.ItemsSource;
-        var match=GalleryList.Items.Cast<NativeGalleryRow>().FirstOrDefault(r=>r.Kind==anchor.Kind&&r.Clips.Any(c=>c.Id==anchor.ClipId));
+        var match=GalleryList.Items.Cast<NativeGalleryRow>().FirstOrDefault(r=>r.Kind==anchor.Kind&&r.Clips.Any(c=>c.Id==anchor.ClipId||(anchor.IndexId is Guid id&&c.IndexId==id)));
         if(match==null)return;
         GalleryList.ScrollIntoView(match);
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{

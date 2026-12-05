@@ -44,7 +44,7 @@ public partial class SettingsView
         {
             var monitor = _monitors[index];
             string number = DisplayNumber(monitor.DeviceName, index + 1);
-            bool identifiable = !string.IsNullOrWhiteSpace(monitor.CaptureIdentity);
+            bool identifiable = Monitors.FindPhysicalDisplay(_monitors, monitor.CaptureIdentity) == monitor;
             bool allowed = identifiable && CaptureSourcePolicy.HasExplicitDisplayPermission(settings, monitor.CaptureIdentity!);
             bool isTarget = selected != null && string.Equals(selected.DeviceName, monitor.DeviceName,
                 StringComparison.OrdinalIgnoreCase);
@@ -94,7 +94,7 @@ public partial class SettingsView
                     Content = new TextBlock { Text = "Default for manual capture", TextWrapping = TextWrapping.Wrap },
                     GroupName = "QuickClipManualDisplay",
                     Tag = monitor.CaptureIdentity, IsChecked = isTarget,
-                    IsEnabled = identifiable && !_refreshingDisplays,
+                    IsEnabled = allowed && !_refreshingDisplays,
                     Margin = new Thickness(0, 5, 0, 0),
                     ToolTip = "Only sets a preferred screen for a future manual session. Does not enable capture or grant permission."
                 };
@@ -137,19 +137,13 @@ public partial class SettingsView
         DisplayPrivacyHint.Text = _monitors.Count > 1
             ? "Only gaming display? Leave other screens off to avoid capturing chats or unrelated windows. Allow both if games move between screens."
             : "An allowed screen may include messages and other windows. Choose what you are comfortable recording.";
-        bool hasStoredTarget = AppHost.HasManualTargetPreference(settings);
-        bool stale = hasStoredTarget && selected == null;
-        bool conflict = selected?.CaptureIdentity is { } id && !CaptureSourcePolicy.AllowsRecordingDisplay(settings, id);
-        DisplayTargetConflict.Text = stale
-            ? "Saved manual target needs confirmation or is disconnected. Select its card again to reconnect safely."
-            : conflict
-                    ? "Manual target is blocked. Choose an allowed display or explicitly allow this one before starting manual capture."
-                    : "";
-        AllowTargetButton.Visibility = conflict && hasStoredTarget ? Visibility.Visible : Visibility.Collapsed;
-        SelectSingleDisplayButton.Visibility = _monitors.Count == 1 && stale &&
-            _monitors[0].CaptureIdentity != null ? Visibility.Visible : Visibility.Collapsed;
-        NoManualDefaultButton.Visibility = _monitors.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        NoManualDefaultButton.IsChecked = !hasStoredTarget;
+        DisplayTargetConflict.Text = selected == null
+            ? "Manual capture unavailable. Allow a connected, verified display."
+            : !StringComparer.OrdinalIgnoreCase.Equals(settings.RecordMonitorIdentity, selected.CaptureIdentity)
+                ? "Available manual default: " + selected.Label + "."
+                : "";
+        AllowTargetButton.Visibility = Visibility.Collapsed;
+        SelectSingleDisplayButton.Visibility = Visibility.Collapsed;
         RestoreDisplayFocus(focus);
     }
 
@@ -296,8 +290,7 @@ public partial class SettingsView
     private void DisplayCardTarget_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not RadioButton { Tag: string identity } || _refreshingDisplays) return;
-        var display = _monitors.FirstOrDefault(m => string.Equals(m.CaptureIdentity, identity,
-            StringComparison.OrdinalIgnoreCase));
+        var display = Monitors.FindPhysicalDisplay(_monitors, identity);
         if (display == null) return;
         var settings = AppSettings.Current;
         if (!CaptureSourcePolicy.TrySelectManualTarget(settings, display, s => s.TrySave()))
@@ -311,28 +304,6 @@ public partial class SettingsView
         bool previousLoading = _loading;
         _loading = true;
         try { Select(MonitorCombo, display.DeviceName); }
-        finally { _loading = previousLoading; }
-        ShowGameWindowState();
-        UpdateCropPreview();
-    }
-
-    private void NoManualDefault_Click(object sender, RoutedEventArgs e)
-    {
-        if (_refreshingDisplays || _loading || _monitors.Count <= 1)
-        {
-            RenderDisplayCards();
-            return;
-        }
-        if (!CaptureSourcePolicy.TryClearManualTarget(AppSettings.Current, s => s.TrySave()))
-        {
-            RenderDisplayCards();
-            DisplayTargetConflict.Text = "Could not save the manual capture default.";
-            return;
-        }
-        GuideError.Text = "";
-        bool previousLoading = _loading;
-        _loading = true;
-        try { MonitorCombo.SelectedIndex = -1; }
         finally { _loading = previousLoading; }
         ShowGameWindowState();
         UpdateCropPreview();

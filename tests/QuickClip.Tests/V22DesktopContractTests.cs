@@ -86,14 +86,15 @@ public sealed class V22DesktopContractTests
         Assert.Equal(ManualDesktopAvailability.Eligible, Inspect(s, B, A).Availability);
         Assert.Same(A, Inspect(s, B, A).Target);
         CaptureSourcePolicy.SetDisplayPermission(s, A.CaptureIdentity!, false);
-        Assert.Equal(ManualDesktopAvailability.DisplayPermissionRequired, Inspect(s, A, B).Availability);
+        Assert.Equal(ManualDesktopAvailability.TargetUnavailable, Inspect(s, A, B).Availability);
         Assert.False(ManualDesktopStatus.Project(s, Inspect(s, A, B), null, false).CanStart);
         CaptureSourcePolicy.SetDisplayPermission(s, A.CaptureIdentity!, true);
         Assert.True(CaptureSourcePolicy.TryClearManualTarget(s, _ => true));
-        Assert.Equal(ManualDesktopAvailability.TargetUnavailable, Inspect(s, A, B).Availability);
+        Assert.Equal(ManualDesktopAvailability.Eligible, Inspect(s, A, B).Availability);
+        Assert.Same(A, Inspect(s, A, B).Target);
         s.AllowedRecordingDisplays = [];
         s.AllowRecordingDisplaysByDefault = true;
-        Assert.Equal(ManualDesktopAvailability.DisplayPermissionRequired, Inspect(s, A).Availability);
+        Assert.Equal(ManualDesktopAvailability.TargetUnavailable, Inspect(s, A).Availability);
         Assert.Empty(s.AllowedRecordingDisplays);
         Assert.Null(s.RecordMonitorIdentity);
         CaptureSourcePolicy.SetDisplayPermission(s, A.CaptureIdentity!, true);
@@ -328,7 +329,12 @@ public sealed class V22DesktopContractTests
         s.AllowedRecordingDisplays = [];
         Assert.Equal(AutomaticGameCaptureSource.ObsGameHook,
             CaptureSourcePolicy.EffectiveGameSource(s.AutomaticGameCaptureSource, true));
+        // A missing migrated choice permits legacy exact-window WGC, not OBS.
+        Assert.Null(s.AutomaticObsFallback);
         Assert.True(CaptureSourcePolicy.AllowsGameDisplay(s, A.CaptureIdentity!, true));
+        Assert.False(CaptureSourcePolicy.AllowsGameDisplay(s, A.CaptureIdentity!, true, legacyObsRequested: true));
+        s.AutomaticObsFallback = AutomaticObsFallback.None;
+        Assert.False(CaptureSourcePolicy.AllowsGameDisplay(s, A.CaptureIdentity!, true));
         Assert.False(CaptureSourcePolicy.AllowsGameDisplay(s, A.CaptureIdentity!, true, legacyObsRequested: true));
         Assert.False(CaptureSourcePolicy.AllowsGameDisplay(s, A.CaptureIdentity!, false, legacyObsRequested: true));
         Assert.False(Recorder.MaySaveFromDisplay(s, RecordingMode.GameTriggered, A.CaptureIdentity, false, legacyObsRequested: true));
@@ -342,8 +348,12 @@ public sealed class V22DesktopContractTests
         Assert.Null(Recorder.ResolveObsSaveDisplay([A, B], "DISCONNECTED"));
         var refusal = CaptureSourcePolicy.StartGame(
             CaptureSourcePolicy.EffectiveGameSource(s.AutomaticGameCaptureSource, true), () => null,
-            _ => throw new Exception("Containment refusal must not call any backend"));
-        Assert.Equal(ObsStockModuleGate.PrivateTrialRefusal, refusal.Error);
+            backend =>
+            {
+                Assert.Equal(CaptureEngine.MonitorBackend.ObsGame, backend);
+                return new("OBS game frames unavailable", ObsUnavailable: true);
+            });
+        Assert.Equal("OBS game frames unavailable", refusal.Error);
         Assert.Null(refusal.FallbackReason);
     }
 }

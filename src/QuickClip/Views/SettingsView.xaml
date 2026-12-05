@@ -467,10 +467,7 @@
                                 </DockPanel>
                                 <TextBlock Text="Allow the screens QuickClip may record. Both enabled does not mean both record at once."
                                            Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,0,0,9" />
-                                <RadioButton x:Name="NoManualDefaultButton" Content="No preferred screen for manual capture"
-                                             GroupName="QuickClipManualDisplay" Visibility="Collapsed"
-                                             Margin="2,0,0,9" Click="NoManualDefault_Click"
-                                             ToolTip="Leave manual desktop capture without a preferred screen; it stays off until you start it." />
+
                                 <WrapPanel x:Name="DisplayCardsPanel" KeyboardNavigation.TabNavigation="Continue" />
                                 <TextBlock x:Name="DisplayPrivacyHint" Style="{StaticResource Hint}" TextWrapping="Wrap"
                                            Margin="0,0,0,9" />
