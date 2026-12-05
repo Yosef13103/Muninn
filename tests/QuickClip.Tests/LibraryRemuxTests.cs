@@ -500,6 +500,84 @@ public sealed class LibraryRemuxTests(MediaFixture media)
         Assert.Empty(await reopened.FindAsync([output,b.Media.Path],default));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Proof_linked_stalled_recording_remux_preserves_original_and_restores_same_row(bool audio)
+    {
+        string name = "stall-remux-" + Guid.NewGuid().ToString("N")[..8];
+        string root = Directory.CreateDirectory(media.Out(name)).FullName;
+        string master = media.Out(name + "-master.mp4");
+        var args = new List<string> { "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=30:duration=3" };
+        if (audio) args.AddRange(["-f", "lavfi", "-i", "sine=frequency=439:sample_rate=48000:duration=3"]);
+        args.AddRange(["-map", "0:v", "-vf", "select=not(between(t\\,0.9\\,1.5))", "-fps_mode", "vfr",
+            "-c:v", "libx264", "-g", "30", "-sc_threshold", "0", "-bf", "0", "-threads", "2", "-video_track_timescale", "30"]);
+        if (audio) args.AddRange(["-map", "1:a", "-c:a", "aac", "-aac_pns", "0", "-metadata:s:a:0", "handler_name=Desktop"]);
+        args.Add(master);
+        await MediaFixture.Run(args.ToArray());
+
+        string db = media.Out(name + ".sqlite3");
+        string catalogPath = db + ".sources.sqlite3";
+        var catalog = new ReplaySegmentCatalog(catalogPath);
+        var settings = new AppSettings { ClipsFolder = root, EnableLibraryIndex = true };
+        var index = new LibraryIndex(db, Path.Combine(AppProfile.LocalDirectory, "clip-details"));
+        string originalPath = Path.Combine(root, "original.mkv");
+        string proofPath = catalog.ReserveProofPath();
+        var span = ReplayOverlapMediaTests.Snapshot(master, originalPath, 0, 2_966_667, proofPath: proofPath);
+        var original = MediaSource.Capture(originalPath);
+        Guid session = Guid.NewGuid();
+        var saved = new ReplaySaveReceipt(originalPath, "Fixture", session, 5, null, TimeSpan.Zero,
+            TimeSpan.FromTicks(span.First * 10), TimeSpan.FromTicks(span.Last * 10), 17, 17,
+            DateTimeOffset.UnixEpoch.AddTicks(span.First * 10), []) { VideoOutput = new(96, 64, 30) };
+        Assert.NotNull(catalog.Register(saved, MediaSource.Capture(proofPath), original.Stamp, standard: true));
+        ClipDetailsStore.Write(originalPath, new(saved.CapturedAt!.Value, "Fixture", "Stalled capture")
+            { RecordingSessionId = session });
+        string originalHash = Hash(originalPath), proofHash = Hash(proofPath);
+        var rootId = await index.RegisterRootAsync(root);
+        await index.ReconcileAsync(rootId);
+        var before = Assert.Single(await index.ReadGalleryAsync(rootId, null));
+        var plan = await index.PlanRemuxAsync(catalog, () => settings, [before.Details.IndexId!.Value], default);
+        Assert.Empty(plan.Rejected);
+        Assert.NotNull(Assert.Single(plan.Eligible).Proof);
+        string output = Path.ChangeExtension(originalPath, ".mp4");
+        var jobs = new MediaJobs(MediaOwnership.Current, () => 1);
+        try
+        {
+            var results = new List<LibraryIndex.RemuxResult>();
+            await foreach (var result in index.RemuxBatchAsync(plan, catalog, () => settings, jobs, default))
+                results.Add(result);
+            var result2 = Assert.Single(results);
+            Assert.True(result2.Output == output, result2.Error);
+        }
+        finally { await jobs.StopAsync(); }
+
+        Assert.False(File.Exists(originalPath));
+        Assert.Equal(proofHash, Hash(proofPath));
+        var restarted = new LibraryIndex(db);
+        await restarted.ReconcileAsync(rootId);
+        var converted = Assert.Single(await restarted.ReadGalleryAsync(rootId, null));
+        Assert.Equal(output, converted.Path);
+        Assert.Equal(before.Details.IndexId, converted.Details.IndexId);
+        Assert.Equal(before.Details.Title, converted.Details.Title);
+        Assert.Equal(session, converted.Details.RecordingSessionId);
+        var binding = Assert.Single(await restarted.ReadRemuxProofBindingsAsync([output], null, default));
+        Assert.Equal(originalHash, Hash(binding.Retained.Path));
+        Assert.Equal(original, binding.Original);
+        Assert.Equal(proofHash, Hash(proofPath));
+        var restore = Assert.Single(await restarted.RemuxInventoryAsync(settings, default));
+        Assert.True(restore.CanUndo);
+        Assert.True(await restarted.RestoreRemuxAsync(Guid.ParseExact(restore.Id, "N"), () => settings, default));
+        var reopened = new LibraryIndex(db);
+        var restored = Assert.Single(await reopened.ReadGalleryAsync(rootId, null));
+        Assert.Equal(originalPath, restored.Path);
+        Assert.Equal(before.Details.IndexId, restored.Details.IndexId);
+        Assert.Equal(before.Details.Title, restored.Details.Title);
+        Assert.Equal(session, restored.Details.RecordingSessionId);
+        Assert.Equal(originalHash, Hash(originalPath));
+        Assert.Equal(proofHash, Hash(proofPath));
+        Assert.False(File.Exists(output));
+    }
+
     private static void RegisterSource(ReplaySegmentCatalog catalog, string path)
     {
         Assert.NotNull(catalog.Register(new ReplaySaveReceipt(path, "Fixture", Guid.NewGuid(), 1,

@@ -44,7 +44,7 @@ public sealed class NativeNotificationPageTests
         public void SavedImage() => Calls.Add("image");
         public void EventBanner(BannerKind kind) => Calls.Add("event " + kind);
         public string RecordingIcons(bool warning) { Calls.Add("icons " + warning); return "Preview on fixture for four seconds."; }
-        public string IconStatus => "Fixture status.";
+        public string IconStatus { get; set; } = "Fixture status.";
         public Task<bool> AuditionAsync(string? endpointId, int volume, string? customPath)
         {
             Calls.Add($"audition {endpointId ?? "default"} {volume} {customPath ?? "bundled"}");
@@ -508,7 +508,12 @@ public sealed class NativeNotificationPageTests
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         foreach (string call in new[] { "configured", "compact", "saved", "image", "icons False", "icons True", "audition default 100 bundled" })
             Assert.Contains(call, host.Calls);
-        Assert.Contains("Preview on fixture", Text(view, "RecordingIconStatus"));
+        Assert.Contains("Last preview: Preview on fixture", Text(view, "RecordingIconStatus"));
+        Assert.Contains("Current icon status: Fixture status.", Text(view, "RecordingIconStatus"));
+        host.IconStatus = "30/60 fps; recent missed slots.";
+        Find<Slider>(view, "Soundvolume").Value = 99;
+        Assert.Contains("Current icon status: 30/60 fps", Text(view, "RecordingIconStatus"));
+        Assert.Contains("Last preview: Preview on fixture", Text(view, "RecordingIconStatus"));
         Assert.False(Find<Button>(view, "AuditionCustomSound").IsEnabled);
         Find<Slider>(view, "Soundvolume").Value = 0;
         Assert.False(Find<Button>(view, "AuditionDefaultSound").IsEnabled);

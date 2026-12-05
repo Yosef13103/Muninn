@@ -37,6 +37,23 @@ public sealed class NativeSettingsServiceBindingsTests
         Assert.False(NativeSettingsView.CanRetryRecording(filling));
     }
 
+    [Fact]
+    public void Recording_statistics_distinguish_measured_from_active_target_and_cumulative_loss()
+    {
+        var sample = Snapshot(true, true, RecordingMode.GameTriggered) with
+        {
+            Stats = new CaptureEngine.Stats { Running = 1, Width = 1920, Height = 1080, Fps = 30,
+                DroppedFrames = 5000, BufferSeconds = 60 },
+            ActiveVideo = RecordingVideoOptions.Resolve(new AppSettings { RecordFps = 60 })
+        };
+        string text = NativeSettingsView.RecordingDiagnosticsStats(sample);
+        Assert.Contains("measured fps / 60 target fps", text);
+        Assert.Contains("dropped (total for this capture)", text);
+        Assert.Contains("target fps unavailable", NativeSettingsView.RecordingDiagnosticsStats(sample with { ActiveVideo = null }));
+        Assert.Equal("Not reported", NativeSettingsView.RecordingDiagnosticsStats(sample with { Busy = true }));
+        Assert.Equal("Not reported", NativeSettingsView.RecordingDiagnosticsStats(null));
+    }
+
     [Theory]
     [InlineData(false, true, 0)]
     [InlineData(true, false, 0)]

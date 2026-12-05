@@ -212,6 +212,16 @@ internal sealed partial class NativeSettingsView
         _ => "Unavailable",
     };
 
+    internal static string RecordingDiagnosticsStats(RecorderDiagnosticsSnapshot? snapshot)
+    {
+        if (snapshot is not { Busy: false, Stats: { } measured }) return "Not reported";
+        string target = snapshot.ActiveVideo is { Fps: > 0 } options
+            ? $"{options.Fps} target fps" : "target fps unavailable";
+        return $"{measured.Width} \u00d7 {measured.Height} \u00b7 {measured.Fps:N1} measured fps / {target}\n" +
+            $"{measured.DroppedFrames:N0} dropped (total for this capture)\n" +
+            $"{measured.BufferSeconds:N1} s of replay \u00b7 {measured.BufferBytes:N0} bytes";
+    }
+
     internal static bool CanRetryRecording(RecorderDiagnosticsSnapshot? snapshot) =>
         snapshot is { Busy: false, MasterEnabled: true, State.Running: false };
 
@@ -270,10 +280,7 @@ internal sealed partial class NativeSettingsView
             captureValue.Text = RecordingDiagnosticsStatus(snapshot);
             encoderValue.Text = EncoderLabel(snapshot?.ActiveEncoder);
             problem.Text = snapshot?.State?.Error ?? snapshot?.Message ?? refreshFailure ?? "Not reported";
-            stats.Text = snapshot?.Stats is { } measured
-                ? $"{measured.Width} × {measured.Height} · {measured.Fps:N1} fps · {measured.DroppedFrames:N0} dropped\n" +
-                    $"{measured.BufferSeconds:N1} s of replay · {measured.BufferBytes:N0} bytes"
-                : "Not reported";
+            stats.Text = RecordingDiagnosticsStats(snapshot);
             measurements.Text = string.Join("\n", new[] { snapshot?.VideoTiming, snapshot?.LastSaveTiming }.OfType<string>());
             if (measurements.Text.Length == 0) measurements.Text = "Not reported";
             timing.Visibility = current ? Visibility.Visible : Visibility.Collapsed;

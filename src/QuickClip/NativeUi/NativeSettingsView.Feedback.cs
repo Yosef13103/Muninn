@@ -1220,8 +1220,30 @@ internal sealed partial class NativeSettingsView
             var status = Text("", "Fg2", 12.5, FontWeights.Normal);
             AutomationProperties.SetAutomationId(status, "RecordingIconStatus");
             AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
-            updates.Add(() => status.Text = "Current icon status: " + (iconStatus.Length > 0 ? iconStatus : host.Preview.IconStatus) +
-                "  From the recorder HUD service.");
+            void RefreshIconStatus()
+            {
+                if (!host.Preview.Available) iconStatus = "";
+                string current = "Current icon status: " + host.Preview.IconStatus + "  From the recorder HUD service.";
+                if (iconStatus.Length > 0) current += "\nLast preview: " + iconStatus;
+                if (status.Text != current) status.Text = current;
+            }
+            updates.Add(RefreshIconStatus);
+            view.Present(RefreshIconStatus);
+            var liveStatusTimer = new DispatcherTimer(DispatcherPriority.Background)
+                { Interval = TimeSpan.FromSeconds(1) };
+            liveStatusTimer.Tick += (_, _) => RefreshIconStatus();
+            void RefreshLiveStatusTimer()
+            {
+                if (status.IsLoaded && status.IsVisible)
+                {
+                    RefreshIconStatus();
+                    liveStatusTimer.Start();
+                }
+                else liveStatusTimer.Stop();
+            }
+            status.Loaded += (_, _) => RefreshLiveStatusTimer();
+            status.Unloaded += (_, _) => liveStatusTimer.Stop();
+            status.IsVisibleChanged += (_, _) => RefreshLiveStatusTimer();
             var line = new DockPanel();
             var info = new NativeSettingsInfoButton("RecordingIconStatus:Help", "About recording icon status",
                 "Current status comes from the recorder HUD service. Local sample icons are illustrations; use explicit live previews to see the actual overlay.");
@@ -1231,8 +1253,7 @@ internal sealed partial class NativeSettingsView
             line.Children.Add(status);
             Put(group, body, Surface(line, 10, "Sunken", null, new Thickness(12, 10, 12, 10)), "Current icon status", false);
 
-            // A preference change retires the text of an earlier preview.
-            updates.Add(() => { if (!host.Preview.Available) iconStatus = ""; });
+
             Put(group, body, Actions(
                 LiveButton("Preview recording icons", "PreviewRecordingIcons", FeedbackIcons.Open, () => ShowIconPreview(false)),
                 LiveButton("Preview capture health warning", "PreviewCaptureHealthWarning", FeedbackIcons.Open, () => ShowIconPreview(true))),
