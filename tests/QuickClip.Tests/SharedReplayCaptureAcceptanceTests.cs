@@ -54,12 +54,12 @@ public sealed class SharedReplayCaptureAcceptanceTests(Xunit.Abstractions.ITestO
                 new(EndpointFlow.Playback, chat.Id, "Chat"),
                 new(EndpointFlow.Microphone, mic.Id, "Mic"),
             ];
-            expectedAudio = ["QuickClip Full Mix", "Game", "Chat", "Mic"];
+            expectedAudio = [ExportBuilder.FullMixTitle, "Game", "Chat", "Mic"];
             output.WriteLine($"Endpoint-mode capture: {game.Name}, {chat.Name}, {mic.Name}");
         }
         else
         {
-            expectedAudio = ["QuickClip Full Mix", "Desktop", "Chat", "Music", "Mic"];
+            expectedAudio = [ExportBuilder.FullMixTitle, "Desktop", "Chat", "Music", "Mic"];
             output.WriteLine("Legacy per-process audio routing capture");
         }
 

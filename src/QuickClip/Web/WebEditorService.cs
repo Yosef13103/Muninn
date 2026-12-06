@@ -285,7 +285,7 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
                 }
                 var names = Montage.TrackNames(media, hybridAudio: true);
                 var duration = media.Sum(m => m.Duration);
-                if (duration > 3600 || names.Count > 16 || names.Contains(ExportBuilder.FullMixTitle))
+                if (duration > 3600 || names.Count > 16 || names.Any(ExportBuilder.IsReservedMixTitle))
                     throw new ExportException("Montage duration or audio layout exceeds the supported limits.");
                 MediaProcessing.RequireSafeDirectory(directory);
                 MediaProcessing.CheckFreeSpace(directory, media.Sum(m => m.Size));

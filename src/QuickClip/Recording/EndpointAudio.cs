@@ -100,7 +100,7 @@ internal static class EndpointAudio
         if (!settings.UseAudioEndpoints) return null;
         // Reserve the generated playback-mix marker even in a one-stem graph.
         // Effective capture labels must never masquerade as a composite during playback/export.
-        var titles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { QuickClip.Media.ExportBuilder.FullMixTitle };
+        var titles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { QuickClip.Media.ExportBuilder.LegacyFullMixTitle, QuickClip.Media.ExportBuilder.MuninnFullMixTitle };
         var result = new List<EndpointTrack>();
         foreach (var track in Normalize(settings.EndpointTracks).Where(t => t.Enabled))
         {

@@ -101,10 +101,11 @@ internal static class Montage
         bool addMix = hybridAudio && tracks.Count > 1;
         if (addMix)
         {
+            var stemNames = ExportBuilder.SafeStemNames(tracks.Select(t => t.Item2).ToArray());
             for (int k = 0; k < tracks.Count; k++)
             {
                 graph.Add($"{tracks[k].Item1}asplit=2[stem{k}][mix{k}]");
-                tracks[k] = ($"[stem{k}]", tracks[k].Item2);
+                tracks[k] = ($"[stem{k}]", stemNames[k]);
             }
             graph.Add(string.Concat(Enumerable.Range(0, tracks.Count).Select(k => $"[mix{k}]")) +
                 string.Format(CultureInfo.InvariantCulture, ExportBuilder.SafeMixFilter, tracks.Count) + "[fullmix]");

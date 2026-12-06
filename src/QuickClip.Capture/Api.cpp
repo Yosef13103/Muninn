@@ -1004,8 +1004,14 @@ extern "C"
         if (g_engine) g_engine->TestFlatBelow(bytes);
     }
 
-    __declspec(dllexport) int qc_save(const wchar_t* path, int seconds, const wchar_t* title, wchar_t* error, int errorLength)
+    // Metadata is a versioned, call-local value, never a mutable engine setting.
+    // ABI v1: 0 = upstream QuickClip, 1 = Muninn. Unknown values fail closed.
+    static bool ValidMetadataProfile(int32_t profile) { return profile == 0 || profile == 1; }
+
+    __declspec(dllexport) int qc_save_metadata_v1(const wchar_t* path, int seconds, const wchar_t* title,
+        wchar_t* error, int errorLength, int32_t profile)
     {
+        if (!ValidMetadataProfile(profile)) { CopyError("Invalid recording metadata profile.", error, errorLength); return 0; }
         std::shared_lock guard(g_engineLock);
         if (!g_engine)
         {
@@ -1013,12 +1019,18 @@ extern "C"
             return 0;
         }
         std::string message;
-        if (!g_engine->Save(path, seconds, title ? title : L"", message))
+        if (!g_engine->Save(path, seconds, title ? title : L"", message, nullptr, nullptr, 0, -1,
+            nullptr, -1, nullptr, 0, false, nullptr, nullptr, static_cast<qc::Engine::MetadataProfile>(profile)))
         {
             CopyError(message, error, errorLength);
             return 0;
         }
         return 1;
+    }
+
+    __declspec(dllexport) int qc_save(const wchar_t* path, int seconds, const wchar_t* title, wchar_t* error, int errorLength)
+    {
+        return qc_save_metadata_v1(path, seconds, title, error, errorLength, 0);
     }
 
     __declspec(dllexport) int qc_get_stats(QcStats* stats)
@@ -1155,11 +1167,12 @@ extern "C"
         return g_engine && g_engine->IsDiscordReplayEpochCurrent(session, source);
     }
 
-    __declspec(dllexport) int qc_save_replay_with_video(const wchar_t* path, int seconds, const wchar_t* title, int64_t session,
+    __declspec(dllexport) int qc_save_replay_with_video_metadata_v1(const wchar_t* path, int seconds, const wchar_t* title, int64_t session,
         int64_t requestUs, QcReplaySpan* span, QcReplayAnchor* anchors, int count, QcReplayVideo* savedVideo,
-        wchar_t* error, int errorLength)
+        wchar_t* error, int errorLength, int32_t profile)
     {
         if (savedVideo) *savedVideo = {};
+        if (!ValidMetadataProfile(profile)) { CopyError("Invalid recording metadata profile.", error, errorLength); return 0; }
         if (!path || !span || seconds <= 0 || count < 0 || count > 128 || (count && !anchors))
         {
             CopyError("Invalid replay request.", error, errorLength);
@@ -1174,9 +1187,18 @@ extern "C"
             return 0;
         }
         std::string message;
-        if (g_engine->Save(path, seconds, title ? title : L"", message, span, anchors, count, requestUs, savedVideo)) return 1;
+        if (g_engine->Save(path, seconds, title ? title : L"", message, span, anchors, count, requestUs, savedVideo,
+            -1, nullptr, 0, false, nullptr, nullptr, static_cast<qc::Engine::MetadataProfile>(profile))) return 1;
         CopyError(message, error, errorLength);
         return 0;
+    }
+
+    __declspec(dllexport) int qc_save_replay_with_video(const wchar_t* path, int seconds, const wchar_t* title, int64_t session,
+        int64_t requestUs, QcReplaySpan* span, QcReplayAnchor* anchors, int count, QcReplayVideo* savedVideo,
+        wchar_t* error, int errorLength)
+    {
+        return qc_save_replay_with_video_metadata_v1(path, seconds, title, session, requestUs, span, anchors,
+            count, savedVideo, error, errorLength, 0);
     }
 
     // Captures the smallest decodable source containing [fromUs,toUs].
@@ -1199,13 +1221,14 @@ extern "C"
     static_assert(sizeof(QcProofOwnership) == 40, "QcProofOwnership layout is part of the managed ABI.");
 
     // Same contract as qc_save_replay_epoch_range_with_video plus exact proof ownership.
-    __declspec(dllexport) int qc_save_replay_epoch_range_with_proof(
+    __declspec(dllexport) int qc_save_replay_epoch_range_with_proof_metadata_v1(
         const wchar_t* path, int64_t fromUs, int64_t toUs, const wchar_t* title, int64_t session, int64_t source,
         QcReplaySpan* span, QcReplayVideo* savedVideo, QcReplayAnchor* anchors, int count, int roundStartForward,
-        wchar_t* error, int errorLength, const wchar_t* packetProof, QcProofOwnership* proofOwnership)
+        wchar_t* error, int errorLength, const wchar_t* packetProof, QcProofOwnership* proofOwnership, int32_t profile)
     {
         if (proofOwnership) *proofOwnership = {};
         if (savedVideo) *savedVideo = {};
+        if (!ValidMetadataProfile(profile)) { CopyError("Invalid recording metadata profile.", error, errorLength); return 0; }
         if (!path || !span || source <= 0 || fromUs < 0 || toUs <= fromUs || toUs - fromUs > 3'600'000'000LL ||
             count < 0 || count > 128 || (count && !anchors))
         {
@@ -1228,12 +1251,30 @@ extern "C"
         std::remove_reference_t<decltype(*g_engine)>::ProofOwnership owned{};
         const bool saved = g_engine->Save(path, seconds, title ? title : L"", message, span, anchors, count, toUs,
             savedVideo, fromUs, &shortenedAtSessionStart, source, roundStartForward != 0, packetProof,
-            proofOwnership ? &owned : nullptr);
+            proofOwnership ? &owned : nullptr, static_cast<qc::Engine::MetadataProfile>(profile));
         if (proofOwnership)
             *proofOwnership = { owned.status, 0, owned.volumeSerial, owned.fileIdLow, owned.fileIdHigh, owned.bytes };
         if (saved) return shortenedAtSessionStart ? 2 : 1;
         CopyError(message, error, errorLength);
         return 0;
+    }
+
+    __declspec(dllexport) int qc_save_replay_epoch_range_with_proof(
+        const wchar_t* path, int64_t fromUs, int64_t toUs, const wchar_t* title, int64_t session, int64_t source,
+        QcReplaySpan* span, QcReplayVideo* savedVideo, QcReplayAnchor* anchors, int count, int roundStartForward,
+        wchar_t* error, int errorLength, const wchar_t* packetProof, QcProofOwnership* proofOwnership)
+    {
+        return qc_save_replay_epoch_range_with_proof_metadata_v1(path, fromUs, toUs, title, session, source, span, savedVideo,
+            anchors, count, roundStartForward, error, errorLength, packetProof, proofOwnership, 0);
+    }
+
+    __declspec(dllexport) int qc_save_replay_epoch_range_with_video_metadata_v1(
+        const wchar_t* path, int64_t fromUs, int64_t toUs, const wchar_t* title, int64_t session, int64_t source,
+        QcReplaySpan* span, QcReplayVideo* savedVideo, QcReplayAnchor* anchors, int count, int roundStartForward,
+        wchar_t* error, int errorLength, const wchar_t* packetProof, int32_t profile)
+    {
+        return qc_save_replay_epoch_range_with_proof_metadata_v1(path, fromUs, toUs, title, session, source, span, savedVideo,
+            anchors, count, roundStartForward, error, errorLength, packetProof, nullptr, profile);
     }
 
     // Preserved ABI for existing callers; proof ownership is not reported.
@@ -1402,6 +1443,14 @@ extern "C"
     __declspec(dllexport) int qc_test_discord_replay_layout(const wchar_t* input, const wchar_t* output)
     {
         try { return input && output && qc::Engine::TestDiscordReplayLayout(input, output) ? 1 : 0; }
+        catch (...) { return 0; }
+    }
+
+    // Uses the production Engine::Save mux on a generated packet/PCM fixture.
+    __declspec(dllexport) int qc_test_recording_metadata_v1(const wchar_t* input, const wchar_t* output, int32_t profile)
+    {
+        try { return input && output && ValidMetadataProfile(profile) && qc::Engine::TestDiscordReplayLayout(input, output,
+            nullptr, nullptr, nullptr, static_cast<qc::Engine::MetadataProfile>(profile)) ? 1 : 0; }
         catch (...) { return 0; }
     }
 

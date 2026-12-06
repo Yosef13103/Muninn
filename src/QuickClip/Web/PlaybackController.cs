@@ -983,7 +983,7 @@ internal sealed class PlaybackController : IDisposable
             }
         }
         if (audio <= 1) return true;
-        if (!string.Equals(firstAudioTitle, QuickClip.Media.ExportBuilder.FullMixTitle, StringComparison.Ordinal) ||
+        if (!QuickClip.Media.ExportBuilder.IsFullMixTitle(firstAudioTitle) ||
             !int.TryParse(firstAudioId, NumberStyles.None, CultureInfo.InvariantCulture, out int aid) || aid <= 0)
             return false;
         return engine.Set("aid", aid.ToString(CultureInfo.InvariantCulture));

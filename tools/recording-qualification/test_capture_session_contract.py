@@ -389,15 +389,18 @@ class TestContract(unittest.TestCase):
         from capture_session_contract import verify_route_audio
         def plan(title,tones,default):
             return dict(title=title,channels=2,layout="stereo",rate=48000,default=default,tones=tones)
-        original=[plan("QuickClip Full Mix",[[440,880],[440,880]],True),
+        original=[plan("Muninn Full Mix",[[440,880],[440,880]],True),
                   plan("Game",[[440],[]],False),plan("Chat",[[880],[880]],False)]
-        exported=[plan("QuickClip Full Mix",[[440],[]],True)]
+        exported=[plan("Muninn Full Mix",[[440],[]],True)]
         def proof(rows):
             return dict(passed=True,tracks=[{**t,"windows":[dict(channel=i,expected=ch) for i,ch in enumerate(t["tones"])]}
                                            for t in rows])
         source,derivative=proof(original),proof(exported)
         route=Route("explicit-game","fixture-game",(440,880),5)
         self.assertEqual(verify_route_audio(route,source,derivative,original,exported)["mutedTones"],[880])
+        legacy=[{**original[0],"title":"QuickClip Full Mix"},*original[1:]]
+        with self.assertRaisesRegex(ValueError,"Full Mix"):
+            verify_route_audio(route,proof(legacy),derivative,legacy,exported)
         for bad in ([original[0],original[2],original[1]],
                     [{**original[0],"default":False},*original[1:]],
                     [original[0],{**original[1],"tones":[[],[440]]},original[2]]):

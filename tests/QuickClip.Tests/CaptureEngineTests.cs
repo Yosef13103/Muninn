@@ -217,7 +217,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
             CaptureEngine.Stop();
         }
         var info = await MediaInfo.ProbeAsync(clip);
-        Assert.Equal(["QuickClip Full Mix", "Game", "Chat", "Mic"], info.Audio.Select(a => a.DisplayName));
+        Assert.Equal([ExportBuilder.FullMixTitle, "Game", "Chat", "Mic"], info.Audio.Select(a => a.DisplayName));
         Assert.Equal(["Game", "Chat", "Mic"], info.Audio.Skip(1).Select(a => a.DisplayName));
         Assert.InRange(span.DurationUs, 950_000, 2_050_000);
         Assert.InRange(Math.Abs(info.Duration - span.DurationUs / 1e6), 0, 0.15);
@@ -270,7 +270,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
         Assert.InRange(info.Duration, 1.9, 3.2); // starts on the keyframe before the 2 s mark
         Assert.NotNull(info.EmbeddedCreationTime);
         Assert.InRange(info.EmbeddedCreationTime.Value, captureStarted, DateTimeOffset.UtcNow);
-        Assert.Equal(["QuickClip Full Mix", "Desktop", "Chat", "Music", "Mic"], info.Audio.Select(a => a.DisplayName));
+        Assert.Equal([ExportBuilder.FullMixTitle, "Desktop", "Chat", "Music", "Mic"], info.Audio.Select(a => a.DisplayName));
         Assert.Equal(4, info.Audio.Count - 1);
         File.Delete(clip);
     }
@@ -304,7 +304,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
         }
 
         var info = await MediaInfo.ProbeAsync(clip);
-        Assert.Equal(["QuickClip Full Mix", .. tracks], info.Audio.Select(a => a.DisplayName));
+        Assert.Equal([ExportBuilder.FullMixTitle, .. tracks], info.Audio.Select(a => a.DisplayName));
         Assert.Equal(tracks, info.Audio.Skip(1).Select(a => a.DisplayName));
         Assert.All(info.Audio, a => Assert.Equal("aac", a.Codec));
         File.Delete(clip);

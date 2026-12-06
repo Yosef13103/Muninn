@@ -869,7 +869,7 @@ static int WriteGeneratedReplaySlice(const wchar_t* reference, const wchar_t* de
             // Capture marks only the hybrid Full Mix default; MP4 masters
             // report their enabled first tracks as default.
             auto title = TrackTitle(a, "handler_name");
-            b->disposition = s && title == "QuickClip Full Mix" ? AV_DISPOSITION_DEFAULT : 0;
+            b->disposition = s && (title == "QuickClip Full Mix" || title == "Muninn Full Mix") ? AV_DISPOSITION_DEFAULT : 0;
             if (s && !title.empty()) av_dict_set(&b->metadata, "title", title.data(), 0);
             bases.push_back(a->time_base);
         }

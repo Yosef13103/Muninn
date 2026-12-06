@@ -87,8 +87,19 @@ internal static class ExportBuilder
 {
     private static string F(double v) => v.ToString("0.######", CultureInfo.InvariantCulture);
 
-    // Keep the exact marker stable: MediaInfo recognizes only this named composite.
-    internal const string FullMixTitle = "QuickClip Full Mix";
+    // Writers use their compiled product identity. Both exact historical and
+    // current markers remain readable, but neither can be assigned to a stem.
+    internal const string LegacyFullMixTitle = "QuickClip Full Mix";
+    internal const string MuninnFullMixTitle = "Muninn Full Mix";
+#if QUICKCLIP_PERSONAL
+    internal const string FullMixTitle = MuninnFullMixTitle;
+#else
+    internal const string FullMixTitle = LegacyFullMixTitle;
+#endif
+    internal static bool IsFullMixTitle(string? title) => title is LegacyFullMixTitle or MuninnFullMixTitle;
+    internal static bool IsReservedMixTitle(string? title) =>
+        string.Equals(title, LegacyFullMixTitle, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(title, MuninnFullMixTitle, StringComparison.OrdinalIgnoreCase);
 
     // A limiter prevents a sum of independently full-scale tracks from clipping.
     // We deliberately do not normalize by the number of streams: silent streams
@@ -191,6 +202,9 @@ internal static class ExportBuilder
                 // One default playback soundtrack, followed by editable independent
                 // stems. Every stem is split after the user's volume adjustment so
                 // the displayed Editor settings and both outputs agree exactly.
+                // Imported ordinary stems can have reserved-looking names.
+                // Keep their audio, but never write a second generated-mix marker.
+                var stemNames = SafeStemNames(tracks.Select(t => t.Name).ToArray());
                 var mixedInputs = new StringBuilder();
                 for (int i = 0; i < tracks.Count; i++)
                 {
@@ -208,7 +222,7 @@ internal static class ExportBuilder
                 {
                     outArgs.AddRange(["-map", $"[stem{i}]"]);
                     AddAudioCodec(outArgs, i + 1, encoder, lossless, r.AudioBitrateK, 2);
-                    AddTitle(outArgs, i + 1, tracks[i].Name);
+                    AddTitle(outArgs, i + 1, stemNames[i]);
                     outArgs.AddRange([$"-disposition:a:{i + 1}", "0"]);
                     audioBits += lossless ? 0 : r.AudioBitrateK * 1000L;
                 }
@@ -517,6 +531,23 @@ internal static class ExportBuilder
         outArgs.AddRange([$"-c:a:{o}", encoder]);
         if (!lossless) outArgs.AddRange([$"-b:a:{o}", $"{bitrateK}k"]);
         if (encoder == "libopus" && channels > 2) outArgs.AddRange([$"-ac:a:{o}", "2"]);
+    }
+
+    // Keep ordinary names untouched; only reserved-looking labels need a
+    // distinct suffix. Reserve all existing names before choosing one.
+    internal static string[] SafeStemNames(IReadOnlyList<string> names)
+    {
+        var used = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase)
+            { LegacyFullMixTitle, MuninnFullMixTitle };
+        return names.Select(name =>
+        {
+            if (!IsReservedMixTitle(name)) return name;
+            for (int suffix = 2; ; suffix++)
+            {
+                string candidate = $"{name} ({suffix})";
+                if (used.Add(candidate)) return candidate;
+            }
+        }).ToArray();
     }
 
     private static void AddTitle(List<string> outArgs, int o, string name)

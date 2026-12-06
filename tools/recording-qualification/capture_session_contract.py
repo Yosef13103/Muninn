@@ -403,7 +403,7 @@ def verify_route_audio(route,decoded,export_decoded,original_plan,export_plan):
     if not route.tones:
         require(not original_plan and not export_plan,"Silent route must have zero audio streams")
         return dict(originalTracks=0,exportTracks=0,mutedTones=[])
-    require(original_plan and original_plan[0]["title"]=="QuickClip Full Mix" and original_plan[0]["default"] is True
+    require(original_plan and original_plan[0]["title"]=="Muninn Full Mix" and original_plan[0]["default"] is True
             and all(t["default"] is False for t in original_plan[1:]),"Missing unique default Full Mix")
     source=set(t for channel in original_plan[0]["tones"] for t in channel)
     require(source==set(route.tones) and all(set(t for ch in track["tones"] for t in ch)<=source
