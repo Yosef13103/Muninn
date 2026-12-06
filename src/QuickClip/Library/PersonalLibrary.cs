@@ -68,6 +68,19 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
         string root, string[] exclusions, string[]? scopes, CancellationToken token,
         Action<string, double?>? progress = null)
     {
+        var (id, scan) = await ReconcileRootAsync(root, exclusions, scopes, token, progress).ConfigureAwait(false);
+        progress?.Invoke("Reading indexed clips", null);
+        var clips = await ReadIndexedClipsAsync(token, id, progress, [root], exclusions).ConfigureAwait(false);
+        return (clips, scan);
+    }
+
+    // Native snapshot reconciliation does not consume a per-root Gallery list.
+    // Avoid opening all its indexed files here only to discard them and then
+    // materialize the complete authorized snapshot again.
+    internal async Task<(Guid RootId, LibraryScanResult Scan)> ReconcileRootAsync(
+        string root, string[] exclusions, string[]? scopes, CancellationToken token,
+        Action<string, double?>? progress = null)
+    {
         var index = _index.Value;
         progress?.Invoke("Waiting for library index", null);
         await _scanGate.WaitAsync(token);
@@ -91,9 +104,7 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
         }
         finally { _scanGate.Release(); }
 
-        progress?.Invoke("Reading indexed clips", null);
-        var clips = await ReadIndexedClipsAsync(token, id, progress, [root], exclusions);
-        return (clips, scan);
+        return (id, scan);
     }
 
     internal async Task<List<ClipItem>> ReadIndexedClipsAsync(CancellationToken token, Guid? id = null,

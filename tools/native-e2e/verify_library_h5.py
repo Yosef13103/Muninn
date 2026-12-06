@@ -2,6 +2,7 @@
 import argparse,json,sqlite3
 from pathlib import Path
 import candidate_pin as pin
+import reviewed_candidate as reviewed
 import verify_backend as backend
 
 def require(ok,msg):
@@ -56,7 +57,7 @@ def envelope(run,launches):
     _,package,info=pin.load(run/"candidate.json")
     require(info.get("sourceKind") in (None,"clean-integrated") and "sourcePinSha256" not in info,"Dirty or overlay application pin cannot qualify")
     review=load(run/"review.json")
-    require(review["passed"]>=2188 and review["skipped"]==56 and pin.sha(pin.contained(Path(review["buildLog"]),pin.EVIDENCE))==review["buildLogSha256"],"Reviewed strict regression log differs")
+    reviewed.verify_receipt(review)
     require(review["head"]==info["head"],"Reviewed application identity mismatch")
     manifest=load(package/"manifest.json")
     require(review["buildLogSha256"]==manifest["buildLogSha256"],"Reviewed log mismatch")

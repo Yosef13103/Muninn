@@ -1,6 +1,6 @@
 # Muninn migration from QuickClip Personal — compatibility notes
 
-Status: first offline slice (Group G). Staging only. Nothing is activated, released or installed.
+Status: partial Group G implementation. Offline staging, portable activation, rollback and generated-PE installed-switch fixtures exist. Production installation/migration remains gated. No owner installation or release has been authorized.
 
 ## Why there is no in-place upgrade
 The legacy QuickClip Personal updater accepts only a stable `personal-v<semver>` tag, the exact legacy asset URL/name,
@@ -38,13 +38,18 @@ profile, environment, registry or known-folder resolution.
 Unknown settings/local entries; unrecognized settings properties; unresolved journals (`media-staging`,
 `editor-replacements`, `native-trash`, `share-retention`, `replay-timeline`); an interrupted legacy update
 (`updates\pending`); copies remaining in the legacy shared folder; references into legacy profile/shared folders;
-foreign-key violations; an existing Muninn profile at the target (never overwritten); unsupplied targets; legacy
+foreign-key violations; an unrelated existing Muninn profile at the target (never overwritten); unsupplied targets; legacy
 startup/Explorer/installer registrations not confirmed resolved by the caller. Caches and diagnostics (`thumbs`,
 `diagnostics`, `native-qualification`, error log) and legacy update staging are skipped.
 
-## Not implemented (do not claim full migration)
-Activation/commit into a live profile, media moves, registry or Explorer/startup inspection or cleanup, installer or
-update handoff, legacy mutex detection, validation of nested unknown settings, `native-game-artwork-v1.json` and the
-replay-source catalog. Exercised only against generated scratch fixtures; no real profile or hardware acceptance.
+## Portable activation and recovery
 
-ActivationBlocked reports discovered offline preflight blockers only; false never authorizes activation. Final schema upgrade, media references, free space, startup/registration and installer handoff must pass independently.
+PersonalProfileMigration.ActivatePortable requires an explicitly supplied portable target on the same volume, confirmed quiescence and resolved registrations. It retains a verified backup, creates a new candidate, upgrades the SQLite schema in that candidate, verifies library identity/content and media references, and publishes by identity-bound directory rename. Recording is disabled and onboarding/review reset for the migrated profile; other settings are retained. Authority and receipt bind the operation to its source, candidate and backup. An identical repeat does not overwrite subsequent target-only progress. Rollback quarantines the activated directory rather than deleting it, retains the source and backup, and refuses changed authority or backup evidence. Retained prepublication state blocks automatic retry; this is not automatic crash resume.
+
+PersonalInstaller.TryMigrateInstalledFixtureAsync is a fixture-only adapter: legacy registration and PE/package identity checks, explicit approval, lifecycle serialization and injected install/switch/restore callbacks. Generated PE tests exercise successful switching, refusal, cancellation and restoration. They do not register or uninstall a real Windows application.
+
+## Remaining production work
+
+Real historical installer bridge and registration/association switch, isolated actual installed lifecycle/restart and interrupted-operation recovery, authenticated production update feed, storage preflight, and release/legal qualification remain open. Unresolved legacy journals, unknown nested settings and unsupported local entries need explicit disposition; do not silently drop them. The portable import preserves paths rather than relocating recording media. Do not infer migration acceptance from staging or fixture tests.
+
+ActivationBlocked reports discovered offline preflight blockers only; false never authorizes activation. Final exact-candidate acceptance, actual installed lifecycle and release authorization are separate gates.

@@ -89,7 +89,7 @@ internal sealed partial class LibraryIndex
             using var reader = query.ExecuteReader();
             if (!reader.Read()) return null;
             if (!ClipEditDraft.IsKnownVersion(reader.GetInt32(0)))
-                throw new InvalidDataException("This edit draft was saved by a newer version of QuickClip.");
+                throw new InvalidDataException($"This edit draft was saved by a newer version of {AppProfile.Name}.");
             string payload = reader.GetString(1);
             ClipEditDraft? state = null;
             try

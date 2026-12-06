@@ -444,7 +444,7 @@ public partial class SettingsView
                         settings.RecordingEnabled = false;
                         await Recorder.Instance.StopAsync();
                         if (_guideActive)
-                            GuideError.Text = "Recording was stopped, but QuickClip could not save the off state. Check settings file access.";
+                            GuideError.Text = $"Recording was stopped, but {AppProfile.Name} could not save the off state. Check settings file access.";
                     }
                 }
                 catch (Exception ex)
@@ -499,7 +499,7 @@ public partial class SettingsView
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
         {
-            return "QuickClip could not write to the clips folder. Choose a writable folder and try again.";
+            return $"{AppProfile.Name} could not write to the clips folder. Choose a writable folder and try again.";
         }
     }
 

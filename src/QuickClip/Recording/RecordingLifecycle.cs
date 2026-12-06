@@ -17,13 +17,18 @@ internal sealed class MinimizedGameSuspension
 
     internal WindowOwner? Owner { get; private set; }
     private long since;
+    private bool suspended;
     internal bool Observe(WindowOwner? owner,bool minimized,bool enabled,long now,int seconds)
     {
         if(!enabled||!minimized||owner==null){Reset();return false;}
-        if(Owner!=owner||now<since){Owner=owner;since=now;}
-        return now-since >= (long)Math.Clamp(seconds,1,MaxCustomSeconds)*1000;
+        if(Owner!=owner){Reset();Owner=owner;since=now;}
+        else if(now<since) since=now;
+        // A timeout edit must not restart a retired graph for the same still-
+        // minimized window. Only restore, policy disable or a new owner resets it.
+        suspended |= now-since >= (long)Math.Clamp(seconds,1,MaxCustomSeconds)*1000;
+        return suspended;
     }
-    internal void Reset(){Owner=null;since=0;}
+    internal void Reset(){Owner=null;since=0;suspended=false;}
 }
 
 internal sealed record CaptureDisplay(string Device, string Identity);

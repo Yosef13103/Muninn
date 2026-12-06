@@ -142,7 +142,7 @@ internal sealed partial class LibraryIndex
                     WHERE c.id=$id AND cr.category=$export AND rr.category=$source);
                 """, ("$original", Id(originalId.Value)), ("$id", id), ("$export", (int)MediaCategory.Export),
                 ("$source", (int)MediaCategory.QuickClipOriginal))) == 0)
-                throw new ArgumentException("An export may reference an indexed QuickClip original.", nameof(originalId));
+                throw new ArgumentException($"An export may reference an indexed {AppProfile.Name} original.", nameof(originalId));
             Execute(connection, transaction, "UPDATE clips SET original_id=$original,session_id=$session WHERE id=$id;",
                 ("$original", originalId?.ToString("N")), ("$session", sessionId?.ToString("N")), ("$id", id));
         });

@@ -42,6 +42,7 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
         _ => "no-callback",
     };
     internal uint Handle { get; private set; }
+    internal long? ObservedHookFrameIntervalNs { get; private set; }
     internal bool IsValid => !_failed && !_disposed && (_nt?.IsValid ?? true);
     private readonly delegate* unmanaged[Cdecl]<IntPtr> _mainTexture;
     private readonly delegate* unmanaged[Cdecl]<IntPtr, int> _format;
@@ -152,6 +153,7 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
         if (_nt is null && !_first && _acquire(_texture,0,0) != 0) return;
         _first = false;
         bool copied = false;
+        long? hookIntervalNs = null;
         try
         {
             uint map = placeholder ? 0 : _hook?.VerifyGpuSurface() ?? 0;
@@ -177,7 +179,11 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
             }
             _flush();
             if (copied && !_scene.IsValid) copied = false;
-            if (copied && map != 0 && _hook!.VerifyGpuSurface() != map) copied = false;
+            if (copied && map != 0)
+            {
+                if (!_hadGameFrame) hookIntervalNs = _hook!.ReadFrameIntervalNs();
+                if (_hook!.VerifyGpuSurface() != map) copied = false;
+            }
             if (copied && _nt is not null) copied = _nt.Publish(_textureObject(_texture));
         }
         catch
@@ -192,6 +198,7 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
             else if (!placeholder && !_hadGameFrame)
             {
                 StartupStage(FrameStage.Published);
+                ObservedHookFrameIntervalNs = hookIntervalNs;
                 _hadGameFrame = true;
                 _firstGameFrame.TrySetResult(true);
             }

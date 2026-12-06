@@ -775,6 +775,134 @@ public sealed class PersonalProfileMigrationTests
         Assert.Throws<PersonalProfileMigrationException>(() => LibraryContentProof.Verify(c, original, default));
     }
 
+    [Fact]
+    public void Published_profile_preserves_media_identity_annotations_and_target_only_progress()
+    {
+        using var f = new Fixture();
+        string extra = Directory.CreateDirectory(Path.Combine(f.Root, "additional media")).FullName;
+        f.WriteSettings(new JsonObject
+        {
+            ["ClipsFolder"] = f.LegacyClips,
+            ["AdditionalClipSources"] = new JsonArray(JsonValue.Create(extra)),
+            ["BufferSeconds"] = 47,
+            ["RecordingEnabled"] = true,
+            ["ReplayOnboardingCompleted"] = true
+        });
+        string media = f.MediaPath("clip-in-database");
+        f.Write(media, Enumerable.Range(0, 256).Select(i => (byte)i).ToArray());
+        FileStamp ReadMedia()
+        {
+            using var h = File.OpenHandle(media, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return LibraryFiles.ReadStamp(h);
+        }
+        var stamp = ReadMedia();
+        Assert.False(string.IsNullOrWhiteSpace(stamp.Identity));
+        string database = f.CreateLibrary();
+        using (var c = new LibraryDatabase(database).Open())
+        {
+            LibraryDatabase.Execute(c, null, """
+                UPDATE clips SET file_id=$identity,created_ticks=$created,modified_ticks=$modified,bytes=$bytes,
+                    favorite=1,title='Original title',title_key='original title',title_edited=1 WHERE id='clip-in-database';
+                INSERT INTO tags(id,name,name_key,game_id,color) VALUES(42,'Multiplayer','multiplayer','game-fixture','#00aaff');
+                INSERT INTO clip_tags(clip_id,tag_id) VALUES('clip-in-database',42);
+                INSERT INTO collections(id,name,name_key,game_id,folder_leaf,folder_key)
+                    VALUES('legacy-group','Campaign','campaign','game-fixture','Campaign','campaign');
+                INSERT INTO clip_collections(clip_id,collection_id) VALUES('clip-in-database','legacy-group');
+                INSERT INTO bookmarks(id,clip_id,offset_ticks,label,origin)
+                    VALUES('bookmark-fixture','clip-in-database',2,'Checkpoint',0);
+                """, ("$identity", stamp.Identity!), ("$created", stamp.Created),
+                ("$modified", stamp.Modified), ("$bytes", stamp.Bytes));
+        }
+        var before = f.SourceHashes();
+        var activation = PersonalProfileMigration.ActivatePortable(f.Request());
+        Assert.Equal(activation, PersonalProfileMigration.ReadPortableActivation(f.Stage, activation.TargetRoot));
+        var saved = AppSettings.Parse(File.ReadAllText(Path.Combine(f.TargetSettings, "settings.json")));
+        Assert.Equal(f.LegacyClips, saved.ClipsFolder);
+        Assert.Equal(new[] { extra }, saved.AdditionalClipSources);
+        Assert.Equal(47, saved.BufferSeconds);
+        Assert.False(saved.RecordingEnabled);
+        Assert.True(saved.RequiresLegacyMigrationReview);
+
+        string targetDb = Path.Combine(f.TargetLocal, "library", "clips.sqlite3");
+        using (var c = new LibraryDatabase(targetDb).Open())
+        {
+            Assert.Equal("ok", LibraryDatabase.Scalar(c, null, "PRAGMA quick_check;"));
+            Assert.Equal(media, LibraryDatabase.Scalar(c, null, "SELECT path FROM clips WHERE id='clip-in-database';"));
+            Assert.Equal(stamp.Identity, LibraryDatabase.Scalar(c, null, "SELECT file_id FROM clips WHERE id='clip-in-database';"));
+            Assert.Equal(stamp.Created, LibraryDatabase.Scalar(c, null, "SELECT created_ticks FROM clips;"));
+            Assert.Equal(stamp.Modified, LibraryDatabase.Scalar(c, null, "SELECT modified_ticks FROM clips;"));
+            Assert.Equal(stamp.Bytes, LibraryDatabase.Scalar(c, null, "SELECT bytes FROM clips;"));
+            Assert.Equal(1L, LibraryDatabase.Scalar(c, null, "SELECT favorite FROM clips;"));
+            Assert.Equal("Original title", LibraryDatabase.Scalar(c, null, "SELECT title FROM clips;"));
+            Assert.Equal("Multiplayer", LibraryDatabase.Scalar(c, null, "SELECT t.name FROM tags t JOIN clip_tags ct ON t.id=ct.tag_id WHERE ct.clip_id='clip-in-database' AND t.id=42;"));
+            Assert.Equal("Campaign", LibraryDatabase.Scalar(c, null, "SELECT c.folder_leaf FROM collections c JOIN clip_collections cc ON c.id=cc.collection_id WHERE cc.clip_id='clip-in-database' AND c.id='legacy-group';"));
+            Assert.Equal("Checkpoint", LibraryDatabase.Scalar(c, null, "SELECT label FROM bookmarks WHERE id='bookmark-fixture' AND clip_id='clip-in-database' AND offset_ticks=2;"));
+            LibraryDatabase.Execute(c, null, "UPDATE clips SET title='Changed only in Muninn',title_key='changed only in muninn' WHERE id='clip-in-database';");
+        }
+        using (var c = new LibraryDatabase(targetDb).Open())
+            Assert.Equal("Changed only in Muninn", LibraryDatabase.Scalar(c, null, "SELECT title FROM clips;"));
+        Assert.Equal(activation, PersonalProfileMigration.ActivatePortable(f.Request()));
+        Assert.Equal(stamp, ReadMedia());
+        Assert.Equal(before, f.SourceHashes());
+        PersonalProfileMigration.RollbackPortable(f.Stage, PersonalProfileMigration.ReadPortableActivation(f.Stage, activation.TargetRoot), true);
+        Assert.False(Directory.Exists(activation.TargetRoot));
+        using (var c = new LibraryDatabase(Path.Combine(activation.Candidate, "local", "library", "clips.sqlite3")).Open())
+            Assert.Equal("Changed only in Muninn", LibraryDatabase.Scalar(c, null, "SELECT title FROM clips;"));
+        Assert.Equal(before, f.SourceHashes());
+        Assert.Equal(stamp, ReadMedia());
+        PersonalProfileMigration.Verify(activation.BackupStage);
+    }
+
+    [Fact]
+    public void Retained_prepublication_state_refuses_automatic_reactivation_and_preserves_candidate()
+    {
+        using var f = new Fixture();
+        f.WriteSettings(new JsonObject { ["ClipsFolder"] = f.LegacyClips });
+        var before = f.SourceHashes();
+        var activation = PersonalProfileMigration.ActivatePortable(f.Request());
+        // Reconstruct the durable state before publication (authority and
+        // receipt written, candidate present, target absent); not a crash injection.
+        PersonalProfileMigration.MoveVerifiedDirectory(activation.TargetRoot, activation.Candidate, activation.DirectoryIdentity);
+        string settings = Path.Combine(activation.Candidate, "settings", "settings.json");
+        byte[] staged = File.ReadAllBytes(settings);
+        string[] entries = Directory.GetFileSystemEntries(f.Stage).Order(StringComparer.Ordinal).ToArray();
+        var failure = Assert.Throws<PersonalProfileMigrationException>(() => PersonalProfileMigration.ActivatePortable(f.Request()));
+        Assert.Contains("retained migration transaction", failure.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(Directory.Exists(activation.TargetRoot));
+        Assert.Equal(staged, File.ReadAllBytes(settings));
+        Assert.Equal(entries, Directory.GetFileSystemEntries(f.Stage).Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(before, f.SourceHashes());
+        PersonalProfileMigration.Verify(activation.BackupStage);
+    }
+
+    [Theory]
+    [InlineData("authority")]
+    [InlineData("backup")]
+    public void Reopen_and_rollback_fail_closed_when_durable_migration_evidence_changes(string tamper)
+    {
+        using var f = new Fixture();
+        f.WriteSettings(new JsonObject { ["ClipsFolder"] = f.LegacyClips });
+        var activation = PersonalProfileMigration.ActivatePortable(f.Request());
+        var before = f.SourceHashes();
+        string settings = Path.Combine(f.TargetSettings, "settings.json");
+        byte[] published = File.ReadAllBytes(settings);
+        string evidence = tamper == "authority"
+            ? Path.Combine(f.Stage, ".muninn-activation-authority-" + activation.StageId + ".json")
+            : Path.Combine(activation.BackupStage, "settings", "settings.json");
+        byte[] good = File.ReadAllBytes(evidence);
+        File.WriteAllText(evidence, "{}");
+        Assert.Throws<PersonalProfileMigrationException>(() => PersonalProfileMigration.ReadPortableActivation(f.Stage, activation.TargetRoot));
+        Assert.Throws<PersonalProfileMigrationException>(() => PersonalProfileMigration.ActivatePortable(f.Request()));
+        Assert.Throws<PersonalProfileMigrationException>(() => PersonalProfileMigration.RollbackPortable(f.Stage, activation, true));
+        Assert.Equal(published, File.ReadAllBytes(settings));
+        Assert.False(Directory.Exists(activation.Candidate));
+        Assert.Equal(before, f.SourceHashes());
+        File.WriteAllBytes(evidence, good);
+        PersonalProfileMigration.RollbackPortable(f.Stage, activation, true);
+        Assert.False(Directory.Exists(activation.TargetRoot));
+        Assert.Equal(published, File.ReadAllBytes(Path.Combine(activation.Candidate, "settings", "settings.json")));
+    }
+
     private sealed class Fixture : IDisposable
     {
         private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("muninn-profile-migration-");

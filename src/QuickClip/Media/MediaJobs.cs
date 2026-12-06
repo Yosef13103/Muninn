@@ -114,7 +114,7 @@ internal sealed class MediaJobs
     {
         lock (_gate)
         {
-            if (_stopping) throw new ExportException("QuickClip is closing.");
+            if (_stopping) throw new ExportException($"{AppProfile.Name} is closing.");
             if (_entries.Count(e => e.Active) >= MaxPending)
                 throw new ExportException("The media queue is full. Cancel a job or wait for one to finish.");
             string? destination = request.Destination;

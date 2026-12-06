@@ -25,6 +25,23 @@ public sealed class NativeEditorStemMediaTests(MediaFixture media, ITestOutputHe
         Assert.Equal(0, engine.Mutations);
     }
 
+    [Theory]
+    [InlineData(0d, 0d, true, 1)]
+    [InlineData(10d, 0d, true, 2)]
+    [InlineData(10d, 10d, false, 2)]
+    [InlineData(null, 0d, false, 1)]
+    [InlineData(10d, null, false, 2)]
+    public void Routing_restore_retries_only_a_settled_wrong_clock(double? first, double? second, bool expected, int count)
+    {
+        int calls = 0;
+        Assert.Equal(expected, PlaybackAudioPlan.VerifyRestoredPosition(0, .04, target =>
+        {
+            Assert.Equal(0, target);
+            return calls++ == 0 ? first : second;
+        }));
+        Assert.Equal(count, calls);
+    }
+
     private sealed class RoutingEngine(string? position) : IPlaybackEngine
     {
         public int Mutations { get; private set; }
@@ -121,6 +138,95 @@ public sealed class NativeEditorStemMediaTests(MediaFixture media, ITestOutputHe
         Assert.True(game - await MediaFixture.BandLevel(export, 0, 2000, .4, .5) > 25);
         Assert.True(game - await MediaFixture.BandLevel(export, 0, 5000, .4, .5) > 25);
         Assert.Equal(originalHash, Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(original))));
+    }
+
+
+    // Fast generated-media stress test of the production routing path. No speakers,
+    // windows, capture or owner media. Stress the paused playhead with larger read-ahead.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Hybrid_paused_reroute_preserves_position_across_read_ahead(bool concurrentLoad)
+    {
+        string source = media.Out("hybrid-reroute-stress.mkv");
+        await MediaFixture.Run([
+            "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25",
+            "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000",
+            "-f", "lavfi", "-i", "sine=frequency=2000:sample_rate=48000",
+            "-f", "lavfi", "-i", "sine=frequency=5000:sample_rate=48000",
+            "-t", "24", "-map", "0:v", "-map", "3:a", "-map", "1:a", "-map", "2:a",
+            "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "pcm_s16le", "-ac", "2",
+            "-metadata:s:a:0", "title=" + ExportBuilder.FullMixTitle,
+            "-disposition:a:0", "default", "-disposition:a:1", "0", "-disposition:a:2", "0", source]);
+        var info = await MediaInfo.ProbeAsync(source, default, localOnly: true);
+        Assert.NotNull(info.PlaybackMix);
+        EditTrack[] tracks = info.EditableAudio.Select(a => new EditTrack(a.Index, 1)).ToArray();
+        var failures = new List<string>();
+        using var pressureStop = new CancellationTokenSource();
+        // Two owned, bounded CPU workers reproduce scheduler contention without
+        // touching a GPU, desktop, audio device, or any non-fixture file.
+        Task[] pressure = concurrentLoad ? Enumerable.Range(0, 2).Select(_ =>
+            Task.Factory.StartNew(() =>
+            {
+                while (!pressureStop.IsCancellationRequested)
+                {
+                    Thread.SpinWait(8192);
+                    Thread.Yield();
+                }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray() : [];
+        try
+        {
+            for (int i = 0; i < 16; i++)
+            {
+                string readAhead = i % 2 == 0 ? "12" : "30";
+                var ready = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var events = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                var timer = Stopwatch.StartNew();
+                var player = new MpvPlayer(IntPtr.Zero, new Dictionary<string, string>
+                {
+                    ["vo"] = "null", ["hwdec"] = "no", ["force-window"] = "no", ["keep-open"] = "no",
+                    ["ao"] = "pcm", ["ao-pcm-file"] = media.Out($"reroute-stress-{i}.wav"),
+                    ["ao-pcm-waveheader"] = "yes", ["demuxer-readahead-secs"] = readAhead,
+                });
+                using var engine = new MpvPlaybackEngine(player);
+                player.EventReceived += (evt, error) =>
+                {
+                    if (evt is MpvEventId.FileLoaded or MpvEventId.PlaybackRestart or MpvEventId.Seek)
+                        events.Enqueue($"{timer.ElapsedMilliseconds}:{evt}:{error}");
+                };
+                engine.Ready += (_, error) => ready.TrySetResult(error);
+                var plan = PlaybackAudioPlan.FromMedia(info)!;
+                Assert.True(plan.Configure(engine));
+                Assert.True(engine.Load(source, null, default) > 0);
+                Assert.Equal(0, await ready.Task.WaitAsync(TimeSpan.FromSeconds(15)));
+                Assert.True(plan.Matches(engine));
+                if (i % 4 >= 2) await Task.Delay(100);
+                double start = Assert.IsType<double>(player.GetDouble("time-pos"));
+                string? before = engine.Get("demuxer-cache-time");
+                Assert.Equal("yes", engine.Get("pause"));
+                events.Enqueue($"{timer.ElapsedMilliseconds}:before-route:aid={engine.Get("aid")}:audio-pts={engine.Get("audio-pts")}");
+                long routingStart = timer.ElapsedMilliseconds;
+                Assert.True(plan.ConfigureEdited(engine, tracks));
+                long routingMs = timer.ElapsedMilliseconds - routingStart;
+                events.Enqueue($"{timer.ElapsedMilliseconds}:after-route:aid={engine.Get("aid")}:audio-pts={engine.Get("audio-pts")}:seeking={engine.Get("seeking")}");
+                var settle = Stopwatch.StartNew();
+                while (engine.Get("seeking") != "no" && settle.Elapsed < TimeSpan.FromSeconds(5))
+                    await Task.Delay(15);
+                double first = Assert.IsType<double>(player.GetDouble("time-pos"));
+                await Task.Delay(250);
+                double end = Assert.IsType<double>(player.GetDouble("time-pos"));
+                string record = $"concurrent-load={concurrentLoad}, routing-ms={routingMs}, trial={i}, read-ahead={readAhead}, start={start:F3}, first={first:F3}, settled={end:F3}, cache-before={before}, cache-after={engine.Get("demuxer-cache-time")}, seeking={engine.Get("seeking")}, events={string.Join(",", events)}";
+                output.WriteLine(record);
+                if (Math.Abs(first - start) > .04 || Math.Abs(end - start) > .04 || engine.Get("seeking") != "no")
+                    failures.Add(record);
+            }
+            Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+        }
+        finally
+        {
+            pressureStop.Cancel();
+            await Task.WhenAll(pressure);
+        }
     }
 
     // Real libmpv output, never speakers or capture. The Full Mix carries a

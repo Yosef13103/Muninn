@@ -55,9 +55,18 @@ internal interface IPlaybackScrubEngine
     event Action? Restarted;
 }
 
-internal sealed class MpvPlaybackEngine : IPlaybackEngine, IPlaybackPositionSource, IPlaybackScrubEngine, IPlaybackVideoGeometrySource
+/// <summary>Restores a paused decoder clock after a topology change, including actual seek completion.</summary>
+internal interface IPlaybackRoutingSeek
+{
+    bool RestoreRoutingPosition(double seconds);
+}
+
+internal sealed class MpvPlaybackEngine : IPlaybackEngine, IPlaybackPositionSource, IPlaybackScrubEngine, IPlaybackVideoGeometrySource, IPlaybackRoutingSeek
 {
     private readonly MpvPlayer _player;
+    private readonly object _routingClockGate = new();
+    private long _routingSeekSerial, _routingRestartSerial, _routingFileEpoch;
+    private bool _routingDisposed;
 
     public MpvPlaybackEngine(MpvPlayer player)
     {
@@ -68,7 +77,79 @@ internal sealed class MpvPlaybackEngine : IPlaybackEngine, IPlaybackPositionSour
     }
 
     public event Action? Restarted;
-    private void OnEvent(MpvEventId id, int error) { if (id == MpvEventId.PlaybackRestart) Restarted?.Invoke(); }
+    private void OnEvent(MpvEventId id, int error)
+    {
+        if (id is MpvEventId.Seek or MpvEventId.PlaybackRestart or MpvEventId.StartFile or MpvEventId.EndFile)
+        {
+            lock (_routingClockGate)
+            {
+                if (id == MpvEventId.Seek) _routingSeekSerial++;
+                else if (id == MpvEventId.PlaybackRestart) _routingRestartSerial = _routingSeekSerial;
+                else
+                {
+                    _routingFileEpoch++;
+                    _routingRestartSerial = -1;
+                }
+                Monitor.PulseAll(_routingClockGate);
+            }
+        }
+        if (id == MpvEventId.PlaybackRestart) Restarted?.Invoke();
+    }
+
+    public bool RestoreRoutingPosition(double seconds)
+    {
+        if (!double.IsFinite(seconds) || seconds < 0 || _player.GetString("pause") != "yes") return false;
+        long entry = _player.RequestedEntry;
+        if (entry == 0) return false;
+        double? fps = _player.GetDouble("container-fps");
+        double tolerance = fps is double rate && double.IsFinite(rate) && rate > 0
+            ? Math.Clamp(1 / rate + .005, .015, .25) : .05;
+        return PlaybackAudioPlan.VerifyRestoredPosition(seconds, tolerance, SeekAndRead);
+
+        double? SeekAndRead(double target)
+        {
+            long marker, epoch;
+            lock (_routingClockGate)
+            {
+                if (_routingDisposed) return null;
+                marker = _routingSeekSerial;
+                epoch = _routingFileEpoch;
+            }
+            if (_player.RequestedEntry != entry ||
+                !_player.TryCommand("seek", target.ToString("0.######", CultureInfo.InvariantCulture), "absolute+exact"))
+                return null;
+            // Only topology changes enter this path. Wait on native decoder
+            // events, not an arbitrary delay or command acceptance. Bound each
+            // attempt; failure leaves the player paused instead of playing the wrong position.
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < 500)
+            {
+                long observed;
+                lock (_routingClockGate)
+                {
+                    if (_routingDisposed || epoch != _routingFileEpoch) return null;
+                    if (_routingRestartSerial <= marker || _routingRestartSerial != _routingSeekSerial)
+                    {
+                        Monitor.Wait(_routingClockGate, (int)Math.Max(1, 500 - clock.ElapsedMilliseconds));
+                        continue;
+                    }
+                    observed = _routingRestartSerial;
+                }
+                if (_player.RequestedEntry != entry || _player.GetString("pause") != "yes") return null;
+                bool settled = _player.GetString("seeking") == "no";
+                double? actual = settled ? _player.GetDouble("time-pos") : null;
+                lock (_routingClockGate)
+                {
+                    if (_routingDisposed || epoch != _routingFileEpoch) return null;
+                    if (settled && observed == _routingRestartSerial && observed == _routingSeekSerial)
+                        return actual;
+                    Monitor.Wait(_routingClockGate, (int)Math.Max(1, 500 - clock.ElapsedMilliseconds));
+                }
+            }
+            Log.Event(DiagnosticCategory.Editor, "Audio routing seek did not settle within its bounded wait", DiagnosticSeverity.Error);
+            return null;
+        }
+    }
     public bool CommandAsync(params string[] args) => _player.CommandAsync(args);
 
     public event Action<long, int>? Ready;
@@ -90,6 +171,11 @@ internal sealed class MpvPlaybackEngine : IPlaybackEngine, IPlaybackPositionSour
 
     public void Dispose()
     {
+        lock (_routingClockGate)
+        {
+            _routingDisposed = true;
+            Monitor.PulseAll(_routingClockGate);
+        }
         _player.PreviewReadyOrFailed -= OnReady;
         _player.PlaybackPropertyChanged -= OnProperty;
         _player.EventReceived -= OnEvent;
@@ -392,7 +478,7 @@ internal sealed class PlaybackController : IDisposable
         void CompleteSoundChange()
         {
             if(!soundChanged)return;
-            if(soundPosition is double at&&!engine.Command("seek",Fmt.Num(at,"0.######"),"absolute+exact"))
+            if(soundPosition is double at&&!PlaybackAudioPlan.RestorePosition(engine,at))
                 throw new BridgeException(BridgeError.Unavailable("Could not restore audio preview position."));
             if(resumeSound&&!engine.Set("pause","no"))
                 throw new BridgeException(BridgeError.Unavailable("Could not resume audio preview."));

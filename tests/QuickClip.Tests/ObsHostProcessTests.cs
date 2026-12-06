@@ -76,6 +76,102 @@ public sealed class ObsHostProcessTests(ITestOutputHelper output)
         finally { Directory.Delete(root, recursive: true); }
     }
 
+    // Run the actual apphost against an empty runtime. Valid experimental flags
+    // must reach (and fail) bundled admission; invalid or out-of-scope flags
+    // must never reach the startup handshake or any libobs/module load.
+    [Theory]
+    [InlineData("on", true, true, false, 13)]
+    [InlineData("off", true, true, false, 13)]
+    [InlineData("maybe", true, true, false, 2)]
+    [InlineData("on", true, true, true, 2)]
+    [InlineData("off", false, true, false, 2)]
+    [InlineData("on", true, false, false, 2)]
+    public async Task Hook_limiter_arguments_never_waive_bundled_admission(string value, bool bundled,
+        bool target, bool duplicate, int exitCode)
+    {
+        string root = NewDirectory();
+        try
+        {
+            string scratch = Directory.CreateDirectory(Path.Combine(root, "scratch")).FullName;
+            string runtime = Directory.CreateDirectory(Path.Combine(root, "runtime")).FullName;
+            var info = new ProcessStartInfo(HostPath)
+            {
+                UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = scratch,
+                RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
+            };
+            foreach (var arg in new[] { "--runtime", runtime, "--scratch", scratch,
+                "--trial-limit-framerate", value }) info.ArgumentList.Add(arg);
+            if (bundled) { info.ArgumentList.Add("--bundled-game"); info.ArgumentList.Add("on"); }
+            if (target)
+                foreach (var arg in new[] { "--target-control", "on", "--stock-module", "win-capture",
+                    "--trial-width", "640", "--trial-height", "360", "--trial-fps", "60",
+                    "--trial-event", @"Local\QuickClipObsRevoke-" + Guid.NewGuid().ToString("N") })
+                    info.ArgumentList.Add(arg);
+            if (duplicate) { info.ArgumentList.Add("--trial-limit-framerate"); info.ArgumentList.Add("off"); }
+            using var process = Process.Start(info)!;
+            try
+            {
+                var stdout = process.StandardOutput.ReadToEndAsync();
+                var stderr = process.StandardError.ReadToEndAsync();
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                string lines = await stdout;
+                output.WriteLine(lines);
+                output.WriteLine(await stderr);
+                Assert.Equal(exitCode, process.ExitCode);
+                Assert.Contains(ObsHostProcess.Prefix + (exitCode == 13 ? "failed bundled-game-scope" : "failed arguments"), lines);
+                Assert.DoesNotContain(ObsHostProcess.Prefix + "waiting", lines);
+                Assert.DoesNotContain(ObsHostProcess.Prefix + "ready", lines);
+                Assert.DoesNotContain(ObsHostProcess.Prefix + "texture-handle", lines);
+                Assert.Empty(Directory.EnumerateFileSystemEntries(scratch));
+                Assert.Empty(Directory.EnumerateFileSystemEntries(runtime));
+            }
+            finally
+            {
+                if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); }
+            }
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("8333333", 8333333L)]
+    [InlineData("16666666", 16666666L)]
+    [InlineData("33333333", 33333333L)]
+    [InlineData("0", null)]
+    [InlineData("unavailable", null)]
+    [InlineData("-1", null)]
+    [InlineData(" 8333333", null)]
+    [InlineData("8333333 fps", null)]
+    [InlineData("9223372036854775808", null)]
+    public void Hook_interval_receipt_is_numeric_or_unavailable(string input, long? expected) =>
+        Assert.Equal(expected, ObsHostProcess.ParseHookFrameInterval(input));
+
+    [Fact]
+    public void Hook_interval_readback_uses_pinned_offset_and_does_not_invent_a_measurement()
+    {
+        // Anonymous disposable mapping, never a running game's hook IPC.
+        using var mapping = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateNew(null, 64);
+        using var data = mapping.CreateViewAccessor(0, 64);
+        var type = System.Reflection.Assembly.Load("Muninn.ObsHost").GetType("QuickClip.ObsHost.ObsHookTarget", true)!;
+        var read = type.GetMethod("ReadFrameIntervalNs", System.Reflection.BindingFlags.Static |
+            System.Reflection.BindingFlags.NonPublic)!;
+        long? Read(System.IO.MemoryMappedFiles.MemoryMappedViewAccessor? v) => (long?)read.Invoke(null, [v]);
+        data.Write(40, 123u); // map id is not the frame interval
+        data.Write(48, 456L);
+        foreach (long ns in new[] { 8333333L, 16666666L, 33333333L })
+        {
+            data.Write(56, ns);
+            Assert.Equal(ns, Read(data));
+        }
+        data.Write(56, 0L);
+        Assert.Null(Read(data));
+        Assert.Null(Read(null));
+        using var truncated = mapping.CreateViewAccessor(0, 44);
+        Assert.Null(Read(truncated));
+        data.Dispose();
+        Assert.Null(Read(data));
+    }
+
     [Fact]
     public void Launcher_requires_absolute_paths_and_a_new_working_directory()
     {

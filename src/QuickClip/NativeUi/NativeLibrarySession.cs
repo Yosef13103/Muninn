@@ -202,14 +202,17 @@ internal sealed partial class NativeLibrarySession : IDisposable
         SubmitMutationAsync(()=>Editor.UndoReplacementAsync(id,ct),ct);
     // Hold a presentation slot for the entire verified hover lifetime, not
     // just source resolution; replacement admission must drain this lease.
-    internal Task RunHoverAsync(string id,Action<System.Windows.Media.Imaging.BitmapSource> publish,CancellationToken ct,Action<double>? observePosition=null)=>
-        ReadAsync(async()=>{
+    internal async Task RunHoverAsync(string id,Action<System.Windows.Media.Imaging.BitmapSource> publish,CancellationToken ct,Action<double>? observePosition=null)
+    {
+        await Library.WaitForGalleryPreviewAdmissionAsync(id,ct).ConfigureAwait(false);
+        await ReadAsync(async()=>{
             var source=await Library.OpenPlaybackAsync(id,ct).ConfigureAwait(false);
             // Do not pass ct to Task.Run: the renderer owns source.Reads even
             // if cancellation arrived after source acquisition.
             await Task.Run(()=>QuickClip.Mpv.MpvSoftwarePreview.Run(source,publish,ct,observePosition)).ConfigureAwait(false);
             return true;
-        },ct);
+        },ct).ConfigureAwait(false);
+    }
     internal Task<float[]> WaveformAsync(string id,int track,CancellationToken ct)=>
         ReadAsync(()=>Editor.WaveformAsync(id,track,ct),ct);
     internal LibraryIndexActivity IndexActivity { get; }=new(ShellActivityHistory.Current.RecordIndex);
@@ -475,7 +478,10 @@ internal sealed partial class NativeLibrarySession : IDisposable
     }
     internal async Task<BitmapImage?> ThumbnailAsync(string id,int decode,CancellationToken token,int? sample=null)
     {
-        var bytes=await ReadAsync(()=>Library.ThumbnailAsync(id,480,token,sample),token).ConfigureAwait(false);
+        // A burst of postponed thumbnails must not consume every native read
+        // slot and block metadata or Gallery navigation during a slow save.
+        await Library.WaitForGalleryPreviewAdmissionAsync(id,token).ConfigureAwait(false);
+        var bytes=await ReadAsync(()=>Library.ThumbnailAsync(id,480,token,sample,waitForSave:false),token).ConfigureAwait(false);
         if(bytes==null)return null;
         token.ThrowIfCancellationRequested();
         return await Task.Run(()=>{

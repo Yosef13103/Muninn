@@ -12,12 +12,12 @@ internal sealed class ObsPrivateGameTrial : IDisposable
     internal uint Height { get; }
     internal uint Fps { get; }
     internal uint Adapter { get; }
-    private readonly bool _cursor;
+    private readonly bool _cursor, _limitHookFramerate;
 
-    internal ObsPrivateGameTrial(uint width, uint height, uint fps, string eventName, uint adapter, bool cursor)
+    internal ObsPrivateGameTrial(uint width, uint height, uint fps, string eventName, uint adapter, bool cursor, bool limitHookFramerate)
     {
         (Width, Height, Fps) = (width, height, fps);
-        (Adapter, _cursor) = (adapter, cursor);
+        (Adapter, _cursor, _limitHookFramerate) = (adapter, cursor, limitHookFramerate);
         _revoked = EventWaitHandle.OpenExisting(eventName);
         if (_revoked.WaitOne(0)) throw new InvalidOperationException("Trial revoked");
     }
@@ -91,7 +91,8 @@ internal sealed class ObsPrivateGameTrial : IDisposable
         try
         {
             if (!HookFree()) return null;
-            scene = ObsGameScene.Start(obs, selector.Value, Width, Height, Current, HookFree, _cursor);
+            scene = ObsGameScene.Start(obs, selector.Value, Width, Height, Current, HookFree, _cursor, _limitHookFramerate);
+            emit?.Invoke($"game-hook-limiter {(_limitHookFramerate ? "on" : "off")} output-fps={Fps}");
             texture = new ObsSharedFrame(obs, scene, Width, Height, (IntPtr)target.Hwnd, publisher,
                 publisher == null ? hook : null, _revoked);
             if (emitHandle != null && !texture.WaitForGameFrame(TimeSpan.FromSeconds(12)))
@@ -102,6 +103,9 @@ internal sealed class ObsPrivateGameTrial : IDisposable
             }
             if (!Current() || !texture.IsValid) return null;
             var lease = new Lease(scene, texture, _revoked, hook);
+            if (emitHandle is not null)
+                emit?.Invoke("game-hook-interval-ns " + (texture.ObservedHookFrameIntervalNs?.ToString(
+                    System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable"));
             emitHandle?.Invoke(texture.Handle);
             scene = null; texture = null; hook = null;
             return lease;

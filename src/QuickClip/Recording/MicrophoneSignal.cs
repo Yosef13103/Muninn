@@ -21,7 +21,7 @@ internal static class MicrophoneSignal
                 signal.MaxPeak > NoiseFloor ? "Test finished · signal detected" : "Test finished · no audible signal";
         if (signal.MillisecondsSincePacket is < 0 or > 500) return "No recent audio packets";
         if (signal.RecentPeak > NoiseFloor) return "Signal detected";
-        return signal.WindowsPeak > NoiseFloor ? "Windows detects sound · QuickClip PCM is quiet" : "No audible signal";
+        return signal.WindowsPeak > NoiseFloor ? $"Windows detects sound · {AppProfile.Name} PCM is quiet" : "No audible signal";
     }
 
     private static string StageName(EndpointStage stage) => stage switch

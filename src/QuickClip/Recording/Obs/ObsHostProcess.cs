@@ -29,6 +29,12 @@ internal sealed class ObsHostProcess : IDisposable, IObsHostMemorySource
     internal Microsoft.Win32.SafeHandles.SafeProcessHandle ProcessHandle => _process.SafeHandle;
     private volatile uint _textureHandle;
     internal uint TextureHandle => _textureHandle;
+    private long _hookFrameIntervalNs;
+    internal long? HookFrameIntervalNs => Interlocked.Read(ref _hookFrameIntervalNs) is > 0 and var ns ? ns : null;
+
+    internal static long? ParseHookFrameInterval(string value) =>
+        long.TryParse(value, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out long ns) && ns > 0 ? ns : null;
 
     private ObsHostProcess(Process process, ExportProcessScope scope)
     {
@@ -74,6 +80,8 @@ internal sealed class ObsHostProcess : IDisposable, IObsHostMemorySource
             !string.Equals(runtime, ObsStockModuleGate.BundledRuntime(AppContext.BaseDirectory), StringComparison.OrdinalIgnoreCase)))
             throw new ArgumentException("Invalid bundled OBS session.");
         if (trial is not null && !bundledGame) ObsStockModuleGate.RequirePrivateTrialAdmission();
+        if (trial?.LimitHookFramerate == true && !bundledGame)
+            throw new ArgumentException("Hook limiter experiment requires the bundled game route.");
         if (layoutProbe && (targetControl || stockModule != null || trial != null))
             throw new ArgumentException("The layout diagnostic cannot load a module or name a target.");
         if (!Path.IsPathFullyQualified(hostPath) || !Path.IsPathFullyQualified(runtime) || !Path.IsPathFullyQualified(scratch))
@@ -125,6 +133,9 @@ internal sealed class ObsHostProcess : IDisposable, IObsHostMemorySource
             {
                 info.ArgumentList.Add("--trial-adapter");
                 info.ArgumentList.Add(trial.Adapter.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                // Explicit stock setting, not a change to the requested output FPS.
+                info.ArgumentList.Add("--trial-limit-framerate");
+                info.ArgumentList.Add(trial.LimitHookFramerate ? "on" : "off");
                 if (trial.Cursor)
                 {
                     info.ArgumentList.Add("--trial-cursor");
@@ -367,6 +378,16 @@ internal sealed class ObsHostProcess : IDisposable, IObsHostMemorySource
         lock (_lines)
         {
             if (_lines.Count < MaxLines) _lines.Add(line);
+        }
+        const string intervalPrefix = Prefix + "game-hook-interval-ns ";
+        if (line.StartsWith(intervalPrefix, StringComparison.Ordinal))
+        {
+            // Diagnostic receipt only. Missing/malformed values never admit a
+            // source or turn a failed capture into success.
+            if (_trial && _owner?.State == OwnerTargetState.Pending &&
+                ParseHookFrameInterval(line[intervalPrefix.Length..]) is long ns)
+                Interlocked.CompareExchange(ref _hookFrameIntervalNs, ns, 0);
+            return;
         }
         if(line.StartsWith(Prefix+"texture-handle ",StringComparison.Ordinal))
         {

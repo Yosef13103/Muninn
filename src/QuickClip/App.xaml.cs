@@ -405,7 +405,7 @@ public partial class App : Application
         catch (Exception ex) when (_quittingForUpdate)
         {
             Log.Write("Could not hand off the approved update: " + ex.Message);
-            MessageBox.Show("The update could not start. Open QuickClip to continue using the current version.\n\n" + ex.Message,
+            MessageBox.Show($"The update could not start. Open {AppProfile.Name} to continue using the current version.\n\n" + ex.Message,
                 AppProfile.Name + " update", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         quit?.Complete();

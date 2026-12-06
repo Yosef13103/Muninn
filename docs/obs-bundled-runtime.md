@@ -1,6 +1,6 @@
 # Bundled OBS Studio 33.0.3 candidate
 
-Not deployed or release-qualified. The official Windows x64 archive is SHA-256 18a68c325adbda6f6082d5281021a8d1e35a6432842800618e8690b71925c107; exact source archive SHA-256 784879e4ce0c5cc69a34bb6ae0ed7f0a7c5fad59950ba04c3b43614f1df41a0c. Stage using the new 120-file manifest and explicit -ObsRuntimeSource. Do not modify the old shared/runtime package.
+Not deployed or release-qualified. The official Windows x64 archive is SHA-256 18a68c325adbda6f6082d5281021a8d1e35a6432842800618e8690b71925c107; exact source archive SHA-256 784879e4ce0c5cc69a34bb6ae0ed7f0a7c5fad59950ba04c3b43614f1df41a0c. Stage using the 114-file runtime manifest (six optional PDB symbol files are retained outside the delivery payload) and explicit -ObsRuntimeSource. Do not modify the old shared/runtime package.
 
 OBS 33 moves win-capture to core/win-capture/win-capture.dll and its data to core/win-capture/data. The exact 33.0.3 game-capture-file-init.c checks ../../core/win-capture/data installer inputs before shared hook writes; the contained host now holds an ordinary-file sentinel at the scratch root core path in addition to both existing data guards. Keep the installed-OBS diagnostic separate. Hook version metadata remains 1.8.8.0, but the binaries differ. Existing hook-info offsets (type 8, window 12, map ID 40) and video/audio structure fields match the tagged source. This is not actual injection or capture qualification.
 

@@ -141,7 +141,8 @@ def audit(checkout,log,head):
     log=pin.contained(log,pin.EVIDENCE)
     def git(*a):return subprocess.check_output(["git","-C",str(checkout),*a],text=True,encoding="utf-8")
     if not re.fullmatch("[0-9a-f]{40}",head) or git("rev-parse",head+"^{commit}").strip()!=head:raise ValueError("Invalid source object")
-    raw=log.read_text(encoding="utf-8-sig",errors="strict")
+    data=log.read_bytes()
+    raw=data.decode("utf-16" if data.startswith((bytes([255,254]),bytes([254,255]))) else "utf-8-sig",errors="strict")
     # Read immutable Git objects, never the live checkout of another writer.
     paths=git("ls-tree","-r","--name-only",head,"tests/QuickClip.Tests").splitlines()
     sources=[(Path(p),git("show",head+":"+p)) for p in paths if p.endswith(".cs") and not set(Path(p).parts)&{"obj","bin"}]

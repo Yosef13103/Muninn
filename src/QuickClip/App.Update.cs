@@ -17,13 +17,13 @@ public partial class App
             if (!PersonalInstaller.CanStartInstalledApp()) return false;
             if (PersonalInstaller.PendingRecoveryScript() is not { } script) return true;
             if (!args.Contains("--windows-startup"))
-                MessageBox.Show("A previous QuickClip update was interrupted. Close any QuickClip Setup window, then restore the backup before reopening QuickClip.\n\n" +
+                MessageBox.Show($"A previous {AppProfile.Name} update was interrupted. Close any {AppProfile.Name} Setup window, then restore the backup before reopening {AppProfile.Name}.\n\n" +
                     $"Run this in Windows PowerShell:\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{script}\" -Recover",
-                    "QuickClip Personal update", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    AppProfile.Name + " update", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            MessageBox.Show("QuickClip could not read its pending update. " + ex.Message, "QuickClip Personal update",
+            MessageBox.Show($"{AppProfile.Name} could not read its pending update. " + ex.Message, AppProfile.Name + " update",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         return false;

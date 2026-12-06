@@ -48,7 +48,7 @@ public partial class SettingsView
         if (settings.TrySave()) return;
         settings.EnableReplayOnStartup = previous;
         RefreshStartupSettings(settings);
-        ModalDialog.Show(Window.GetWindow(this), "QuickClip could not save the startup preference.",
+        ModalDialog.Show(Window.GetWindow(this), $"{AppProfile.Name} could not save the startup preference.",
             "Settings could not be saved", image: MessageBoxImage.Error);
     }
 }

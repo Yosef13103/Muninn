@@ -18,8 +18,8 @@ public partial class SettingsView
         if (manualReason != null)
         {
             string instructions = setup
-                ? "Verified installer ready. Quit QuickClip before running setup."
-                : "Verified portable ZIP ready. Quit QuickClip and extract it to a new folder.";
+                ? $"Verified installer ready. Quit {AppProfile.Name} before running setup."
+                : $"Verified portable ZIP ready. Quit {AppProfile.Name} and extract it to a new folder.";
             try { Process.Start(PersonalInstaller.CreatePackageRevealStartInfo(package))?.Dispose(); }
             catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
             {
@@ -32,14 +32,14 @@ public partial class SettingsView
         var app = (App)Application.Current;
         if (app.UpdateShutdownBlock is { } block) return block;
         if (!ModalDialog.AskConfirmation(Window.GetWindow(this),
-                $"QuickClip Personal {release.Version.Display} is verified and ready. Installing will close QuickClip, stop any recording, and discard the current unsaved replay buffer. Save any replay you want to keep first.\n\nQuickClip will reopen after setup finishes.",
-                "Install QuickClip Personal update", "Install and restart"))
+                $"{AppProfile.Name} {release.Version.Display} is verified and ready. Installing will close {AppProfile.Name}, stop any recording, and discard the current unsaved replay buffer. Save any replay you want to keep first.\n\n{AppProfile.Name} will reopen after setup finishes.",
+                $"Install {AppProfile.Name} update", "Install and restart"))
             return "Installation canceled.";
 
         UpdateStatusText.Text = "Preparing verified setup…";
         UpdateProgress.IsIndeterminate = true;
         using var handoff = await PersonalInstaller.PrepareAsync(release, package, timeout.Token);
         Log.Event(DiagnosticCategory.Updater, "Verified installer handoff prepared");
-        return await app.QuitForPersonalUpdateAsync(handoff) ? null : "Installation canceled. QuickClip is still open.";
+        return await app.QuitForPersonalUpdateAsync(handoff) ? null : $"Installation canceled. {AppProfile.Name} is still open.";
     }
 }

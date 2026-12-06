@@ -64,9 +64,16 @@ internal sealed partial class LibraryIndex
                     row.Stamp.Length, row.Identity));
                 if (exactSource != null && source != exactSource)
                     throw new LibraryConflictException("The published recording changed.");
-                if (!countOnly)
-                    await ReplayDiskAdmission.Current.WaitForBackgroundAsync(Path.GetDirectoryName(source.Path)!,
-                        "remux planning", token).ConfigureAwait(false);
+                // A retained root can have been removed since the index was
+                // populated. Do not open its packet proof or media just to
+                // calculate an eligibility badge or a batch's skipped list.
+                if (!SavedRecordingFolders.ContainsMedia(settings(), source.Path))
+                    continue;
+                await ReplayDiskAdmission.Current.WaitForBackgroundAsync(Path.GetDirectoryName(source.Path)!,
+                    countOnly ? "remux eligibility count" : "remux planning", token,
+                    deferUntilIdle: countOnly).ConfigureAwait(false);
+                if (!SavedRecordingFolders.ContainsMedia(settings(), source.Path))
+                    continue;
                 var proof = await Task.Run(() => ReadRemuxProofAdmission(catalog, source, token), token).ConfigureAwait(false);
                 await Run(token, _ =>
                 {

@@ -76,6 +76,14 @@ internal sealed class NativeActivityPanel : Border
         Refresh();
     }
 
+    // Keep the header/footer in the window and let the existing feed scroll in the remaining space.
+    internal void ConstrainHeight(double available)
+    {
+        if(!double.IsFinite(available))return;
+        double height=Math.Max(0,available);
+        if(MaxHeight!=height)MaxHeight=height;
+    }
+
     internal void Select(ShellEventFilter filter)
     {
         if(Filter==filter)return;

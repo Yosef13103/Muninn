@@ -342,7 +342,7 @@ public partial class CustomThemeEditor : UserControl
             settings.SavedCustomThemes = previousLibrary;
             settings.CustomThemeJson = previous;
             settings.Theme = previousChoice;
-            Feedback.Text = "QuickClip could not save the theme.";
+            Feedback.Text = $"{AppProfile.Name} could not save the theme.";
             return;
         }
         // The owning AppearanceSettings applies and refreshes under its selection

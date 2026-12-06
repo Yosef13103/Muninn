@@ -41,6 +41,24 @@ internal sealed record PlaybackAudioPlan(int[] Ids, int? MixId)
         return true;
     }
 
+    internal static bool RestorePosition(IPlaybackEngine engine, double seconds) =>
+        engine is IPlaybackRoutingSeek verified ? verified.RestoreRoutingPosition(seconds) :
+        engine.Command("seek", seconds.ToString("0.######", CultureInfo.InvariantCulture), "absolute+exact");
+
+    // A successful command only means queued. Retry exactly once on a verified
+    // settled mismatch; never retry an unobserved or rejected seek.
+    internal static bool VerifyRestoredPosition(double target, double tolerance, Func<double, double?> seekAndRead)
+    {
+        if (!double.IsFinite(target) || target < 0 || !double.IsFinite(tolerance) || tolerance <= 0) return false;
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            double? actual = seekAndRead(target);
+            if (actual is not double position || !double.IsFinite(position) || position < 0) return false;
+            if (Math.Abs(position - target) <= tolerance) return true;
+        }
+        return false;
+    }
+
     private bool SetRouting(IPlaybackEngine engine, string complex, string filter, string? aid, bool preservePosition)
     {
         bool graphChanged = engine.Get("lavfi-complex") != complex;
@@ -66,7 +84,7 @@ internal sealed record PlaybackAudioPlan(int[] Ids, int? MixId)
         if (graphChanged && !engine.Set("lavfi-complex", complex)) return false;
         if (aid != null && engine.Get("aid") != aid && !engine.Set("aid", aid)) return false;
         if (!SetFilter(engine, filter)) return false;
-        if (position.HasValue && !engine.Command("seek", position.Value.ToString("0.######", CultureInfo.InvariantCulture), "absolute+exact"))
+        if (position.HasValue && !RestorePosition(engine, position.Value))
             return false;
         return !resume || engine.Set("pause", "no");
     }

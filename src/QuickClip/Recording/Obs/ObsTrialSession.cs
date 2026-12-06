@@ -7,7 +7,7 @@ using System.Text;
 namespace QuickClip.Recording.Obs;
 
 internal sealed record ObsTrialLaunch(uint Width, uint Height, uint Fps, string EventName, string Proxy,
-    uint Adapter = 0, bool Cursor = false);
+    uint Adapter = 0, bool Cursor = false, bool LimitHookFramerate = false);
 internal sealed class ObsGameUnavailableException(string message, Exception? inner = null) : IOException(message, inner);
 
 // The private host supplies GPU frames. The native recorder owns audio, encoding and replay.
@@ -25,6 +25,8 @@ internal sealed class ObsTrialSession : IDisposable
     internal ObsGameTarget Target { get; }
     internal string EventName { get; }
     internal uint TextureHandle => _host?.TextureHandle ?? 0;
+    // First verified real frame's stock hook configuration; not observed FPS.
+    internal long? HookFrameIntervalNs => _host?.HookFrameIntervalNs;
     internal SafeProcessHandle HostProcess => _host!.ProcessHandle;
     internal ulong HostCreated => (ulong)_host!.CreatedFileTimeUtc;
     internal SafeWaitHandle Revocation => _revoked.SafeWaitHandle;
@@ -97,7 +99,7 @@ internal sealed class ObsTrialSession : IDisposable
     }
 
     internal static ObsTrialSession StartBundled(WindowOwner owner, ObsGameTarget target, Func<bool> current,
-        int width, int height, int fps, int adapter, bool cursor)
+        int width, int height, int fps, int adapter, bool cursor, bool limitHookFramerate = false)
     {
         if (!AppProfile.IsPersonal || !current() ||
             target.Pid != owner.ProcessId || target.Hwnd != owner.Handle.ToInt64() ||
@@ -114,7 +116,7 @@ internal sealed class ObsTrialSession : IDisposable
             string scratch = Path.Combine(root, "host", "cwd");
             session._scratchRoot = root;
             var launch = new ObsTrialLaunch(checked((uint)width), checked((uint)height), checked((uint)fps),
-                session.EventName, session._proxy!.Address, checked((uint)adapter), cursor);
+                session.EventName, session._proxy!.Address, checked((uint)adapter), cursor, limitHookFramerate);
             var (host, outcome) = ObsHostProcess.Start(hostPath, ObsStockModuleGate.BundledRuntime(AppContext.BaseDirectory), scratch,
                 TimeSpan.FromSeconds(25), targetControl: true, stockModule: ObsStockModuleGate.WinCapture,
                 trial: launch, bundledGame: true);

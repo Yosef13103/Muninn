@@ -232,7 +232,7 @@ internal static unsafe partial class Program
     {
         if (!TryParse(args, out string runtime, out string scratch, out int startTimeoutMs, out bool targetControl, out string? stockModule,
             out uint trialWidth, out uint trialHeight, out uint trialFps, out string? trialEvent, out bool layoutProbe,
-            out bool bundledGame, out bool bundledInitProbe, out uint adapter, out bool cursor))
+            out bool bundledGame, out bool bundledInitProbe, out uint adapter, out bool cursor, out bool limitHookFramerate))
         {
             Emit("failed arguments");
             return BadArguments;
@@ -341,7 +341,7 @@ internal static unsafe partial class Program
                 return ProtocolTimeout;
             }
             using var layout = gameTrial && !bundledGame || layoutProbe ? ObsPrivateInitLayout.Prepare(scratch) : null;
-            using var trial = gameTrial ? new ObsPrivateGameTrial(trialWidth, trialHeight, trialFps, trialEvent!, adapter, cursor) : null;
+            using var trial = gameTrial ? new ObsPrivateGameTrial(trialWidth, trialHeight, trialFps, trialEvent!, adapter, cursor, limitHookFramerate) : null;
             return Host(runtime, bin, data, scratch, targetControl, stockModule, trial, layout, layoutProbe, localLayout: localLayout);
         }
         finally
@@ -544,7 +544,7 @@ internal static unsafe partial class Program
 
     private static bool TryParse(string[] args, out string runtime, out string scratch, out int startTimeoutMs, out bool targetControl,
         out string? stockModule, out uint trialWidth, out uint trialHeight, out uint trialFps, out string? trialEvent,
-        out bool layoutProbe, out bool bundledGame, out bool bundledInitProbe, out uint adapter, out bool cursor)
+        out bool layoutProbe, out bool bundledGame, out bool bundledInitProbe, out uint adapter, out bool cursor, out bool limitHookFramerate)
     {
         runtime = scratch = "";
         startTimeoutMs = 10_000;
@@ -557,6 +557,8 @@ internal static unsafe partial class Program
         bundledInitProbe = false;
         adapter = 0;
         cursor = false;
+        limitHookFramerate = false;
+        bool limiterSpecified = false;
         for (int i = 0; i + 1 < args.Length; i += 2)
         {
             switch (args[i])
@@ -572,12 +574,15 @@ internal static unsafe partial class Program
                 case "--trial-event" when trialEvent is null: trialEvent=args[i+1]; break;
                 case "--trial-adapter" when uint.TryParse(args[i + 1], out uint index): adapter = index; break;
                 case "--trial-cursor" when args[i + 1] == "on": cursor = true; break;
+                case "--trial-limit-framerate" when !limiterSpecified && args[i + 1] is "on" or "off":
+                    limiterSpecified = true; limitHookFramerate = args[i + 1] == "on"; break;
                 case "--bundled-game" when !bundledGame && args[i+1] == "on": bundledGame=true; break;
                 case "--bundled-init-probe" when !bundledInitProbe && args[i+1] == "on": bundledInitProbe=true; break;
                 case "--layout-probe" when !layoutProbe && args[i+1] == "on": layoutProbe=true; break;
                 default: return false;
             }
         }
+        if (limiterSpecified && (!bundledGame || trialEvent is null)) return false;
         if (trialEvent is null && (trialWidth != 0 || trialHeight != 0 || trialFps != 0 || adapter != 0 || cursor)) return false;
         if (args.Length % 2 != 0 || !Path.IsPathFullyQualified(runtime) || !Path.IsPathFullyQualified(scratch)
             || !Directory.Exists(runtime) || !Directory.Exists(scratch))

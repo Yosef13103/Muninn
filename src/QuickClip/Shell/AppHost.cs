@@ -126,7 +126,7 @@ internal sealed class AppHost : IDisposable
         var release = await Updater.CheckAsync(); var activityId=Application.Current is App { NativeProduction: true }?NativeUi.ShellActivityHistory.Current.ObserveUpdate(release?.Version.ToString(),Updater.LastError):null;
         if (release == null || release.Version == _notifiedVersion) return;
         _notifiedVersion = release.Version;
-        Notify("Update available", $"QuickClip {release.Version.Display} is ready to install. Click to see what's new.");
+        Notify("Update available", $"{AppProfile.Name} {release.Version.Display} is ready to install. Click to see what's new.");
         _updateBalloonShown = true; _activityBalloonId=activityId;
     }
 

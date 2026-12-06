@@ -68,7 +68,7 @@ internal static partial class EditorExportService
         {
             Path = path, Duration = manifest.Duration,
             Size = paths.Zip(infos).DistinctBy(x => x.First, StringComparer.OrdinalIgnoreCase).Sum(x => x.Second.Size),
-            FormatName = "QuickClip shared timeline", EmbeddedCreationTime = manifest.CapturedAt,
+            FormatName = $"{AppProfile.Name} shared timeline", EmbeddedCreationTime = manifest.CapturedAt,
             Video = new VideoStreamInfo
             {
                 Index = v.Index, Width = normalized.Width, Height = normalized.Height, Codec = v.Codec,

@@ -13,7 +13,7 @@ internal sealed record ThemeDocument(string Name, IReadOnlyDictionary<ThemeColor
     internal const int MaxNameLength = 48;
     internal const int Version = 2;
     internal const int SharedSurfacesVersion = 4;
-    private const int AuthoringVersion = 5;
+    internal const int AuthoringVersion = 5;
     internal const int MaxJsonDepth = 5;
     internal static readonly ThemeColor[] WarningSurfaces = [ThemeColor.ElevatedSurface, ThemeColor.OverlayBackground];
     internal static readonly ThemeColor[] GradientTextRoles = [.. ThemePalette.TextRoles, ThemeColor.Warning];

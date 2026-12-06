@@ -50,7 +50,7 @@ public sealed class MicrophoneSignalTests
         signal.MillisecondsSincePacket = 5;
         Assert.Equal("No audible signal", MicrophoneSignal.Describe(signal));
         signal.WindowsPeak = 0.1f;
-        Assert.Contains("QuickClip PCM is quiet", MicrophoneSignal.Describe(signal));
+        Assert.Contains($"{AppProfile.Name} PCM is quiet", MicrophoneSignal.Describe(signal));
         signal.RecentPeak = 0.2f;
         Assert.Equal("Signal detected", MicrophoneSignal.Describe(signal));
         signal.HResult = unchecked((int)0x88890008);

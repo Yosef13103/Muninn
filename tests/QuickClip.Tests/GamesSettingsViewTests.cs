@@ -553,9 +553,21 @@ public sealed class GamesSettingsViewTests
             Assert.False(row.HasIssue);
             row.EvaluateIssue(ignored, scanning: false);
             Assert.Equal(GamesSettingsView.DetectionIssue.SourceUnavailable, row.Issue);
+            Assert.Equal(AppProfile.Name+" could not verify this game source. Reconnect it and scan again.",row.IssueReason);
             Assert.False(row.IssueIgnored);
         }
         finally { scratch.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void Missing_game_executable_uses_current_product_identity()
+    {
+        var entry=new CatalogEntry("manual:missing","Missing fixture",CatalogSource.Manual,[],[],new());
+        var row=new GamesSettingsView.GameRow(entry);
+        row.EvaluateIssue([],scanning:false);
+        Assert.Equal(GamesSettingsView.DetectionIssue.MissingExecutable,row.Issue);
+        Assert.Equal(AppProfile.Name+" could not find a usable executable for this game.",row.IssueReason);
+        Assert.Equal(row.IssueReason,row.Summary);
     }
 
     [Fact]

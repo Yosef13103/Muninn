@@ -130,7 +130,7 @@ public sealed class SharedReplayExporterTests
             };
             Assert.True(player.CommandAsync("loadfile", manifest.MpvEdl(dir), "replace"));
             Assert.True(await loaded.Task.WaitAsync(TimeSpan.FromSeconds(10)),
-                "libmpv rejected QuickClip shared timeline EDL");
+                $"libmpv rejected {AppProfile.Name} shared timeline EDL");
             Assert.InRange(player.GetDouble("duration") ?? -1, 3.8, 4.2);
             int count = int.TryParse(player.GetString("track-list/count"), out int n) ? n : 0;
             int audioTracks = Enumerable.Range(0, count)
@@ -139,6 +139,9 @@ public sealed class SharedReplayExporterTests
 
             string logical = manifest.Publish(Path.Combine(dir, "Game"), "waveforms");
             var virtualMedia = await MediaInfo.ProbeAsync(logical, localOnly: true);
+            Assert.Equal($"{AppProfile.Name} shared timeline", virtualMedia.FormatName);
+            var editorMedia = EditorExportService.DescribeShared(manifest, logical, inputs, [first, second]);
+            Assert.Equal(virtualMedia.FormatName, editorMedia.FormatName);
             Assert.Equal(4, virtualMedia.Duration);
             Assert.Equal(2, virtualMedia.Audio.Count);
             var wave = new WaveformData(virtualMedia.Duration);

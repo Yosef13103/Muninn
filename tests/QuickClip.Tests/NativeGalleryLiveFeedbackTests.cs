@@ -112,6 +112,55 @@ public sealed class NativeGalleryLiveFeedbackTests
     });
 
     [Fact]
+    public Task Deferred_thumbnails_leave_native_read_slots_available_and_resume_after_save()=>NativeOverlayTests.Sta(async()=>{
+        Assert.True(AppSettings.SaveDisabled);
+        var scratch=Directory.CreateTempSubdirectory("gallery-save-admission-");
+        var settings=AppSettings.Current;
+        var old=(settings.ClipsFolder,settings.AdditionalClipSources,settings.LibraryExclusions,settings.EnableLibraryIndex);
+        try
+        {
+            var path=Path.Combine(scratch.FullName,"preview.mp4");
+            await MediaFixture.Run(["-f","lavfi","-i","testsrc2=size=160x90:rate=10","-t","1","-c:v","libx264","-threads","1",path]);
+            settings.ClipsFolder=scratch.FullName;settings.AdditionalClipSources=[];settings.LibraryExclusions=[];settings.EnableLibraryIndex=true;
+            using var session=new NativeLibrarySession();
+            var clip=Assert.Single((await session.PageAsync(0,"",true,false,"all","",default)).Items);
+            Assert.NotNull(clip.ThumbnailUrl);
+            using var save=ReplayDiskAdmission.Current.BeginSave(scratch.FullName);
+            Assert.NotNull(save);
+            using var cancel=new CancellationTokenSource();
+            using var pending=new CancellationTokenSource();
+            var cancelled=session.ThumbnailAsync(clip.Id,160,cancel.Token);
+            var thumbnails=Enumerable.Range(0,4).Select(_=>session.ThumbnailAsync(clip.Id,160,pending.Token)).ToArray();
+            try
+            {
+                // Outlast the normal two-second fairness cap. These optional
+                // requests must neither decode nor occupy the four read slots.
+                await Task.Delay(2300);
+                Assert.False(cancelled.IsCompleted);
+                Assert.All(thumbnails,t=>Assert.False(t.IsCompleted));
+                var page=await session.PageAsync(0,"",true,false,"all","",pending.Token).WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Equal(clip.IndexId,Assert.Single(page.Items).IndexId);
+                cancel.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(async()=>await cancelled.WaitAsync(TimeSpan.FromSeconds(5)));
+                save!.Dispose();
+                var decoded=await Task.WhenAll(thumbnails).WaitAsync(TimeSpan.FromSeconds(15));
+                Assert.All(decoded,image=>{Assert.NotNull(image);Assert.True(image!.PixelWidth>0);Assert.True(image.IsFrozen);});
+            }
+            finally
+            {
+                cancel.Cancel();pending.Cancel();save!.Dispose();
+                try{await Task.WhenAll(thumbnails.Append(cancelled));}catch(OperationCanceledException){}
+            }
+        }
+        finally
+        {
+            (settings.ClipsFolder,settings.AdditionalClipSources,settings.LibraryExclusions,settings.EnableLibraryIndex)=old;
+            scratch.Delete(true);
+        }
+    });
+
+
+    [Fact]
     public Task Reflow_retains_verified_poster_without_cross_identity_or_cache_growth()=>NativeOverlayTests.Sta(async()=>{
         Assert.True(AppSettings.SaveDisabled);
         var scratch=Directory.CreateTempSubdirectory("live-zoom-");

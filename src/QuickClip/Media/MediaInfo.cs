@@ -128,7 +128,7 @@ internal sealed class MediaInfo
             {
                 Path = path,
                 Duration = manifest.Duration,
-                FormatName = "QuickClip shared timeline",
+                FormatName = $"{AppProfile.Name} shared timeline",
                 // Conservative source-size estimate for file-size targeting and
                 // disk checks; the tiny manifest itself is not the video's size.
                 Size = files.Distinct(StringComparer.OrdinalIgnoreCase)

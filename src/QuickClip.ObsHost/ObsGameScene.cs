@@ -24,7 +24,7 @@ internal sealed unsafe class ObsGameScene : IObsTargetCapture
     private struct Vec2(float x, float y) { public float X = x, Y = y; }
 
     internal static ObsGameScene Start(IntPtr obs, string selector, uint canvasWidth,
-        uint canvasHeight, Func<bool> stillAdmitted, Func<bool> hookFree, bool cursor)
+        uint canvasHeight, Func<bool> stillAdmitted, Func<bool> hookFree, bool cursor, bool limitHookFramerate)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(selector);
         if (canvasWidth == 0 || canvasHeight == 0)
@@ -33,7 +33,7 @@ internal sealed unsafe class ObsGameScene : IObsTargetCapture
         var capture = new ObsGameScene(obs, stillAdmitted);
         try
         {
-            capture.Create(selector, canvasWidth, canvasHeight, stillAdmitted, hookFree, cursor);
+            capture.Create(selector, canvasWidth, canvasHeight, stillAdmitted, hookFree, cursor, limitHookFramerate);
             return capture;
         }
         catch { capture.Dispose(); throw; }
@@ -43,7 +43,7 @@ internal sealed unsafe class ObsGameScene : IObsTargetCapture
         (((delegate* unmanaged[Cdecl]<IntPtr, uint>)Export("obs_source_get_width"))(_source),
          ((delegate* unmanaged[Cdecl]<IntPtr, uint>)Export("obs_source_get_height"))(_source));
 
-    private void Create(string selector, uint w, uint h, Func<bool> stillAdmitted, Func<bool> hookFree, bool cursor)
+    private void Create(string selector, uint w, uint h, Func<bool> stillAdmitted, Func<bool> hookFree, bool cursor, bool limitHookFramerate)
     {
         var data = ((delegate* unmanaged[Cdecl]<IntPtr>)Export("obs_data_create"))();
         if (data == IntPtr.Zero) throw new InvalidOperationException("OBS settings creation failed");
@@ -59,7 +59,10 @@ internal sealed unsafe class ObsGameScene : IObsTargetCapture
             SetBool("capture_cursor", cursor);
             SetBool("capture_audio", false);
             SetBool("capture_overlays", false);
-            // Keep stock hook defaults; no protected-process override.
+            // OBS 33.0.3 stock defaults to off (half output-frame interval).
+            // Only the hook copy cadence changes; output video FPS and admission do not.
+            SetBool("limit_framerate", limitHookFramerate);
+            // Keep all other stock hook defaults; no protected-process override.
             if (!stillAdmitted()) throw new InvalidOperationException("Target no longer admitted");
             WithUtf8("game_capture", id => WithUtf8("QuickClip game", name =>
                 _source = ((delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, IntPtr, IntPtr>)Export("obs_source_create"))(id, name, data, IntPtr.Zero)));

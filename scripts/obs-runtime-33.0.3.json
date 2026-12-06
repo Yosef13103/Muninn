@@ -190,19 +190,9 @@
                       "bytes":  128784
                   },
                   {
-                      "path":  "core/win-capture/data/get-graphics-offsets32.pdb",
-                      "sha256":  "A4E6AE76839E8217623546E5BDA1958437783551083E7863B8E0BF214E9A6010",
-                      "bytes":  528384
-                  },
-                  {
                       "path":  "core/win-capture/data/get-graphics-offsets64.exe",
                       "sha256":  "46AA1BD9B246D5165A27B597B791B3B6D5E8BF6A1B4008F510BC9995CCCEBDAC",
                       "bytes":  153872
-                  },
-                  {
-                      "path":  "core/win-capture/data/get-graphics-offsets64.pdb",
-                      "sha256":  "1977E2E0A7571F5F6AA5DCA448597DD52F7BB8E9F1F9A1F73AABDEAAC5E1C978",
-                      "bytes":  487424
                   },
                   {
                       "path":  "core/win-capture/data/graphics-hook32.dll",
@@ -210,19 +200,9 @@
                       "bytes":  258408
                   },
                   {
-                      "path":  "core/win-capture/data/graphics-hook32.pdb",
-                      "sha256":  "35D33D73679B42A8554CB6C79A0168BBAF107AE10CD7E0890B31E0E7612A1F5B",
-                      "bytes":  692224
-                  },
-                  {
                       "path":  "core/win-capture/data/graphics-hook64.dll",
                       "sha256":  "1261CF476829354A3831E97BC77B9AF6A1340832E3ED4E079DC2B98B79857D2A",
                       "bytes":  312680
-                  },
-                  {
-                      "path":  "core/win-capture/data/graphics-hook64.pdb",
-                      "sha256":  "D58DC6156E95D336BACD1185C7F0433F8FD6C719DBDEBB7FCC9EAB42DCAB2283",
-                      "bytes":  634880
                   },
                   {
                       "path":  "core/win-capture/data/inject-helper32.exe",
@@ -230,19 +210,9 @@
                       "bytes":  103696
                   },
                   {
-                      "path":  "core/win-capture/data/inject-helper32.pdb",
-                      "sha256":  "95FE305365539372524E28835CFBEB2B07A3581FAC170D83F3D9EB959EE23143",
-                      "bytes":  487424
-                  },
-                  {
                       "path":  "core/win-capture/data/inject-helper64.exe",
                       "sha256":  "4ECC338F9232817F19A3F0228BD3DE4FB8BDDABFFA65A94B9227C02A1545BB0D",
                       "bytes":  122128
-                  },
-                  {
-                      "path":  "core/win-capture/data/inject-helper64.pdb",
-                      "sha256":  "3D29CBDD9B118A28D7582A7EC5EBD800A5448D7A0689B42DA21239500CB5DA60",
-                      "bytes":  421888
                   },
                   {
                       "path":  "core/win-capture/data/obs-vulkan32.json",

@@ -102,7 +102,7 @@ internal sealed class LibraryDatabase
         long id = reader.GetInt64(0);
         int version = reader.GetInt32(1);
         if (version < 0 || version > SchemaVersion || (id != ApplicationId && (id != 0 || version != 0)))
-            throw new InvalidDataException("Unsupported QuickClip library database.");
+            throw new InvalidDataException($"Unsupported {AppProfile.Name} library database.");
         return version;
     }
 

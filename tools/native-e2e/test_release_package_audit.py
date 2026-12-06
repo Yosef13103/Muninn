@@ -125,6 +125,23 @@ class Bundle:
     def component(self, name):
         return next(c for c in self.components if c["id"] == name)
 
+
+class ObsDeliveryInventoryTests(unittest.TestCase):
+    def test_current_runtime_manifest_matches_host_and_release_policy(self):
+        checkout = Path(__file__).resolve().parents[2]
+        manifest = json.loads((checkout / "scripts/obs-runtime-33.0.3.json").read_text(encoding="utf-8-sig"))
+        import re
+        source = (checkout / "src/QuickClip.ObsHost/ObsTrialPins.cs").read_text(encoding="utf-8-sig")
+        compiled = re.findall(r'\("([^"]+)", "([A-F0-9]{64})"\)', source)
+        actual = [(entry["path"], entry["sha256"]) for entry in manifest["files"]]
+        self.assertEqual(manifest["version"], "33.0.3")
+        self.assertEqual(len(actual), 114)
+        self.assertEqual(len(dict(actual)), len(actual))
+        self.assertEqual(len(compiled), len(dict(compiled)))
+        self.assertEqual(dict(actual), dict(compiled))
+        for path, _ in actual:
+            self.assertEqual(audit.payload_path("obs-trial/runtime/" + path), "obs-trial/runtime/" + path)
+
 class ReleaseAuditTests(unittest.TestCase):
     def setUp(self):
         base = audit.ROOT / "5. Data" / "Fixtures"

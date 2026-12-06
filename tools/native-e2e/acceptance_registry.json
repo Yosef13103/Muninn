@@ -1407,13 +1407,13 @@
       "controls": [],
       "action": "Historical/custom/portable install, opt-in, rollback, update and uninstall",
       "oracle": "Media paths preserved, atomic application/metadata migration",
-      "implementation": "pending",
+      "implementation": "partial",
       "scenario": null,
       "required": [
         "semantic",
         "backend"
       ],
-      "blocker": null,
+      "blocker": "Offline staging, activation, schema/identity verification and quarantine rollback exist; generated-PE install/switch/restore adapter tested. Real historical installer bridge, registration/association migration, interrupted installed restart, production update feed and exact-candidate acceptance remain open.",
       "states": [
         "normal",
         "disabled/error where applicable"
@@ -1856,7 +1856,7 @@
         "semantic",
         "backend"
       ],
-      "blocker": "Offline accounting and source census only; exact integrated full regression, product journeys and unresolved source/runtime inventory remain open.",
+      "blocker": "Offline accounting and source census; d89f1c9 strict regression and exact 65-skip inventory reconciled. Current candidate full regression, product journeys and unresolved source/runtime inventory remain open.",
       "states": [
         "complete",
         "incomplete",

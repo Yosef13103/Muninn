@@ -120,7 +120,7 @@ public partial class AppearanceSettings : UserControl
             settings.CustomThemeJson = previousJson;
             settings.SavedCustomThemes = previousLibrary;
             RefreshSelection();
-            ModalDialog.Show(Window.GetWindow(this), "QuickClip could not save the selected theme.",
+            ModalDialog.Show(Window.GetWindow(this), $"{AppProfile.Name} could not save the selected theme.",
                 "Settings could not be saved", image: MessageBoxImage.Error);
         }
     }
@@ -154,7 +154,7 @@ public partial class AppearanceSettings : UserControl
         {
             settings.CustomThemeJson = previous;
             settings.SavedCustomThemes = library;
-            return "QuickClip could not save the theme name.";
+            return $"{AppProfile.Name} could not save the theme name.";
         }
         operation?.Complete();
         ApplyAndRefresh(app, settings);
