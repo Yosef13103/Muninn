@@ -41,11 +41,15 @@ class Bundle:
         for name in sorted(audit.REQUIRED_COMPONENTS):
             license = next((p for p, owner in self.owners.items()
                             if owner == name and ("LICENSE" in p or p == "asset-rights.txt")), None)
+            if name == "obs":
+                license = audit.OBS_LICENSE
             if license is None:
                 license = "licenses/" + name + "-LICENSE.txt"
                 self.owners[license] = name
             notice = next((p for p, owner in self.owners.items()
                            if owner == name and ("NOTICES" in p or "Notices" in p)), None)
+            if name == "obs":
+                notice = audit.OBS_NOTICE
             if notice is None:
                 notice = "licenses/" + name + "-NOTICES.txt"
                 self.owners[notice] = name
@@ -54,13 +58,34 @@ class Bundle:
                                         correspondingSource=None, buildRecipe=None))
         for path in self.owners:
             put(self.payload, path, "SYNTHETIC ONLY - no redistribution evidence: " + path)
+        self.obs_files = ("bin/64bit/obs.dll", "core/win-capture/win-capture.dll")
+        for rel in self.obs_files:
+            path = audit.OBS_RUNTIME + rel
+            self.owners[path] = "obs"
+            put(self.payload, path, b"SYNTHETIC OBS runtime fixture")
         put(self.payload, "quickclip-install-files.txt", "\n".join(sorted(self.owners)))
         self.owners["quickclip-install-files.txt"] = "muninn"
         self.recipe = self.ev("get-deps.ps1", "synthetic recipe, not the production pin")
         self.archives = {name: self.ev(name + ".archive", "synthetic archive " + name)
                          for name in audit.POLICY["archives"]}
+        # Only the in-process test policy permits synthetic archive and pin bytes.
+        with zipfile.ZipFile(self.evidence / self.archives["obs"]["path"], "w") as z:
+            for rel in self.obs_files:
+                z.write(self.payload / (audit.OBS_RUNTIME + rel), rel)
+        self.archives["obs"] = ref(self.evidence, self.archives["obs"]["path"])
+        self.obs_source = self.ev("obs-upstream-source.fixture", "SYNTHETIC SOURCE ARCHIVE")
+        obs_manifest = dict(version="33.0.3", platform="win-x64",
+                            archive="OBS-Studio-33.0.3-Windows-x64.zip",
+                            archiveSha256=self.archives["obs"]["sha256"],
+                            files=[dict(path=p, bytes=(self.payload / (audit.OBS_RUNTIME + p)).stat().st_size,
+                                        sha256=audit.digest(self.payload / (audit.OBS_RUNTIME + p)).upper())
+                                   for p in self.obs_files])
+        obs_ref = json_put(self.payload, audit.OBS_MANIFEST, obs_manifest)
         self.policy = dict(recipe=self.recipe["sha256"],
-                           archives={k: v["sha256"] for k, v in self.archives.items()})
+                           archives={k: v["sha256"] for k, v in self.archives.items()},
+                           obs=dict(manifestSha256=obs_ref["sha256"], sourceSha256=self.obs_source["sha256"],
+                                    licenseSha256=audit.digest(self.payload / audit.OBS_LICENSE),
+                                    runtimeCount=len(self.obs_files)))
         self.manifest = dict(schema=1, profile="Personal", head="1"*40, version="0.0.1-test",
                              recipe=self.recipe, archives=self.archives, files=[], components=self.components,
                              packagingRecipe=self.ev("package.ps1", "synthetic packaging recipe"),
@@ -88,6 +113,8 @@ class Bundle:
             if name in audit.NATIVE_SOURCE:
                 c["correspondingSource"] = self.ev(name + "-source.fixture", "SYNTHETIC SOURCE PLACEHOLDER")
                 c["buildRecipe"] = self.ev(name + "-build.fixture", "SYNTHETIC BUILD PLACEHOLDER")
+            if name == "obs":
+                c["correspondingSource"] = self.obs_source
         if self.installed.exists():
             shutil.rmtree(self.installed)
         shutil.copytree(self.payload, self.installed)
@@ -104,6 +131,11 @@ class Bundle:
             method="SYNTHETIC directory copy, never installer execution",
             extractionLogSha256=m["extractionLog"]["sha256"]))
         self.pin()
+
+    def refresh_inventory(self):
+        put(self.payload, "quickclip-install-files.txt",
+            "\n".join(sorted(set(self.owners) - {"quickclip-install-files.txt"})))
+        self.rebuild()
 
     def zip(self, omit=None, extras=(), replacement=None):
         with zipfile.ZipFile(self.root / "portable.zip", "w", zipfile.ZIP_DEFLATED) as z:
@@ -136,6 +168,12 @@ class ObsDeliveryInventoryTests(unittest.TestCase):
         actual = [(entry["path"], entry["sha256"]) for entry in manifest["files"]]
         self.assertEqual(manifest["version"], "33.0.3")
         self.assertEqual(len(actual), 114)
+        self.assertEqual(audit.POLICY["obs"]["runtimeCount"], len(actual))
+        self.assertEqual(audit.POLICY["obs"]["manifestSha256"],
+                         audit.digest(checkout / "scripts/obs-runtime-33.0.3.json"))
+        self.assertEqual(audit.POLICY["archives"]["obs"], manifest["archiveSha256"])
+        self.assertEqual(audit.POLICY["obs"]["licenseSha256"],
+                         audit.digest(checkout / "licenses/OBS-33.0.3-COPYING.txt"))
         self.assertEqual(len(dict(actual)), len(actual))
         self.assertEqual(len(compiled), len(dict(compiled)))
         self.assertEqual(dict(actual), dict(compiled))
@@ -168,6 +206,158 @@ class ReleaseAuditTests(unittest.TestCase):
     def test_production_policy_rejects_synthetic_archives(self):
         with self.assertRaisesRegex(audit.AuditError, "dependency_recipe_pin_mismatch"):
             audit.validate(self.b.root, self.b.pin())
+
+    def test_obs_component_missing_even_with_consistent_payload(self):
+        self.b.components.remove(self.b.component("obs"))
+        self.b.rebuild()
+        self.rejects("required_component_missing")
+
+    def test_obs_entire_delivery_omitted_and_receipts_regenerated(self):
+        for p in list(self.b.owners):
+            if p.startswith(audit.OBS_PREFIX):
+                (self.b.payload / p).unlink()
+                del self.b.owners[p]
+        self.b.components.remove(self.b.component("obs"))
+        self.b.refresh_inventory()
+        self.rejects("required_payload_file_missing_or_wrong_owner")
+
+    def test_obs_runtime_wrong_owner_even_with_regenerated_provenance(self):
+        self.b.owners[audit.OBS_RUNTIME + self.b.obs_files[0]] = "muninn"
+        self.b.rebuild()
+        self.rejects("obs_owner_mismatch")
+
+    def test_obs_host_application_and_dotnet_ownership_separate(self):
+        p = audit.OBS_HOST + "Muninn.ObsHost.exe"
+        self.b.owners[p] = "obs"
+        self.b.rebuild()
+        self.rejects("required_payload_file_missing_or_wrong_owner")
+
+    def test_obs_host_nonanchor_runtime_cannot_be_assigned_to_obs(self):
+        p = audit.OBS_HOST + "System.Extra.dll"
+        self.b.owners[p] = "obs"
+        put(self.b.payload, p, "SYNTHETIC")
+        self.b.refresh_inventory()
+        self.rejects("obs_host_owner_mismatch")
+
+    def test_obs_component_cannot_claim_unrelated_payload(self):
+        p = "unrelated-obs.dll"
+        self.b.owners[p] = "obs"
+        put(self.b.payload, p, "SYNTHETIC")
+        self.b.refresh_inventory()
+        self.rejects("unexpected_obs_component_file")
+
+    def test_obs_runtime_missing_even_with_regenerated_receipts(self):
+        p = audit.OBS_RUNTIME + self.b.obs_files[0]
+        (self.b.payload / p).unlink()
+        del self.b.owners[p]
+        self.b.refresh_inventory()
+        self.rejects("obs_runtime_inventory_mismatch")
+
+    def test_obs_extra_runtime_even_with_regenerated_receipts(self):
+        p = audit.OBS_RUNTIME + "extra.dll"
+        self.b.owners[p] = "obs"
+        put(self.b.payload, p, "SYNTHETIC")
+        self.b.refresh_inventory()
+        self.rejects("obs_runtime_inventory_mismatch")
+
+    def test_obs_substituted_same_size_runtime_even_with_regenerated_receipts(self):
+        p = audit.OBS_RUNTIME + self.b.obs_files[0]
+        put(self.b.payload, p, b"x" * (self.b.payload / p).stat().st_size)
+        self.b.rebuild()
+        self.rejects("obs_runtime_file_pin_mismatch")
+
+    def test_obs_substituted_runtime_and_self_manifest_rejected(self):
+        p = audit.OBS_RUNTIME + self.b.obs_files[0]
+        put(self.b.payload, p, b"x" * (self.b.payload / p).stat().st_size)
+        m = json.loads((self.b.payload / audit.OBS_MANIFEST).read_text())
+        m["files"][0]["sha256"] = audit.digest(self.b.payload / p).upper()
+        json_put(self.b.payload, audit.OBS_MANIFEST, m)
+        self.b.rebuild()
+        self.rejects("obs_runtime_manifest_pin_mismatch")
+
+    def test_obs_version_mismatch(self):
+        self.b.component("obs")["version"] = "32.2.2"
+        self.b.rebuild()
+        self.rejects("component_version_pin_mismatch")
+
+    def test_obs_license_substitution_even_with_regenerated_receipts(self):
+        put(self.b.payload, audit.OBS_LICENSE, "Different nonblank license")
+        self.b.rebuild()
+        self.rejects("obs_license_pin_mismatch")
+
+    def test_obs_notice_and_license_specific_roles_required(self):
+        p = "licenses/obs-alternative.txt"
+        self.b.owners[p] = "obs"
+        put(self.b.payload, p, "SYNTHETIC")
+        # This extra path must not be accepted as an arbitrary OBS-owned file.
+        self.b.component("obs")["licenses"] = [p]
+        self.b.refresh_inventory()
+        self.rejects("unexpected_obs_component_file")
+
+    def test_obs_license_and_notice_cannot_swap_roles(self):
+        c = self.b.component("obs")
+        c["licenses"], c["notices"] = c["notices"], c["licenses"]
+        self.rejects("obs_license_or_notice_missing")
+
+    def test_obs_host_required_binary_missing_even_with_regenerated_receipts(self):
+        p = audit.OBS_HOST + "Muninn.ObsHost.exe"
+        (self.b.payload / p).unlink()
+        del self.b.owners[p]
+        self.b.refresh_inventory()
+        self.rejects("required_payload_file_missing_or_wrong_owner")
+
+    def test_obs_provenance_cannot_claim_null_archive(self):
+        c = self.b.component("obs")
+        p = c["provenance"]["path"]
+        j = json.loads((self.b.evidence / p).read_text())
+        j["inputArchiveSha256"] = None
+        c["provenance"] = json_put(self.b.evidence, p, j)
+        self.rejects("component_provenance_binding_mismatch")
+
+    def test_obs_source_reference_missing(self):
+        self.b.component("obs")["correspondingSource"] = None
+        self.rejects("missing_corresponding_source_or_recipe")
+
+    def test_obs_build_recipe_missing(self):
+        self.b.component("obs")["buildRecipe"] = None
+        self.rejects("missing_corresponding_source_or_recipe")
+
+    def test_obs_source_archive_repinned_to_unapproved_bytes(self):
+        self.b.component("obs")["correspondingSource"] = self.b.ev("fake-obs-source.tar.gz", "fake")
+        self.rejects("obs_source_archive_pin_mismatch")
+
+    def test_obs_binary_archive_missing(self):
+        del self.b.manifest["archives"]["obs"]
+        self.rejects("missing_or_unknown_dependency_archive")
+
+    def test_obs_binary_archive_repinned_to_unapproved_bytes(self):
+        self.b.manifest["archives"]["obs"] = self.b.ev("fake-obs.zip", "fake")
+        self.rejects("dependency_archive_pin_mismatch")
+
+    def test_obs_archive_member_substitution_rejected(self):
+        p = self.b.obs_files[0]
+        n = (self.b.payload / (audit.OBS_RUNTIME + p)).stat().st_size
+        h = audit.digest(self.b.payload / (audit.OBS_RUNTIME + p))
+        archive = self.b.root / "bad-upstream.zip"
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr(p, b"x" * n)
+        with self.assertRaisesRegex(audit.AuditError, "^obs_archive_member_pin_mismatch$"):
+            audit.verify_obs_archive(archive, {p: (n, h)})
+
+    def test_obs_archive_member_absent_or_duplicate(self):
+        p = self.b.obs_files[0]
+        content = (self.b.payload / (audit.OBS_RUNTIME + p)).read_bytes()
+        pins = {p: (len(content), audit.digest(self.b.payload / (audit.OBS_RUNTIME + p)))}
+        archive = self.b.root / "bad-upstream.zip"
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("wrong.dll", content)
+        with self.assertRaisesRegex(audit.AuditError, "^obs_archive_member_missing$"):
+            audit.verify_obs_archive(archive, pins)
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr(p, content)
+            z.writestr(p.upper(), content)
+        with self.assertRaisesRegex(audit.AuditError, "^obs_archive_duplicate_member$"):
+            audit.verify_obs_archive(archive, pins)
 
     def test_manifest_requires_separate_pin(self):
         with self.assertRaisesRegex(audit.AuditError, "manifest_pin_mismatch"):

@@ -48,28 +48,29 @@ Top-level keys:
   installer recipe bytes must be independently reviewed and pinned via manifest;
   future fixes to those recipes are expected, not silently constrained to the
   known old package.ps1.
-- archives: exactly ffmpeg, libmpv, innosetup, each a file reference inside
+- archives: exactly ffmpeg, libmpv, innosetup, obs, each a file reference inside
   evidence/; actual archive bytes must match hardcoded local recipe pins. A
   recorded digest or cached extracted DLL alone is insufficient.
 - files: complete staged payload list. No inferred component ownership or
   missing/extra bytes. Required payload file/owner pairs and component identities
-  are explicit in REQUIRED_FILES and REQUIRED_COMPONENTS. Additional reviewed
+  are explicit in REQUIRED_FILES and REQUIRED_COMPONENTS, plus the independent
+  OBS delivery inventory described below. Additional reviewed
   components/files are allowed. Every component owns files; every file has one
   component. All ffmpeg/ and web/ files have their designated component.
 - components: list of records with id, version, licenses, notices, provenance,
   correspondingSource, buildRecipe. License and notice arrays name nonempty
   packaged text files owned by that component; blank or binary notices are rejected.\n  Distinct roles are required.
   Specific FFmpeg, libmpv and ONNX license/notice paths are required. Native
-  components muninn, ffmpeg and libmpv must supply separate nonempty corresponding
+  components muninn, ffmpeg, libmpv and obs must supply separate nonempty corresponding
   source and build-recipe evidence file references; other components may use
   null only where independent review establishes no corresponding obligation.
   All components must provide a distinct provenance JSON file reference in
   evidence/ with exactly component, version, payloadDigest and
-  inputArchiveSha256 (the appropriate recipe pin for ffmpeg/libmpv, null otherwise).
+  inputArchiveSha256 (the appropriate policy pin for ffmpeg/libmpv/obs, null otherwise).
 - buildLog, extractionLog: exact, nonempty file references in evidence/.
 - buildReceipt: JSON file reference in evidence/. Keys: head, profile, version,
   recipeSha256, packagingRecipeSha256, installerRecipeSha256, buildLogSha256,
-  archiveSha256 (object mapping the three names to pins), payloadDigest.
+  archiveSha256 (object mapping the four names to pins), payloadDigest.
 - installerReceipt: JSON file reference in evidence/. Keys: installerSha256,
   payloadDigest, extractionLogSha256, method (nonempty reviewed extraction
   description). Binds the claimed extracted directory to the exact installer.
@@ -83,8 +84,45 @@ receipts use all rows. This avoids circular self-hashing of manifest/receipts.
 
 quickclip-install-files.txt must enumerate the complete payload except itself,
 using canonical slash or Windows backslash paths and no duplicate entries.
-Both packaged forms must include that file. Existing package.ps1 archives the
-portable before writing it; the actual recipe needs correction by Main.
+Both packaged forms must include that file. The qualified 9a4c24c DEV portable
+has the corrected inventory, but is not an extracted-installer or release bundle.
+
+## OBS 33.0.3 independent provenance gate
+
+The reviewed delivery at 9a4c24c uses exactly 114 official Windows x64 runtime
+files under obs-trial/runtime/. The six optional PDBs are excluded from delivery;
+the original archive and archived symbols remain intact. The production policy
+hard-pins the SHA-256 of scripts/obs-runtime-33.0.3.json, the official binary
+archive, tagged upstream source archive and upstream COPYING. A bundle's own
+rewritten pins, even with regenerated receipts and ZIP, cannot replace these
+independent pins. Changes require explicit reviewed policy revision.
+
+- Mandatory component obs, version 33.0.3, owns the runtime files, the exact
+  obs-trial/obs-runtime-33.0.3.json, obs-trial/OBS-33.0.3-COPYING.txt, and
+  obs-trial/obs-bundled-runtime.md. Runtime path, length and SHA-256 inventories
+  must match every independent pin exactly. Unknown files under obs-trial/
+  outside the recognized layout, extra/missing runtime members and false
+  component ownership are rejected.
+- The four Muninn.ObsHost application files (exe, dll, deps.json,
+  runtimeconfig.json) belong to muninn; app-local .NET files belong to
+  dotnet-runtime, with coreclr, hostfxr, hostpolicy and System.Private.CoreLib
+  required. Their build-specific bytes are bound by the manifest/build receipt,
+  not falsely attributed to the official OBS archive. Full .NET SBOM/host
+  inventory and source-to-binary correspondence still require independent review.
+- archives.obs must reference the exact official Windows x64 ZIP, not a cache
+  or claimed hash. Each approved runtime member is streamed from the archive
+  and independently checked against its size/hash. Component provenance binds
+  the OBS-owned payload subset to that archive.
+- The obs correspondingSource reference must be the exact retained
+  OBS-Studio-33.0.3-Sources.tar.gz. A separate nonempty buildRecipe evidence
+  reference remains mandatory; actual recipe adequacy and all bundled OBS
+  dependency source/notice obligations still require independent review.
+  Exact COPYING is mandatory as a license; the bundled runtime document is
+  mandatory as a notice/provenance lead, not a complete legal notice.
+- The existing recipe, source/recipe, installer extraction, parity and
+  PUB-01..PUB-09 gates remain mandatory. A DEV payload-manifest.json is NOT the
+  release manifest.json; portable-only parity is deliberately a separate check.
+  No generated source-offer or legal clearance follows from these checks.
 
 ## Fail-closed scope
 
@@ -98,7 +136,8 @@ filter can prove privacy or absence of credentials. The separately approved
 manifest is the allowlist, not a self-generated listing.
 
 The current dependency policy is tied to the exact CRLF get-deps.ps1 bytes
-matching the shared recipe hash, and its three archive hashes. A reviewed future
+matching the shared recipe hash, its three archive hashes, and the independent
+OBS 33.0.3 archive/source/manifest/license pins. A reviewed future
 recipe/version change requires an explicit reviewed policy update. The current
 native cache is missing required redistribution evidence; the tool deliberately
 cannot clear it from cached DLLs. The self-contained runtime anchors are required
@@ -108,8 +147,8 @@ Actual new publish layout must be reviewed rather than weakening these checks.
 ## Limits and manual prerequisites
 
 This validates consistency and presence of evidence, not its legal sufficiency,
-truthfulness, authenticity or completeness. It does not prove archive extraction
-lineage (especially opaque 7z), source-to-binary correspondence, completeness of
+truthfulness, authenticity or completeness. It verifies selected OBS ZIP member lineage, but does not prove other archive
+extraction lineage (especially opaque 7z), source-to-binary correspondence, completeness of
 component decomposition/SBOM, matching source and license terms, provenance
 rights for owner-supplied assets, correct build logs, actual installer extraction,
 Authenticode signatures, installer behavior, vulnerability status or application
