@@ -13,11 +13,14 @@ internal sealed partial class LibraryIndex
     private readonly string? _legacyDetails;
     private readonly Func<string, ClipHeader> _readHeader;
     private readonly Recording.ReplaySegmentCatalog? _folderMoveCatalog;
+    private readonly Func<GalleryReadScope>? _galleryReadScope;
+    internal GalleryReadScope? CaptureGalleryReadScope() => _galleryReadScope?.Invoke();
     private Recording.ReplaySegmentCatalog FolderMoveCatalog => _folderMoveCatalog ?? Recording.ReplaySegmentCatalog.Current;
     private ReplayStorageJournal NewReplayJournal() => new(_database, _folderMoveCatalog);
 
     public LibraryIndex(string databasePath, string? legacyDetailsDirectory = null, Func<string, ClipHeader>? readHeader = null,
-        Recording.ReplaySegmentCatalog? folderMoveCatalog = null, bool preserveUpgradeBackup = false)
+        Recording.ReplaySegmentCatalog? folderMoveCatalog = null, bool preserveUpgradeBackup = false,
+        Func<GalleryReadScope>? galleryReadScope = null)
     {
         _database = new(databasePath, preserveUpgradeBackup);
         if (legacyDetailsDirectory != null && !Path.IsPathFullyQualified(legacyDetailsDirectory))
@@ -25,6 +28,7 @@ internal sealed partial class LibraryIndex
         _legacyDetails = legacyDetailsDirectory;
         _readHeader = readHeader ?? ReadDefaultHeader;
         _folderMoveCatalog = folderMoveCatalog;
+        _galleryReadScope = galleryReadScope;
     }
 
     private static ClipHeader ReadDefaultHeader(string path)
@@ -35,11 +39,12 @@ internal sealed partial class LibraryIndex
         return new(manifest.Duration, manifest.CapturedAt) { IsCombined = manifest.IsCombined };
     }
 
-    public static LibraryIndex ForCurrentProfile()
+    public static LibraryIndex ForCurrentProfile(Func<GalleryReadScope>? galleryReadScope = null)
     {
         if (!AppProfile.IsPersonal) throw new InvalidOperationException("The library index is available in QuickClip Personal.");
         return new(Path.Combine(AppProfile.LocalDirectory, "library", "clips.sqlite3"),
-            Path.Combine(AppProfile.LocalDirectory, "clip-details"), preserveUpgradeBackup: true);
+            Path.Combine(AppProfile.LocalDirectory, "clip-details"), preserveUpgradeBackup: true,
+            galleryReadScope: galleryReadScope);
     }
 
     public Task<Guid> RegisterRootAsync(string directory, MediaCategory category = MediaCategory.ImportedFinished,
@@ -162,7 +167,8 @@ internal sealed partial class LibraryIndex
         if (options.MaxEntries is < 1 or > 250_000 || options.MaxDepth is < 0 or > 32)
             throw new ArgumentOutOfRangeException(nameof(options));
         var journal = NewReplayJournal();
-        journal.RecoverIfPending();
+        var readScope = _galleryReadScope?.Invoke();
+        journal.RecoverIfPending(readScope);
         long storageVersion = journal.ScanVersion;
         using var connection = _database.Open();
         LibraryRoot root;
@@ -178,6 +184,9 @@ internal sealed partial class LibraryIndex
             priorVolume = reader.IsDBNull(7) ? null : reader.GetString(7);
         }
 
+        readScope?.RequireCurrent();
+        if (readScope != null && !readScope.AllowsRoot(root.Directory))
+            throw new LibraryConflictException("Library source is no longer configured.");
         string scope = options.RelativeDirectory == null ? root.Directory :
             Path.Combine(root.Directory, LibraryFiles.RelativePath(options.RelativeDirectory));
         if (LibraryFiles.IsExcluded(root.Directory, scope, root.ExcludedDirectories))

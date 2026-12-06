@@ -27,7 +27,7 @@ internal sealed partial class ReplaySegmentCatalog
     /// <summary>Match manifest intervals to the exact selection saved by Recorder, then
     /// bind each source and its packet timing to their independently recorded file stamps.</summary>
     internal Dictionary<SharedReplayManifest, PacketSource[]> VerifyUnionSelections(
-        IReadOnlyList<SharedReplayManifest> manifests, CancellationToken token)
+        IReadOnlyList<SharedReplayManifest> manifests, CancellationToken token, GalleryReadScope? readScope = null)
     {
         var result = new Dictionary<SharedReplayManifest, PacketSource[]>();
         if (manifests.Count == 0) return result;
@@ -64,7 +64,7 @@ internal sealed partial class ReplaySegmentCatalog
                         part.FirstUs != slice.FirstUs || part.LastUs != slice.LastUs)
                         break;
                     if (!sources.TryGetValue(slice.Source, out var source))
-                        sources.Add(slice.Source, source = ReadPacketSource(db, slice.Source, standard: false));
+                        sources.Add(slice.Source, source = ReadPacketSource(db, slice.Source, standard: false, readScope: readScope));
                     if (source == null || !Matches(manifest, slice, source.Source)) break;
                     matches.Add(source);
                 }
@@ -75,7 +75,8 @@ internal sealed partial class ReplaySegmentCatalog
     }
 
     internal Dictionary<string, (PacketSource Packets, long LastFrameUs)> ReadStandardUnionSources(
-        IEnumerable<string> paths, CancellationToken token, IReadOnlyDictionary<string, MediaSource>? retained = null)
+        IEnumerable<string> paths, CancellationToken token, IReadOnlyDictionary<string, MediaSource>? retained = null,
+        GalleryReadScope? readScope = null)
     {
         var result = new Dictionary<string, (PacketSource, long)>(SavedRecordingFolders.Paths);
         using var db = Open();
@@ -93,7 +94,7 @@ internal sealed partial class ReplaySegmentCatalog
             foreach (var (id, lastFrameUs) in found)
             {
                 token.ThrowIfCancellationRequested();
-                if (ReadPacketSource(db, id, standard: true, retained) is { } source)
+                if (ReadPacketSource(db, id, standard: true, retained, readScope) is { } source)
                     result.Add(source.Source.Media.Path, (source, lastFrameUs));
             }
         }
@@ -101,7 +102,7 @@ internal sealed partial class ReplaySegmentCatalog
     }
 
     private PacketSource? ReadPacketSource(Microsoft.Data.Sqlite.SqliteConnection db, Guid id, bool standard,
-        IReadOnlyDictionary<string, MediaSource>? retained = null)
+        IReadOnlyDictionary<string, MediaSource>? retained = null, GalleryReadScope? readScope = null)
     {
         using var query = Command(db, null, """
             SELECT s.session,s.first_us,s.last_us,s.first_source,s.last_source,s.width,s.height,
@@ -123,7 +124,14 @@ internal sealed partial class ReplaySegmentCatalog
         int streams, packets;
         try
         {
-            PhysicalStandardMedia(media, retained).Verify();
+            var physical = PhysicalStandardMedia(media, retained);
+            readScope?.RequireCurrent();
+            if (readScope != null && (!readScope.AllowsDependency(media.Path) ||
+                !readScope.AllowsDependency(physical.Path) ||
+                (!readScope.AllowsDependency(proof.Path) && !(standard && IsPrivateProof(proof.Path)))))
+                return null;
+            physical.Verify();
+            readScope?.RequireCurrent();
             using var input = new FileStream(proof.OpenVerified(), FileAccess.Read);
             using var proofReader = new BinaryReader(input);
             // Keep in sync with ReplayUnion.cpp. Read only the header

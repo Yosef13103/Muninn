@@ -49,7 +49,8 @@ internal sealed partial class LibraryIndex
     internal async Task<RemuxPlan> PlanRemuxAsync(ReplaySegmentCatalog catalog, Func<AppSettings> settings,
         IReadOnlyCollection<Guid>? selection, CancellationToken token, MediaSource? exactSource = null, bool countOnly = false)
     {
-        var rows = (await ReadGalleryAsync(null, exactSource?.Path, token).ConfigureAwait(false))
+        var scope = GalleryReadScope.ForSettings(settings(), settings);
+        var rows = (await ReadGalleryAsync(null, exactSource?.Path, token, readScope: scope).ConfigureAwait(false))
             .Where(r => !r.Details.IsHidden && r.Details.IndexId.HasValue &&
                 (selection == null || selection.Contains(r.Details.IndexId.Value)) &&
                 Path.GetExtension(r.Path).Equals(".mkv", StringComparison.OrdinalIgnoreCase)).ToArray();

@@ -13,6 +13,55 @@ namespace QuickClip.Tests;
 public sealed class NativeManualGameActionsTests
 {
     [Fact]
+    public Task Refresh_requested_during_projection_presents_new_persisted_catalogue()=>NativeOverlayTests.Sta(async()=>
+    {
+        Assert.True(AppSettings.SaveDisabled);
+        Assert.False(NativeWindow.LiveRecorderAllowed);
+        Assert.False(GameCatalogRuntime.Discovery.IsRunning);
+        var settings=AppSettings.Current;
+        var prior=settings.Games;
+        var scratch=Directory.CreateTempSubdirectory("x5-refresh-");
+        string path=Path.Combine(scratch.FullName,"settings.json");
+        var window=new NativeWindow();
+        const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+        var refresh=typeof(NativeWindow).GetMethod("RefreshGamesAsync",flags)!;
+        var refreshing=typeof(NativeWindow).GetField("refreshingGames",flags)!;
+        var view=new NativeGamesView(()=>{},()=>{},()=>{});
+        Task Request()=>(Task)refresh.Invoke(window,null)!;
+        try
+        {
+            var firstId=Guid.NewGuid();var nextId=Guid.NewGuid();
+            string firstExe=Path.Combine(scratch.FullName,"First.exe"),nextExe=Path.Combine(scratch.FullName,"Second.exe");
+            File.WriteAllBytes(firstExe,[1]);File.WriteAllBytes(nextExe,[1]);
+            settings.Games=new(){AutoScan=false,DiscoverSteam=false,DiscoverEpic=false,DiscoverGog=false,SourceClaims=[],
+                Request=new(){ManualEntries=[new(firstId,"First fixture",[firstExe])]}};
+            typeof(NativeWindow).GetField("page",flags)!.SetValue(window,"Games");
+            typeof(NativeWindow).GetField("gamesView",flags)!.SetValue(window,view);
+            var first=Request();
+            Assert.True((bool)refreshing.GetValue(window)!);
+            var old=settings.Games;
+            StoreDiscoveryPreferences.Commit(old,old with{Request=old.Request with{ManualEntries=[new(nextId,"Second fixture",[nextExe])]}},
+                ()=>settings.Games,next=>settings.Games=next,()=>{File.WriteAllText(path,settings.ToJson());return true;},()=>{});
+            var second=Request();
+            Assert.False(second.IsCompleted);
+            var third=Request(); // additional requests coalesce into the same drain
+            Assert.False(third.IsCompleted);
+            await Task.WhenAll(first,second,third);
+            // Read the actual rows presented by the view, not the latest settings object.
+            var rows=(NativeGameRow[])typeof(NativeGamesView).GetField("rows",flags)!.GetValue(view)!;
+            Assert.Equal("Second fixture",Assert.Single(rows).Name);
+            Assert.Equal(nextId,Assert.Single(AppSettings.Parse(File.ReadAllText(path)).Games.Request.ManualEntries).Id);
+            Assert.False(GameCatalogRuntime.Discovery.IsRunning);
+        }
+        finally
+        {
+            settings.Games=prior;
+            typeof(NativeWindow).GetMethod("DisposeWindow",flags)!.Invoke(window,null);
+            scratch.Delete(recursive:true);
+        }
+    });
+
+    [Fact]
     public Task Native_profile_command_reviews_and_cancels_then_updates_only_its_owned_profile()=>NativeOverlayTests.Sta(async()=>
     {
         var path=GameProfileStore.ForCurrentProfile().FilePath;

@@ -21,7 +21,8 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
         OrganizationChangedAsync(_index.Value.MarkNewSeenAsync(ids,token));
 
     private readonly SemaphoreSlim _scanGate = new(1);
-    private readonly Lazy<LibraryIndex> _index = new(LibraryIndex.ForCurrentProfile);
+    private readonly Lazy<LibraryIndex> _index = new(() => LibraryIndex.ForCurrentProfile(
+        () => GalleryReadScope.ForSettings(AppSettings.Current, () => AppSettings.Current)));
     internal Task<LibraryIndex.RemuxPlan> PlanRemuxAsync(IReadOnlyCollection<Guid>? selection, CancellationToken token) =>
         _index.Value.PlanRemuxAsync(Recording.ReplaySegmentCatalog.Current, () => AppSettings.Current, selection, token);
     internal async Task<int> CountRemuxEligibleAsync(Guid[]? ids,CancellationToken token) =>
@@ -110,18 +111,21 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
     internal async Task<List<ClipItem>> ReadIndexedClipsAsync(CancellationToken token, Guid? id = null,
         Action<string, double?>? progress = null, IReadOnlyList<string>? folders = null, string[]? exclusions = null)
     {
-        var rows = await _index.Value.ReadGalleryAsync(id, null, token);
-        return await Task.Run(() => MaterializeIndexedClips(rows, token, progress, folders, exclusions), token);
+        var scope = GalleryReadScope.ForSettings(AppSettings.Current, () => AppSettings.Current);
+        var rows = await _index.Value.ReadGalleryAsync(id, null, token, readScope: scope);
+        return await Task.Run(() => MaterializeIndexedClips(rows, token, progress, folders, exclusions, scope), token);
     }
 
     internal static List<ClipItem> MaterializeIndexedClips(IReadOnlyList<LibraryIndex.GalleryRow> rows,
-        CancellationToken token, Action<string, double?>? progress, IReadOnlyList<string>? folders, string[]? exclusions)
+        CancellationToken token, Action<string, double?>? progress, IReadOnlyList<string>? folders, string[]? exclusions,
+        GalleryReadScope? readScope = null)
     {
         var items = new List<ClipItem>(rows.Count);
         int checkedRows = 0;
         foreach (var row in rows)
         {
             token.ThrowIfCancellationRequested();
+            readScope?.RequireCurrent();
             if (progress != null && (++checkedRows % 128 == 0 || checkedRows == rows.Count))
                 progress($"Loading clips · {checkedRows:N0}/{rows.Count:N0}", (double)checkedRows / rows.Count);
             if (ClipLibrary.IsMomentsPath(row.Path) ||
@@ -138,6 +142,7 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
+        readScope?.RequireCurrent();
         return items;
     }
 

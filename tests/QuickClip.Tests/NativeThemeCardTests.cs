@@ -254,7 +254,99 @@ public sealed partial class NativeSettingsPresentationTests
     });
 
     [Fact]
-    public Task Theme_copy_and_export_refuse_unapplied_raw_json_and_stops_without_touching_clipboard_or_file() => WithSettings(settings =>
+    public Task Pending_gradient_stops_block_outputs_until_applied_or_discarded() => WithSettings(settings =>
+    {
+        var before=(settings.Theme,settings.CustomThemeJson,settings.SavedCustomThemes);
+        var folder=System.IO.Directory.CreateTempSubdirectory("x5-theme-stops-");
+        string export=System.IO.Path.Combine(folder.FullName,"export.json");
+        string persisted=System.IO.Path.Combine(folder.FullName,"settings.json");
+        try
+        {
+            settings.Theme="Dark";settings.CustomThemeJson=null;settings.SavedCustomThemes=[];
+            var initial=new ThemeDocument("Stops fixture",ThemePalette.Get(ThemeChoice.Dark));
+            var gradient=new ThemeGradient(45,[new(0,Colors.Black,15),new(100,Colors.Black,55)]).WithMidpoint(0,35);
+            initial=initial.WithPaint(ThemeColor.Background,initial.Palette[ThemeColor.Background],gradient);
+            string input=SavedThemes.Encode(initial);
+            string? copied=null;int copies=0,exports=0,saves=0;bool consent=false;
+            var view=View();
+            view.ThemeFileAccess=new NativeThemeFileAccess(text=>{copied=text;copies++;},()=>null,
+                ()=>{exports++;return export;},()=>{saves++;System.IO.File.WriteAllText(persisted,settings.ToJson());return true;},
+                (_,_,_)=>Task.FromResult(consent),ReadText:()=>input);
+            Find<RadioButton>(view,"SettingsCategory:appearance").IsChecked=true;
+            Click(view,"PasteThemeJson");
+            var raw=Find<TextBox>(view,"CustomThemeJson");
+            var stops=Find<TextBox>(view,"ThemeGradientStops");
+            var role=Find<System.Windows.Controls.ComboBox>(view,"ThemeColorRole");
+            var status=Find<TextBlock>(view,"ThemeFileStatus");
+            var original=raw.Text;
+            string originalStops=stops.Text;
+            Assert.Equal(input,original);
+            Assert.Contains("0 #000000 15",originalStops);
+            System.IO.File.WriteAllText(export,"previous destination");
+
+            void RefusesOutput()
+            {
+                int previousCopies=copies,previousExports=exports;
+                byte[] previousFile=System.IO.File.ReadAllBytes(export);
+                Click(view,"CopyThemeJson");
+                Assert.Contains("before copying",status.Text);
+                Click(view,"ExportThemeJson");
+                Assert.Contains("before exporting",status.Text);
+                Assert.Equal(previousCopies,copies);
+                Assert.Equal(previousExports,exports);
+                Assert.Equal(previousFile,System.IO.File.ReadAllBytes(export));
+                Assert.False(Find<Button>(view,"SaveCustomTheme").IsEnabled);
+            }
+
+            stops.Text="not a valid stop";
+            RefusesOutput();
+            Click(view,"UpdateThemeGradient");
+            Assert.Equal("not a valid stop",stops.Text);
+            Assert.Equal(original,raw.Text);
+            role.SelectedItem=ThemeColor.Surface;
+            RefusesOutput();
+            role.SelectedItem=ThemeColor.Background;
+            Assert.Equal("not a valid stop",stops.Text);
+            var expansion=Find<ToggleButton>(view,"CustomThemeExpansion");
+            expansion.IsChecked=false;expansion.IsChecked=true;
+            Assert.Equal("not a valid stop",stops.Text);
+            Click(view,"PasteThemeJson"); // reject replacement
+            Assert.Equal("not a valid stop",stops.Text);
+            Assert.Equal(0,saves);
+            Click(view,"DiscardThemeRawStops");
+            Assert.Equal(originalStops,stops.Text);
+            Click(view,"CopyThemeJson");Click(view,"ExportThemeJson");
+            Assert.Equal(original,copied);
+            Assert.Equal(original,System.IO.File.ReadAllText(export));
+
+            string pending="0 #101010 20\n100 #020202 60";
+            stops.Text=pending;
+            RefusesOutput();
+            Click(view,"UpdateThemeGradient");
+            var applied=NativeThemePreferences.Parse(raw.Text);
+            Assert.Equal(35,applied.Gradients[ThemeColor.Background].MidpointAt(0));
+            Assert.Equal(20,applied.Gradients[ThemeColor.Background].Stops[0].Opacity);
+            Assert.Equal(Color.FromRgb(16,16,16),applied.Gradients[ThemeColor.Background].Stops[0].Color);
+            Assert.True(Find<Button>(view,"SaveCustomTheme").IsEnabled);
+            Click(view,"CopyThemeJson");Click(view,"ExportThemeJson");
+            Assert.Equal(raw.Text,copied);
+            Assert.Equal(raw.Text,System.IO.File.ReadAllText(export));
+            Click(view,"SaveCustomTheme");
+            Assert.Equal(1,saves);
+            var reloaded=AppSettings.Parse(System.IO.File.ReadAllText(persisted));
+            Assert.Equal("Custom",reloaded.Theme);
+            Assert.Equal(raw.Text,reloaded.CustomThemeJson);
+            Assert.Contains(reloaded.SavedCustomThemes,json=>json==raw.Text);
+        }
+        finally
+        {
+            (settings.Theme,settings.CustomThemeJson,settings.SavedCustomThemes)=before;
+            folder.Delete(recursive:true);
+        }
+    });
+
+    [Fact]
+    public Task Theme_copy_and_export_refuse_unapplied_raw_json_without_touching_clipboard_or_file() => WithSettings(settings =>
     {
         var before = (settings.Theme, settings.CustomThemeJson, settings.SavedCustomThemes);
         string folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "s07-theme-" + Guid.NewGuid().ToString("N"));

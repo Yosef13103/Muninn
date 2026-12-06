@@ -72,11 +72,12 @@ internal sealed partial class LibraryIndex
             return true;
     }
 
-    private static List<string> ReadAvailableReplayUnions(SqliteConnection db, SqliteTransaction tx, CancellationToken token)
+    private static List<string> ReadAvailableReplayUnions(SqliteConnection db, SqliteTransaction tx, CancellationToken token,
+        GalleryReadScope? scope = null, Action<string>? beforeVerification = null)
     {
         using var cmd = Command(db, tx, """
             SELECT u.clip_id,u.result_path,u.result_created,u.result_modified,u.result_bytes,u.result_identity,
-                u.media_path,u.media_created,u.media_modified,u.media_bytes,u.media_identity
+                u.media_path,u.media_created,u.media_modified,u.media_bytes,u.media_identity,r.path
             FROM replay_unions u JOIN clips c ON c.id=u.clip_id JOIN roots r ON r.id=c.root_id
             WHERE u.active=1 AND c.availability=0 AND r.availability=0 AND c.path=u.result_path
                 AND c.file_id=u.result_identity AND c.created_ticks=u.result_created
@@ -89,8 +90,18 @@ internal sealed partial class LibraryIndex
             token.ThrowIfCancellationRequested();
             try
             {
-                ReadSource(reader, 1).Verify();
-                ReadSource(reader, 6).Verify();
+                var result = ReadSource(reader, 1);
+                var playback = ReadSource(reader, 6);
+                // Authorize both paths before opening either. Historical
+                // membership must never grant access to a removed source.
+                scope?.RequireCurrent();
+                if (scope != null && (!scope.AllowsPublic(reader.GetString(11), result.Path) ||
+                    !scope.AllowsDependency(playback.Path))) continue;
+                beforeVerification?.Invoke(result.Path);
+                result.Verify();
+                scope?.RequireCurrent();
+                beforeVerification?.Invoke(playback.Path);
+                playback.Verify();
                 visible.Add(reader.GetString(0));
             }
             catch (Exception ex) when (LibraryFiles.IsAccessError(ex) || ex is ExportException) { }

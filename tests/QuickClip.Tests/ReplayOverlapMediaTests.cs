@@ -346,6 +346,39 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
             index = Reopen();
             var combined = Assert.Single(await index.ReadGalleryAsync(rootId, null));
             Assert.Equal(id, combined.Details.IndexId);
+            if (changeDestination && round == 0)
+            {
+                var visited = new List<string>();
+                var allowed = GalleryReadScope.ForSettings(settings);
+                var visible = Assert.Single(await index.ReadGalleryAsync(null, null,
+                    readScope: allowed, beforeUnionVerification: visited.Add));
+                Assert.Equal(id, visible.Details.IndexId);
+                Assert.NotEmpty(visited);
+                Assert.Single(await index.ReadCombinedSummariesAsync(default, allowed));
+                var hash = SHA256.HashData(File.ReadAllBytes(combined.Path));
+                settings.AdditionalClipSources = [];
+                visited.Clear();
+                var denied = GalleryReadScope.ForSettings(settings);
+                using (var locked = new FileStream(combined.Path, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    Assert.Empty(await Reopen().ReadGalleryAsync(null, null,
+                        readScope: denied, beforeUnionVerification: visited.Add));
+                    Assert.Empty(visited);
+                    Assert.Empty(await Reopen().ReadCombinedSummariesAsync(default, denied));
+                }
+                Assert.Equal(hash, SHA256.HashData(File.ReadAllBytes(combined.Path)));
+                settings.AdditionalClipSources = [root];
+                settings.LibraryExclusions = ["Fixture"];
+                visited.Clear();
+                var excluded = GalleryReadScope.ForSettings(settings);
+                Assert.Empty(await Reopen().ReadGalleryAsync(null, null,
+                    readScope: excluded, beforeUnionVerification: visited.Add));
+                Assert.Empty(visited);
+                Assert.Empty(await Reopen().ReadCombinedSummariesAsync(default, excluded));
+                settings.LibraryExclusions = [];
+                Assert.Equal(id, Assert.Single(await Reopen().ReadGalleryAsync(null, null,
+                    readScope: GalleryReadScope.ForSettings(settings))).Details.IndexId);
+            }
             Assert.Equal([combined.Path], PublicMedia());
             Assert.Equal([combined.Path], ClipLibrary.Scan(root).Select(clip => clip.Path));
             await Assert.ThrowsAsync<ArgumentException>(() => index.RegisterRootAsync(storage));
@@ -522,6 +555,26 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
         var rootId = await index.RegisterRootAsync(root);
         await index.ReconcileAsync(rootId);
         var originalRows = (await index.ReadGalleryAsync(rootId, null)).ToDictionary(row => row.Path);
+
+        // A copied manifest can remain in an included root while its actual
+        // packet media and proof are still owned by a removed root.
+        string copiedRoot = Directory.CreateDirectory(media.Out("union-copied-manifests")).FullName;
+        string[] copies = [Path.Combine(copiedRoot, "first.qclip"), Path.Combine(copiedRoot, "second.qclip")];
+        File.Copy(a.Path, copies[0]); File.Copy(b.Path, copies[1]);
+        var copiedSettings = new AppSettings { ClipsFolder = copiedRoot, AdditionalClipSources = [root], EnableLibraryIndex = true };
+        var copiedIndex = new LibraryIndex(media.Out("union-copied-index.sqlite3"),
+            galleryReadScope: () => GalleryReadScope.ForSettings(copiedSettings, () => copiedSettings));
+        var copiedId = await copiedIndex.RegisterRootAsync(copiedRoot);
+        await copiedIndex.ReconcileAsync(copiedId);
+        var copiedService = new ReplayOverlapService(copiedIndex, catalog);
+        Assert.Single(await copiedService.FindAsync(copies, default));
+        copiedSettings.AdditionalClipSources = [];
+        Assert.Empty(await copiedService.FindAsync(copies, default));
+        Assert.Empty(await copiedService.FindAsync(files, default));
+        Assert.Equal(2, (await copiedIndex.ReadGalleryAsync(copiedId, null)).Count);
+        copiedSettings.AdditionalClipSources = [root];
+        Assert.Single(await copiedService.FindAsync(copies, default));
+
         var annotated = originalRows[b.Path];
         await index.SaveGalleryDetailsAsync(new(annotated.Path, annotated.Stamp, annotated.Details),
             annotated.Details with { Bookmarks = [new(1, "Keep me")], IsFavorite = true, Tags = ["Review"] }, default);
