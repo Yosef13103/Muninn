@@ -2394,7 +2394,7 @@ namespace qc
     }
 
     bool Engine::TestDiscordReplayLayout(const std::wstring& inputPath, const std::wstring& outputPath,
-        const wchar_t* secondOutput, const wchar_t* firstProof, const wchar_t* secondProof)
+        const wchar_t* secondOutput, const wchar_t* firstProof, const wchar_t* secondProof, MetadataProfile metadata)
     {
         AVFormatContext* input = nullptr;
         if (avformat_open_input(&input, Narrow(inputPath).c_str(), nullptr, nullptr) < 0) return false;
@@ -2479,11 +2479,11 @@ namespace qc
             QcReplaySpan firstSpan{}, secondSpan{};
             QcReplayAnchor anchor{9, -1};
             const bool saved = engine.Save(outputPath, 1, L"Discord", error, &firstSpan, nullptr, 0, 900'000,
-                nullptr, 400'000, nullptr, 1, false, firstProof, &first) &&
+                nullptr, 400'000, nullptr, 1, false, firstProof, &first, metadata) &&
                 first.status == 1 && firstSpan.firstSource == 1 && firstSpan.lastSource == 1 &&
                 firstSpan.firstUs == 400'000 && firstSpan.lastUs == 900'000 &&
                 engine.Save(secondOutput, 1, L"Discord", error, &secondSpan, &anchor, 1, 1'100'000,
-                    nullptr, 600'000, nullptr, 1, false, secondProof, &second) &&
+                    nullptr, 600'000, nullptr, 1, false, secondProof, &second, metadata) &&
                 second.status == 1 && secondSpan.firstSource == 1 && secondSpan.lastSource == 1 &&
                 secondSpan.firstUs == 600'000 && secondSpan.lastUs == 1'100'000 && anchor.offsetUs == 200'000;
             // The two saved ranges are complete, but the last generated frame is now
@@ -2497,7 +2497,7 @@ namespace qc
             return saved && sameEpoch && !engine.IsDiscordReplayEpochCurrent(1, 1);
         }
         return engine.Save(outputPath, 1, L"Discord Layout Fixture", error, nullptr, nullptr, 0, 1'000'000,
-            nullptr, 450'000);
+            nullptr, 450'000, nullptr, 0, false, nullptr, nullptr, metadata);
     }
 
     bool Engine::TestAuthorizedVideoInvalidation(int backend, bool stall)
@@ -2654,10 +2654,17 @@ namespace qc
     bool Engine::Save(const std::wstring& path, int seconds, const std::wstring& title, std::string& error,
         QcReplaySpan* span, QcReplayAnchor* anchors, int count, int64_t requestUs, QcReplayVideo* savedVideo,
         int64_t requestedFromUs, bool* shortenedAtSessionStart, int64_t requiredSource, bool roundStartForward,
-        const wchar_t* packetProof, ProofOwnership* proofOwnership)
+        const wchar_t* packetProof, ProofOwnership* proofOwnership, MetadataProfile metadata)
     {
         if (proofOwnership) *proofOwnership = {};
         ProofOwnership createdProof{};
+        if (metadata != MetadataProfile::QuickClip && metadata != MetadataProfile::Muninn)
+        {
+            error = "Invalid recording metadata profile.";
+            return false;
+        }
+        const bool muninn = metadata == MetadataProfile::Muninn;
+        const char* fullMixTitle = muninn ? "Muninn Full Mix" : "QuickClip Full Mix";
         if (VideoSourceLost())
         {
             error = "The recording source changed before the replay could be saved.";
@@ -2756,8 +2763,8 @@ namespace qc
             mix->codecpar->codec_tag = 0;
             mix->time_base = AVRational{ 1, SampleRate };
             mix->disposition = AV_DISPOSITION_DEFAULT;
-            av_dict_set(&mix->metadata, "title", "QuickClip Full Mix", 0);
-            av_dict_set(&mix->metadata, "handler_name", "QuickClip Full Mix", 0);
+            av_dict_set(&mix->metadata, "title", fullMixTitle, 0);
+            av_dict_set(&mix->metadata, "handler_name", fullMixTitle, 0);
             sourceBase.push_back(AVRational{ 1, SampleRate });
         }
         for (const auto& track : tracks_)
@@ -2774,7 +2781,7 @@ namespace qc
             sourceBase.push_back(AVRational{ 1, SampleRate });
         }
         if (!title.empty()) av_dict_set(&out->metadata, "title", Narrow(title).c_str(), 0);
-        av_dict_set(&out->metadata, "comment", "Recorded with QuickClip", 0);
+        av_dict_set(&out->metadata, "comment", muninn ? "Recorded with Muninn" : "Recorded with QuickClip", 0);
         if (!discordTimeline.empty())
             av_dict_set(&out->metadata, "QUICKCLIP_DISCORD_LAYOUT", discordTimeline.c_str(), 0);
         // QPC identifies the first retained keyframe. Map it to UTC using the recording session's clock anchor.

@@ -49,7 +49,7 @@ public sealed class AudioStreamInfo
     public string DisplayName => !string.IsNullOrWhiteSpace(Title) ? Title! : $"Track {Ordinal + 1}";
 
     /// <summary>QuickClip's generated default playback mix; never an independently editable stem.</summary>
-    public bool IsPlaybackMix => string.Equals(Title, ExportBuilder.FullMixTitle, StringComparison.Ordinal);
+    public bool IsPlaybackMix => ExportBuilder.IsFullMixTitle(Title);
 
     public string Description
     {

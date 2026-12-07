@@ -446,10 +446,13 @@ internal static partial class CaptureEngine
         qc_set_audio_processes(plan.Exclude, [.. plan.Desktop], plan.Desktop.Count, [.. plan.Chat], plan.Chat.Count, [.. plan.Music], plan.Music.Count,
             [.. plan.Subtract], plan.Subtract.Count);
 
+    // Explicit call-local ABI value; profile is a compile-time app identity.
+    private static int RecordingMetadataProfile => AppProfile.IsPersonal ? 1 : 0;
+
     public static string? Save(string path, int seconds, string title)
     {
         var error = new char[1024];
-        return qc_save(path, seconds, title, error, error.Length) != 0 ? null : new string(error).TrimEnd('\0');
+        return qc_save_metadata_v1(path, seconds, title, error, error.Length, RecordingMetadataProfile) != 0 ? null : new string(error).TrimEnd('\0');
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -499,8 +502,8 @@ internal static partial class CaptureEngine
         ReplayAnchor[] anchors, out ReplaySpan span, out ReplayVideo video)
     {
         var error = new char[1024];
-        return qc_save_replay_with_video(path, seconds, title, position.Session, bounded ? position.EventUs : -1, out span,
-            anchors, anchors.Length, out video, error, error.Length) != 0 ? null : new string(error).TrimEnd('\0');
+        return qc_save_replay_with_video_metadata_v1(path, seconds, title, position.Session, bounded ? position.EventUs : -1, out span,
+            anchors, anchors.Length, out video, error, error.Length, RecordingMetadataProfile) != 0 ? null : new string(error).TrimEnd('\0');
     }
 
     /// <summary>Save the minimal decodable MKV source covering a session-relative
@@ -515,9 +518,9 @@ internal static partial class CaptureEngine
             toUs > position.EventUs || Path.GetExtension(path) != ".mkv")
             throw new ArgumentOutOfRangeException(nameof(fromUs), "Invalid shared source interval.");
         var error = new char[1024];
-        int status = qc_save_replay_epoch_range_with_video(path, fromUs, toUs, title, position.Session, position.Source,
+        int status = qc_save_replay_epoch_range_with_video_metadata_v1(path, fromUs, toUs, title, position.Session, position.Source,
             out span, out video, standaloneAnchors, standaloneAnchors?.Length ?? 0,
-            standaloneAnchors != null && roundStartForward ? 1 : 0, error, error.Length, packetProof);
+            standaloneAnchors != null && roundStartForward ? 1 : 0, error, error.Length, packetProof, RecordingMetadataProfile);
         shortenedAtSessionStart = status == 2;
         return status != 0 ? null : new string(error).TrimEnd('\0');
     }
@@ -559,9 +562,9 @@ internal static partial class CaptureEngine
             toUs > position.EventUs || Path.GetExtension(path) != ".mkv")
             throw new ArgumentOutOfRangeException(nameof(fromUs), "Invalid shared source interval.");
         var error = new char[1024];
-        int status = qc_save_replay_epoch_range_with_proof(path, fromUs, toUs, title, position.Session, position.Source,
+        int status = qc_save_replay_epoch_range_with_proof_metadata_v1(path, fromUs, toUs, title, position.Session, position.Source,
             out span, out video, standaloneAnchors, standaloneAnchors?.Length ?? 0,
-            standaloneAnchors != null && roundStartForward ? 1 : 0, error, error.Length, packetProof, out proofOwnership);
+            standaloneAnchors != null && roundStartForward ? 1 : 0, error, error.Length, packetProof, out proofOwnership, RecordingMetadataProfile);
         shortenedAtSessionStart = status == 2;
         return status != 0 ? null : new string(error).TrimEnd('\0');
     }
@@ -667,7 +670,7 @@ internal static partial class CaptureEngine
     [DllImport(Dll)] private static extern int qc_test_authorized_video_invalidation(int stall);
     [DllImport(Dll)] private static extern int qc_test_window_item_refusal(int hr);
     [DllImport(Dll)] private static extern int qc_test_game_video_invalidation(int backend, int stall);
-    [DllImport(Dll, CharSet = CharSet.Unicode)] private static extern int qc_save(string path, int seconds, string title, [Out] char[] error, int errorLength);
+    [DllImport(Dll, CharSet = CharSet.Unicode)] private static extern int qc_save_metadata_v1(string path, int seconds, string title, [Out] char[] error, int errorLength, int profile);
     [DllImport(Dll)] private static extern int qc_get_stats(out Stats stats);
     [DllImport(Dll)] private static extern int qc_try_get_replay_memory_stats(out ReplayMemoryStats stats);
     [DllImport(Dll)] private static extern int qc_get_replay_position(out ReplayPosition position);
@@ -675,15 +678,15 @@ internal static partial class CaptureEngine
     [DllImport(Dll)] private static extern int qc_get_replay_epoch_position_at(long requestClockUs, out ReplayPosition position, out long sourceStartUs);
     [DllImport(Dll)] private static extern int qc_is_discord_replay_epoch_current(long session, long source);
     [DllImport(Dll)] private static extern int qc_get_replay_epoch_status(out ReplayPosition position, out long sourceStartUs, out long retainedStartUs);
-    [DllImport(Dll, CharSet = CharSet.Unicode)] private static extern int qc_save_replay_epoch_range_with_video(
+    [DllImport(Dll, CharSet = CharSet.Unicode)] private static extern int qc_save_replay_epoch_range_with_video_metadata_v1(
         string path, long fromUs, long toUs, string title, long session, long source,
         out ReplaySpan span, out ReplayVideo video, [In, Out] ReplayAnchor[]? anchors, int count, int roundStartForward,
-        [Out] char[] error, int errorLength, string? packetProof);
-    [DllImport(Dll, CharSet = CharSet.Unicode)] private static extern int qc_save_replay_epoch_range_with_proof(
+        [Out] char[] error, int errorLength, string? packetProof, int profile);
+    [DllImport(Dll, CharSet = CharSet.Unicode)] private static extern int qc_save_replay_epoch_range_with_proof_metadata_v1(
         string path, long fromUs, long toUs, string title, long session, long source,
         out ReplaySpan span, out ReplayVideo video, [In, Out] ReplayAnchor[]? anchors, int count, int roundStartForward,
-        [Out] char[] error, int errorLength, string? packetProof, out ProofOwnership proofOwnership);
-    [DllImport(Dll, CharSet = CharSet.Unicode)] private static extern int qc_save_replay_with_video(string path, int seconds, string title,
+        [Out] char[] error, int errorLength, string? packetProof, out ProofOwnership proofOwnership, int profile);
+    [DllImport(Dll, CharSet = CharSet.Unicode)] private static extern int qc_save_replay_with_video_metadata_v1(string path, int seconds, string title,
         long session, long requestUs, out ReplaySpan span, [In, Out] ReplayAnchor[] anchors, int count, out ReplayVideo video,
-        [Out] char[] error, int errorLength);
+        [Out] char[] error, int errorLength, int profile);
 }

@@ -294,7 +294,7 @@ internal sealed class ProjectWorkspace(string root, Func<bool> rootAllowed, Acti
                 var names=Montage.TrackNames(media,true);
                 if(soundtrack!=null)names.Add(Montage.MusicTrackName);
                 double duration=media.Sum(x=>x.Duration);
-                if(duration>3600||names.Count>16||names.Distinct().Count()!=names.Count||names.Contains(ExportBuilder.FullMixTitle))
+                if(duration>3600||names.Count>16||names.Distinct().Count()!=names.Count||names.Any(ExportBuilder.IsReservedMixTitle))
                     throw new ExportException("The project duration or audio layout exceeds export limits.");
                 MediaProcessing.CheckFreeSpace(dir,media.Sum(x=>x.Size));
                 var encoder=software?VideoEncoders.Find("libx264")!:Montage.ChooseEncoder(await VideoEncoders.GetAvailableAsync().WaitAsync(token));
