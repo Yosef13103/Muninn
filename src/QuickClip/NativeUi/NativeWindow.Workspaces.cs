@@ -14,7 +14,8 @@ public partial class NativeWindow
     private NativeSettingsView.Location? settingsLocation;
     private NativeSettingsView.SetupGuide? setupGuide;
     private readonly DispatcherTimer discoveryRefresh=new(){Interval=TimeSpan.FromMilliseconds(250)};
-    private bool discoverySubscribed,refreshingGames;
+    private bool discoverySubscribed,refreshingGames,refreshGamesPending;
+    private TaskCompletionSource? gamesRefreshCompletion;
     private void StopDiscoveryView()
     {
         discoveryRefresh.Stop();
@@ -155,8 +156,37 @@ public partial class NativeWindow
     private async void RefreshDiscoveryTick(object? sender,EventArgs e){discoveryRefresh.Stop();await RefreshGamesAsync();}
     private async Task RefreshGamesAsync()
     {
-        if(refreshingGames||gamesView==null||page!="Games"||closed)return;
-        refreshingGames=true;var target=gamesView;
+        if(gamesView==null||page!="Games"||closed)return;
+        if(refreshingGames)
+        {
+            // A settings commit or final discovery notification can arrive while an older
+            // snapshot is being projected, even after the scanner has stopped.
+            refreshGamesPending=true;
+            await gamesRefreshCompletion!.Task;
+            return;
+        }
+        refreshingGames=true;
+        var completion=gamesRefreshCompletion=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        NativeGamesView? target=null;
+        try
+        {
+            do
+            {
+                refreshGamesPending=false;
+                if(closed||page!="Games"||gamesView is not {} current)break;
+                target=current;
+                await RefreshGamesProjectionAsync(current);
+            }while(refreshGamesPending);
+        }
+        finally
+        {
+            refreshGamesPending=false;refreshingGames=false;gamesRefreshCompletion=null;
+            completion.TrySetResult();
+            if(!closed&&gamesView!=null&&(!ReferenceEquals(target,gamesView)||GameCatalogRuntime.Discovery.IsRunning))DiscoveryChanged();
+        }
+    }
+    private async Task RefreshGamesProjectionAsync(NativeGamesView target)
+    {
         try
         {
             var state=AppSettings.Current.Games??new();
@@ -185,6 +215,6 @@ public partial class NativeWindow
         }
         catch(OperationCanceledException){}
         catch(Exception ex){Log.Failure(DiagnosticCategory.General,"Native game catalog read failed",ex);if(ReferenceEquals(target,gamesView))target.Present([],"Game catalog unavailable.",false);}
-        finally{refreshingGames=false;if(!closed&&gamesView!=null&&(!ReferenceEquals(target,gamesView)||GameCatalogRuntime.Discovery.IsRunning))DiscoveryChanged();}
+
     }
 }
