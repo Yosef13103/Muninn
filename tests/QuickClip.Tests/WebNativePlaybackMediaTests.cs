@@ -155,6 +155,79 @@ public sealed class WebNativePlaybackMediaTests(MediaFixture media)
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task X2_Matched_reference_default_track_legacy_player_and_native_preview_levels(bool hybrid)
+    {
+        string suffix=hybrid?"hybrid":"ordinary";
+        string source=media.Out("x2-reference-"+suffix+".mkv");
+        // Both stems contain a coherent 300 Hz tone; only the second has 2000 Hz.
+        // This distinguishes an intentional sum (+6 dB on the shared band) from
+        // an accidental duplicate Full Mix, and from a default-track-only player.
+        string mic=$"0.04*sin(2*PI*{MediaFixture.MicHz}*t)";
+        string desk=mic+$"+0.04*sin(2*PI*{MediaFixture.DesktopHz}*t)";
+        var args=new List<string>{"-f","lavfi","-i","testsrc2=size=160x90:rate=25",
+            "-f","lavfi","-i",$"aevalsrc={mic}|{mic}:s=48000",
+            "-f","lavfi","-i",$"aevalsrc={desk}|{desk}:s=48000",
+            "-t","3","-map","0:v"};
+        if(hybrid)args.AddRange(["-filter_complex","[1:a][2:a]amix=inputs=2:normalize=0:dropout_transition=0[mix]","-map","[mix]"]);
+        args.AddRange(["-map","1:a","-map","2:a","-c:v","libx264","-preset","ultrafast","-c:a","pcm_s16le",
+            "-disposition:a:0","default","-disposition:a:1","0"]);
+        if(hybrid)args.AddRange(["-metadata:s:a:0","title="+ExportBuilder.FullMixTitle,"-disposition:a:2","0"]);
+        args.Add(source);await MediaFixture.Run(args);
+        string sourceHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(source)));
+        var info=await MediaInfo.ProbeAsync(source,localOnly:true);
+        Assert.Equal(hybrid?1:(int?)null,PlaybackAudioPlan.FromMedia(info)!.MixId);
+        async Task<(double Common,double Distinct)> Measure(string route)
+        {
+            string wav=media.Out($"x2-{suffix}-{route}.wav");
+            var ready=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var ended=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var player=new MpvPlayer(IntPtr.Zero,new Dictionary<string,string>{
+                ["vo"]="null",["hwdec"]="no",["force-window"]="no",["keep-open"]="no",
+                ["ao"]="pcm",["ao-pcm-file"]=wav,["ao-pcm-waveheader"]="yes"});
+            using(var engine=new MpvPlaybackEngine(player))
+            {
+                engine.Ready+=(_,error)=>ready.TrySetResult(error);
+                player.EventReceived+=(evt,_)=>{if(evt==MpvEventId.EndFile)ended.TrySetResult();};
+                var plan=PlaybackAudioPlan.FromMedia(info)!;
+                Assert.True(engine.Set("pause","yes"));
+                if(route=="default")Assert.True(engine.Set("aid","1"));
+                else if(route=="legacy")new PreviewAudio(player).ConfigurePlayback(info);
+                else Assert.True(plan.Configure(engine));
+                Assert.True(engine.Load(source,null,default)>0);
+                Assert.Equal(0,await ready.Task.WaitAsync(TimeSpan.FromSeconds(15)));
+                if(route=="edited")Assert.True(plan.ConfigureEdited(engine,info.EditableAudio.Select(a=>new EditTrack(a.Index,1)).ToArray()));
+                Assert.Equal("100.000000",engine.Get("volume"));
+                Assert.True(engine.Set("pause","no"));
+                await ended.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            }
+            return(await MediaFixture.BandLevel(wav,0,MediaFixture.MicHz,.5,1),
+                await MediaFixture.BandLevel(wav,0,MediaFixture.DesktopHz,.5,1));
+        }
+        var reference=await Measure("default");
+        var legacy=await Measure("legacy");
+        var watch=await Measure("watch");
+        var edited=await Measure("edited");
+        double sourceCommon=await MediaFixture.BandLevel(source,0,MediaFixture.MicHz,.5,1);
+        double secondDistinct=await MediaFixture.BandLevel(source,hybrid?2:1,MediaFixture.DesktopHz,.5,1);
+        Assert.InRange(reference.Common-sourceCommon,-.5,.5);
+        Assert.InRange(watch.Common-reference.Common,hybrid?-.6:5.4,hybrid?.6:6.6);
+        Assert.InRange(watch.Distinct-secondDistinct,-.6,.6);
+        Assert.InRange(legacy.Common-watch.Common,-.6,.6);
+        Assert.InRange(legacy.Distinct-watch.Distinct,-.6,.6);
+        Assert.InRange(edited.Common-watch.Common,-.6,.6);
+        Assert.InRange(edited.Distinct-watch.Distinct,-.6,.6);
+        if(hybrid)Assert.InRange(reference.Distinct-watch.Distinct,-.6,.6);
+        else Assert.True(reference.Distinct<watch.Distinct-30);
+        Assert.Equal(sourceHash,Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(source))));
+        File.WriteAllText(Path.Combine(Path.GetTempPath(),$"muninn-x2-reference-{suffix}.json"),
+            System.Text.Json.JsonSerializer.Serialize(new{hybrid,sourceHash,sourceCommon,secondDistinct,
+                reference=new{reference.Common,reference.Distinct},legacy=new{legacy.Common,legacy.Distinct},
+                watch=new{watch.Common,watch.Distinct},edited=new{edited.Common,edited.Distinct}}));
+    }
+
     [Fact]
     public void Audio_plan_recognizes_only_a_default_first_full_mix()
     {

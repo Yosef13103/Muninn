@@ -1069,8 +1069,9 @@ public sealed class WebEditorExportTests(MediaFixture media)
             var restored=await Drafts().SaveAsync(id,snapshots.Edit,removed.Revision,2.5,default);
             read=await Drafts().ReadAsync(id,default,native:true);
             Assert.Equal(restored.Revision,read.Revision);Assert.Equal(sound,read.Selection!.Sound);
-            string aligned=Path.Combine(folder,"aligned.flac");
-            await sound.RenderAsync(info.Duration,aligned,default);
+            using var alignedStage=await EditorSound.PreparePreviewAsync(snapshots.Edit,info.Duration,folder,default);
+            string aligned=alignedStage.Path;
+            Assert.EndsWith(".wv",aligned,StringComparison.OrdinalIgnoreCase);
             var alignment=await MediaInfo.ProbeAsync(aligned,localOnly:true);
             Assert.InRange(alignment.Duration,info.Duration-.02,info.Duration+.02);
             Assert.True(await MediaFixture.BandLevel(aligned,0,5000,.4,.6)<-65);
@@ -1559,6 +1560,58 @@ public sealed class WebEditorExportTests(MediaFixture media)
             Assert.Equal(hash,Hash(video));
         }
         finally{await jobs.StopAsync();}
+    }
+
+    [Fact]
+    public async Task X2_Legacy_single_sound_uses_bounded_float_stage_and_keeps_live_gain_unbaked()
+    {
+        string folder=media.Out("x2-legacy-preview");Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"hot-float.wav");
+        await MediaFixture.Run(["-f","lavfi","-i","aevalsrc=1.4*sin(2*PI*1000*t)|1.4*sin(2*PI*1000*t):s=48000:d=1",
+            "-c:a","pcm_f32le",path]);
+        string original=Hash(path);
+        var sound=(await EditorSound.ImportAsync(path,3598,3600,default)) with{Gain=.25};
+        var selection=new EditSelection([new(0,3600)],null,[],"mp4","high",null) with{Sound=sound};
+        var unity=sound with{Gain=1};
+        long budget=EditorSound.PreviewBudget([unity],3600);
+        Assert.InRange(budget,1,20_000_000);
+        // Several coincident sources still produce one stereo bus. A disjoint
+        // effect increases only the audible portion of the reservation.
+        Assert.Equal(budget,EditorSound.PreviewBudget(Enumerable.Repeat(unity,8).ToArray(),3600));
+        Assert.Equal(budget+480000,EditorSound.PreviewBudget([unity,unity with{Offset=1}],3600));
+        Assert.Equal(budget,EditorSound.PreviewBudget([unity,unity with{Offset=1,Muted=true}],3600));
+        string stagePath;long actualBytes;float peak;
+        using(var stage=await EditorSound.PreparePreviewAsync(selection,3600,folder,default))
+        {
+            stagePath=stage.Path;actualBytes=new FileInfo(stagePath).Length;
+            Assert.InRange(actualBytes,1,budget);
+            Assert.Equal(".wv",Path.GetExtension(stagePath));
+            var info=await MediaInfo.ProbeAsync(stagePath,localOnly:true);
+            Assert.InRange(info.Duration,3599.975,3600.025);
+            Assert.Equal(2,Assert.Single(info.Audio).Channels);
+            string raw=Path.Combine(folder,"hot-window.f32");
+            await MediaFixture.Run(["-ss","3598.2","-i",stagePath,"-t","0.5","-map","0:a:0","-c:a","pcm_f32le","-f","f32le",raw]);
+            byte[] bytes=File.ReadAllBytes(raw);Assert.InRange(bytes.Length,191000,193000);
+            peak=0;for(int i=0;i+4<=bytes.Length;i+=4)peak=Math.Max(peak,Math.Abs(BitConverter.ToSingle(bytes,i)));
+            Assert.InRange(peak,1.38f,1.42f); // not clipped by FLAC or pre-scaled by .25
+            Assert.True(await MediaFixture.BandLevel(stagePath,0,1000,3597.1,.4)<-65);
+            Assert.True(await MediaFixture.BandLevel(stagePath,0,1000,3599.1,.4)<-65);
+        }
+        Assert.False(File.Exists(stagePath));
+        using(var cancel=new CancellationTokenSource())
+        {
+            var render=EditorSound.PreparePreviewAsync(selection,3600,folder,cancel.Token);
+            var deadline=DateTime.UtcNow.AddSeconds(15);
+            while(!render.IsCompleted&&DateTime.UtcNow<deadline&&!Directory.EnumerateFiles(folder,".quickclip-tmp-*.wv").Any(f=>new FileInfo(f).Length>0))
+                await Task.Delay(5);
+            Assert.False(render.IsCompleted,"Fixture must cancel an active production staging render.");
+            cancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>render);
+            Assert.Empty(Directory.EnumerateFiles(folder,".quickclip-tmp-*.wv"));
+        }
+        Assert.Equal(original,Hash(path));
+        File.WriteAllText(Path.Combine(Path.GetTempPath(),"muninn-x2-legacy-preview-proof.json"),
+            System.Text.Json.JsonSerializer.Serialize(new{duration=3600,sourceGain=sound.Gain,legacyReservation=3600L*192000+65536,budget,actualBytes,peak,sourceSha256=original}));
     }
 
     [Fact]

@@ -116,15 +116,7 @@ public partial class NativeWindow
             // Debounce fast edits; never run a second encoder while the cancelled one drains.
             await Task.Delay(120,token);
             token.ThrowIfCancellationRequested();
-            string folder=AppProfile.TempDirectory;
-            MediaProcessing.RequireSafeDirectory(folder);Directory.CreateDirectory(folder);
-            bool collection=sound.Sounds!=null;
-            long budget=collection?EditorSound.PreviewBudget(sound.ExternalSounds,duration):(long)(duration*192000)+65536;
-            MediaProcessing.CheckFreeSpace(folder,budget);
-            stage=MediaStaging.Reserve(folder,collection?".wv":".flac");
-            if(collection)await EditorSound.RenderMixAsync(sound.ExternalSounds,duration,stage.Path,token,compressed:true,budget:budget);
-            else await sound.Sound!.RenderAsync(duration,stage.Path,token);
-            stage.ReadCompletedStamp();
+            stage=await EditorSound.PreparePreviewAsync(sound,duration,AppProfile.TempDirectory,token);
             token.ThrowIfCancellationRequested();
             if(closed||!ReferenceEquals(edit,view)||!ReferenceEquals(player,controller)||activeClip?.Id!=clipId||
                 mode=="Watch"||!previewEdits||!SameSoundPreview(sound,view.PreviewSelection))return;

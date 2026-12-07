@@ -59,8 +59,16 @@ internal sealed record EditorSound(MediaSource Source,int StreamIndex,double Sou
     {
         if(!double.IsFinite(duration)||duration<=0||duration>MaxDuration||!ValidCollection(sounds,duration))
             throw new ExportException("Invalid sound preview budget.");
-        double active=Math.Min(duration,sounds.Where(s=>!s.Muted&&s.Gain>0)
-            .Sum(s=>Math.Max(0,Math.Min(duration,s.Offset+s.TrimLength)-Math.Max(0,s.Offset))));
+        // One stereo bus is written, not one file per source. Overlapping
+        // audible intervals need storage only once; gaps retain the silence allowance.
+        double active=0,coveredEnd=0;
+        foreach(var interval in sounds.Where(s=>!s.Muted&&s.Gain>0)
+            .Select(s=>(Start:Math.Max(0,s.Offset),End:Math.Min(duration,s.Offset+s.TrimLength)))
+            .OrderBy(s=>s.Start))
+        {
+            active+=Math.Max(0,interval.End-Math.Max(interval.Start,coveredEnd));
+            coveredEnd=Math.Max(coveredEnd,interval.End);
+        }
         return checked((long)Math.Ceiling(active*384000*1.25+duration*4096+1024*1024));
     }
 
@@ -120,17 +128,32 @@ internal sealed record EditorSound(MediaSource Source,int StreamIndex,double Sou
         }
     }
 
-    internal async Task RenderAsync(double clipDuration,string output,CancellationToken ct)
+    // Legacy v4 singleton gain remains live in mpv. Stage its unscaled float
+    // signal exactly once, so gain edits reuse the file and never double-apply gain.
+    // Modern v5 collections bake their individual gains into a single float bus.
+    internal static async Task<MediaStaging> PreparePreviewAsync(EditSelection selection,double duration,string directory,CancellationToken ct)
     {
-        if(!Valid(clipDuration))throw new ExportException("Invalid added sound placement.");
-        if(Deps.FFmpeg==null)throw new ExportException("FFmpeg is unavailable.");
-        var pinned=MediaSource.HoldVerifiedPaths([Source],ct);
-        using var reads=pinned.Reads;
-        await VerifyAsync(pinned.Paths[0],clipDuration,ct);
-        var (code,_,err)=await Proc.RunAsync(Deps.FFmpeg,[
-            "-hide_banner","-nostdin","-y","-v","error","-protocol_whitelist","file","-format_whitelist",Formats,
-            "-i",pinned.Paths[0],"-filter_complex",AddedSound.TrimmedPlacement($"[0:{StreamIndex}]",Offset,0,clipDuration,TrimStart,TrimLength)+"[sound]",
-            "-map","[sound]","-c:a","flac","-compression_level","0",output],ct);
-        if(code!=0)throw new ExportException("Added sound could not be decoded: "+err.Trim());
+        ct.ThrowIfCancellationRequested();
+        if(!selection.HasSounds||!ValidCollection(selection.ExternalSounds,duration))
+            throw new ExportException("Invalid added sound preview.");
+        IReadOnlyList<EditorSound> sources=selection.Sounds==null?
+            [selection.Sound! with{Gain=1}]:selection.ExternalSounds;
+        long budget=PreviewBudget(sources,duration);
+        MediaProcessing.RequireSafeDirectory(directory);Directory.CreateDirectory(directory);
+        MediaProcessing.CheckFreeSpace(directory,budget);
+        var stage=MediaStaging.Reserve(directory,".wv");
+        try
+        {
+            using(stage.HoldForExternalWrite())
+                await RenderMixAsync(sources,duration,stage.Path,ct,compressed:true,budget:budget);
+            stage.ReadCompletedStamp();
+            ct.ThrowIfCancellationRequested();
+            return stage;
+        }
+        catch
+        {
+            stage.Dispose();
+            throw;
+        }
     }
 }
