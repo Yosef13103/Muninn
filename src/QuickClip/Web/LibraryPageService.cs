@@ -418,7 +418,21 @@ internal sealed class LibraryPageService
     public SessionMediaRegistry Registry { get; }
     internal bool ThumbnailsAvailable => _thumbnails;
 
-    internal async Task<byte[]?> ThumbnailAsync(string id, int width, CancellationToken token, int? sample = null)
+    // Volume and root checks can themselves involve a sleeping HDD. Keep them
+    // off the dispatcher and, for native callers, outside the presentation slots.
+    internal Task WaitForGalleryPreviewAdmissionAsync(string id, CancellationToken token) =>
+        Task.Run(async () =>
+        {
+            token.ThrowIfCancellationRequested();
+            if (!Registry.TryGetBinding(id, out string path, out _) ||
+                _eligibleRoots?.Invoke() is not { Count: > 0 } roots || !IsUnderRoot(path, roots) ||
+                ClipLibrary.IsMomentsPath(path)) return;
+            await ReplayDiskAdmission.Current.WaitForBackgroundAsync(Path.GetDirectoryName(path)!,
+                "gallery preview", token, deferUntilIdle: true).ConfigureAwait(false);
+        }, token);
+
+    internal async Task<byte[]?> ThumbnailAsync(string id, int width, CancellationToken token, int? sample = null,
+        bool waitForSave = true)
     {
         token.ThrowIfCancellationRequested();
         if (!_thumbnails || !WebThumbnailRoute.IsWidth(width) || sample is < 0 or >= WebThumbnailRoute.FilmstripFrames || !_thumbnailRequests.Wait(0)) return null;
@@ -427,6 +441,10 @@ internal sealed class LibraryPageService
         {
             if (!Registry.TryGetBinding(id, out string path, out object bound) ||
                 bound is not MediaSource source || source.Stamp.Identity == null || !SamePath(source.Path, path)) return null;
+            // Do not launch optional decode/seek traffic on the saving volume
+            // after a two-second fairness cap. Wait before taking media leases.
+            if (waitForSave)
+                await WaitForGalleryPreviewAdmissionAsync(id, token).ConfigureAwait(false);
             var snapshot = await SnapshotAsync(token);
             var clip = snapshot.Clips?.FirstOrDefault(c => SamePath(c.Path, path));
             if (clip == null) return null;
@@ -841,8 +859,9 @@ internal sealed class LibraryPageService
                         LibraryFiles.InspectPath(Path.Combine(folder, path), directory: true) == ClipAvailability.Available))
                         scopes = relative;
                 }
-                // Each root has its own materialization denominator; never present that as global progress.
-                var loaded = await PersonalLibrary.Current.LoadAsync(folder, exclusions, scopes, token,
+                // Reconcile only. The snapshot loader below materializes all
+                // authorized rows once, with the same per-file identity checks.
+                var loaded = await PersonalLibrary.Current.ReconcileRootAsync(folder, exclusions, scopes, token,
                     progress==null?null:(label,_)=>progress(label,null)).ConfigureAwait(false);
                 if (!loaded.Scan.Complete || loaded.Scan.RootAvailability != ClipAvailability.Available)
                     throw new IOException("Library reconciliation incomplete.");

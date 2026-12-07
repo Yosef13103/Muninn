@@ -31,6 +31,37 @@ public sealed class LibraryRemuxTests(MediaFixture media)
 
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
 
+    [Fact]
+    public async Task Removed_root_is_not_an_eligibility_or_skipped_recording_and_readding_preserves_identity()
+    {
+        var f = await Fixture();
+        var original = MediaSource.Capture(f.Source);
+        string hash = Hash(f.Source);
+        var before = Assert.Single(await f.Index.ReadGalleryAsync(f.RootId, null));
+        string destination = Directory.CreateDirectory(media.Out(Guid.NewGuid().ToString("N"))).FullName;
+        (f.Settings.ClipsFolder, f.Settings.AdditionalClipSources) =
+            SavedRecordingFolders.PlanChange(f.Settings, destination, keepPrevious: false);
+        // The old root remains indexed. It is not authorized for a badge or
+        // a manual batch and its private filename must not appear as a refusal.
+        using (var locked = new FileStream(f.Source, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            foreach (bool count in new[] { false, true })
+            {
+                var plan = await f.Index.PlanRemuxAsync(f.Catalog, () => f.Settings, null, default, countOnly: count);
+                Assert.Empty(plan.Eligible);
+                Assert.Empty(plan.Rejected);
+            }
+        }
+        original.Verify();
+        Assert.Equal(hash, Hash(f.Source));
+        f.Settings.AdditionalClipSources = SavedRecordingFolders.PlanAdd(f.Settings, f.Root);
+        var reopened = new LibraryIndex(f.Db);
+        var admitted = Assert.Single((await reopened.PlanRemuxAsync(f.Catalog, () => f.Settings, null, default)).Eligible);
+        Assert.Equal(before.Details.IndexId, admitted.ClipId);
+        Assert.Equal(original, admitted.Media.Source);
+        Assert.Equal(hash, admitted.SourceSha256);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

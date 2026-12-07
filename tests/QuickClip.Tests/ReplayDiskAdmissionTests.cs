@@ -44,6 +44,23 @@ public sealed class ReplayDiskAdmissionTests
     }
 
     [Fact]
+    public async Task Optional_preview_does_not_enter_after_fairness_cap_and_cancellation_releases_wait()
+    {
+        var admission = new ReplayDiskAdmission(path => path, TimeSpan.FromMilliseconds(10));
+        using var save = admission.BeginSave("volume");
+        using var cancellation = new CancellationTokenSource();
+        var optional = admission.WaitForBackgroundAsync("volume", "preview", cancellation.Token, deferUntilIdle: true);
+        await admission.WaitForBackgroundAsync("volume", "explicit work", default).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(optional.IsCompleted);
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => optional);
+        var next = admission.WaitForBackgroundAsync("volume", "preview", default, deferUntilIdle: true);
+        Assert.False(next.IsCompleted);
+        save.Dispose();
+        await next.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
     public async Task Optional_collection_lookup_can_timeout_without_queuing_another_lookup()
     {
         var lookup = new RecordingCollectionLookup(TimeSpan.FromMilliseconds(50));

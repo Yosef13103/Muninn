@@ -49,7 +49,11 @@ internal sealed class ReplayDiskAdmission(Func<string, string?> volumeOf, TimeSp
         }
     }
 
-    internal async Task WaitForBackgroundAsync(string directory, string operation, CancellationToken token)
+    // Opportunistic previews/counts can wait for the actual idle boundary
+    // rather than competing with a slow durable save after the fairness cap.
+    // Explicit user work retains the existing bounded admission policy.
+    internal async Task WaitForBackgroundAsync(string directory, string operation, CancellationToken token,
+        bool deferUntilIdle = false)
     {
         token.ThrowIfCancellationRequested();
         if (volumeOf(directory) is not { } volume) return;
@@ -61,9 +65,14 @@ internal sealed class ReplayDiskAdmission(Func<string, string?> volumeOf, TimeSp
         {
             while (idle != null)
             {
-                TimeSpan remaining = maxWait - Stopwatch.GetElapsedTime(started);
-                if (remaining <= TimeSpan.Zero) { capped = true; break; }
-                await idle.WaitAsync(remaining, token).ConfigureAwait(false);
+                if (deferUntilIdle)
+                    await idle.WaitAsync(token).ConfigureAwait(false);
+                else
+                {
+                    TimeSpan remaining = maxWait - Stopwatch.GetElapsedTime(started);
+                    if (remaining <= TimeSpan.Zero) { capped = true; break; }
+                    await idle.WaitAsync(remaining, token).ConfigureAwait(false);
+                }
                 idle = WaitForIdle(volume);
             }
         }
