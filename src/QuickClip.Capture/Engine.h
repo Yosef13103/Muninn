@@ -4,6 +4,7 @@
 #include <array>
 
 #include "Audio.h"
+#include "ObsContentSnapshot.h"
 #include "QcGameWindow.h"
 #include "DiscordSource.h"
 #include "VoiceTap.h"
@@ -221,8 +222,10 @@ namespace qc
             MetadataProfile metadata = MetadataProfile::QuickClip);
         void GetReplayPosition(QcReplayPosition& position, int64_t* sourceStartUs = nullptr, int64_t* retainedStartUs = nullptr, int64_t requestClockUs = -1);
         bool IsDiscordReplayEpochCurrent(int64_t session, int64_t source) const;
+        bool IsDesktopPublicationEpochCurrent(int64_t session, int64_t source) const;
         void GetStats(QcStats& stats);
         bool TryReplayMemoryStats(QcReplayMemoryStats& stats);
+        bool TryObsContentHealth(QcObsContentHealth& health);
         int GetEndpointStatus(QcEndpointStatus* statuses, int capacity) const;
         int GetAudioSignals(QcAudioSignal* signals, int capacity) const;
         std::string VideoDiagnostics();
@@ -253,6 +256,13 @@ namespace qc
         void TestFlatBelow(int bytes);
         /// Tests: where a subtracted process's sound was found in Desktop's capture, or INT64_MIN while it isn't.
         int64_t TestSubtractOffset(DWORD pid) { return canceller_ ? canceller_->OffsetOf(pid) : INT64_MIN; }
+        /// Tests only: arms the next Engine for an endpoint-free graph whose stems ("Game", "Chat", "Music", in this
+        /// order) are strict process-loopback INCLUDE captures of generated fixture processes, bound to their creation
+        /// stamps. Never a system, endpoint or microphone capture. One-shot (taken by the next Engine), stale after
+        /// 30 s, and refused by any graph with endpoints, legacy routing or a companion. count 0 disarms.
+        static bool ArmFixtureAudio(const uint32_t* pids, const int64_t* started, int count);
+        /// Tests only: source-free check of the arming rules above (no engine, audio activation or process access).
+        static bool TestFixtureAudioArming();
         /// The selected microphone track the voice listener may copy, or -1 when no microphone is recorded.
         int VoiceTrack() const { return voiceTrack_; }
         VoiceTap& Voice() { return voiceTap_; }
@@ -308,6 +318,17 @@ namespace qc
         std::unique_ptr<Canceller> canceller_;
         std::map<SourceKey, std::unique_ptr<AudioSource>> sources_;
         std::vector<std::unique_ptr<AudioSource>> endpointSources_;
+
+        // Generated fixture stems taken from ArmFixtureAudio at construction (tests only).
+        struct FixtureStem
+        {
+            DWORD pid = 0;
+            int64_t started = 0;
+            int track = -1;
+        };
+        std::vector<FixtureStem> fixtureStems_;
+        bool fixtureArmed_ = false;
+        static bool TakeArmedFixtureAudio(std::vector<FixtureStem>& stems, ULONGLONG now);
 
         std::mutex videoRestartLock_;
         std::thread videoThread_, audioThread_, watchThread_;

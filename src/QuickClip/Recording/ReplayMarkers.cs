@@ -157,6 +157,35 @@ internal sealed class ReplaySaveGate
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private int _retainedRequests;
+    private readonly object _remuxIdleGate = new();
+    private int _remuxSaveRequests;
+    private long _remuxSaveVersion;
+
+    private sealed class RemuxSaveScope(ReplaySaveGate owner) : IDisposable
+    {
+        public void Dispose()
+        {
+            lock (owner._remuxIdleGate)
+                owner._remuxSaveRequests--;
+        }
+    }
+
+    private IDisposable TrackRemuxSave()
+    {
+        lock (_remuxIdleGate)
+        {
+            _remuxSaveRequests++;
+            _remuxSaveVersion++;
+        }
+        return new RemuxSaveScope(this);
+    }
+
+    // The callback may only inspect or claim admission.
+    internal bool TryWithRemuxIdleVersion(Func<long, bool> action)
+    {
+        lock (_remuxIdleGate)
+            return _remuxSaveRequests == 0 && action(_remuxSaveVersion);
+    }
 
     // At most one additional request may wait behind the active save. The
     // native ring retains two seconds of keyframe slack; keep queue waiting
@@ -165,6 +194,7 @@ internal sealed class ReplaySaveGate
         Action onAccepted, Action onBusy) where T : struct
     {
         cancellationToken.ThrowIfCancellationRequested();
+        using var remuxSave = TrackRemuxSave();
         if (Interlocked.Increment(ref _retainedRequests) > 2)
         {
             Interlocked.Decrement(ref _retainedRequests);
@@ -197,6 +227,7 @@ internal sealed class ReplaySaveGate
     internal async Task<T?> RunAsync<T>(Func<Task<T?>> save, CancellationToken cancellationToken, Action? onBusy = null, Func<bool>? admit = null)
         where T : struct
     {
+        using var remuxSave = TrackRemuxSave();
         if (!await _gate.WaitAsync(0, cancellationToken))
         {
             onBusy?.Invoke();

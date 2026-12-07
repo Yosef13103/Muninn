@@ -81,6 +81,37 @@ public sealed class WebThumbnailTests(MediaFixture media)
         Assert.NotNull(await library.ThumbnailAsync(fresh.Id, 480, CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Thumbnail_revoked_while_probe_runs_is_not_returned(bool retire)
+    {
+        string path=media.Out("revoked-thumbnail-"+retire+".mp4");
+        File.Copy(media.TwoTracks,path);
+        var registry=new SessionMediaRegistry();
+        var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool eligible=true;
+        var library=Library(path,media.Dir,0,registry,eligible:_=>eligible,probe:async(input,token)=>
+        {
+            entered.TrySetResult();
+            await release.Task.WaitAsync(token);
+            return await MediaInfo.ProbeAsync(input,token,localOnly:true);
+        });
+        var card=await Card(library);
+        var request=library.ThumbnailAsync(card.Id,480,default,sample:0);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if(retire)registry.Retire(card.Id);else eligible=false;
+        }
+        finally{release.TrySetResult();}
+        Assert.Null(await request.WaitAsync(TimeSpan.FromSeconds(20)));
+        eligible=true;
+        var fresh=await Card(library);
+        Assert.NotNull(await library.ThumbnailAsync(fresh.Id,480,default,sample:0));
+    }
+
     [Fact]
     public async Task SharedThumbnailRevalidatesEverySourceEvenWhenCached()
     {

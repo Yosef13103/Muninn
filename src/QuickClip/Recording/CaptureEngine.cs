@@ -433,6 +433,19 @@ internal static partial class CaptureEngine
         return probe;
     }
 
+    /// <summary>Tests only: arms the next start (endpoint mode with no endpoints) to record "Game", "Chat" and
+    /// "Music" stems as strict process-loopback INCLUDE captures of these generated child processes, bound to their
+    /// creation stamps. Never a system, endpoint or microphone capture; one-shot, stale after 30 s; empty disarms.</summary>
+    internal static bool TestArmFixtureAudio(IReadOnlyList<(uint Pid, long Started)> stems)
+    {
+        uint[] pids = [.. stems.Select(s => s.Pid)];
+        long[] started = [.. stems.Select(s => s.Started)];
+        return qc_test_arm_fixture_audio_v1(pids, started, pids.Length) == 1;
+    }
+
+    /// <summary>Tests: source-free arming rules (validation, one-shot consumption, expiry).</summary>
+    internal static bool TestFixtureAudioArming() => qc_test_fixture_audio_arming() == 1;
+
     /// <summary>Tests: folds interleaved 7.1 float frames to stereo as process loopback capture does.</summary>
     internal static float[] TestDownmix71(float[] surround)
     {
@@ -484,6 +497,9 @@ internal static partial class CaptureEngine
 
     internal static ReplayPosition? GetReplayEpochPosition(out long sourceStartUs) =>
         qc_get_replay_epoch_position(out var position, out sourceStartUs) != 0 ? position : null;
+
+    internal static bool IsDesktopPublicationEpochCurrent(ReplayPosition position) =>
+        qc_is_desktop_publication_epoch_current(position.Session, position.Source) != 0;
 
     internal static bool IsDiscordReplayEpochCurrent(ReplayPosition position) =>
         qc_is_discord_replay_epoch_current(position.Session, position.Source) != 0;
@@ -581,6 +597,25 @@ internal static partial class CaptureEngine
         return Volatile.Read(ref _initialized) && qc_try_get_replay_memory_stats(out stats) != 0;
     }
 
+    // Mirrors the 96-byte versioned native ABI. A snapshot is diagnostic
+    // evidence, never permission to capture or change scope.
+    internal enum ObsContentState { Waiting, Unavailable, Sampling, SuspectStatic, DeliveryStall }
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ObsContentHealth
+    {
+        public ObsContentState State;
+        public int Generation;
+        public long Session, Source, PublicationAgeUs, CopyAgeUs, SampleAgeUs, StaticUs;
+        public ulong Copies, MissingSlots, Samples, Changes, Misses;
+    }
+
+    internal static ObsContentHealth? ReadObsContentHealth()
+    {
+        if (!Volatile.Read(ref _initialized)) return null;
+        try { return qc_try_get_obs_content_health_v1(out var health) != 0 ? health : null; }
+        catch (EntryPointNotFoundException) { return null; }
+    }
+
     public static string VideoDiagnostics()
     {
         var text = new char[8192];
@@ -625,6 +660,8 @@ internal static partial class CaptureEngine
     [DllImport(Dll)] private static extern void qc_set_capture_window(ulong window, int width, int height, int videoKbps);
     [DllImport(Dll)] private static extern void qc_test_freeze_video(int milliseconds);
     [DllImport(Dll)] private static extern void qc_test_flat_below(int bytes);
+    [DllImport(Dll)] private static extern int qc_test_arm_fixture_audio_v1(uint[] pids, long[] started, int count);
+    [DllImport(Dll)] private static extern int qc_test_fixture_audio_arming();
     [DllImport(Dll)] private static extern void qc_set_audio_processes(uint desktopExclude, uint[] desktopInclude, int desktopCount,
         uint[] chat, int chatCount, uint[] music, int musicCount, uint[] subtract, int subtractCount);
     [DllImport(Dll)] private static extern long qc_test_subtract_offset(uint pid);
@@ -673,10 +710,12 @@ internal static partial class CaptureEngine
     [DllImport(Dll, CharSet = CharSet.Unicode)] private static extern int qc_save_metadata_v1(string path, int seconds, string title, [Out] char[] error, int errorLength, int profile);
     [DllImport(Dll)] private static extern int qc_get_stats(out Stats stats);
     [DllImport(Dll)] private static extern int qc_try_get_replay_memory_stats(out ReplayMemoryStats stats);
+    [DllImport(Dll)] private static extern int qc_try_get_obs_content_health_v1(out ObsContentHealth health);
     [DllImport(Dll)] private static extern int qc_get_replay_position(out ReplayPosition position);
     [DllImport(Dll)] private static extern int qc_get_replay_epoch_position(out ReplayPosition position, out long sourceStartUs);
     [DllImport(Dll)] private static extern int qc_get_replay_epoch_position_at(long requestClockUs, out ReplayPosition position, out long sourceStartUs);
     [DllImport(Dll)] private static extern int qc_is_discord_replay_epoch_current(long session, long source);
+    [DllImport(Dll)] private static extern int qc_is_desktop_publication_epoch_current(long session, long source);
     [DllImport(Dll)] private static extern int qc_get_replay_epoch_status(out ReplayPosition position, out long sourceStartUs, out long retainedStartUs);
     [DllImport(Dll, CharSet = CharSet.Unicode)] private static extern int qc_save_replay_epoch_range_with_video_metadata_v1(
         string path, long fromUs, long toUs, string title, long session, long source,

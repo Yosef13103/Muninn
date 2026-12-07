@@ -10,6 +10,29 @@ internal sealed partial class LibraryIndex
     internal sealed record GalleryRow(string Path, ClipMediaStamp Stamp, ClipDetails Details, double? Duration, string? Identity) { internal bool IsCombined { get; init; } internal bool NewSeen { get; init; } internal Guid[] ReferenceCollectionIds { get; init; } = []; }
     private sealed record BookmarkRow(string Id, long Ticks, string? Label, string? Session);
 
+    // SQLite's aggregate functions emit exact empty literals for unannotated
+    // clips. Keep the serializer for all nonempty and legacy values.
+    private static T[] ReadGalleryArray<T>(string json) =>
+        json == "[]" ? Array.Empty<T>() : JsonSerializer.Deserialize<T[]>(json) ?? Array.Empty<T>();
+
+    private static Dictionary<string, string> ReadGalleryColors(string json) =>
+        json == "{}" ? new() : JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? new();
+
+    private static Gallery.ClipBookmark[] ReadGalleryBookmarks(string json)
+    {
+        var rows = ReadGalleryArray<BookmarkRow>(json);
+        if (rows.Length == 0) return [];
+        return rows.Select(mark => new Gallery.ClipBookmark(TimeSpan.FromTicks(mark.Ticks).TotalSeconds, mark.Label ?? "Marker")
+            { Id = Guid.Parse(mark.Id), SessionId = mark.Session == null ? null : Guid.Parse(mark.Session) })
+            .OrderBy(mark => mark.Seconds).ToArray();
+    }
+
+    private static Guid[] ReadGalleryReferences(string json)
+    {
+        var ids = ReadGalleryArray<string>(json);
+        return ids.Length == 0 ? [] : ids.Select(Guid.Parse).ToArray();
+    }
+
     internal Task<List<GalleryRow>> ReadGalleryAsync(Guid? root, string? path, CancellationToken token = default,
         string? exactTag = null, string[]? replayPaths = null, GalleryReadScope? readScope = null,
         Action<string>? beforeUnionVerification = null) =>
@@ -78,17 +101,15 @@ internal sealed partial class LibraryIndex
                         Guid.Parse(reader.GetString(18)), reader.GetString(19),
                         reader.GetString(20) is { Length: > 0 } scope ? scope : null,
                         ReadText(reader, 21), ReadText(reader, 22)),
-                    TagColors = JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(16)) ?? new(),
-                    TagDefinitions = JsonSerializer.Deserialize<LibraryTagDefinition[]>(reader.GetString(23)) ?? [],
-                    Tags = JsonSerializer.Deserialize<string[]>(reader.GetString(12)) ?? [],
-                    Bookmarks = (JsonSerializer.Deserialize<BookmarkRow[]>(reader.GetString(13)) ?? [])
-                        .Select(mark => new Gallery.ClipBookmark(TimeSpan.FromTicks(mark.Ticks).TotalSeconds, mark.Label ?? "Marker")
-                        { Id = Guid.Parse(mark.Id), SessionId = mark.Session == null ? null : Guid.Parse(mark.Session) }).OrderBy(mark => mark.Seconds).ToArray(),
+                    TagColors = ReadGalleryColors(reader.GetString(16)),
+                    TagDefinitions = ReadGalleryArray<LibraryTagDefinition>(reader.GetString(23)),
+                    Tags = ReadGalleryArray<string>(reader.GetString(12)),
+                    Bookmarks = ReadGalleryBookmarks(reader.GetString(13)),
                 };
                 rows.Add(new(reader.GetString(1), new(reader.GetInt64(2),
                     new DateTime(reader.GetInt64(3), DateTimeKind.Utc), new DateTime(reader.GetInt64(4), DateTimeKind.Utc)),
                     details, reader.IsDBNull(11) ? null : TimeSpan.FromTicks(reader.GetInt64(11)).TotalSeconds, ReadText(reader, 14)) { IsCombined = reader.GetBoolean(25), NewSeen = reader.GetBoolean(26),
-                        ReferenceCollectionIds = (JsonSerializer.Deserialize<string[]>(reader.GetString(27)) ?? []).Select(Guid.Parse).ToArray() });
+                        ReferenceCollectionIds = ReadGalleryReferences(reader.GetString(27)) });
             }
             authorizedScope?.RequireCurrent();
             return rows;

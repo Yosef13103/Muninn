@@ -968,6 +968,20 @@ extern "C"
         qc::PlayTestNoise(milliseconds, amplitude);
     }
 
+    // Tests only: one-shot plan for the next start's generated fixture stems
+    // (strict process-loopback INCLUDE of the given child processes). Opens
+    // nothing here; the next engine consumes or refuses it. count 0 disarms.
+    __declspec(dllexport) int qc_test_arm_fixture_audio_v1(const uint32_t* pids, const int64_t* started, int count)
+    {
+        return qc::Engine::ArmFixtureAudio(pids, started, count) ? 1 : 0;
+    }
+
+    // Source-free: arming validation, one-shot consumption and expiry only.
+    __declspec(dllexport) int qc_test_fixture_audio_arming()
+    {
+        return qc::Engine::TestFixtureAudioArming() ? 1 : 0;
+    }
+
     __declspec(dllexport) void qc_test_process_loopback(uint32_t pid, int include, int milliseconds, float amplitude,
         qc::ProcessLoopbackProbe* probe)
     {
@@ -1046,6 +1060,14 @@ extern "C"
     {
         std::shared_lock guard(g_engineLock, std::try_to_lock);
         return guard && g_engine && stats && g_engine->TryReplayMemoryStats(*stats);
+    }
+
+    __declspec(dllexport) int qc_try_get_obs_content_health_v1(QcObsContentHealth* health)
+    {
+        if (!health) return 0;
+        *health = {};
+        std::shared_lock guard(g_engineLock, std::try_to_lock);
+        return guard && g_engine && g_engine->TryObsContentHealth(*health);
     }
 
     __declspec(dllexport) int qc_video_source_lost()
@@ -1140,6 +1162,12 @@ extern "C"
         if (!g_engine || !position || !sourceStartUs || g_engine->VideoSourceLost()) return 0;
         g_engine->GetReplayPosition(*position, sourceStartUs);
         return *sourceStartUs >= 0;
+    }
+
+    __declspec(dllexport) int qc_is_desktop_publication_epoch_current(int64_t session, int64_t source)
+    {
+        std::shared_lock guard(g_engineLock);
+        return g_engine && g_engine->IsDesktopPublicationEpochCurrent(session, source);
     }
 
     // Absolute QPC microseconds sampled by the managed request caller. Never

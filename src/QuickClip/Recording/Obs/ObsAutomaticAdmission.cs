@@ -41,10 +41,16 @@ internal static class ObsAutomaticAdmission
         // A full-display grant permits the narrower game window first. Only a
         // definite source refusal with no adopted graph permits the next route.
         // A generic encoder/ownership failure never broadens the capture scope.
+        // F8 (XI audit): ResolveAutomaticObsFallback names the FIRST permitted step.
+        // A saved GameWindow choice stops there; only the unsaved default continues
+        // to an individually allowed display, as AutomaticSourceNote documents and
+        // Default_auto_tries_window_before_individually_allowed_display pins. The
+        // explicit ObsGameHook source never reaches this method (StartRequestedObsGame).
+        bool savedWindowOnly = choice == AutomaticObsFallback.GameWindow;
         if (windowAvailable)
         {
             var window = start(CaptureEngine.MonitorBackend.GameWindowGraphics);
-            if (!window.WindowRefusedAndReleased || choice == AutomaticObsFallback.GameWindow)
+            if (!window.WindowRefusedAndReleased || savedWindowOnly)
                 return new(window.Error, HookRefusal: hook.Error,
                     AppliedObsFallback: window.Error == null ? AutomaticObsFallback.GameWindow : null);
             if ((validate() ?? displayRefusal()) is { } revoked)

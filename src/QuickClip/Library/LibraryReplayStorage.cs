@@ -11,7 +11,8 @@ internal sealed partial class LibraryIndex
         Func<ReplayStorageJournal, CancellationToken, T> operation, Func<string>? failureStage = null) =>
         Run(token, cancellation =>
         {
-            try { return operation(NewReplayJournal(), cancellation); }
+            var journal = NewReplayJournal();
+            try { return operation(journal, cancellation); }
             catch (Exception ex) when (failureStage != null && ex is not OperationCanceledException)
             {
                 string code = ex is SqliteException sqlite
@@ -21,7 +22,7 @@ internal sealed partial class LibraryIndex
                     $"Combined replay transaction failed during {failureStage()} ({ex.GetType().Name}, {code}).");
                 throw;
             }
-            finally { RecoverReplayStorageAfterMutation(); }
+            finally { RecoverReplayStorageAfterMutation(journal); }
         });
 
     private static void FenceReplayRoots(SqliteConnection db, SqliteTransaction tx, string union) =>
@@ -30,6 +31,32 @@ internal sealed partial class LibraryIndex
                 SELECT root_id FROM clips WHERE id=$id OR id IN (
                     SELECT clip_id FROM replay_union_members WHERE union_id=$id));
             """, ("$id", union));
+
+    // Check the complete catalog-bound dependency set before any media
+    // verification or managed-directory allocation for Undo.
+    private static bool UnionMutationAllowed(SqliteConnection db, SqliteTransaction tx, string union,
+        string? predecessor, GalleryReadScope scope)
+    {
+        using var command = Command(db, tx, """
+            SELECT u.result_path,u.media_path,NULL FROM replay_unions u
+                WHERE u.clip_id=$id OR u.clip_id=$previous
+            UNION ALL
+            SELECT c.path,c.path,k.retained_path FROM replay_union_members m
+                JOIN clips c ON c.id=m.clip_id LEFT JOIN replay_retained_media k ON k.clip_id=c.id
+                WHERE m.union_id=$id OR m.union_id=$previous
+            UNION ALL
+            SELECT c.path,c.path,k.retained_path FROM clips c
+                JOIN replay_retained_media k ON k.clip_id=c.id WHERE c.id=$previous;
+            """, ("$id", union), ("$previous", predecessor));
+        using var rows = command.ExecuteReader();
+        while (rows.Read())
+        {
+            scope.RequireCurrent();
+            if (!scope.AllowsPublic(rows.GetString(0)) || !scope.AllowsDependency(rows.GetString(1)) ||
+                (!rows.IsDBNull(2) && !scope.AllowsDependency(rows.GetString(2)))) return false;
+        }
+        return true;
+    }
 
     private static bool HasRetainedReplayMembers(SqliteConnection db, SqliteTransaction tx, string union) =>
         Convert.ToInt64(Scalar(db, tx, """
@@ -124,6 +151,10 @@ internal sealed partial class LibraryIndex
                 WHERE c.id=$id AND r.availability=0;
                 """, ("$id", Id(clipId))) as string
                 ?? throw new LibraryConflictException("The Gallery location is unavailable.");
+            var scope = CaptureGalleryReadScope();
+            scope?.RequireCurrent();
+            if (scope != null && !scope.AllowsRoot(root))
+                throw new LibraryConflictException("The Gallery location is no longer included.");
             return ReplayStorageJournal.PrepareManagedDirectory(root);
         });
 
@@ -137,6 +168,10 @@ internal sealed partial class LibraryIndex
             {
                 cancellation.ThrowIfCancellationRequested();
                 string path = ClipNaming.Candidate(folder, "Combined replay", ".mp4", ordinal);
+                var scope = CaptureGalleryReadScope();
+                scope?.RequireCurrent();
+                if (scope != null && !scope.AllowsPublic(path))
+                    throw new LibraryConflictException("The Gallery location is no longer included.");
                 if (!Path.Exists(path) && Scalar(db, null, """
                     SELECT 1 FROM clips c JOIN replay_unions u ON u.clip_id=c.id
                     WHERE c.path_key=$path LIMIT 1;
@@ -149,7 +184,8 @@ internal sealed partial class LibraryIndex
         Run(token, _ =>
         {
             var journal = NewReplayJournal();
-            journal.RecoverIfPending();
+            var scope = CaptureGalleryReadScope();
+            journal.RecoverIfPending(scope);
             using var db = _database.Open();
             using var command = Command(db, null, """
                 SELECT c.path,k.retained_path,m.created_ticks,m.modified_ticks,m.bytes,m.file_id
@@ -160,7 +196,15 @@ internal sealed partial class LibraryIndex
                 """, ("$id", Id(predecessor)));
             using var rows = command.ExecuteReader();
             var result = new Dictionary<string, MediaSource>(SavedRecordingFolders.Paths);
-            while (rows.Read()) result.Add(rows.GetString(0), ReadSource(rows, 1));
+            while (rows.Read())
+            {
+                scope?.RequireCurrent();
+                string path = rows.GetString(0);
+                var retained = ReadSource(rows, 1);
+                if (scope != null && (!scope.AllowsPublic(path) || !scope.AllowsDependency(retained.Path)))
+                    throw new LibraryConflictException("A retained replay source is no longer included.");
+                result.Add(path, retained);
+            }
             return result;
         });
 
@@ -204,9 +248,9 @@ internal sealed partial class LibraryIndex
         moves.Add(new(ClipRoot(db, tx, clip), original with { Path = retained }, original.Path));
     }
 
-    private void RecoverReplayStorageAfterMutation()
+    private static void RecoverReplayStorageAfterMutation(ReplayStorageJournal journal)
     {
-        try { NewReplayJournal().RecoverIfPending(); }
+        try { journal.RecoverOwnedIfPending(); }
         catch (Exception ex) when (LibraryFiles.IsAccessError(ex) ||
             ex is ExportException or LibraryConflictException or SqliteException or System.Text.Json.JsonException)
         {

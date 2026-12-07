@@ -1,6 +1,8 @@
 #include "GroupCapture.h"
 #include "Engine.h"
 #include "ObsTransportLease.h"
+#include "ObsConsumerPacing.h"
+#include "ObsContentSampler.h"
 #include "GpuScale.h"
 #include "RecordingPreviewTap.h"
 #include "CameraOverlay.h"
@@ -618,11 +620,30 @@ namespace qc
         HANDLE gameProcess = nullptr;
         std::shared_ptr<ObsTransportLease> obsLease;
         bool IsObsGame() const { return videoOptions.backend == ObsGameBackend; }
+        // Cheap lifetime/revocation: revoke event, producer and game process,
+        // exact window thread/process. No display enumeration; safe per frame,
+        // per packet and under videoLock (QuickClip work placement).
+        bool ObsLeaseLive() const { return obsLease && obsLease->Current(); }
+        // Admission/worker start: full physical identity + clone verification
+        // must positively succeed now. Never call under videoLock.
         bool ObsSourceCurrent() const
         {
             // DisplayCurrent itself validates Current before resolving physical identity.
             if (!obsLease) return false;
             if (obsLease->DisplayCurrent()) return true;
+            obsLease->Revoke();
+            return false;
+        }
+        // Watchdog (WatchLoop 250 ms) and Save boundaries: full verification.
+        // A transient topology interruption keeps the already authorized replay
+        // (no frame is admitted meanwhile) until TransientGraceMs; a definite
+        // mismatch, ended lease or exhausted grace revokes. Never under videoLock.
+        bool ObsSourceRetained() const
+        {
+            if (!obsLease) return false;
+            const auto verdict = obsLease->VerifyDisplay();
+            if (verdict == ObsDisplayVerdict::Verified ||
+                (verdict == ObsDisplayVerdict::Unavailable && !obsLease->DisplayTransientExpired())) return true;
             obsLease->Revoke();
             return false;
         }
@@ -656,17 +677,27 @@ namespace qc
             if (last != 0 && now - last >= 10'000'000) InvalidateVideoLocked();
         }
         // Caller holds videoLock. A snapshot/packet belongs to exactly one encoder epoch.
+        // OBS: lifetime/revocation only. Pixels were admitted by the display gate
+        // before the keyed copy; Save re-verifies the display outside videoLock.
         bool ReplayEpochCurrentLocked(int capturedGeneration, int64_t source) const
         {
             return !stop && !VideoLost() && source > 0 && source == nextSource &&
-                capturedGeneration == generation && (!IsObsGame() || ObsSourceCurrent());
+                capturedGeneration == generation && (!IsObsGame() || ObsLeaseLive());
+        }
+        // A completed replay does not need a new frame to publish. It still
+        // needs the same authorized, live encoder epoch and physical target.
+        bool DesktopPublicationEpochCurrentLocked(int64_t session, int64_t source) const
+        {
+            return !companionMode && (videoOptions.backend == 3 || videoOptions.backend == 4 ||
+                videoOptions.backend == GameDisplayFallbackBackend) && AuthorizedVideo() && hasVideoOutput &&
+                session > 0 && replaySession == session && ReplayEpochCurrentLocked(generation, source);
         }
         bool PushVideoLocked(AVPacket* packet, int64_t timeUs, bool key, int generationAtEncode, int64_t source, int64_t now,
             std::shared_ptr<const DiscordFrameLayout> frameLayout = {})
         {
             if (!ReplayEpochCurrentLocked(generationAtEncode, source))
             {
-                if (IsObsGame() && !ObsSourceCurrent()) InvalidateVideoLocked(VideoLoss::WindowChanged);
+                if (IsObsGame() && !ObsLeaseLive()) InvalidateVideoLocked(VideoLoss::WindowChanged);
                 av_packet_free(&packet);
                 return false;
             }
@@ -682,8 +713,12 @@ namespace qc
         {
             if (AuthorizedVideo())
             {
+                // Audio carries no window pixels: lifetime/revocation only,
+                // evaluated before taking videoLock. Display changes are the
+                // WatchLoop's job; invalidation clears the whole ring anyway.
+                const bool obsEnded = IsObsGame() && !ObsLeaseLive();
                 std::lock_guard guard(videoLock);
-                if (IsObsGame() && !ObsSourceCurrent()) InvalidateVideoLocked(VideoLoss::WindowChanged);
+                if (obsEnded) InvalidateVideoLocked(VideoLoss::WindowChanged);
                 if (stop || VideoLost()) av_packet_free(&packet);
                 else ring.Push(packet, stream, timeUs, true);
             }
@@ -735,6 +770,8 @@ namespace qc
             int sourceWidth, sourceHeight, outputWidth, outputHeight, kbps;
         } videoDescription{};
         std::string videoSample;
+        std::mutex contentHealthLock;
+        ObsHealthPublication contentHealth;
 
         ~Shared()
         {
@@ -1174,10 +1211,43 @@ namespace qc
             VideoPipe pipe;
             Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
             Microsoft::WRL::ComPtr<IDXGIKeyedMutex> keyed;
-            bool started = false;
-            const auto current = [&] {
-                return !s->stop && !s->VideoLost() && s->generation == generation && s->ObsSourceCurrent();
+            bool started = false, sourceEnded = false;
+            const bool diagnostics = s->videoOptions.diagnostics != 0;
+            ObsConsumerPacing pace;
+            // Work placement (QuickClip / Muninn DXGI precedent): physical
+            // display identity and clone checks run at admission, in the 250 ms
+            // WatchLoop watchdog and at Save boundaries. Per slot attempt the
+            // worker uses the cached display gate; inside the keyed-mutex hold
+            // and between packets it reads flags only; under videoLock it uses
+            // lifetime/revocation (ReplayEpochCurrentLocked). No
+            // EnumDisplayDevicesW in retry, hold, submit or packet publication.
+            const auto flags = [&] {
+                return !s->stop && !s->VideoLost() && s->generation == generation &&
+                    s->obsLease && !s->obsLease->Ended();
             };
+            const auto live = [&] {
+                if (!flags()) return false;
+                if (!diagnostics) return s->ObsLeaseLive();
+                const auto begin = NowUs();
+                const bool alive = s->ObsLeaseLive();
+                pace.explicitCurrent.Add(NowUs()-begin);
+                return alive;
+            };
+            uint64_t nextSelfVerifyMs = 0;
+            const auto gate = [&] {
+                if (!diagnostics) return s->obsLease->FrameGate(nextSelfVerifyMs);
+                const auto begin = NowUs();
+                const auto scheduled = nextSelfVerifyMs;
+                const auto admitted = s->obsLease->FrameGate(nextSelfVerifyMs);
+                pace.frameGate.Add(NowUs()-begin);
+                if (nextSelfVerifyMs != scheduled) ++pace.selfVerifications;
+                return admitted;
+            };
+            // A producer that is alive publishes a placeholder whenever the game
+            // is not presenting. No copy at all for this long after a delivered
+            // frame is a producer/device stall (same horizon as
+            // CheckAuthorizedVideoStall), not a load, minimize or swapchain gap.
+            constexpr int64_t ObsStallUs = 10'000'000;
             const auto fail = [&](const std::string& message) {
                 if (!s->stop) s->InvalidateVideo();
                 if (!started) { s->startError = message; SetEvent(s->videoStarted); }
@@ -1185,7 +1255,8 @@ namespace qc
             };
             try
             {
-                if (!current() || !frame || !packet || VideoPipe::NeedsSystemFrames(*s))
+                // Worker start: a positive full display verification (also primes the gate's cache).
+                if (!flags() || !s->ObsSourceCurrent() || !frame || !packet || VideoPipe::NeedsSystemFrames(*s))
                     throw std::runtime_error("OBS game capture needs an authorized target and hardware encoder.");
                 MonitorTarget monitor{};
                 if (!FindMonitor(s->monitorDevice,monitor))
@@ -1216,7 +1287,7 @@ namespace qc
                 int64_t source;
                 {
                     std::scoped_lock guard(s->videoLock,s->infoLock);
-                    if (!current()) throw std::runtime_error("OBS game authorization expired.");
+                    if (!live()) throw std::runtime_error("OBS game authorization expired.");
                     s->preview.Revoke();
                     s->video=info;
                     source=++s->nextSource;
@@ -1226,13 +1297,17 @@ namespace qc
                 {
                     std::lock_guard guard(s->statsLock);
                     s->videoDescription={false,true,true,s->outWidth,s->outHeight,s->outWidth,s->outHeight,s->videoKbps};
+                    s->videoSample.clear();
                 }
                 int64_t previous=-1, lastKey=-1;
                 auto frameDeadline=NowUs()+12'000'000;
+                ObsContentSampler content;
+                int64_t nextHealthPublication = 0;
+                if (diagnostics) pace.Reset(NowUs());
                 // While waiting for a timeline slot, keep immediate process/window and
                 // revocation checks, but do not re-enumerate physical displays every ms.
-                // Full immutable display authorization is still required before any
-                // keyed texture access, copy, encoding or packet publication.
+                // Every keyed texture access requires the display gate to prove the
+                // window's current monitor (fresh full verification, see FrameGate).
                 while (!s->stop && !s->VideoLost() && s->generation == generation &&
                     s->obsLease && s->obsLease->Current())
                 {
@@ -1240,14 +1315,52 @@ namespace qc
                     if (NowUs()>=frameDeadline)
                         throw std::runtime_error(started ? "OBS game video stopped arriving." :
                             "OBS game hook has not delivered a video frame.");
-                    if (index<=previous) { Sleep(1); continue; }
-                    if (!current()) break;
+                    if (diagnostics)
+                    {
+                        const auto sampleNow = NowUs();
+                        if (sampleNow >= nextHealthPublication)
+                        {
+                            nextHealthPublication = sampleNow + ObsContentHealth::IntervalUs;
+                            std::unique_lock healthGuard(s->contentHealthLock, std::try_to_lock);
+                            if (healthGuard && flags())
+                                s->contentHealth = ObsHealthPublication::Capture(content.health,
+                                    s->replaySession, source, generation, sampleNow);
+                        }
+                        if (pace.Ready(sampleNow))
+                        {
+                            try
+                            {
+                                auto sample = pace.Format(sampleNow) + "\n" + content.health.Format(sampleNow);
+                                std::lock_guard guard(s->statsLock);
+                                s->videoSample = std::move(sample);
+                            }
+                            catch (...) { /* Optional diagnostics cannot interrupt recording. */ }
+                            pace.Reset(sampleNow);
+                        }
+                    }
+                    if (index<=previous) { if (diagnostics) ++pace.timelineWaits; Sleep(1); continue; }
+                    // Cached monitor membership; full verification only when the
+                    // WatchLoop proof is stale or the window changed monitor,
+                    // outside every lock and before the keyed mutex.
+                    const auto admitted = gate();
+                    if (admitted == ObsFrameGate::End) { sourceEnded = true; break; }
+                    if (admitted == ObsFrameGate::Wait)
+                    {
+                        // Unproven display: never touch the slot. Not a producer
+                        // stall; TransientGraceMs bounds this state instead.
+                        if (diagnostics) ++pace.displayWaits;
+                        frameDeadline = std::max(frameDeadline, NowUs() + ObsStallUs);
+                        Sleep(1);
+                        continue;
+                    }
                     // A busy slot never stalls the game or our recorder.
                     HRESULT acquired=keyed->AcquireSync(1,0);
-                    if (acquired==WAIT_TIMEOUT || acquired==DXGI_ERROR_WAIT_TIMEOUT) { Sleep(1); continue; }
+                    if (acquired==WAIT_TIMEOUT || acquired==DXGI_ERROR_WAIT_TIMEOUT) { if (diagnostics) ++pace.slotTimeouts; Sleep(1); continue; }
                     if (acquired!=S_OK) throw std::runtime_error("OBS GPU handoff lost its keyed mutex.");
+                    const auto holdStart = diagnostics ? NowUs() : 0;
                     bool copied=false;
-                    if (current() && av_hwframe_get_buffer(frames,frame,0)>=0)
+                    // Flags only inside the hold; publication re-checks lifetime and epoch.
+                    if (flags() && av_hwframe_get_buffer(frames,frame,0)>=0)
                     {
                         auto* dst=reinterpret_cast<ID3D11Texture2D*>(frame->data[0]);
                         if (dst)
@@ -1261,61 +1374,100 @@ namespace qc
                             copied=hw->device->GetDeviceRemovedReason()==S_OK;
                         }
                     }
-                    if (keyed->ReleaseSync(0)!=S_OK || !copied)
+                    const auto released = keyed->ReleaseSync(0);
+                    if (diagnostics) pace.slotHold.Add(NowUs()-holdStart);
+                    if (released!=S_OK || !copied)
                     {
                         av_frame_unref(frame);
-                        if (!current()) break;
+                        if (!live()) break;
                         throw std::runtime_error("OBS GPU frame copy failed.");
                     }
-                    if (previous >= 0 && index > previous + 1) s->dropped += index - previous - 1;
+                    if (diagnostics) ++pace.copies;
+                    if (previous >= 0 && index > previous + 1)
+                    {
+                        const auto missing = index - previous - 1;
+                        s->dropped += missing;
+                        if (diagnostics) pace.missingSlots += missing;
+                    }
+                    if (diagnostics)
+                    {
+                        const auto now = NowUs();
+                        content.health.Copy(now, previous >= 0 && index > previous + 1
+                            ? static_cast<uint64_t>(index - previous - 1) : 0);
+                        // Outside keyed mutex and videoLock; before camera composition.
+                        if (content.Due(now) && flags())
+                        {
+                            hw->lock(hw->lock_ctx);
+                            content.Sample(hw->device, hw->device_context,
+                                reinterpret_cast<ID3D11Texture2D*>(frame->data[0]),
+                                static_cast<UINT>(reinterpret_cast<uintptr_t>(frame->data[1])), now);
+                            hw->unlock(hw->lock_ctx);
+                        }
+                    }
                     previous=index;
-                    frameDeadline=NowUs()+3'000'000;
+                    frameDeadline=NowUs()+ObsStallUs;
                     frame->pts=index;
                     frame->pict_type=(lastKey<0 || index-lastKey>=s->fps)?AV_PICTURE_TYPE_I:AV_PICTURE_TYPE_NONE;
                     if (frame->pict_type==AV_PICTURE_TYPE_I) lastKey=index;
                     int submitted=AVERROR(EINVAL);
+                    const auto submitStart = diagnostics ? NowUs() : 0;
                     {
                         std::lock_guard guard(s->videoLock);
-                        if (current())
+                        // Epoch + lifetime/revocation only under videoLock.
+                        if (s->ReplayEpochCurrentLocked(generation, source))
                         {
                             // Preserve video -> camera lock order.
                             const auto camera = s->camera.LockFrame(NowUs());
                             const bool cameraComposed = pipe.cameraOverlay.Apply(frame, camera);
-                            if (s->ReplayEpochCurrentLocked(generation, source)) submitted=avcodec_send_frame(pipe.encoder,frame);
+                            submitted=avcodec_send_frame(pipe.encoder,frame);
                             if (submitted >= 0 && camera.pixels)
                                 s->camera.ReportComposition(cameraComposed, frame->width, frame->height);
                         }
                     }
+                    if (diagnostics)
+                    {
+                        pace.submitPath.Add(NowUs()-submitStart);
+                        if (submitted >= 0) ++pace.submitted;
+                    }
                     // Same bounded, opt-in encoder-input tap as the other
                     // hardware capture paths; no second capture graph.
                     // An unopened/dismissed preview publishes nothing. A concurrent open
-                    // can take the next frame; active sampling still checks the full grant.
-                    if (submitted >= 0 && s->preview.IsSampling() && current())
+                    // can take the next frame; active sampling still checks lifetime
+                    // (the pixels were admitted by the display gate before the copy).
+                    if (submitted >= 0 && s->preview.IsSampling() && live())
                         s->preview.Sample(frame,{generation,source,0});
                     av_frame_unref(frame);
-                    if (!current()) break;
-                    if (submitted<0) throw std::runtime_error("OBS game video encode failed.");
+                    if (!flags()) break;
+                    if (submitted<0)
+                    {
+                        // A frame refused only because the lease ended is not an encoder fault.
+                        if (!live()) break;
+                        throw std::runtime_error("OBS game video encode failed.");
+                    }
+                    const auto drainStart = diagnostics ? NowUs() : 0;
                     int rc;
                     while ((rc=avcodec_receive_packet(pipe.encoder,packet))==0)
                     {
-                        if (!current()) { av_packet_unref(packet); break; }
+                        if (!flags()) { av_packet_unref(packet); break; }
                         const bool key=(packet->flags&AV_PKT_FLAG_KEY)!=0;
                         if (packet->pts>=0)
                         {
                             std::lock_guard guard(s->videoLock);
-                            // PushVideoLocked independently revalidates the full grant and
-                            // epoch before publication; moving an owned packet exposes no data.
+                            // PushVideoLocked independently revalidates lifetime/revocation
+                            // and epoch before publication; moving an owned packet exposes no data.
                             if (started || key)
                                 if (auto* owned=MoveEncodedPacket(packet))
                                 {
                                     const int64_t timeUs=owned->pts*1000000/s->fps;
                                     if (!s->PushVideoLocked(owned,timeUs,key,generation,source,NowUs())) continue;
+                                    if (diagnostics) ++pace.packets;
                                     if (!started) { started=true; SetEvent(s->videoStarted); }
                                 }
                         }
                         av_packet_unref(packet);
                     }
-                    if (!current()) break;
+                    if (diagnostics) pace.drainPath.Add(NowUs()-drainStart);
+                    if (!flags()) break;
                     if (rc!=AVERROR(EAGAIN) && rc!=AVERROR_EOF)
                         throw std::runtime_error("OBS game packet encode failed.");
                     const int64_t now=NowUs();
@@ -1326,7 +1478,9 @@ namespace qc
                             s->frameTimes.pop_front();
                     }
                 }
-                if (!s->stop && s->generation==generation && !s->ObsSourceCurrent())
+                // A definite display mismatch, exhausted transient grace or ended
+                // lease is source loss. Stop and generation changes are not.
+                if (!s->stop && s->generation==generation && (sourceEnded || !s->ObsLeaseLive()))
                     s->InvalidateVideo(VideoLoss::WindowChanged);
                 if (!started) fail("OBS game capture ended before its first frame.");
             }
@@ -1785,6 +1939,84 @@ namespace qc
     // Engine
     // ---------------------------------------------------------------------------------------------
 
+    namespace
+    {
+        // Tests only. One pending fixture plan, consumed by the next Engine.
+        constexpr ULONGLONG FixtureAudioLifetimeMs = 30000;
+        constexpr int FixtureAudioMaxStems = 3;
+        std::mutex g_fixtureAudioLock;
+        std::vector<std::pair<DWORD, int64_t>> g_fixtureAudio;
+        ULONGLONG g_fixtureAudioArmedAt = 0;
+    }
+
+    bool Engine::ArmFixtureAudio(const uint32_t* pids, const int64_t* started, int count)
+    {
+        std::lock_guard guard(g_fixtureAudioLock);
+        g_fixtureAudio.clear();
+        g_fixtureAudioArmedAt = 0;
+        if (count == 0) return true;
+        if (!pids || !started || count < 0 || count > FixtureAudioMaxStems) return false;
+        std::vector<std::pair<DWORD, int64_t>> plan;
+        for (int i = 0; i < count; ++i)
+        {
+            // Never this process (its tree would contain every other stem), the
+            // idle/system pseudo-processes, an unbound PID, or a duplicate.
+            if (pids[i] == 0 || pids[i] == 4 || pids[i] == GetCurrentProcessId() || started[i] <= 0) return false;
+            for (const auto& entry : plan)
+                if (entry.first == pids[i]) return false;
+            plan.emplace_back(pids[i], started[i]);
+        }
+        g_fixtureAudio = std::move(plan);
+        g_fixtureAudioArmedAt = GetTickCount64();
+        return true;
+    }
+
+    bool Engine::TakeArmedFixtureAudio(std::vector<FixtureStem>& stems, ULONGLONG now)
+    {
+        std::lock_guard guard(g_fixtureAudioLock);
+        stems.clear();
+        const bool armed = !g_fixtureAudio.empty();
+        if (armed && now >= g_fixtureAudioArmedAt && now - g_fixtureAudioArmedAt <= FixtureAudioLifetimeMs)
+            for (const auto& entry : g_fixtureAudio) stems.push_back(FixtureStem{ entry.first, entry.second, -1 });
+        g_fixtureAudio.clear();
+        g_fixtureAudioArmedAt = 0;
+        return armed;
+    }
+
+    bool Engine::TestFixtureAudioArming()
+    {
+        std::vector<FixtureStem> stems;
+        const DWORD self = GetCurrentProcessId();
+        const DWORD other = self == 1000 ? 1001 : 1000, third = self == 2000 ? 2001 : 2000;
+        const uint32_t two[] = { other, third }, dup[] = { other, other }, withSelf[] = { other, self },
+            pseudo[] = { 4 }, zero[] = { 0 }, four[] = { other, third, other + 2, third + 2 };
+        const int64_t stamps[] = { 7, 8, 9, 10 }, unbound[] = { 7, 0 };
+        auto nothingPending = [&] { return !TakeArmedFixtureAudio(stems, GetTickCount64()) && stems.empty(); };
+        // Invalid plans leave nothing armed, even after a valid one.
+        if (!ArmFixtureAudio(two, stamps, 2)) return false;
+        for (auto refused : { ArmFixtureAudio(dup, stamps, 2), ArmFixtureAudio(withSelf, stamps, 2),
+                ArmFixtureAudio(pseudo, stamps, 1), ArmFixtureAudio(zero, stamps, 1), ArmFixtureAudio(four, stamps, 4),
+                ArmFixtureAudio(two, unbound, 2), ArmFixtureAudio(nullptr, stamps, 1), ArmFixtureAudio(two, stamps, -1) })
+            if (refused || !nothingPending()) return false;
+        // count 0 disarms.
+        if (!ArmFixtureAudio(two, stamps, 2) || !ArmFixtureAudio(nullptr, nullptr, 0) || !nothingPending()) return false;
+        // Fresh: exact stems, then one-shot.
+        if (!ArmFixtureAudio(two, stamps, 2)) return false;
+        if (!TakeArmedFixtureAudio(stems, GetTickCount64()) || stems.size() != 2 ||
+            stems[0].pid != other || stems[0].started != 7 || stems[1].pid != third || stems[1].started != 8 ||
+            stems[0].track != -1 || !nothingPending()) return false;
+        // Stale: reported as armed (so Start refuses) but yields no stems; also consumed.
+        if (!ArmFixtureAudio(two, stamps, 2)) return false;
+        ULONGLONG armedAt;
+        {
+            std::lock_guard guard(g_fixtureAudioLock);
+            armedAt = g_fixtureAudioArmedAt;
+        }
+        if (!TakeArmedFixtureAudio(stems, armedAt + FixtureAudioLifetimeMs + 1) || !stems.empty() || !nothingPending())
+            return false;
+        return true;
+    }
+
     int Engine::DisplayAdapterIndex(const wchar_t* device)
     {
         MonitorTarget monitor{};
@@ -1825,6 +2057,8 @@ namespace qc
         for (int i = 0; i < endpointCount; i++)
             endpoints_.push_back({ endpoints[i].flow == 0 ? SourceKind::RenderLoopback : SourceKind::Microphone,
                 endpoints[i].deviceId, Narrow(endpoints[i].title) });
+        // Any pending test plan is consumed here, whether or not this graph may use it.
+        fixtureArmed_ = TakeArmedFixtureAudio(fixtureStems_, GetTickCount64());
         shared_->fps = std::clamp(c.fps, 10, 240);
         shared_->outWidth = c.outWidth & ~7;
         shared_->outHeight = c.outHeight & ~1;
@@ -1840,6 +2074,19 @@ namespace qc
         if (const auto* refusal = IsolatedAudioGraphRefusal(endpointMode_, splitChat_, splitMusic_))
         {
             error = refusal;
+            return false;
+        }
+        // Generated fixture stems never share a graph with a real endpoint,
+        // microphone, legacy desktop routing or companion capture.
+        if (fixtureArmed_ && (fixtureStems_.empty() || !endpointMode_ || !endpoints_.empty() || !mics_.empty() ||
+            shared_->companionMode))
+        {
+            error = "Fixture audio requires a fresh plan and an endpoint-free graph.";
+            return false;
+        }
+        if (!fixtureStems_.empty() && !PerAppCaptureAvailable())
+        {
+            error = "Fixture audio requires per-process loopback capture.";
             return false;
         }
         if ((shared_->RequiresVisibleGame() || shared_->IsObsGame()) && (!shared_->game.handle || shared_->displayIdentity.empty()))
@@ -1923,6 +2170,9 @@ namespace qc
         {
             for (const auto& endpoint : endpoints_)
                 if (addTrack(endpoint.title.c_str(), true) < 0) return false;
+            static constexpr const char* FixtureTitles[] = { "Game", "Chat", "Music" };
+            for (size_t i = 0; i < fixtureStems_.size() && i < std::size(FixtureTitles); i++)
+                if ((fixtureStems_[i].track = addTrack(FixtureTitles[i], true)) < 0) return false;
         }
         else
         {
@@ -2001,6 +2251,13 @@ namespace qc
         if (endpointMode_)
         {
             for (size_t i = 0; i < endpoints_.size(); i++) captureEndpoint(endpoints_[i], i);
+            // Strict INCLUDE of each generated process tree: one admitted activation bound to
+            // the creation stamp, no PID reconnect and no system/endpoint fallback. With no
+            // endpoints, endpointSources_[i] still pairs with tracks_[i] for diagnostics.
+            for (const auto& stem : fixtureStems_)
+                endpointSources_.push_back(std::make_unique<AudioSource>(SourceKind::ProcessInclude, stem.pid, L"",
+                    SampleRate, std::make_unique<MixerSink>(*tracks_[static_cast<size_t>(stem.track)]->mixer, SampleRate),
+                    stem.track, shared_->videoOptions.diagnostics != 0, 0, std::optional<int64_t>(stem.started)));
         }
         else
         {
@@ -2027,9 +2284,12 @@ namespace qc
 
     int Engine::VideoSourceLoss() const
     {
+        // OBS: full physical identity/clone watchdog (WatchLoop every 250 ms,
+        // Save before/after, API status). Also refreshes the cached display
+        // proof used by the video worker's per-frame gate.
         if (shared_->IsObsGame() && !shared_->VideoLost())
         {
-            if (!shared_->ObsSourceCurrent())
+            if (!shared_->ObsSourceRetained())
                 shared_->InvalidateVideo(VideoLoss::WindowChanged);
         }
         if ((shared_->videoOptions.backend == 3 || shared_->videoOptions.backend == 4) && shared_->AuthorizedVideo() && !shared_->VideoLost() &&
@@ -2182,7 +2442,8 @@ namespace qc
         if (!shared_->companionMode && shared_->encoder.ends_with("_mf")) return CameraConfiguration::Unsupported;
         std::unique_lock guard(shared_->videoLock, std::try_to_lock);
         if (!guard) return CameraConfiguration::Busy;
-        if (shared_->stop || shared_->VideoLost() || (shared_->IsObsGame() && !shared_->ObsSourceCurrent()))
+        // videoLock is held: lifetime/revocation only (no display enumeration).
+        if (shared_->stop || shared_->VideoLost() || (shared_->IsObsGame() && !shared_->ObsLeaseLive()))
             return CameraConfiguration::Unsupported;
         return shared_->camera.Configure(std::move(device), enabled, visible, layout);
     }
@@ -2346,6 +2607,14 @@ namespace qc
             session > 0 && source > 0 && shared_->replaySession == session && shared_->nextSource == source;
     }
 
+    bool Engine::IsDesktopPublicationEpochCurrent(int64_t session, int64_t source) const
+    {
+        // Physical identity and target checks must run outside videoLock.
+        if (VideoSourceLost()) return false;
+        std::lock_guard guard(shared_->videoLock);
+        return shared_->DesktopPublicationEpochCurrentLocked(session, source);
+    }
+
     void Engine::GetReplayPosition(QcReplayPosition& position, int64_t* sourceStartUs, int64_t* retainedStartUs, int64_t requestClockUs)
     {
         // Match the position to the active encoder, including a handoff whose
@@ -2506,6 +2775,7 @@ namespace qc
         state.displayIdentity = L"fixture";
         state.videoOptions.backend = backend;
         state.lastFrameUs = 1;
+        state.replaySession = 1;
         state.nextSource = 1;
         if (!state.ReplayEpochCurrentLocked(0, 1) || state.ReplayEpochCurrentLocked(0, 2)) return false;
         ++state.generation;
@@ -2532,6 +2802,14 @@ namespace qc
         position.eventUs = 15'000'000;
         state.ring.Position(position);
         if (!state.hasVideoOutput || position.sequence != 3) return false;
+        // Delayed disk flush: the marker freshness window has expired, but
+        // the completed desktop save still belongs to the same live epoch.
+        QcReplayPosition delayed{};
+        delayed.eventUs = 15'500'000;
+        state.ring.Position(delayed);
+        const bool desktop = backend == 3 || backend == 4 || backend == GameDisplayFallbackBackend;
+        if (delayed.sequence != 0 || state.DesktopPublicationEpochCurrentLocked(1, 1) != desktop ||
+            state.DesktopPublicationEpochCurrentLocked(2, 1) || state.DesktopPublicationEpochCurrentLocked(1, 2)) return false;
         auto* stale = packet();
         if (!stale) return false;
         if (state.PushVideoLocked(stale, 15'000'000, true, 1, 2, 15'000'000)) return false;
@@ -2554,7 +2832,7 @@ namespace qc
         }
         else state.InvalidateVideo(state.FixedGameWindow() ? VideoLoss::WindowHidden :
             state.RequiresVisibleGame() ? VideoLoss::WindowOccluded : VideoLoss::Interrupted);
-        if (state.ReplayEpochCurrentLocked(1, 1)) return false;
+        if (state.ReplayEpochCurrentLocked(1, 1) || state.DesktopPublicationEpochCurrentLocked(1, 1)) return false;
         auto* late = packet();
         if (!late) return false;
         if (state.PushVideoLocked(late, 25'000'000, true, 1, 1, 25'000'000)) return false;
@@ -2953,6 +3231,21 @@ namespace qc
     bool Engine::TryReplayMemoryStats(QcReplayMemoryStats& stats)
     {
         return shared_->ring.TryMemoryStats(stats);
+    }
+
+    bool Engine::TryObsContentHealth(QcObsContentHealth& health)
+    {
+        health = {};
+        if (!shared_->IsObsGame() || !shared_->videoOptions.diagnostics) return false;
+        std::unique_lock videoGuard(shared_->videoLock, std::try_to_lock);
+        if (!videoGuard || !shared_->hasVideoOutput ||
+            !shared_->ReplayEpochCurrentLocked(shared_->generation, shared_->nextSource)) return false;
+        std::unique_lock healthGuard(shared_->contentHealthLock, std::try_to_lock);
+        if (!healthGuard) return false;
+        // Diagnostic only; not a fresh display/permission grant. A caller must
+        // independently authorize any probe or recovery, even after this read.
+        return shared_->contentHealth.Read(health, shared_->replaySession,
+            shared_->nextSource, shared_->generation, NowUs());
     }
 
     void Engine::GetStats(QcStats& stats)

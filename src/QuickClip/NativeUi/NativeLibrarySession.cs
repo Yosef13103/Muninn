@@ -16,11 +16,12 @@ internal sealed partial class NativeLibrarySession : IDisposable
     private readonly SemaphoreSlim readAdmission=new(1,1),readSlots=new(4,4);
     private int mutationActive;
     internal bool MutationActive=>Volatile.Read(ref mutationActive)!=0;
-    private async Task<T> ReadAsync<T>(Func<Task<T>> read,CancellationToken ct)
+    private async Task<T> ReadAsync<T>(Func<Task<T>> read,CancellationToken ct,ThumbnailReadLeases? holds=null)
     {
         await readAdmission.WaitAsync(ct).ConfigureAwait(false);
         try{await readSlots.WaitAsync(ct).ConfigureAwait(false);}finally{readAdmission.Release();}
-        try{return await read().ConfigureAwait(false);}finally{readSlots.Release();}
+        if(holds!=null)holds.Add(()=>readSlots.Release());
+        try{return await read().ConfigureAwait(false);}finally{if(holds==null)readSlots.Release();}
     }
     // Stop new presentation reads and drain existing verified file handles before
     // an exclusive replacement/undo. Keep admission closed until the actual job ends.
@@ -476,19 +477,22 @@ internal sealed partial class NativeLibrarySession : IDisposable
             throw new ArgumentException("Invalid library query.");
         return new(offset,LibraryPageQuery.MaxLimit,query.Trim(),newest,favorite,filter,value);
     }
-    internal async Task<BitmapImage?> ThumbnailAsync(string id,int decode,CancellationToken token,int? sample=null)
+    private readonly ThumbnailFlights<LibraryPageService.ThumbnailKey, BitmapImage?> nativeThumbnails = new();
+    internal async Task<BitmapImage?> ThumbnailAsync(string id,int decode,CancellationToken token,int? sample=null,ThumbnailReadLeases? leases=null)
     {
-        // A burst of postponed thumbnails must not consume every native read
-        // slot and block metadata or Gallery navigation during a slow save.
+        using var owned=leases==null?new ThumbnailReadLeases():null;
+        var holds=leases??owned!;
+        // Disk admission precedes native read-slot admission. A cancelled
+        // origin's producer retains its actual slot until decoding drains.
         await Library.WaitForGalleryPreviewAdmissionAsync(id,token).ConfigureAwait(false);
-        var bytes=await ReadAsync(()=>Library.ThumbnailAsync(id,480,token,sample,waitForSave:false),token).ConfigureAwait(false);
-        if(bytes==null)return null;
-        token.ThrowIfCancellationRequested();
-        return await Task.Run(()=>{
+        int pixels=Math.Clamp(decode,80,480);
+        return await ReadAsync(()=>Library.ThumbnailAsync(id,480,token,sample,false,pixels,nativeThumbnails,bytes=>
+        {
             using var stream=new MemoryStream(bytes,false);
             var image=new BitmapImage();
-            image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.DecodePixelWidth=Math.Clamp(decode,80,480);image.StreamSource=stream;image.EndInit();image.Freeze();return image;
-        },token).ConfigureAwait(false);
+            image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.DecodePixelWidth=pixels;
+            image.StreamSource=stream;image.EndInit();image.Freeze();return image;
+        },holds),token,holds).ConfigureAwait(false);
     }
     internal Task<WebAnnotation> ChangeFavoriteAsync(string id,CancellationToken token)=>
         ReadAsync(async()=>{

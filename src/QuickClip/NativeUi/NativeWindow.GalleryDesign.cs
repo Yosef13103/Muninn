@@ -177,9 +177,20 @@ public partial class NativeWindow
         if(Math.Abs(old-target)>.01)element.BeginAnimation(OpacityProperty,new DoubleAnimation(old,target,TimeSpan.FromMilliseconds(120)){FillBehavior=FillBehavior.Stop},HandoffBehavior.SnapshotAndReplace);
     }
 
+    internal static string GalleryIdentityGlyph(string name,string? exactId,string fallback)
+    {
+        // Built-in recording contexts have no catalogue game ID.
+        if(!string.IsNullOrEmpty(exactId))return fallback;
+        if(string.Equals(name,"Discord",StringComparison.OrdinalIgnoreCase))return "discord";
+        if(string.Equals(name,"Desktop",StringComparison.OrdinalIgnoreCase))return "monitor";
+        return fallback;
+    }
+
     private void AttachGalleryGameArtwork(Border host,string name,string? exactId=null)
     {
         if(string.IsNullOrWhiteSpace(name))return;
+        if(GalleryIdentityGlyph(name,exactId,"pad")!="pad")return;
+        var fallback=host.Child;
         CancellationTokenSource? pending=null;
         async void LoadArtwork(){
             if(closed||!host.IsLoaded)return;if(DeferGalleryImage(host,LoadArtwork))return;pending?.Cancel();
@@ -190,7 +201,7 @@ public partial class NativeWindow
                 await imageSlots.WaitAsync(ct.Token);
                 try
                 {
-                    var artwork=await gameActions.GetGalleryArtworkAsync(name,ct.Token,exactId);
+                    ct.Token.ThrowIfCancellationRequested();var artwork=await gameActions.GetGalleryArtworkAsync(name,ct.Token,exactId);
                     if(artwork!=null&&!ct.IsCancellationRequested&&host.IsLoaded&&!closed)
                         host.Child=new Image{Source=artwork,Stretch=System.Windows.Media.Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,IsHitTestVisible=false};
                 }
@@ -201,6 +212,6 @@ public partial class NativeWindow
             finally{if(ReferenceEquals(pending,ct))pending=null;}
         }
         host.Loaded+=(_,_)=>LoadArtwork();
-        host.Unloaded+=(_,_)=>{deferredGalleryImages.Remove(host);pending?.Cancel();host.Child=Glyph("pad",12,"Fg2");};
+        host.Unloaded+=(_,_)=>{deferredGalleryImages.Remove(host);pending?.Cancel();host.Child=fallback;};
     }
 }

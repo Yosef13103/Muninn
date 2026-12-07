@@ -391,7 +391,7 @@ internal sealed class NativeGamesView:UserControl
         discordSettings=Btn("Settings","GameDiscordSettings",()=>{if(!busy&&!disposed)openDiscordSettings?.Invoke();},
             "SmallGhostButton","Open Discord capture settings");
         discordSettings.ToolTip="Configure Discord capture edition and mode";discordSettings.Visibility=Visibility.Collapsed;
-        discordCard=AppCard("Discord","Records authorized Discord windows; eligible games take priority.","headset",true,discordPill,discordToggle,discordSettings);
+        discordCard=AppCard("Discord","Records authorized Discord windows; eligible games take priority.","discord",true,discordPill,discordToggle,discordSettings);
         AutomationProperties.SetAutomationId(discordCard,"DiscordAppCard");appGrid.Children.Add(discordCard);
         discordToggle.SetResourceReference(StyleProperty,"MuninnSettingsSwitch");
         AutomationProperties.SetAutomationId(discordToggle,"GameDiscordCapture");AutomationProperties.SetName(discordToggle,"Discord capture");

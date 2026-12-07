@@ -1,6 +1,7 @@
 #pragma once
 
 #include "QcGameWindow.h"
+#include "ObsDisplayAuthority.h"
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
 #include <wrl/client.h>
@@ -119,6 +120,8 @@ namespace qc
         }
 
         void Revoke() noexcept { ended_ = true; }
+        // Latched flag only: set by Revoke or by any failed liveness/display check.
+        bool Ended() const noexcept { return ended_; }
         bool Claim() noexcept { return Current() && !claimed_.exchange(true) && Current(); }
         HANDLE Resource() const noexcept { return resource_.value; }
         uint32_t SharedTexture() const noexcept { return sharedTexture_; }
@@ -135,23 +138,37 @@ namespace qc
         // The window may move among the immutable, explicitly granted
         // physical displays. No display pixels are captured and the producer's
         // resource/adapter and native replay generation do not change.
-        bool DisplayCurrent() const noexcept
+        //
+        // Full physical identity + clone verification (two display
+        // enumerations). Admission, WatchLoop watchdog and Save boundaries only;
+        // never under videoLock or a keyed-mutex hold. A definite mismatch
+        // (non-granted display, different physical monitor, clone) or a failed
+        // lifetime check revokes permanently; Unavailable is transient and
+        // bounded by DisplayTransientExpired.
+        ObsDisplayVerdict VerifyDisplay() const
         {
-            if (!Current()) return false;
-            MONITORINFOEXW info{}; info.cbSize = sizeof info;
-            const auto monitor = MonitorFromWindow(window.handle, MONITOR_DEFAULTTONULL);
-            if (!monitor || !GetMonitorInfoW(monitor, &info)) return false;
-            for (const auto& grant : displays_)
-            {
-                if (_wcsicmp(info.szDevice, grant.device.c_str()) != 0) continue;
-                DISPLAY_DEVICEW physical{}; physical.cb = sizeof physical;
-                if (!EnumDisplayDevicesW(info.szDevice, 0, &physical, EDD_GET_DEVICE_INTERFACE_NAME) ||
-                    _wcsicmp(physical.DeviceID, grant.identity.c_str()) != 0) return false;
-                // Reject ambiguous/cloned display sources rather than widening consent.
-                physical = {}; physical.cb = sizeof physical;
-                return !EnumDisplayDevicesW(info.szDevice, 1, &physical, EDD_GET_DEVICE_INTERFACE_NAME);
-            }
-            return false;
+            if (!Current()) return ObsDisplayVerdict::Mismatch;
+            const auto verdict = display_.Verify(window.handle, GetTickCount64());
+            if (verdict == ObsDisplayVerdict::Mismatch) ended_ = true;
+            return verdict;
+        }
+
+        // Admission: a positive, current full verification is required.
+        bool DisplayCurrent() const { return VerifyDisplay() == ObsDisplayVerdict::Verified; }
+
+        // Cheap: lifetime + window monitor equals the monitor proven by a full
+        // verification at most FreshnessMs ago. No display enumeration.
+        bool DisplayCached() const { return Current() && display_.Cached(window.handle, GetTickCount64()); }
+
+        bool DisplayTransientExpired() const { return display_.TransientExpired(GetTickCount64()); }
+
+        // Video worker gate before each keyed-slot attempt; see ObsDisplayAuthority::Gate.
+        ObsFrameGate FrameGate(uint64_t& nextSelfVerifyMs) const
+        {
+            if (!Current()) return ObsFrameGate::End;
+            const auto gate = display_.Gate(window.handle, GetTickCount64(), nextSelfVerifyMs);
+            if (gate == ObsFrameGate::End) ended_ = true;
+            return gate;
         }
 
         const QcGameWindow window;
@@ -160,13 +177,14 @@ namespace qc
         const std::wstring displayDevice, displayIdentity;
 
     private:
-        struct DisplayGrant { std::wstring device, identity; };
-        std::vector<DisplayGrant> displays_;
+        ObsDisplayAuthority<Win32ObsDisplayProbe> display_;
         bool SetDisplayGrants(const wchar_t* const* values, int count)
         {
+            std::vector<ObsDisplayGrantEntry> displays;
             if (!values && count == 0)
             {
-                displays_.push_back({displayDevice, displayIdentity});
+                displays.push_back({displayDevice, displayIdentity});
+                display_.SetGrants(std::move(displays));
                 return true;
             }
             if (!values || count < 1 || count > 64) return false;
@@ -176,13 +194,14 @@ namespace qc
                 const auto device = values[2*i], identity = values[2*i+1];
                 if (!device || !*device || !identity || !*identity ||
                     wcsnlen_s(device, 32768) >= 32768 || wcsnlen_s(identity, 32768) >= 32768) return false;
-                for (const auto& prior : displays_)
+                for (const auto& prior : displays)
                     if (_wcsicmp(prior.device.c_str(), device) == 0 ||
                         _wcsicmp(prior.identity.c_str(), identity) == 0) return false;
                 if (_wcsicmp(displayDevice.c_str(), device) == 0 &&
                     _wcsicmp(displayIdentity.c_str(), identity) == 0) initial = true;
-                displays_.push_back({device, identity});
+                displays.push_back({device, identity});
             }
+            if (initial) display_.SetGrants(std::move(displays));
             return initial;
         }
         Handle producer_, source_, resource_, revoked_;
