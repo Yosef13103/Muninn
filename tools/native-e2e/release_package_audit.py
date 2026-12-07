@@ -20,13 +20,29 @@ POLICY = {
         "ffmpeg": "33e50d43c978337588f143f1b8e88d332173827934d664eb960db30a7de8037c",
         "libmpv": "f07b97a72f2394a7798d6e1d36d952bbfd63577e25cef051f716751ea5dc9688",
         "innosetup": "f780898e402ff80612cc8d9fcb8c6e02932bd1cb4c900ffdaa31f9341cfb49f4",
+        "obs": "18a68c325adbda6f6082d5281021a8d1e35a6432842800618e8690b71925c107",
+    },
+    "obs": {
+        "manifestSha256": "83e7555bf4a9852cf65fca832b8a5aa4f8d5b084358ff90a7cf6202e0cc01117",
+        "sourceSha256": "784879e4ce0c5cc69a34bb6ae0ed7f0a7c5fad59950ba04c3b43614f1df41a0c",
+        "licenseSha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+        "runtimeCount": 114,
     },
 }
+OBS_PREFIX = "obs-trial/"
+OBS_RUNTIME = OBS_PREFIX + "runtime/"
+OBS_HOST = OBS_PREFIX + "host/"
+OBS_MANIFEST = OBS_PREFIX + "obs-runtime-33.0.3.json"
+OBS_LICENSE = OBS_PREFIX + "OBS-33.0.3-COPYING.txt"
+OBS_NOTICE = OBS_PREFIX + "obs-bundled-runtime.md"
+OBS_HOST_APP = {OBS_HOST + "Muninn.ObsHost." + ext for ext in ("exe", "dll", "deps.json", "runtimeconfig.json")}
+OBS_HOST_RUNTIME = {OBS_HOST + name for name in ("coreclr.dll", "hostfxr.dll", "hostpolicy.dll",
+                                                  "System.Private.CoreLib.dll")}
 # Mandatory current runtime component identities; additional components allowed,
 # but every actual payload file must be owned by one explicitly reviewed component.
 REQUIRED_COMPONENTS = {
     "muninn", "ffmpeg", "libmpv", "dotnet-runtime", "onnx-runtime",
-    "webview2", "sqlite", "assets",
+    "webview2", "sqlite", "assets", "obs",
 }
 REQUIRED_FILES = {
     "Muninn.exe": "muninn", "Muninn.dll": "muninn",
@@ -49,13 +65,17 @@ REQUIRED_FILES = {
     "licenses/ONNX-Runtime-LICENSE.txt": "onnx-runtime",
     "licenses/ONNX-Runtime-ThirdPartyNotices.txt": "onnx-runtime",
 }
-NATIVE_SOURCE = {"ffmpeg", "libmpv", "muninn"}
+REQUIRED_FILES.update({p: "muninn" for p in OBS_HOST_APP})
+REQUIRED_FILES.update({p: "dotnet-runtime" for p in OBS_HOST_RUNTIME})
+REQUIRED_FILES.update({p: "obs" for p in (OBS_MANIFEST, OBS_LICENSE, OBS_NOTICE)})
+NATIVE_SOURCE = {"ffmpeg", "libmpv", "muninn", "obs"}
 PINNED_VERSIONS = {
     "ffmpeg": "n9.0.2-48-gd4070a14ce",
     "libmpv": "a61f6c3abd",
     "onnx-runtime": "1.30.0",
     "webview2": "1.0.4314.35",
     "sqlite": "10.0.14",
+    "obs": "33.0.3",
 }
 MAX_FILE = 4 * 1024**3
 MAX_TOTAL = 8 * 1024**3
@@ -206,7 +226,77 @@ def manifest_inventory(rows):
             require(owner == "ffmpeg", "ffmpeg_owner_mismatch")
         if path.startswith("web/"):
             require(owner == "web", "web_owner_mismatch")
+        if path.casefold().startswith(OBS_PREFIX):
+            if path.startswith(OBS_RUNTIME) or path in (OBS_MANIFEST, OBS_LICENSE, OBS_NOTICE):
+                require(owner == "obs", "obs_owner_mismatch")
+            elif path.startswith(OBS_HOST):
+                require(owner == ("muninn" if path in OBS_HOST_APP else "dotnet-runtime"),
+                        "obs_host_owner_mismatch")
+            else:
+                raise AuditError("unexpected_obs_payload")
+        if owner == "obs":
+            require(path.startswith(OBS_RUNTIME) or path in (OBS_MANIFEST, OBS_LICENSE, OBS_NOTICE),
+                    "unexpected_obs_component_file")
     return files, owners
+
+def verify_obs_delivery(payload, files, policy=POLICY):
+    """Check the exact independent runtime pin set, not a self-described manifest.
+    Host application bytes are build-specific, not official OBS archive members.
+    """
+    for path in (OBS_MANIFEST, OBS_LICENSE, OBS_NOTICE, *OBS_HOST_APP, *OBS_HOST_RUNTIME):
+        require(path in files and files[path][0] > 0, "missing_obs_delivery_file")
+    n, h = files[OBS_MANIFEST]
+    require(h == policy["obs"]["manifestSha256"], "obs_runtime_manifest_pin_mismatch")
+    manifest_path = file_ref(payload, dict(path=OBS_MANIFEST, bytes=n, sha256=h))
+    m = unique_json(manifest_path)
+    fields(m, "version platform archive archiveSha256 files", "invalid_obs_runtime_manifest")
+    require(m["version"] == PINNED_VERSIONS["obs"] and m["platform"] == "win-x64" and
+            m["archive"] == "OBS-Studio-33.0.3-Windows-x64.zip" and
+            m["archiveSha256"] == policy["archives"]["obs"], "obs_runtime_archive_binding_mismatch")
+    require(type(m["files"]) is list and len(m["files"]) == policy["obs"]["runtimeCount"],
+            "obs_runtime_pin_count_mismatch")
+    pins, seen = {}, set()
+    for row in m["files"]:
+        fields(row, "path sha256 bytes", "invalid_obs_runtime_pin")
+        path = payload_path(OBS_RUNTIME + safe_relative(row["path"]))
+        register_path(seen, path)
+        n = row["bytes"]
+        require(type(n) is int and 0 < n <= MAX_FILE, "invalid_obs_runtime_size")
+        require(type(row["sha256"]) is str and re.fullmatch(r"[A-F0-9]{64}", row["sha256"]),
+                "invalid_obs_runtime_hash")
+        pins[path] = (n, row["sha256"].lower())
+    delivered = {p: v for p, v in files.items() if p.casefold().startswith(OBS_RUNTIME)}
+    require(delivered.keys() == pins.keys(), "obs_runtime_inventory_mismatch")
+    require(delivered == pins, "obs_runtime_file_pin_mismatch")
+    require(files[OBS_LICENSE][1] == policy["obs"]["licenseSha256"], "obs_license_pin_mismatch")
+    return {p[len(OBS_RUNTIME):]: v for p, v in pins.items()}
+
+def verify_obs_archive(archive, pins):
+    """Stream only the approved members from the pinned upstream ZIP."""
+    with zipfile.ZipFile(archive) as z:
+        entries = {}
+        keys = {p.casefold() for p in pins}
+        for info in z.infolist():
+            key = info.filename.casefold()
+            if key in keys:
+                require(key not in entries, "obs_archive_duplicate_member")
+                entries[key] = info
+        for path, (n, h) in pins.items():
+            info = entries.get(path.casefold())
+            require(info is not None and info.filename == path and not info.is_dir(),
+                    "obs_archive_member_missing")
+            require(info.file_size == n and not info.flag_bits & 1 and
+                    stat.S_IFMT(info.external_attr >> 16) in (0, stat.S_IFREG) and
+                    not info.external_attr & 0x400, "obs_archive_member_invalid")
+            with z.open(info) as stream:
+                d = hashlib.sha256()
+                remaining = n
+                while remaining:
+                    block = stream.read(min(remaining, 1024**2))
+                    require(bool(block), "obs_archive_member_truncated")
+                    remaining -= len(block)
+                    d.update(block)
+                require(not stream.read(1) and d.hexdigest() == h, "obs_archive_member_pin_mismatch")
 
 def payload_digest(files):
     canonical = json.dumps(sorted((p, n, h) for p, (n, h) in files.items()),
@@ -328,6 +418,11 @@ def validate_components(rows, files, owners, evidence, policy, used_evidence):
         for role in ("correspondingSource", "buildRecipe"):
             if row[role] is not None:
                 evidence_ref(row[role])
+        if name == "obs":
+            require(OBS_LICENSE in row["licenses"] and OBS_NOTICE in row["notices"],
+                    "obs_license_or_notice_missing")
+            require(row["correspondingSource"]["sha256"] == policy["obs"]["sourceSha256"],
+                    "obs_source_archive_pin_mismatch")
         if name == "ffmpeg":
             require("ffmpeg/LICENSE.txt" in row["licenses"], "ffmpeg_license_missing")
         if name == "libmpv":
@@ -372,6 +467,8 @@ def validate(bundle, manifest_sha, policy=POLICY):
     files, owners = manifest_inventory(m["files"])
     validate_components(m["components"], files, owners, evidence, policy, set(ref_paths))
     payload = bundle / "payload"
+    pins = verify_obs_delivery(payload, files, policy)
+    verify_obs_archive(file_ref(evidence, m["archives"]["obs"]), pins)
     installed = bundle / "installer-payload"
     require(inventory(payload) == files, "staged_payload_mismatch")
     require(inventory(installed) == files, "installer_payload_mismatch")
