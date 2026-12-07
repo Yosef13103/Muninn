@@ -18,6 +18,8 @@
   <ItemGroup>
     <Compile Include="..\QuickClip\Recording\Obs\ObsGameTarget.cs" Link="ObsGameTarget.cs" />
     <Compile Include="..\QuickClip\Recording\Obs\ObsStockModuleGate.cs" Link="ObsStockModuleGate.cs" />
+    <!-- Pure hook-epoch decisions; unit-tested through QuickClip's InternalsVisibleTo. -->
+    <Compile Include="..\QuickClip\Recording\Obs\ObsHookEpoch.cs" Link="ObsHookEpoch.cs" />
   </ItemGroup>
 
 </Project>

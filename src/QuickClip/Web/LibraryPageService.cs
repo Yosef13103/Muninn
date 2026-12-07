@@ -114,6 +114,8 @@ internal sealed record ClipDto(string Id, string Title, string Game, string Capt
     [System.Text.Json.Serialization.JsonIgnore]
     internal Guid? IndexId { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
+    internal string? GameId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
     internal bool NewSeen { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     internal bool RequiresDragPreparation { get; init; }
@@ -437,63 +439,89 @@ internal sealed class LibraryPageService
                 "gallery preview", token, deferUntilIdle: true).ConfigureAwait(false);
         }, token);
 
-    internal async Task<byte[]?> ThumbnailAsync(string id, int width, CancellationToken token, int? sample = null,
-        bool waitForSave = true)
+    internal readonly record struct ThumbnailKey(string Id, MediaSource Source, int Width,
+        int Decode, int? Sample, double? Duration, string? Backing, string? Policy);
+    private readonly ThumbnailFlights<ThumbnailKey, byte[]?> encodedThumbnails = new();
+
+    internal Task<byte[]?> ThumbnailAsync(string id, int width, CancellationToken token, int? sample = null,
+        bool waitForSave = true) => ThumbnailAsync(id, width, token, sample, waitForSave, 0, encodedThumbnails, static bytes => bytes);
+
+    internal async Task<T?> ThumbnailAsync<T>(string id, int width, CancellationToken token, int? sample,
+        bool waitForSave, int decode, ThumbnailFlights<ThumbnailKey, T?> flights,
+        Func<byte[], T> project, ThumbnailReadLeases? leases = null) where T : class
     {
+        using var owned = leases == null ? new ThumbnailReadLeases() : null;
+        var holds = leases ?? owned!;
         token.ThrowIfCancellationRequested();
         if (!_thumbnails || !WebThumbnailRoute.IsWidth(width) || sample is < 0 or >= WebThumbnailRoute.FilmstripFrames || !_thumbnailRequests.Wait(0)) return null;
+        holds.Add(() => _thumbnailRequests.Release());
         double? fraction = sample is int frame ? (frame + .5) / WebThumbnailRoute.FilmstripFrames : null;
         try
         {
             if (!Registry.TryGetBinding(id, out string path, out object bound) ||
                 bound is not MediaSource source || source.Stamp.Identity == null || !SamePath(source.Path, path)) return null;
-            // Do not launch optional decode/seek traffic on the saving volume
-            // after a two-second fairness cap. Wait before taking media leases.
-            if (waitForSave)
-                await WaitForGalleryPreviewAdmissionAsync(id, token).ConfigureAwait(false);
-            var snapshot = await SnapshotAsync(token);
+            // Keep disk admission before verified file leases and decoding.
+            if (waitForSave) await WaitForGalleryPreviewAdmissionAsync(id, token).ConfigureAwait(false);
+            var policy = _sourcePolicy?.Invoke();
+            var snapshot = await SnapshotAsync(token).ConfigureAwait(false);
             var clip = snapshot.Clips?.FirstOrDefault(c => SamePath(c.Path, path));
             if (clip == null) return null;
-            // Bound I/O and generation off the dispatcher; the shared generator has two slots.
             return await Task.Run(async () =>
             {
                 if (_eligibleRoots?.Invoke() is not { Count: > 0 } roots || !IsUnderRoot(path, roots) ||
                     ClipLibrary.IsMomentsPath(path) || (_isEligible != null && !_isEligible(path))) return null;
                 using var timing = Log.Begin(DiagnosticCategory.Library, "Web thumbnail");
                 var held = _hold([source], token);
-                using var reads = held.Reads;
+                holds.Add(held.Reads.Dispose);
                 if (held.Paths.Length != 1 || string.IsNullOrEmpty(held.Paths[0])) return null;
-                byte[]? result;
+
+                MediaSource[] sources = [];
+                MediaSource[] inputs = [source];
+                double? duration = clip.Duration;
+                string? backing = null;
+                Func<double, (string Input, double Seek)> input = seek => (held.Paths[0], seek);
                 if (QuickClip.Recording.SharedReplayManifest.IsManifest(path))
                 {
                     var manifest = QuickClip.Recording.SharedReplayManifest.Read(held.Paths[0]);
-                    var sources = manifest.ResolveSources(path, AppSettings.Current);
-                    if (sources.Any(s => s.Stamp.Identity == null || !IsUnderRoot(s.Path, roots) || ClipLibrary.IsMomentsPath(s.Path)))
-                        return null;
+                    sources = manifest.ResolveSources(path, AppSettings.Current).ToArray();
+                    if (sources.Any(s => s.Stamp.Identity == null || !IsUnderRoot(s.Path, roots) || ClipLibrary.IsMomentsPath(s.Path))) return null;
                     var verified = _hold(sources, token);
-                    using var sourceReads = verified.Reads;
-                    result = await ThumbnailCache.GetVerifiedAsync([source, .. sources], manifest.Duration, width,
-                        seek => ThumbnailCache.SharedThumbnailInput(manifest, verified.Paths, seek), token, fraction);
+                    holds.Add(verified.Reads.Dispose);
+                    if (verified.Paths.Length != sources.Length || verified.Paths.Any(string.IsNullOrEmpty)) return null;
+                    inputs = [source, .. sources];
+                    duration = manifest.Duration;
+                    backing = System.Text.Json.JsonSerializer.Serialize(sources);
+                    input = seek => ThumbnailCache.SharedThumbnailInput(manifest, verified.Paths, seek);
                 }
-                else
-                    {
-                    double? duration = clip.Duration;
-                    if (fraction != null && duration is not > 0 && _probe != null) duration = (await _probe(held.Paths[0], token)).Duration;
-                    result = await ThumbnailCache.GetVerifiedAsync([source], duration, width, seek => (held.Paths[0], seek), token, fraction);
-                }
+
+                bool Current() => Registry.TryGetBinding(id, out string currentPath, out object current) &&
+                    SamePath(path, currentPath) && Equals(bound, current) && policy == _sourcePolicy?.Invoke() &&
+                    _eligibleRoots?.Invoke() is { Count: > 0 } liveRoots && IsUnderRoot(path, liveRoots) &&
+                    sources.All(s => IsUnderRoot(s.Path, liveRoots)) && (_isEligible == null || _isEligible(path));
+                if (!Current()) return null;
+                var key = new ThumbnailKey(id, source, width, decode, sample, duration, backing, policy);
+                var result = await flights.JoinAsync(key, holds, async producerToken =>
+                {
+                    if (!Current()) return null;
+                    double? seekDuration = duration;
+                    if (backing == null && fraction != null && seekDuration is not > 0 && _probe != null)
+                        seekDuration = (await _probe(held.Paths[0], producerToken).ConfigureAwait(false)).Duration;
+                    var bytes = await ThumbnailCache.GetVerifiedAsync(inputs, seekDuration, width, input, producerToken, fraction).ConfigureAwait(false);
+                    producerToken.ThrowIfCancellationRequested();
+                    if (bytes == null || !Current()) return null;
+                    return project(bytes);
+                }, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
-                if (!Registry.TryGetBinding(id, out string currentPath, out object current) || !SamePath(path, currentPath) ||
-                    !Equals(bound, current) || (_isEligible != null && !_isEligible(path))) return null;
+                if (!Current()) return null;
                 timing?.Complete();
                 return result;
-            }, token);
+            }, token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExportException or
             InvalidDataException or System.Text.Json.JsonException or InvalidOperationException)
         {
             return null;
         }
-        finally { _thumbnailRequests.Release(); }
     }
 
     /// <summary>Total and availability from the authoritative index (cached until invalidated).</summary>
@@ -825,7 +853,7 @@ internal sealed class LibraryPageService
             clip.Size, clip.IsFavorite, clip.IsCombined, [.. clip.Details.Tags],
             ThumbnailUrl: _thumbnails && stamp is MediaSource { Stamp.Identity: not null } ? WebThumbnailRoute.Url(id, 480) : null)
         {
-            FileCreatedAtUtc = clip.FileCreatedAt, CaptureInstant = clip.Details.CapturedAt, IndexId = clip.Details.IndexId, NewSeen = clip.NewSeen,
+            FileCreatedAtUtc = clip.FileCreatedAt, CaptureInstant = clip.Details.CapturedAt, IndexId = clip.Details.IndexId, GameId = clip.Details.GameId, NewSeen = clip.NewSeen,
             TagDefinitions = clip.Details.TagDefinitions, FolderDefinition = clip.Details.Collection,
             RequiresDragPreparation = QuickClip.Recording.SharedReplayManifest.IsManifest(clip.Path)
         };

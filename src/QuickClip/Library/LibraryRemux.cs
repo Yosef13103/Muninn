@@ -47,7 +47,7 @@ internal sealed partial class LibraryIndex
     internal bool RemuxRecoveryPending => NewReplayJournal().Pending;
 
     internal async Task<RemuxPlan> PlanRemuxAsync(ReplaySegmentCatalog catalog, Func<AppSettings> settings,
-        IReadOnlyCollection<Guid>? selection, CancellationToken token, MediaSource? exactSource = null, bool countOnly = false)
+        IReadOnlyCollection<Guid>? selection, CancellationToken token, MediaSource? exactSource = null, bool countOnly = false, bool deferUntilIdle = false)
     {
         var scope = GalleryReadScope.ForSettings(settings(), settings);
         var rows = (await ReadGalleryAsync(null, exactSource?.Path, token, readScope: scope).ConfigureAwait(false))
@@ -72,7 +72,7 @@ internal sealed partial class LibraryIndex
                     continue;
                 await ReplayDiskAdmission.Current.WaitForBackgroundAsync(Path.GetDirectoryName(source.Path)!,
                     countOnly ? "remux eligibility count" : "remux planning", token,
-                    deferUntilIdle: countOnly).ConfigureAwait(false);
+                    deferUntilIdle: countOnly || deferUntilIdle).ConfigureAwait(false);
                 if (!SavedRecordingFolders.ContainsMedia(settings(), source.Path))
                     continue;
                 var proof = await Task.Run(() => ReadRemuxProofAdmission(catalog, source, token), token).ConfigureAwait(false);
@@ -103,7 +103,7 @@ internal sealed partial class LibraryIndex
     }
 
     internal async IAsyncEnumerable<RemuxResult> RemuxBatchAsync(RemuxPlan plan, ReplaySegmentCatalog catalog,
-        Func<AppSettings> settings, MediaJobs jobs, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+        Func<AppSettings> settings, MediaJobs jobs, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token, Action? beginAutomaticCommit = null)
     {
         string? stopped = null;
         foreach (var item in plan.Eligible)
@@ -128,7 +128,9 @@ internal sealed partial class LibraryIndex
                 }).ConfigureAwait(false);
                 jobStarted = true;
                 var completed=await MediaRemux.ReplaceOneAsync(item.Media,item.SourceSha256,jobs,
-                    (stage,job,ct)=>CommitRemuxAsync(item,stage,catalog,settings,ct,publication:job),token).ConfigureAwait(false);
+                    (stage,job,ct)=>CommitRemuxAsync(item,stage,catalog,settings,ct,publication:job,
+                        beginAutomaticCommit:beginAutomaticCommit),token,
+                        deferUntilIdle:beginAutomaticCommit != null).ConfigureAwait(false);
                 result = RemuxJobResult(item, completed);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -151,20 +153,29 @@ internal sealed partial class LibraryIndex
     }
 
     internal async Task<RemuxResult?> RemuxFreshRecordingAsync(MediaSource media, ClipDetails details,
-        ReplaySegmentCatalog catalog, Func<AppSettings> settings, MediaJobs jobs, CancellationToken token)
+        ReplaySegmentCatalog catalog, Func<AppSettings> settings, MediaJobs jobs,
+        CancellationToken token, Action? beginAutomaticCommit = null)
     {
         var current = settings();
         if (!current.EnableLibraryIndex || !SavedRecordingFolders.ContainsMedia(current, media.Path) ||
             !LibraryFiles.Within(media.Path, current.ClipsFolder) ||
-            !NativePreviewGate.PermitsPath(media.Path, false)) return null;
+            !NativePreviewGate.PermitsPath(media.Path, false))
+            return null;
+
         var root = await RegisterRootAsync(current.ClipsFolder, exclusions: current.LibraryExclusions,
             cancellationToken: token).ConfigureAwait(false);
-        if (!await IndexFreshRecordingForRemuxAsync(root, media, details, token).ConfigureAwait(false)) return null;
-        var plan = await PlanRemuxAsync(catalog, settings, null, token, media).ConfigureAwait(false);
+        if (!await IndexFreshRecordingForRemuxAsync(root, media, details, token).ConfigureAwait(false))
+            return null;
+
+        var plan = await PlanRemuxAsync(catalog, settings, null, token, media,
+            deferUntilIdle: beginAutomaticCommit != null).ConfigureAwait(false);
         if (plan.Eligible.Length == 0)
             return plan.Rejected.Length == 0 ? null : new(Guid.Empty, media.Path, null,
-                string.Join(Environment.NewLine, plan.Rejected.Select(item => item.Reason))) { Status = RemuxStatus.Rejected };
-        await foreach (var result in RemuxBatchAsync(plan, catalog, settings, jobs, token).ConfigureAwait(false))
+                string.Join(Environment.NewLine, plan.Rejected.Select(item => item.Reason)))
+                { Status = RemuxStatus.Rejected };
+
+        await foreach (var result in RemuxBatchAsync(plan, catalog, settings, jobs, token,
+            beginAutomaticCommit).ConfigureAwait(false))
             return result;
         return null;
     }

@@ -79,6 +79,8 @@ internal sealed class ObsPrivateGameTrial : IDisposable
         if (selector is null) { emit?.Invoke("game-frame-stage selector-refused"); return null; }
         ObsHookTarget? hook = new(target);
         // This is a single-target trial, never an automatic capture-any fallback.
+        // Full selector + lifetime: admission, scene attach, first frame and the
+        // 250 ms control poll (Lease.IsValid). Never per render callback.
         bool Current() => !_revoked.WaitOne(0) && admitted() && selector.IsCurrent();
         bool HookFree()
         {
@@ -91,10 +93,16 @@ internal sealed class ObsPrivateGameTrial : IDisposable
         try
         {
             if (!HookFree()) return null;
-            scene = ObsGameScene.Start(obs, selector.Value, Width, Height, Current, HookFree, _cursor, _limitHookFramerate);
+            // Hook epoch for the KMT publisher: the target's map ID before the scene
+            // is attached is the baseline the first real frame must advance from.
+            ObsHookEpoch? epoch = publisher is null ? new ObsHookEpoch(hook.PeekMap()) : null;
+            scene = ObsGameScene.Start(obs, selector.Value, Width, Height, Current, HookFree, _cursor, _limitHookFramerate,
+                epoch is null ? null : new ObsHookSignals(epoch, hook));
             emit?.Invoke($"game-hook-limiter {(_limitHookFramerate ? "on" : "off")} output-fps={Fps}");
             texture = new ObsSharedFrame(obs, scene, Width, Height, (IntPtr)target.Hwnd, publisher,
-                publisher == null ? hook : null, _revoked);
+                publisher == null ? hook : null, _revoked,
+                publisher is null && Environment.GetEnvironmentVariable("MUNINN_OBS_PACING_DIAGNOSTICS") == "1" ? emit : null,
+                epoch);
             if (emitHandle != null && !texture.WaitForGameFrame(TimeSpan.FromSeconds(12)))
             {
                 emit?.Invoke("game-frame-stage " + texture.StartupStageCode);
@@ -125,7 +133,9 @@ internal sealed class ObsPrivateGameTrial : IDisposable
     private sealed class Lease(ObsGameScene scene, ObsSharedFrame texture, EventWaitHandle revoked, ObsHookTarget hook) : IObsTargetCapture
     {
         private bool _disposed;
-        public bool IsValid => !_disposed && texture.IsValid && scene.IsValid && !revoked.WaitOne(0);
+        // Control thread, 250 ms: exact selector/collision/lifetime (scene.IsValid),
+        // then any pending re-hook proof, which relies on that selector result.
+        public bool IsValid => !_disposed && texture.IsValid && scene.IsValid && !revoked.WaitOne(0) && texture.HookCurrent();
         public void Dispose()
         {
             if (_disposed) return;

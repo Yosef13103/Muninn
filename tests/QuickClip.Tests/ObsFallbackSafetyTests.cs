@@ -46,6 +46,54 @@ public sealed class ObsFallbackSafetyTests
         Assert.Null(stale.FallbackReason);
     }
 
+    // F8 (XI audit): the dispatcher itself keeps an explicit hook selection on OBS
+    // for every refusal shape, while only Automatic's unsaved default may continue
+    // past a definite window refusal to an individually allowed display.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Explicit_hook_source_never_broadens_through_the_dispatcher(bool obsUnavailable, bool windowUnavailable)
+    {
+        var calls = new List<CaptureEngine.MonitorBackend>();
+        var result = CaptureSourcePolicy.StartGame(AutomaticGameCaptureSource.ObsGameHook, () => null, backend =>
+        {
+            calls.Add(backend);
+            return new("hook refused", WindowUnavailable: windowUnavailable, ObsUnavailable: obsUnavailable);
+        }, new AutomaticGameRoute(true, () => null, () => null));
+        Assert.Equal(new[] { CaptureEngine.MonitorBackend.ObsGame }, calls);
+        Assert.Equal("hook refused", result.Error);
+        Assert.Null(result.FallbackReason);
+        Assert.Null(result.AppliedObsFallback);
+    }
+
+    [Fact]
+    public void Saved_window_fallback_never_widens_but_unsaved_default_needs_individual_display()
+    {
+        CaptureEngine.StartResult Refuse(CaptureEngine.MonitorBackend backend) => backend switch
+        {
+            CaptureEngine.MonitorBackend.ObsGame => new("hook refused", ObsUnavailable: true),
+            CaptureEngine.MonitorBackend.GameWindowGraphics => new("window refused", WindowUnavailable: true),
+            _ => default,
+        };
+        var saved = new List<CaptureEngine.MonitorBackend>();
+        var windowOnly = ObsAutomaticAdmission.Start(AutomaticObsFallback.GameWindow, true, () => null, () => null,
+            backend => { saved.Add(backend); return Refuse(backend); });
+        Assert.Equal(new[] { CaptureEngine.MonitorBackend.ObsGame, CaptureEngine.MonitorBackend.GameWindowGraphics }, saved);
+        Assert.Equal("window refused", windowOnly.Error);
+        Assert.Null(windowOnly.AppliedObsFallback);
+
+        var unsaved = new List<CaptureEngine.MonitorBackend>();
+        bool individual = false;
+        var denied = ObsAutomaticAdmission.Start(null, true, () => null,
+            () => individual ? null : "Automatic display capture requires individual permission for the game's display.",
+            backend => { unsaved.Add(backend); return Refuse(backend); },
+            () => null);
+        Assert.DoesNotContain(CaptureEngine.MonitorBackend.ObsGame, unsaved);
+        Assert.DoesNotContain(CaptureEngine.MonitorBackend.MonitorOnlyDuplication, unsaved);
+        Assert.NotEqual(AutomaticObsFallback.WholeDisplay, denied.AppliedObsFallback);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

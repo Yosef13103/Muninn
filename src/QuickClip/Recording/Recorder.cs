@@ -185,6 +185,32 @@ internal sealed partial class Recorder
 
     internal ReadyCapture? Feedback => IsRunning && AppSettings.Current.RecordingEnabled ? Volatile.Read(ref _readyCapture) : null;
 
+    internal bool TryWithAutomaticRemuxIdle(
+        (long Capture, long Save)? expected,
+        Func<(long Capture, long Save), bool> action)
+    {
+        if (!Monitor.TryEnter(_gate))
+            return false;
+
+        try
+        {
+            if (IsRunning || (AppSettings.Current.RecordingEnabled &&
+                (_observedGame != null || _minimizedStatus != null ||
+                 ProjectIdleMode(_lifecycle.Mode, true, false, _secondaryRecovering, Error) == RecordingMode.Recovering)))
+                return false;
+
+            return _saveGate.TryWithRemuxIdleVersion(save =>
+            {
+                var idle = (Capture: _replayGeneration, Save: save);
+                return (!expected.HasValue || expected.Value == idle) && action(idle);
+            });
+        }
+        finally
+        {
+            Monitor.Exit(_gate);
+        }
+    }
+
     private Recorder()
     {
         _lifecycle = new(StartPersonalGraph, StopGraph, canRetry: () => CaptureEngine.IsAvailable);

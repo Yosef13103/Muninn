@@ -113,6 +113,35 @@ public sealed class GalleryHoverLifetimeTests(ITestOutputHelper output)
     });
 
     [Fact]
+    public Task Lifetime_cancelled_while_latest_candidate_waits_does_not_open_another_decoder()=>NativeOverlayTests.Sta(async()=>
+    {
+        using var life=new CancellationTokenSource();
+        var started=Signal();var release=Signal();
+        var rendered=new List<int>();var retired=new List<int>();var failures=new List<Exception>();
+        var queue=new GalleryHoverLifetime<Card>(Dispatcher.CurrentDispatcher,life.Token,async(card,ct)=>
+        {
+            rendered.Add(card.Id);
+            started.TrySetResult();await release.Task;
+        },card=>{retired.Add(card.Id);Hide(card);},failures.Add);
+        queue.Start(new(0,new Rectangle()));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        try
+        {
+            for(int i=1;i<=512;i++)queue.Start(new(i,new Rectangle()));
+            Assert.Equal(2,queue.OwnedCount);
+            Assert.Equal(512,queue.Current!.Id);
+            life.Cancel();
+        }
+        finally{release.TrySetResult();}
+        await queue.Drain.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(new[]{0},rendered);
+        Assert.Equal(Enumerable.Range(0,513),retired);
+        Assert.Null(queue.Current);Assert.Equal(0,queue.OwnedCount);Assert.Empty(failures);
+        queue.Start(new(513,new Rectangle()));
+        Assert.Null(queue.Current);
+    });
+
+    [Fact]
     public Task Navigation_cancels_dwell_and_actual_decoder_and_blocks_stale_frames()=>NativeOverlayTests.Sta(async()=>
     {
         string dir=Path.Combine(Path.GetTempPath(),"hover-navigation-"+Guid.NewGuid().ToString("N"));

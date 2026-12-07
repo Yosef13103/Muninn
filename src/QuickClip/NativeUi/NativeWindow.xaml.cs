@@ -122,6 +122,7 @@ public partial class NativeWindow : Window
     private readonly DispatcherTimer toastTimer=new(){Interval=TimeSpan.FromSeconds(4)};
     private readonly Dictionary<(string,int),BitmapImage> images=new();
     private readonly LinkedList<(string,int)> imageLru=new();
+    private string? imagePolicy;
     private readonly SemaphoreSlim imageSlots=new(4,4);
     private double width=1440,height=900,interfaceScale=1.0;
     private (double Width,double Height,double DpiX,double DpiY,WindowState State,string Page,bool Drawer,bool Dense,double Scale,bool Fullscreen)? appliedViewport;
@@ -686,9 +687,13 @@ public partial class NativeWindow : Window
             summary=newSummary;total=result.Total;
             // Catalog identity survives verified remux/restore, while media
             // capability IDs remain bound to the current verified file stamp.
-            var selectedIndexIds=clips.Where(c=>selection.Contains(c.Id)).Select(c=>c.IndexId).OfType<Guid>().ToHashSet();
-            clips=result.Items;selection.IntersectWith(clips.Select(c=>c.Id));
-            foreach(var clip in clips)if(clip.IndexId is Guid id&&selectedIndexIds.Contains(id))selection.Add(clip.Id);
+            if(selection.Count!=0)
+            {
+                var selectedIndexIds=clips.Where(c=>selection.Contains(c.Id)).Select(c=>c.IndexId).OfType<Guid>().ToHashSet();
+                selection.IntersectWith(result.Items.Select(c=>c.Id));
+                foreach(var clip in result.Items)if(clip.IndexId is Guid id&&selectedIndexIds.Contains(id))selection.Add(clip.Id);
+            }
+            clips=result.Items;
             ObserveNewBadges();QueueGameStatistics();
         }
         catch(OperationCanceledException)when(ct.IsCancellationRequested){return;}
@@ -750,7 +755,7 @@ public partial class NativeWindow : Window
             var b=Btn("",()=>SelectFilter(key,value,breadcrumb??label),null,"SidebarButton",dense?28:32,"Filter"+key+(value.Length>0?value:""));b.HorizontalContentAlignment=HorizontalAlignment.Stretch;b.Padding=new Thickness(10+indent,0,8,0);
             if(disk!=null)b.ToolTip=disk.Directory;
             else if(breadcrumb!=null)b.ToolTip=breadcrumb;
-            var g=new Grid();g.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(16)});g.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});g.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+            var g=new Grid();g.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(18)});g.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});g.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
             if(disk!=null)g.Children.Add(FolderArtwork(disk,icon));
             else if(game!=null)g.Children.Add(GameFolderArtwork([new(game.GameId,game.Name,game.Count)],icon));
             else g.Children.Add(Glyph(icon,16,active?"Fg1":"Fg3"));
@@ -807,7 +812,7 @@ public partial class NativeWindow : Window
                 foreach(var tag in game.Tags)Item("tag-definition",tag.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),"#"+tag.Name,"tag",tag.Count,16);
             }
             if(!physical&&summary.NativeGames.Length==0)
-                foreach(var x in summary.Games)Item("game",x.Name,x.Name,"pad",x.Count);
+                foreach(var x in summary.Games)Item("game",x.Name,x.Name,GalleryIdentityGlyph(x.Name,null,"pad"),x.Count);
             // Preserve navigation to scoped metadata folders/tags when an
             // exact game was opened from Games & Apps or a clip's menu.
             if(physical&&CurrentOrganizationGame() is {} scoped&&filter is not ("unfoldered-game-id" or "unfoldered-legacy"))
@@ -1060,8 +1065,8 @@ public partial class NativeWindow : Window
                 string label=g.Key==DateTime.Today?"Today · "+g.Key.ToString("dddd d MMMM"):g.Key==DateTime.Today.AddDays(-1)?"Yesterday · "+g.Key.ToString("dddd d MMMM"):g.Key==DateTime.MinValue?"Unknown date":g.Key.ToString("dddd d MMMM yyyy");
                 var a=g.ToArray();rows.Add(new(this,"heading",label,$"{a.Length} clips · {Time(a.Sum(c=>c.DurationSeconds??0))} · {BetaLibraryPresentation.DateGames(a)}",a,w,50,columns));
                 AddOverlapOfferRow(rows,a,w,columns);
-                var chunks=a.Chunk(columns).ToArray();
-                for(int i=0;i<chunks.Length;i++)rows.Add(new(this,"cards",label,"",chunks[i],w,h+(i==chunks.Length-1?0:rowGap),columns));
+                int remaining=a.Length;
+                foreach(var chunk in a.Chunk(columns)){remaining-=chunk.Length;rows.Add(new(this,"cards",label,"",chunk,w,h+(remaining==0?0:rowGap),columns));}
             }
         }
         if(reuseUnchanged&&GalleryList.ItemsSource is IEnumerable<NativeGalleryRow> existing&&SameGalleryRows(existing,rows))
@@ -1122,18 +1127,25 @@ public partial class NativeWindow : Window
     // new DTO arrays even when the visible projection is unchanged.
     private static bool SameGalleryRow(NativeGalleryRow x,NativeGalleryRow y)
     {
-        static bool SameClip(ClipDto a,ClipDto b)=>
-            a.Tags.SequenceEqual(b.Tags)&&a.TagDefinitions.SequenceEqual(b.TagDefinitions)&&
-            a==(b with{Tags=a.Tags,TagDefinitions=a.TagDefinitions});
+        static bool SameClip(ClipDto a,ClipDto b)
+        {
+            if(ReferenceEquals(a,b))return true;
+            if(ReferenceEquals(a.Tags,b.Tags)&&ReferenceEquals(a.TagDefinitions,b.TagDefinitions))return a==b;
+            return a.Tags.SequenceEqual(b.Tags)&&a.TagDefinitions.SequenceEqual(b.TagDefinitions)&&
+                a==(b with{Tags=a.Tags,TagDefinitions=a.TagDefinitions});
+        }
         // Contextual actions on non-card rows must always be refreshed.
-        return (x.Kind is "cards" or "heading")&&x.Kind==y.Kind&&x.Label==y.Label&&x.Meta==y.Meta&&
-            x.Columns==y.Columns&&x.Width.Equals(y.Width)&&x.Height.Equals(y.Height)&&
-            x.Clips.Length==y.Clips.Length&&x.Clips.Zip(y.Clips).All(pair=>SameClip(pair.First,pair.Second));
+        if(!(x.Kind is "cards" or "heading")||x.Kind!=y.Kind||x.Label!=y.Label||x.Meta!=y.Meta||
+            x.Columns!=y.Columns||!x.Width.Equals(y.Width)||!x.Height.Equals(y.Height)||x.Clips.Length!=y.Clips.Length)return false;
+        for(int i=0;i<x.Clips.Length;i++)if(!SameClip(x.Clips[i],y.Clips[i]))return false;
+        return true;
     }
     internal static bool SameGalleryRows(IEnumerable<NativeGalleryRow> existing,IEnumerable<NativeGalleryRow> next)
     {
-        var a=existing.ToArray();var b=next.ToArray();
-        return a.Length==b.Length&&a.Zip(b).All(pair=>SameGalleryRow(pair.First,pair.Second));
+        if(existing.TryGetNonEnumeratedCount(out int oldCount)&&next.TryGetNonEnumeratedCount(out int newCount)&&oldCount!=newCount)return false;
+        using var a=existing.GetEnumerator();using var b=next.GetEnumerator();
+        while(a.MoveNext())if(!b.MoveNext()||!SameGalleryRow(a.Current,b.Current))return false;
+        return !b.MoveNext();
     }
     internal FrameworkElement RenderRow(NativeGalleryRow row)
     {
@@ -1271,8 +1283,8 @@ public partial class NativeWindow : Window
         var meta=new Grid{Margin=new Thickness(2,10,2,0)};
         meta.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(16)});
         meta.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
-        var game=Surface("Raised2",5);game.Width=game.Height=16;game.Margin=new Thickness(0,1,0,0);game.VerticalAlignment=VerticalAlignment.Top;game.Child=Glyph("pad",12,"Fg2");
-        meta.Children.Add(game);AttachGalleryGameArtwork(game,clip.Game);
+        var game=Surface("Raised2",5);game.Width=game.Height=16;game.Margin=new Thickness(0,1,0,0);game.VerticalAlignment=VerticalAlignment.Top;game.Child=Glyph(GalleryIdentityGlyph(clip.Game,clip.GameId,"pad"),12,"Fg2");
+        meta.Children.Add(game);AttachGalleryGameArtwork(game,clip.Game,clip.GameId);
         var p=new StackPanel{Margin=new Thickness(10,0,0,0)};
         var title=T(clip.Title,dense?13:14,"Fg1",true);title.Height=19;title.ToolTip=clip.Title;title.MouseLeftButtonDown+=(_,e)=>{if(e.ClickCount==2)Rename(clip,open);};p.Children.Add(title);
         var line=T("",12,"Fg3");line.Height=18;line.Margin=new Thickness(0,1,0,0);p.Children.Add(line);
@@ -1287,24 +1299,33 @@ public partial class NativeWindow : Window
     }
     private void AttachThumbnail(Rectangle view,ClipDto clip,double w,Action<BitmapImage>? decoded=null,bool dynamicWidth=false)
     {
-        if(clip.ThumbnailUrl==null)return;CancellationTokenSource? pending=null;int loadedDecode=0,pendingDecode=0;
+        if(clip.ThumbnailUrl==null)return;CancellationTokenSource? pending=null;int loadedDecode=0,pendingDecode=0;string? loadedPolicy=null,pendingPolicy=null;
         int DecodeWidth()=>Math.Clamp((int)Math.Ceiling((dynamicWidth&&view.ActualWidth>0?view.ActualWidth:w)*VisualTreeHelper.GetDpi(this).DpiScaleX/80)*80,80,480);
         async void LoadThumbnail(){
             if(closed||!view.IsLoaded)return;
+            string policy=QuickClip.Library.GalleryReadScope.PolicyKey(AppSettings.Current);
+            if(imagePolicy!=policy){images.Clear();imageLru.Clear();imagePolicy=policy;}
+            if(!session.TryBoundSource(clip.Id,out var binding))
+            {pending?.Cancel();loadedDecode=0;loadedPolicy=null;Res(view,Shape.FillProperty,"Skel");return;}
+            bool Current()=>!closed&&policy==QuickClip.Library.GalleryReadScope.PolicyKey(AppSettings.Current)&&
+                session.TryBoundSource(clip.Id,out var current)&&current==binding;
+            if(loadedPolicy!=policy){loadedDecode=0;Res(view,Shape.FillProperty,"Skel");}
             int decode=DecodeWidth();var key=(clip.Id,decode);
-            if(loadedDecode==decode&&view.Fill is ImageBrush){if(pendingDecode!=decode)pending?.Cancel();return;}
-            if(pending!=null&&pendingDecode==decode&&!pending.IsCancellationRequested)return;
+            if(loadedDecode==decode&&view.Fill is ImageBrush){if(pendingDecode!=decode||pendingPolicy!=policy)pending?.Cancel();return;}
+            if(pending!=null&&pendingDecode==decode&&pendingPolicy==policy&&!pending.IsCancellationRequested)return;
             if(galleryZoomPending&&DeferGalleryImage(view,LoadThumbnail)){pending?.Cancel();return;}
             if(!images.ContainsKey(key)&&DeferGalleryImage(view,LoadThumbnail))return;
-            pending?.Cancel();using var cts=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);pending=cts;pendingDecode=decode;
+            pending?.Cancel();using var cts=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);pending=cts;pendingDecode=decode;pendingPolicy=policy;
             try{
                 if(!images.TryGetValue(key,out var bitmap)){
+                    using var holds=new ThumbnailReadLeases();
                     await imageSlots.WaitAsync(cts.Token);
-                    try{bitmap=await session.ThumbnailAsync(clip.Id,decode,cts.Token);}
-                    finally{imageSlots.Release();}
-                    if(bitmap!=null&&!cts.IsCancellationRequested&&!closed){images[key]=bitmap;imageLru.Remove(key);imageLru.AddLast(key);while(imageLru.Count>64){images.Remove(imageLru.First!.Value);imageLru.RemoveFirst();}}
-                }else{imageLru.Remove(key);imageLru.AddLast(key);}
-                if(bitmap!=null&&view.IsLoaded&&!cts.IsCancellationRequested&&!closed){loadedDecode=decode;view.Fill=new ImageBrush(bitmap){Stretch=Stretch.UniformToFill};decoded?.Invoke(bitmap);}
+                    holds.Add(()=>imageSlots.Release());
+                    cts.Token.ThrowIfCancellationRequested();
+                    bitmap=await session.ThumbnailAsync(clip.Id,decode,cts.Token,leases:holds);
+                    if(bitmap!=null&&!cts.IsCancellationRequested&&Current()){images[key]=bitmap;imageLru.Remove(key);imageLru.AddLast(key);while(imageLru.Count>64){images.Remove(imageLru.First!.Value);imageLru.RemoveFirst();}}
+                }else if(imageLru.Find(key) is {} hit){imageLru.Remove(hit);imageLru.AddLast(hit);}
+                if(bitmap!=null&&view.IsLoaded&&!cts.IsCancellationRequested&&Current()){loadedDecode=decode;loadedPolicy=policy;view.Fill=new ImageBrush(bitmap){Stretch=Stretch.UniformToFill};decoded?.Invoke(bitmap);}
             }catch(OperationCanceledException){}catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Native thumbnail unavailable",ex);}
             finally{if(ReferenceEquals(pending,cts))pending=null;}
         }

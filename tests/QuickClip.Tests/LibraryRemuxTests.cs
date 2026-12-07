@@ -32,6 +32,46 @@ public sealed class LibraryRemuxTests(MediaFixture media)
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
 
     [Fact]
+    public async Task Automatic_handoff_refusal_keeps_the_original_explicitly_eligible()
+    {
+        var f = await Fixture();
+        var original = MediaSource.Capture(f.Source);
+        string hash = Hash(f.Source);
+        var before = Assert.Single(await f.Index.ReadGalleryAsync(f.RootId, null));
+        var plan = await f.Index.PlanRemuxAsync(f.Catalog, () => f.Settings, null, default);
+        Assert.Single(plan.Eligible);
+
+        var jobs = new MediaJobs(MediaOwnership.Current, () => 1);
+        var results = new List<LibraryIndex.RemuxResult>();
+        const string refused = "Fixture recorder became busy before replacement.";
+        int claims = 0;
+
+        await foreach (var result in f.Index.RemuxBatchAsync(plan, f.Catalog, () => f.Settings,
+            jobs, default, beginAutomaticCommit: () =>
+            {
+                Interlocked.Increment(ref claims);
+                throw new LibraryConflictException(refused);
+            }))
+            results.Add(result);
+
+        Assert.Equal(1, claims);
+        var failure = Assert.Single(results);
+        Assert.Contains(refused, failure.Error!);
+        Assert.False(failure.IndexChanged);
+        Assert.False(failure.RecoveryPending);
+        Assert.False(File.Exists(Path.ChangeExtension(f.Source, ".mp4")));
+        original.Verify();
+        Assert.Equal(hash, Hash(f.Source));
+
+        var reopened = new LibraryIndex(f.Db);
+        var explicitPlan = await reopened.PlanRemuxAsync(f.Catalog, () => f.Settings, null, default);
+        var eligible = Assert.Single(explicitPlan.Eligible);
+        Assert.Equal(before.Details.IndexId, eligible.ClipId);
+        Assert.Equal(original, eligible.Media.Source);
+        Assert.Equal(hash, eligible.SourceSha256);
+    }
+
+    [Fact]
     public async Task Removed_root_is_not_an_eligibility_or_skipped_recording_and_readding_preserves_identity()
     {
         var f = await Fixture();

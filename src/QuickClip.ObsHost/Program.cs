@@ -128,6 +128,13 @@ internal static unsafe partial class Program
         ("[game-capture: '%s'] init_capture_data failed", "capture-data-failed"),
         ("[game-capture: '%s'] init_shtex_capture: failed to open shared handle", "shared-handle-failed"),
         ("[game-capture: '%s'] capture stopped", "capture-stopped"),
+        ("[game-capture: '%s'] existing hook found, signaling process: %s", "existing-hook"),
+        ("[game-capture: '%s'] using direct hook", "direct-hook"),
+        ("[game-capture: '%s'] using helper (%s hook)", "helper-hook"),
+        ("[game-capture: '%s'] failed to open texture mutexes: %lu", "texture-mutex-failed"),
+        ("load_graphics_offsets: Failed to start '%s'", "offset-helper-start-failed"),
+        ("load_graphics_offsets: Failed to read from '%s'", "offset-helper-read-failed"),
+        ("load_graphics_offsets: Failed to load string", "offset-parse-failed"),
     ];
 
     internal static string? GameHookStageFromFormat(string format)
@@ -142,7 +149,9 @@ internal static unsafe partial class Program
         // OBS uses a static C format for these messages. Ignore all other
         // messages, and emit each code at most once for the one-target host.
         var value = Marshal.PtrToStringUTF8(format);
-        if (value is null || !value.StartsWith("[game-capture: '%s'] ", StringComparison.Ordinal)) return;
+        if (value is null ||
+            (!value.StartsWith("[game-capture: '%s'] ", StringComparison.Ordinal) &&
+             !value.StartsWith("load_graphics_offsets: ", StringComparison.Ordinal))) return;
         for (int i = 0; i < GameHookFormats.Length; i++)
         {
             if (!string.Equals(GameHookFormats[i].Format, value, StringComparison.Ordinal)) continue;
@@ -232,7 +241,8 @@ internal static unsafe partial class Program
     {
         if (!TryParse(args, out string runtime, out string scratch, out int startTimeoutMs, out bool targetControl, out string? stockModule,
             out uint trialWidth, out uint trialHeight, out uint trialFps, out string? trialEvent, out bool layoutProbe,
-            out bool bundledGame, out bool bundledInitProbe, out uint adapter, out bool cursor, out bool limitHookFramerate))
+            out bool bundledGame, out bool bundledInitProbe, out uint adapter, out bool cursor, out bool limitHookFramerate,
+            out bool moduleLocalProbe))
         {
             Emit("failed arguments");
             return BadArguments;
@@ -293,7 +303,7 @@ internal static unsafe partial class Program
         }
         // Held without write or delete sharing until exit, so a verified file cannot be replaced before the loader maps it.
         var locks = new List<FileStream>();
-        using var localLayout = bundledInitProbe || bundledGame ? ObsPrivateInitLayout.PrepareModuleLocal(scratch, runtime) : null;
+        using var localLayout = bundledInitProbe || bundledGame || moduleLocalProbe ? ObsPrivateInitLayout.PrepareModuleLocal(scratch, runtime) : null;
         try
         {
             if (VerifyPins(bin, "", Pinned, locks) is string binFailure)
@@ -340,7 +350,7 @@ internal static unsafe partial class Program
                 Emit("failed no-start");
                 return ProtocolTimeout;
             }
-            using var layout = gameTrial && !bundledGame || layoutProbe ? ObsPrivateInitLayout.Prepare(scratch) : null;
+            using var layout = gameTrial && !bundledGame || layoutProbe && !moduleLocalProbe ? ObsPrivateInitLayout.Prepare(scratch) : null;
             using var trial = gameTrial ? new ObsPrivateGameTrial(trialWidth, trialHeight, trialFps, trialEvent!, adapter, cursor, limitHookFramerate) : null;
             return Host(runtime, bin, data, scratch, targetControl, stockModule, trial, layout, layoutProbe, localLayout: localLayout);
         }
@@ -390,19 +400,26 @@ internal static unsafe partial class Program
         {
             // Real pinned libobs filesystem function; no obs_startup,
             // no module load, no graphics session or target command.
-            layout!.RequireSealed();
+            var probeLayout = layout ?? localLayout!;
+            if (localLayout != null) localLayout.RequireModuleLocal();
+            else probeLayout.RequireSealed();
             var mkdir = (delegate* unmanaged[Cdecl]<IntPtr, int>)NativeLibrary.GetExport(obs, "os_mkdir");
+            // Exercise both branches used by update_info_create: the existing
+            // cache is allowed, but creating its .temp child must fail.
+            int cacheResult = 0;
+            WithUtf8(probeLayout.CachePath.Replace('\\', '/'), path => { cacheResult = mkdir(path); return true; });
             int mkdirResult = 0;
-            WithUtf8(layout.TempPath.Replace('\\', '/'), path => { mkdirResult = mkdir(path); return true; });
-            if (mkdirResult >= 0 || Path.Exists(layout.TempPath) || api.Initialized() ||
+            WithUtf8(probeLayout.TempPath.Replace('\\', '/'), path => { mkdirResult = mkdir(path); return true; });
+            if (cacheResult != 1 || mkdirResult != -1 || Path.Exists(probeLayout.TempPath) || api.Initialized() ||
                 GetModuleHandleW("win-capture.dll") != IntPtr.Zero ||
                 ForeignPinnedModule(bin) is not null)
             {
                 Emit("failed layout-probe");
                 return SourceFailed;
             }
-            layout.RequireSealed();
-            Emit($"layout-probe mkdir={mkdirResult} initialized=False module=none target=none");
+            if (localLayout != null) localLayout.RequireModuleLocal();
+            else probeLayout.RequireSealed();
+            Emit($"{(localLayout != null ? "module-local-layout-probe" : "layout-probe")} mkdir={mkdirResult} initialized=False module=none target=none");
             return Ok;
         }
 
@@ -544,7 +561,8 @@ internal static unsafe partial class Program
 
     private static bool TryParse(string[] args, out string runtime, out string scratch, out int startTimeoutMs, out bool targetControl,
         out string? stockModule, out uint trialWidth, out uint trialHeight, out uint trialFps, out string? trialEvent,
-        out bool layoutProbe, out bool bundledGame, out bool bundledInitProbe, out uint adapter, out bool cursor, out bool limitHookFramerate)
+        out bool layoutProbe, out bool bundledGame, out bool bundledInitProbe, out uint adapter, out bool cursor, out bool limitHookFramerate,
+        out bool moduleLocalProbe)
     {
         runtime = scratch = "";
         startTimeoutMs = 10_000;
@@ -553,6 +571,7 @@ internal static unsafe partial class Program
         trialWidth = trialHeight = trialFps = 0;
         trialEvent = null;
         layoutProbe = false;
+        moduleLocalProbe = false;
         bundledGame = false;
         bundledInitProbe = false;
         adapter = 0;
@@ -578,7 +597,8 @@ internal static unsafe partial class Program
                     limiterSpecified = true; limitHookFramerate = args[i + 1] == "on"; break;
                 case "--bundled-game" when !bundledGame && args[i+1] == "on": bundledGame=true; break;
                 case "--bundled-init-probe" when !bundledInitProbe && args[i+1] == "on": bundledInitProbe=true; break;
-                case "--layout-probe" when !layoutProbe && args[i+1] == "on": layoutProbe=true; break;
+                case "--layout-probe" when !layoutProbe && args[i+1] is "on" or "module-local":
+                    layoutProbe = true; moduleLocalProbe = args[i+1] == "module-local"; break;
                 default: return false;
             }
         }

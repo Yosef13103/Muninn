@@ -130,6 +130,10 @@ internal static class CaptureSourcePolicy
         "Whole-display capture includes other visible content. You can restrict or disable fallback." +
         (windowOptionsAvailable ? "" : " Game-window WGC is unavailable on this Windows build.");
 
+    // The first fallback step Automatic may take after a definite OBS refusal. For an
+    // unsaved choice (null) on a build with game-window WGC that is GameWindow, and a
+    // definite window refusal may then continue to an individually allowed display
+    // (ObsAutomaticAdmission.Start). A saved choice is never widened.
     internal static AutomaticObsFallback ResolveAutomaticObsFallback(AutomaticObsFallback? choice, bool windowAvailable) =>
         choice switch
         {

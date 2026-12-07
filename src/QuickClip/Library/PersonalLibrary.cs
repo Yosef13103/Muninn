@@ -45,15 +45,21 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
     internal Task<bool> RestoreRemuxAsync(Guid operation,CancellationToken token) =>
         OrganizationChangedAsync(_index.Value.RestoreRemuxAsync(operation,()=>AppSettings.Current,token));
 
-    internal async Task<LibraryIndex.RemuxResult?> RemuxFreshRecordingAsync(Recording.ReplaySaveReceipt receipt, CancellationToken token)
+    internal async Task<LibraryIndex.RemuxResult?> RemuxFreshRecordingAsync(
+        Recording.ReplaySaveReceipt receipt, CancellationToken token,
+        Action? beginAutomaticCommit = null)
     {
         if (!Enabled || receipt.PublishedMedia is not { } media || receipt.PublishedDetails is not { } details ||
             !SavedRecordingFolders.Paths.Equals(media.Path, receipt.Path) ||
             details.RecordingSessionId != receipt.SessionId ||
-            !Path.GetExtension(media.Path).Equals(".mkv", StringComparison.OrdinalIgnoreCase)) return null;
-        var result = await _index.Value.RemuxFreshRecordingAsync(media, details, Recording.ReplaySegmentCatalog.Current,
-            () => AppSettings.Current, Media.MediaJobs.Current, token).ConfigureAwait(false);
-        if (result?.IndexChanged == true) Interlocked.Increment(ref _organizationRevision);
+            !Path.GetExtension(media.Path).Equals(".mkv", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var result = await _index.Value.RemuxFreshRecordingAsync(media, details,
+            Recording.ReplaySegmentCatalog.Current, () => AppSettings.Current,
+            Media.MediaJobs.Current, token, beginAutomaticCommit).ConfigureAwait(false);
+        if (result?.IndexChanged == true)
+            Interlocked.Increment(ref _organizationRevision);
         return result;
     }
 

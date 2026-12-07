@@ -12,10 +12,13 @@ internal sealed unsafe class ObsGameScene : IObsTargetCapture
 {
     private readonly IntPtr _obs;
     private readonly Func<bool> _stillAdmitted;
-    private IntPtr _scene, _source;
+    private readonly ObsHookSignals? _signals;
+    private IntPtr _scene, _source, _signalHandler;
+    private GCHandle _signalTarget;
     private bool _attached, _disposed;
 
-    private ObsGameScene(IntPtr obs, Func<bool> stillAdmitted) => (_obs, _stillAdmitted) = (obs, stillAdmitted);
+    private ObsGameScene(IntPtr obs, Func<bool> stillAdmitted, ObsHookSignals? signals) =>
+        (_obs, _stillAdmitted, _signals) = (obs, stillAdmitted, signals);
 
     public bool IsValid => !_disposed && _attached && _stillAdmitted();
     private IntPtr Export(string name) => NativeLibrary.GetExport(_obs, name);
@@ -24,13 +27,14 @@ internal sealed unsafe class ObsGameScene : IObsTargetCapture
     private struct Vec2(float x, float y) { public float X = x, Y = y; }
 
     internal static ObsGameScene Start(IntPtr obs, string selector, uint canvasWidth,
-        uint canvasHeight, Func<bool> stillAdmitted, Func<bool> hookFree, bool cursor, bool limitHookFramerate)
+        uint canvasHeight, Func<bool> stillAdmitted, Func<bool> hookFree, bool cursor, bool limitHookFramerate,
+        ObsHookSignals? signals = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(selector);
         if (canvasWidth == 0 || canvasHeight == 0)
             throw new ArgumentOutOfRangeException(nameof(canvasWidth));
         if (!stillAdmitted()) throw new InvalidOperationException("Target no longer admitted");
-        var capture = new ObsGameScene(obs, stillAdmitted);
+        var capture = new ObsGameScene(obs, stillAdmitted, signals);
         try
         {
             capture.Create(selector, canvasWidth, canvasHeight, stillAdmitted, hookFree, cursor, limitHookFramerate);
@@ -69,6 +73,7 @@ internal sealed unsafe class ObsGameScene : IObsTargetCapture
             if (_source == IntPtr.Zero) throw new InvalidOperationException("OBS game source creation failed");
         }
         finally { ((delegate* unmanaged[Cdecl]<IntPtr, void>)Export("obs_data_release"))(data); }
+        ConnectHookSignals();
 
         WithUtf8("QuickClip game scene", name =>
             _scene = ((delegate* unmanaged[Cdecl]<IntPtr, IntPtr>)Export("obs_scene_create"))(name));
@@ -90,10 +95,67 @@ internal sealed unsafe class ObsGameScene : IObsTargetCapture
     private IntPtr SceneSource() =>
         ((delegate* unmanaged[Cdecl]<IntPtr, IntPtr>)Export("obs_scene_get_source"))(_scene);
 
+    // Pinned 33.0.3 game_capture_create registers "hooked" and "unhooked" on the
+    // source's own signal handler. Connected before the source is shown, so no
+    // hook epoch can be missed; never global and never altering the hook.
+    private void ConnectHookSignals()
+    {
+        if (_signals is null) return;
+        _signalHandler = ((delegate* unmanaged[Cdecl]<IntPtr, IntPtr>)Export("obs_source_get_signal_handler"))(_source);
+        if (_signalHandler == IntPtr.Zero) throw new InvalidOperationException("OBS game source signals unavailable");
+        _signalTarget = GCHandle.Alloc(_signals);
+        IntPtr param = GCHandle.ToIntPtr(_signalTarget);
+        HookSignal("signal_handler_connect", "unhooked", &OnUnhookedSignal, param);
+        HookSignal("signal_handler_connect", "hooked", &OnHookedSignal, param);
+    }
+
+    // signal_handler_disconnect takes the signal's mutex, which signal_handler_signal
+    // holds while invoking callbacks: after it returns no callback is running.
+    private void DisconnectHookSignals()
+    {
+        if (_signalHandler == IntPtr.Zero || !_signalTarget.IsAllocated) return;
+        IntPtr param = GCHandle.ToIntPtr(_signalTarget);
+        try
+        {
+            HookSignal("signal_handler_disconnect", "unhooked", &OnUnhookedSignal, param);
+            HookSignal("signal_handler_disconnect", "hooked", &OnHookedSignal, param);
+        }
+        finally
+        {
+            _signalHandler = IntPtr.Zero;
+            _signalTarget.Free();
+        }
+    }
+
+    private void HookSignal(string export, string signal, delegate* unmanaged[Cdecl]<IntPtr, IntPtr, void> callback, IntPtr param)
+    {
+        var function = (delegate* unmanaged[Cdecl]<IntPtr, IntPtr, delegate* unmanaged[Cdecl]<IntPtr, IntPtr, void>, IntPtr, void>)
+            Export(export);
+        IntPtr name = Marshal.StringToCoTaskMemUTF8(signal);
+        try { function(_signalHandler, name, callback, param); }
+        finally { Marshal.FreeCoTaskMem(name); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static void OnUnhookedSignal(IntPtr data, IntPtr calldata)
+    {
+        try { (GCHandle.FromIntPtr(data).Target as ObsHookSignals)?.Unhooked(); }
+        catch { /* Never unwind into libobs. The epoch stays unproven only by its own state. */ }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static void OnHookedSignal(IntPtr data, IntPtr calldata)
+    {
+        try { (GCHandle.FromIntPtr(data).Target as ObsHookSignals)?.Hooked(); }
+        catch { /* Never unwind into libobs. */ }
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        // Before detaching: teardown's own stop_capture must not reach the epoch.
+        DisconnectHookSignals();
         if (_attached)
             ((delegate* unmanaged[Cdecl]<uint, IntPtr, void>)Export("obs_set_output_source"))(0, IntPtr.Zero);
         if (_source != IntPtr.Zero)
@@ -118,4 +180,12 @@ internal sealed unsafe class ObsGameScene : IObsTargetCapture
         try { action(p); }
         finally { Marshal.FreeCoTaskMem(p); }
     }
+}
+
+// Receiver for one game source's "unhooked"/"hooked" signals (OBS graphics
+// thread). Records the hook epoch only; no logging, I/O or window walks.
+internal sealed class ObsHookSignals(ObsHookEpoch epoch, ObsHookTarget hook)
+{
+    internal void Unhooked() => epoch.Unhooked(hook.PeekMap());
+    internal void Hooked() => epoch.Hooked();
 }

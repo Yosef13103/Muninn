@@ -81,10 +81,11 @@ public partial class NativeWindow
     private bool ResizeGalleryRows(int columns,double target)
     {
         if(GalleryList.ItemsSource is not IEnumerable<NativeGalleryRow> source)return false;
-        var rows=source.ToArray();
-        if(rows.Length==0||rows.Any(row=>row.Columns!=columns||row.Kind is not ("cards" or "heading")))return false;
+        var rows=source as IList<NativeGalleryRow>??source.ToArray();
+        if(rows.Count==0||rows.Any(row=>row.Columns!=columns||row.Kind is not ("cards" or "heading")))return false;
         foreach(var row in rows)
         {
+            if(row.Width.Equals(target))continue;
             double height=row.Kind=="cards"?target*9/16+(row.Height-row.Width*9/16):row.Height;
             row.Resize(target,height);
         }

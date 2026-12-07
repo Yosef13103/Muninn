@@ -7,10 +7,10 @@ namespace QuickClip.NativeUi;
 internal sealed class GalleryHoverLifetime<T>(Dispatcher dispatcher, CancellationToken lifetime,
     Func<T,CancellationToken,Task> render, Action<T> retire, Action<Exception> failure) where T:class
 {
-    private sealed class Entry(T value,CancellationTokenSource cancellation)
+    private sealed class Entry(T value)
     {
         internal readonly T Value=value;
-        internal readonly CancellationTokenSource Cancellation=cancellation;
+        internal CancellationTokenSource? Cancellation;
         internal readonly long Due=Environment.TickCount64+500;
     }
 
@@ -25,7 +25,7 @@ internal sealed class GalleryHoverLifetime<T>(Dispatcher dispatcher, Cancellatio
         dispatcher.VerifyAccess();
         Stop();
         if(lifetime.IsCancellationRequested)return;
-        current=new(value,CancellationTokenSource.CreateLinkedTokenSource(lifetime));
+        current=new(value);
         if(Drain.IsCompleted)Drain=PumpAsync();
     }
 
@@ -35,11 +35,7 @@ internal sealed class GalleryHoverLifetime<T>(Dispatcher dispatcher, Cancellatio
         if(current is not {} old)return;
         current=null;
         try{retire(old.Value);}
-        finally
-        {
-            try{old.Cancellation.Cancel();}
-            finally{if(!ReferenceEquals(old,running))old.Cancellation.Dispose();}
-        }
+        finally{old.Cancellation?.Cancel();}
     }
 
     private async Task PumpAsync()
@@ -48,8 +44,12 @@ internal sealed class GalleryHoverLifetime<T>(Dispatcher dispatcher, Cancellatio
         await Dispatcher.Yield(DispatcherPriority.Background);
         while(current is {} entry)
         {
+            // Pending entries do not need a linked token until the decoder pump
+            // owns them. Preserve the original dwell deadline across teardown.
+            using var cancellation=CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+            entry.Cancellation=cancellation;
             running=entry;
-            var token=entry.Cancellation.Token;
+            var token=cancellation.Token;
             try
             {
                 long remaining=entry.Due-Environment.TickCount64;
@@ -65,7 +65,7 @@ internal sealed class GalleryHoverLifetime<T>(Dispatcher dispatcher, Cancellatio
                 {
                     if(ReferenceEquals(current,entry)){current=null;retire(entry.Value);}
                 }
-                finally{running=null;entry.Cancellation.Dispose();}
+                finally{entry.Cancellation=null;running=null;}
             }
         }
     }

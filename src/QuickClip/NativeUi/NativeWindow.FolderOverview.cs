@@ -23,9 +23,9 @@ public partial class NativeWindow
         {
             var game=games[i];double size=games.Length==1?16:13;
             var host=new Border{Width=size,Height=size,CornerRadius=new CornerRadius(3),
-                HorizontalAlignment=i==0?HorizontalAlignment.Left:HorizontalAlignment.Right,
-                VerticalAlignment=i==0?VerticalAlignment.Top:VerticalAlignment.Bottom,
-                Child=Glyph(fallback,size,"Fg2"),ClipToBounds=true};
+                HorizontalAlignment=games.Length==1?HorizontalAlignment.Center:i==0?HorizontalAlignment.Left:HorizontalAlignment.Right,
+                VerticalAlignment=games.Length==1?VerticalAlignment.Center:i==0?VerticalAlignment.Top:VerticalAlignment.Bottom,
+                Child=Glyph(GalleryIdentityGlyph(game.Name,game.Id,fallback),size,"Fg2"),ClipToBounds=true};
             Res(host,Border.BackgroundProperty,"Sunken");
             panel.Children.Add(host);
             AttachGalleryGameArtwork(host,game.Name,game.Id);
@@ -85,7 +85,7 @@ public partial class NativeWindow
             foreach(var game in folder.Games)
             {
                 string key=game.Id==null?"game-legacy":"game-id",value=game.Id??game.Name;
-                var button=Btn(game.Name,()=>SelectFilter(key,value,game.Name),"pad","GhostButton",28,"FolderIdentity:"+value);
+                var button=Btn(game.Name,()=>SelectFilter(key,value,game.Name),GalleryIdentityGlyph(game.Name,game.Id,"pad"),"GhostButton",28,"FolderIdentity:"+value);
                 button.ToolTip="Open this capture identity across all folders, including its library labels.";
                 Append(identities,button,6);
             }

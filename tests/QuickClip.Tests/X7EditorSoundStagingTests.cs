@@ -209,11 +209,22 @@ public sealed class X7EditorSoundStagingTests(MediaFixture media)
         {rect=default;return false;}
     }
 
+    [Theory]
+    [InlineData("quiet-1",false)]
+    [InlineData("quiet-2",false)]
+    [InlineData("contention-1",true)]
+    [InlineData("contention-2",true)]
+    public Task Dense_mixed_preview_and_export_preserve_signal_through_existing_limiter(string mode,bool contend)
+        => MeasurePreviewAsync(mode,contend,replay:false);
+
     [Fact]
-    public async Task Dense_mixed_preview_and_export_preserve_signal_through_existing_limiter()
+    public Task Pcm_output_appends_replayed_samples_after_a_verified_seek()
+        => MeasurePreviewAsync("late-seek",false,replay:true);
+
+    private async Task MeasurePreviewAsync(string mode,bool contend,bool replay)
     {
         const int duration=6;
-        string folder=media.Out("x7-player-parity");Directory.CreateDirectory(folder);
+        string folder=media.Out("x7-player-parity-"+mode);Directory.CreateDirectory(folder);
         string video=Path.Combine(folder,"video.mkv"),a=Path.Combine(folder,"first.wav"),b=Path.Combine(folder,"second.wav");
         await MediaFixture.Run(["-f","lavfi","-i","color=c=black:s=160x90:r=25","-f","lavfi","-i",
             "aevalsrc=0.04*sin(2*PI*300*t)|0.04*sin(2*PI*300*t):s=48000","-t","6","-c:v","libx264",
@@ -234,17 +245,48 @@ public sealed class X7EditorSoundStagingTests(MediaFixture media)
         var plan=EditorExportService.Plan(info,new ClipDetails(DateTimeOffset.UtcNow,"X7 generated"),selection,output,verified);
         await ExportRunner.RunAsync(ExportBuilder.BuildArgs(plan),output,plan.Duration,new Progress<double>(),default);
         string preview=Path.Combine(folder,"preview.wav");
+        var timing=new System.Collections.Concurrent.ConcurrentQueue<object>();
+        var clock=Stopwatch.StartNew();
+        long seekEvents=0,restartEvents=0,restartedSeek=-1;
+        double? replayPrefixPts=null,replayPosition=null;
+        string? mpvVersion=null;
+        using var loadCancellation=new CancellationTokenSource();
+        var loadWorkers=contend?Enumerable.Range(0,4).Select(_=>Task.Factory.StartNew(()=>{
+            while(!loadCancellation.IsCancellationRequested)Thread.SpinWait(10000);
+        },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default)).ToArray():Array.Empty<Task>();
+        try{
         using(var stage=await EditorSound.PreparePreviewAsync(selection.WithSounds(sounds.Where(s=>!s.Muted)),duration,folder,default))
         {
-            var engine=new QuickClip.Web.MpvPlaybackEngine(new QuickClip.Mpv.MpvPlayer(IntPtr.Zero,new Dictionary<string,string>{
+            var player=new QuickClip.Mpv.MpvPlayer(IntPtr.Zero,new Dictionary<string,string>{
                 ["vo"]="null",["hwdec"]="no",["force-window"]="no",["ao"]="pcm",
                 ["ao-pcm-file"]=preview,["ao-pcm-waveheader"]="yes",["keep-open"]="yes"
-            }));
+            });
+            player.EventReceived+=(id,error)=>{
+                if(id==QuickClip.Mpv.MpvEventId.Seek)Interlocked.Increment(ref seekEvents);
+                if(id==QuickClip.Mpv.MpvEventId.PlaybackRestart)
+                {
+                    Interlocked.Exchange(ref restartedSeek,Interlocked.Read(ref seekEvents));
+                    Interlocked.Increment(ref restartEvents);
+                }
+                if(id is QuickClip.Mpv.MpvEventId.Seek or QuickClip.Mpv.MpvEventId.PlaybackRestart or QuickClip.Mpv.MpvEventId.StartFile or QuickClip.Mpv.MpvEventId.FileLoaded or QuickClip.Mpv.MpvEventId.EndFile)
+                    timing.Enqueue(new{ms=clock.Elapsed.TotalMilliseconds,eventName=id.ToString(),error});
+            };
+            var engine=new QuickClip.Web.MpvPlaybackEngine(player);
+            mpvVersion=engine.Get("mpv-version");
             var callbacks=new System.Collections.Concurrent.ConcurrentQueue<Action>();
             using(var controller=new QuickClip.Web.PlaybackController(()=>engine,(_,_)=>Task.FromResult(
                 new QuickClip.Web.PlaybackSource(video,null,null,QuickClip.Web.PlaybackAudioPlan.FromMedia(info))),
                 new QuickClip.Web.NativeSurfaceState(),new NoSurface(),callbacks.Enqueue))
             {
+                void Snapshot(string phase)
+                {
+                    long bytes=-1;
+                    try{if(File.Exists(preview))bytes=new FileInfo(preview).Length;}catch(IOException){}
+                    timing.Enqueue(new{ms=clock.Elapsed.TotalMilliseconds,phase,bytes,seekEvents=Interlocked.Read(ref seekEvents),
+                        restartEvents=Interlocked.Read(ref restartEvents),restartedSeek=Interlocked.Read(ref restartedSeek),position=engine.Get("time-pos"),seeking=engine.Get("seeking"),
+                        paused=engine.Get("pause"),audioPts=engine.Get("audio-pts"),eof=engine.Get("eof-reached"),
+                        ao=engine.Get("current-ao"),format=engine.Get("audio-out-params/format")});
+                }
                 async Task Until(Func<bool> predicate)
                 {
                     var deadline=DateTime.UtcNow.AddSeconds(20);
@@ -253,12 +295,78 @@ public sealed class X7EditorSoundStagingTests(MediaFixture media)
                 }
                 await controller.OpenAsync("fixture",default);
                 await Until(()=>controller.State("fixture").Status==QuickClip.Web.PlaybackStateDto.Ready);
+                double ReadClock(string property)
+                {
+                    Assert.True(double.TryParse(engine.Get(property),System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture,out var value),$"Missing {property}");
+                    Assert.True(double.IsFinite(value));
+                    return value;
+                }
+                void AssertPausedZero(long previousSeek,long previousRestart)
+                {
+                    // RestoreRoutingPosition waits for a new native Seek and its
+                    // corresponding PlaybackRestart, then verifies position on
+                    // the same paused entry. Independently observe those events.
+                    Assert.True(Interlocked.Read(ref seekEvents)>previousSeek);
+                    Assert.True(Interlocked.Read(ref restartEvents)>previousRestart);
+                    Assert.Equal(Interlocked.Read(ref seekEvents),Interlocked.Read(ref restartedSeek));
+                    Assert.Equal("yes",engine.Get("pause"));
+                    Assert.Equal("no",engine.Get("seeking"));
+                    Assert.Equal("no",engine.Get("eof-reached"));
+                    Assert.Equal(0,ReadClock("time-pos"));
+                    Assert.Equal(0,ReadClock("audio-pts"));
+                }
+                Snapshot("ready");
+                Assert.Equal("yes",engine.Get("pause"));
+                Assert.Equal(0,ReadClock("time-pos"));
+                long beforeSeek=Interlocked.Read(ref seekEvents),beforeRestart=Interlocked.Read(ref restartEvents);
                 controller.ApplyEdit("fixture",selection.WithSounds(sounds.Where(s=>!s.Muted)),constrainRanges:false,preparedSoundPath:stage.Path);
-                controller.Command(new("fixture",QuickClip.Web.PlaybackAction.Seek,0));
-                await Until(()=>engine.Get("seeking")=="no");
+                Snapshot("after-edit");
+                AssertPausedZero(beforeSeek,beforeRestart);
+                // ApplyEdit has already completed its paused, verified restore
+                // to zero. Do not enqueue another asynchronous seek immediately
+                // before Play: PCM AO appends buffers and cannot undo writes.
+                Assert.True(!File.Exists(preview)||new FileInfo(preview).Length<=68,"PCM written before Play");
+                long settledSeek=Interlocked.Read(ref seekEvents);
                 controller.Command(new("fixture",QuickClip.Web.PlaybackAction.Play,null));
-                await Until(()=>engine.Get("eof-reached")=="yes");
+                Snapshot("play-returned");
+                if(replay)
+                {
+                    // Deliberately seek AFTER the PCM driver has written its
+                    // initial output buffer, while the video clock can still
+                    // be near zero. This is a separate positive control, not
+                    // an uninterrupted preview/export parity measurement.
+                    await Until(()=>double.TryParse(engine.Get("audio-pts"),System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture,out var at)&&at>=1);
+                    controller.Command(new("fixture",QuickClip.Web.PlaybackAction.Pause,null));
+                    replayPrefixPts=ReadClock("audio-pts");
+                    replayPosition=ReadClock("time-pos");
+                    Snapshot("control-paused-prefix");
+                    beforeSeek=Interlocked.Read(ref seekEvents);beforeRestart=Interlocked.Read(ref restartEvents);
+                    Assert.True(engine.RestoreRoutingPosition(0));
+                    Snapshot("control-verified-seek-zero");
+                    AssertPausedZero(beforeSeek,beforeRestart);
+                    settledSeek=Interlocked.Read(ref seekEvents);
+                    controller.Command(new("fixture",QuickClip.Web.PlaybackAction.Play,null));
+                    Snapshot("control-replay-returned");
+                }
+                long last=0;
+                await Until(()=>{
+                    if(clock.ElapsedMilliseconds-last>=100){last=clock.ElapsedMilliseconds;Snapshot("playing");}
+                    return engine.Get("eof-reached")=="yes";
+                });
+                Snapshot("eof");
+                Assert.Equal(settledSeek,Interlocked.Read(ref seekEvents));
+                Assert.Equal(6,ReadClock("time-pos"));
             }
+        }
+        }finally{
+            loadCancellation.Cancel();await Task.WhenAll(loadWorkers);
+            Report("x9-timing-"+mode,new{mode,mpvVersion,contend,replay,replayPrefixPts,replayPosition,timing=timing.ToArray()});
+            // Preserve generated PCM even when an assertion fails. Collection
+            // fixture teardown removes the original scratch media.
+            if(File.Exists(preview))File.Copy(preview,Path.Combine(Path.GetTempPath(),"x9-preview-"+mode+".wav"),true);
+            File.Copy(output,Path.Combine(Path.GetTempPath(),"x9-export-"+mode+".wav"),true);
         }
         var previewInfo=await MediaInfo.ProbeAsync(preview,localOnly:true);
         var exportInfo=await MediaInfo.ProbeAsync(output,localOnly:true);
@@ -273,16 +381,38 @@ public sealed class X7EditorSoundStagingTests(MediaFixture media)
                 bands.Add(new(at,hz,pv,ex,pv-ex));
             }
         double previewPeak=pp.Max(x=>Math.Abs(x)),exportPeak=ep.Max(x=>Math.Abs(x));
-        Report("x7-player-parity",new{previewDuration=previewInfo.Duration,exportDuration=exportInfo.Duration,previewPeak,exportPeak,bands,hashVideo,hashA,hashB});
-        Assert.InRange(previewInfo.Duration,5.9,6.1);
+        int extraSamples=pp.Length-ep.Length;
+        bool exactUninterrupted=pp.AsSpan().SequenceEqual(ep);
+        bool exactReplayPrefix=replay&&extraSamples>0&&extraSamples<=ep.Length&&
+            pp.AsSpan(0,extraSamples).SequenceEqual(ep.AsSpan(0,extraSamples));
+        bool exactReplaySuffix=replay&&extraSamples>0&&pp.AsSpan(extraSamples).SequenceEqual(ep);
+        Report("x9-parity-"+mode,new{previewDuration=previewInfo.Duration,exportDuration=exportInfo.Duration,previewPeak,exportPeak,
+            previewFrames=pp.Length/Channels,exportFrames=ep.Length/Channels,extraFrames=extraSamples/Channels,
+            exactUninterrupted,exactReplayPrefix,exactReplaySuffix,replayPrefixPts,replayPosition,bands,hashVideo,hashA,hashB});
         Assert.InRange(exportInfo.Duration,5.99,6.01);
+        Assert.Equal(duration*Rate*Channels,ep.Length);
         Assert.InRange(previewPeak,.94,.97);Assert.InRange(exportPeak,.94,.97);
-        // Compare stable window levels; mpv's decoder startup and PCM AO are
-        // not required to produce the same packet/sample offsets as FFmpeg.
-        foreach(var band in bands)
+        if(replay)
         {
-            if(band.Export>-60)Assert.InRange(band.Delta,-1,1);
-            else Assert.True(band.Preview<-55);
+            Assert.True(extraSamples>0&&extraSamples%Channels==0);
+            Assert.InRange(extraSamples/(double)(Channels*Rate),1,duration-.1);
+            Assert.NotNull(replayPrefixPts);
+            Assert.InRange(Math.Abs(extraSamples/(double)(Channels*Rate)-replayPrefixPts!.Value),0,1.0/Rate);
+            Assert.True(exactReplayPrefix,"PCM AO must retain the already written signal prefix.");
+            Assert.True(exactReplaySuffix,"The prefix must be followed by a complete replay from zero.");
+        }
+        else
+        {
+            // Full uninterrupted output, never cropped or shifted. Keep the
+            // original duration and band gates and verify every decoded sample.
+            Assert.InRange(previewInfo.Duration,5.9,6.1);
+            Assert.Equal(ep.Length,pp.Length);
+            foreach(var band in bands)
+            {
+                if(band.Export>-60)Assert.InRange(band.Delta,-1,1);
+                else Assert.True(band.Preview<-55);
+            }
+            Assert.True(exactUninterrupted,"Uninterrupted PCM differs from the lossless export.");
         }
         Assert.Equal(hashVideo,Hash(video));Assert.Equal(hashA,Hash(a));Assert.Equal(hashB,Hash(b));
     }

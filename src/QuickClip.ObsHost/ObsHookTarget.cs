@@ -10,7 +10,9 @@ namespace QuickClip.ObsHost;
 internal sealed class ObsHookTarget(ObsGameTarget target) : IDisposable
 {
     private readonly string _pid = target.Pid.ToString(CultureInfo.InvariantCulture);
+    private readonly Lock _open = new();
     private MemoryMappedViewAccessor? _info;
+    private bool _disposed;
 
     // OBS creates this mutex while acquiring or holding a game. An access error
     // other than a missing object also means it is unsafe to start another source.
@@ -20,25 +22,66 @@ internal sealed class ObsHookTarget(ObsGameTarget target) : IDisposable
         return existing.IsInvalid && Marshal.GetLastPInvokeError() == 2;
     }
 
-    // graphics-hook-info.h: type at byte 8, HWND at byte 12, map ID at byte 40.
-    // The pointer-sized Win32 HWND is transported as a uint32_t by the hook.
-    internal uint VerifyGpuSurface()
+    // The target's hook only (re)initializes while an OBS keepalive for its PID exists.
+    internal bool KeepAliveExists() => !IsFree();
+
+    // Lazily opened read-only view of the target PID's stock hook_info. Shared by
+    // the OBS graphics thread (per publication) and the host control thread (proofs).
+    private MemoryMappedViewAccessor? View()
     {
-        if (_info == null)
+        var info = Volatile.Read(ref _info);
+        if (info is not null) return info;
+        lock (_open)
         {
-            using var map = MemoryMappedFile.OpenExisting("CaptureHook_HookInfo" + _pid, MemoryMappedFileRights.Read);
-            _info = map.CreateViewAccessor(0, 64, MemoryMappedFileAccess.Read);
+            if (_disposed) return null;
+            if (_info is null)
+            {
+                try
+                {
+                    using var map = MemoryMappedFile.OpenExisting("CaptureHook_HookInfo" + _pid, MemoryMappedFileRights.Read);
+                    Volatile.Write(ref _info, map.CreateViewAccessor(0, 64, MemoryMappedFileAccess.Read));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+            }
+            return _info;
         }
-        uint id = _info.ReadUInt32(40);
-        if (id == 0 || _info.ReadUInt32(8) != 1 || !OwnsSurface(_info.ReadUInt32(12)))
-            throw new IOException("OBS did not identify the authorized game GPU surface.");
-        return id;
+    }
+
+    // graphics-hook-info.h (pinned 33.0.3, pack 8): type at byte 8, HWND at 12,
+    // cx at 20, cy at 24, map ID at 40. The pointer-sized Win32 HWND is
+    // transported as a uint32_t by the hook. Cached view reads only; no window
+    // enumeration. Null: unmapped, no map, not a shared texture, or presented by
+    // a window other than the authorized one (or its same-process child).
+    internal ObsHookSurface? TryReadSurface()
+    {
+        try
+        {
+            if (View() is not { } info) return null;
+            uint id = info.ReadUInt32(40);
+            if (id == 0 || info.ReadUInt32(8) != 1 || !OwnsSurface(info.ReadUInt32(12))) return null;
+            return new ObsHookSurface(id, info.ReadUInt32(20), info.ReadUInt32(24));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    // The target's current map ID regardless of surface type; 0 when unmapped.
+    // Baseline before the scene is attached and the value at each "unhooked".
+    internal uint PeekMap()
+    {
+        try { return View()?.ReadUInt32(40) ?? 0; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or InvalidOperationException)
+        {
+            return 0;
+        }
     }
 
     // Pinned graphics-hook-info.h, pack(8): frame_interval at byte 56.
     // Sample once, after the first verified real GPU frame. This is a config
     // readback, not actual game/render/encoder FPS, and is not authorization.
-    internal long? ReadFrameIntervalNs() => ReadFrameIntervalNs(_info);
+    internal long? ReadFrameIntervalNs() => ReadFrameIntervalNs(Volatile.Read(ref _info));
 
     internal static long? ReadFrameIntervalNs(MemoryMappedViewAccessor? info)
     {
@@ -64,7 +107,15 @@ internal sealed class ObsHookTarget(ObsGameTarget target) : IDisposable
             pid == target.Pid && GetAncestor(surface, 2) == (nint)target.Hwnd;
     }
 
-    public void Dispose() => _info?.Dispose();
+    // Called after the render callback and hook signals are disconnected.
+    public void Dispose()
+    {
+        lock (_open)
+        {
+            _disposed = true;
+            _info?.Dispose();
+        }
+    }
 
     [DllImport("kernel32.dll", EntryPoint = "OpenMutexW", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeWaitHandle OpenMutex(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, string name);

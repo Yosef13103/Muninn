@@ -1,10 +1,18 @@
 using System.Runtime.InteropServices;
+using System.Diagnostics;
+using QuickClip.Recording.Obs;
 
 namespace QuickClip.ObsHost;
 
 // GPU-only handoff: OBS renders the game scene, our existing native engine owns
 // encoding, audio, replay retention and muxing. One keyed BGRA slot, never waits
 // for the consumer and never reads gameplay pixels back to the CPU.
+//
+// Work placement (QuickClip donor): the render callback only reads the shared
+// revocation event, the hook epoch and the cached target hook_info view. The
+// exact selector, title-collision walk, process/thread opens and lifetime checks
+// run on the host's 250 ms control poll, the window destroy watch and the
+// hook-signal proof (ObsHookEpoch), never on the OBS graphics thread.
 internal sealed unsafe class ObsSharedFrame : IDisposable
 {
     private readonly IntPtr _obs;
@@ -12,12 +20,14 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
     private readonly IntPtr _hwnd;
     private readonly ObsSceneNtPublisher? _nt;
     private readonly ObsHookTarget? _hook;
+    private readonly ObsHookEpoch? _epoch;
     private readonly EventWaitHandle? _revoked;
+    private readonly ObsProducerPacing? _pacing;
+    private readonly Action<string>? _emitPacing;
     private readonly TaskCompletionSource<bool> _firstGameFrame = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly delegate* unmanaged[Cdecl]<IntPtr, IntPtr> _textureObject;
     private ObsGamePlaceholder? _placeholder;
-    private bool _hadGameFrame;
-    private long _gameSignalAt;
+    private volatile bool _hadGameFrame;
     private readonly uint _width, _height;
     private IntPtr _texture, _render, _callbackParam;
     private GCHandle _self;
@@ -25,7 +35,8 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
     private volatile bool _failed;
     // Fixed startup-stage codes only; never export target metadata or pixels.
     private int _startupStage;
-    private enum FrameStage { NoCallback, AdmissionLost, Minimized, SourceSizeZero, MainTextureMissing, WrongCanvas, CopyFailed, Published }
+    private enum FrameStage { NoCallback, AdmissionLost, Minimized, SourceSizeZero, MainTextureMissing, WrongCanvas, CopyFailed, Published, HookUnproven }
+    private enum Publication { Failed, Skipped, Published }
     private void StartupStage(FrameStage stage)
     {
         if (!_hadGameFrame) Volatile.Write(ref _startupStage, (int)stage);
@@ -39,6 +50,7 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
         FrameStage.WrongCanvas => "wrong-canvas",
         FrameStage.CopyFailed => "copy-failed",
         FrameStage.Published => "published",
+        FrameStage.HookUnproven => "hook-unproven",
         _ => "no-callback",
     };
     internal uint Handle { get; private set; }
@@ -65,11 +77,17 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
     private IntPtr Export(string name) => NativeLibrary.GetExport(_obs, name);
 
     internal ObsSharedFrame(IntPtr obs, ObsGameScene scene, uint width, uint height, IntPtr hwnd,
-        ObsSceneNtPublisher? nt = null, ObsHookTarget? hook = null, EventWaitHandle? revoked = null)
+        ObsSceneNtPublisher? nt = null, ObsHookTarget? hook = null, EventWaitHandle? revoked = null,
+        Action<string>? emitPacing = null, ObsHookEpoch? epoch = null)
     {
         (_obs, _scene, _width, _height, _hwnd, _nt) = (obs, scene, width, height, hwnd, nt);
+        // A hook surface without its epoch could not detect a title re-search.
+        if (hook is not null && epoch is null) throw new ArgumentNullException(nameof(epoch));
         _hook = hook;
+        _epoch = epoch;
         _revoked = revoked;
+        _emitPacing = emitPacing;
+        _pacing = emitPacing is null ? null : new ObsProducerPacing();
         if (nt is not null) _textureObject = (delegate* unmanaged[Cdecl]<IntPtr, IntPtr>)Export("gs_texture_get_obj");
         _mainTexture = (delegate* unmanaged[Cdecl]<IntPtr>)Export("obs_get_main_texture");
         _format = (delegate* unmanaged[Cdecl]<IntPtr,int>)Export("gs_texture_get_color_format");
@@ -117,8 +135,11 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
     private static void OnRendered(IntPtr param)
     {
         var self = (ObsSharedFrame)GCHandle.FromIntPtr(param).Target!;
+        var pacing = self._pacing;
+        long begin = pacing is null ? 0 : Stopwatch.GetTimestamp();
         try { self.Publish(); }
         catch { self.Fail(); }
+        finally { if (pacing is not null) pacing.Callback(Stopwatch.GetTimestamp()-begin); }
     }
 
     internal bool WaitForGameFrame(TimeSpan timeout) =>
@@ -132,10 +153,30 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
         _nt?.Fail();
     }
 
+    // Shared revocation event: set by the owner (master off/stop), the host
+    // control poll (Lease.Dispose) or Fail. One zero-time wait per callback.
+    private bool Revoked() => _revoked?.WaitOne(0) == true;
+
+    // Host control thread (ObsTargetControl.Poll, 250 ms) right after the exact
+    // selector and target lifetime were verified by ObsGameScene.IsValid.
+    // Proves a pending re-hook; false only when it cannot be the authorized target.
+    internal bool HookCurrent()
+    {
+        if (_hook is null || _epoch is null || _epoch.RealAllowed) return true;
+        var (width, height) = _scene.Size;
+        return _epoch.Prove(_hook.TryReadSurface(), _hook.KeepAliveExists(), width, height) != ObsHookProof.Refused;
+    }
+
     private void Publish()
     {
         if (_failed || _disposed) return;
-        if (!_scene.IsValid) { StartupStage(FrameStage.AdmissionLost); Fail(); return; }
+        long gateStart = _pacing is null ? 0 : Stopwatch.GetTimestamp();
+        bool revoked = Revoked();
+        // After an "unhooked" signal real frames wait for the control thread's proof
+        // that the re-hook belongs to the authorized target (never a same-title window).
+        bool hookPending = _hadGameFrame && _epoch is { RealAllowed: false };
+        if (_pacing is not null) _pacing.Admission(Stopwatch.GetTimestamp()-gateStart);
+        if (revoked) { StartupStage(FrameStage.AdmissionLost); Fail(); return; }
         bool minimized=IsIconic(_hwnd);
         var main = _mainTexture();
         bool noSize = !minimized && (_scene.Size is (0, _) or (_, 0));
@@ -144,19 +185,45 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
             StartupStage(minimized ? FrameStage.Minimized : noSize ? FrameStage.SourceSizeZero :
                 main == IntPtr.Zero ? FrameStage.MainTextureMissing : FrameStage.CopyFailed);
         // Do not report a successful first hook merely by producing a placeholder.
-        if (placeholder && !_hadGameFrame) return;
-        long now = Environment.TickCount64;
-        if (!placeholder || minimized) _gameSignalAt = now;
-        if (placeholder && !minimized && now - _gameSignalAt >= 5_000) { Fail(); return; }
+        if (placeholder && !_hadGameFrame) { _pacing?.InitialUnavailable(); return; }
+        // Only a deliberately minimized game is shown as a placeholder. A hook that is
+        // unhooked, re-initializing or not yet proven publishes nothing: the consumer
+        // counts honest missed slots (no repeated content reported as unique) and its
+        // bounded stall deadline ends a source that never returns. No replay is
+        // destroyed for a load, alt-tab, fullscreen or swapchain re-creation.
+        if (!minimized && (placeholder || hookPending))
+        {
+            if (hookPending && !placeholder) _pacing?.HookPending(); else _pacing?.Interrupted();
+            return;
+        }
         if (!placeholder && (_texWidth(main) != _width || _texHeight(main) != _height)) { StartupStage(FrameStage.WrongCanvas); Fail(); return; }
+        ObsHookSurface? surface = null;
+        if (!placeholder && _hook is not null)
+        {
+            // Cached view reads only: shared texture, presented by the authorized window.
+            surface = _hook.TryReadSurface();
+            if (!_hadGameFrame)
+            {
+                // First real frame proves its hook epoch: the target's map advanced
+                // since the scene was attached, target keepalive present, sizes agree.
+                // An unverifiable surface is refused at startup, as before.
+                var (sourceWidth, sourceHeight) = _scene.Size;
+                var proof = surface is null ? ObsHookProof.Refused :
+                    _epoch!.Prove(surface, _hook.KeepAliveExists(), sourceWidth, sourceHeight, immediate: true);
+                if (proof == ObsHookProof.Refused) { StartupStage(FrameStage.HookUnproven); Fail(); return; }
+                if (proof == ObsHookProof.Waiting) { _pacing?.HookPending(); return; }
+            }
+            else if (surface is null) { _pacing?.SurfaceRefused(); return; }
+        }
         // Creation holds key zero. Later publications are strictly non-blocking.
-        if (_nt is null && !_first && _acquire(_texture,0,0) != 0) return;
+        if (_nt is null && !_first && _acquire(_texture,0,0) != 0) { _pacing?.SlotUnavailable(); return; }
+        long holdStart = _pacing is null ? 0 : Stopwatch.GetTimestamp();
         _first = false;
-        bool copied = false;
+        var outcome = Publication.Failed;
         long? hookIntervalNs = null;
         try
         {
-            uint map = placeholder ? 0 : _hook?.VerifyGpuSurface() ?? 0;
+            bool copied = false;
             if (!placeholder && _format(main) == 5) { _copy(_texture,main); copied = true; }
             else
             {
@@ -178,29 +245,42 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
                 }
             }
             _flush();
-            if (copied && !_scene.IsValid) copied = false;
-            if (copied && map != 0)
+            // Cheap post-copy checks inside the hold: revocation, and a hook
+            // re-init straddling this copy (map changed) is skipped, not fatal.
+            if (!copied || Revoked()) outcome = Publication.Failed;
+            else if (surface is { } before && (_hook!.TryReadSurface() is not { } after || after.Map != before.Map))
+                outcome = Publication.Skipped;
+            else
             {
-                if (!_hadGameFrame) hookIntervalNs = _hook!.ReadFrameIntervalNs();
-                if (_hook!.VerifyGpuSurface() != map) copied = false;
+                if (surface is not null && !_hadGameFrame) hookIntervalNs = _hook!.ReadFrameIntervalNs();
+                outcome = Publication.Published;
             }
-            if (copied && _nt is not null) copied = _nt.Publish(_textureObject(_texture));
+            if (outcome == Publication.Published && _nt is not null && !_nt.Publish(_textureObject(_texture)))
+                outcome = Publication.Failed;
         }
         catch
         {
-            copied = false;
+            outcome = Publication.Failed;
             throw;
         }
         finally
         {
-            // Do not publish a failed render. Mark the entire lease unusable.
-            if ((_nt is null && _release(_texture,copied?1UL:0UL)!=0) || !copied) Fail();
-            else if (!placeholder && !_hadGameFrame)
+            // Only a published frame releases key 1. A skipped frame returns the
+            // slot to the producer; a failed render marks the entire lease unusable.
+            bool released = _nt is not null || _release(_texture,outcome == Publication.Published?1UL:0UL)==0;
+            if (_pacing is not null) _pacing.Hold(Stopwatch.GetTimestamp()-holdStart);
+            if (!released || outcome == Publication.Failed) { _pacing?.FailedPublication(); Fail(); }
+            else if (outcome == Publication.Skipped) _pacing?.SurfaceRefused();
+            else
             {
-                StartupStage(FrameStage.Published);
-                ObservedHookFrameIntervalNs = hookIntervalNs;
-                _hadGameFrame = true;
-                _firstGameFrame.TrySetResult(true);
+                _pacing?.Published(placeholder);
+                if (!placeholder && !_hadGameFrame)
+                {
+                    StartupStage(FrameStage.Published);
+                    ObservedHookFrameIntervalNs = hookIntervalNs;
+                    _hadGameFrame = true;
+                    _firstGameFrame.TrySetResult(true);
+                }
             }
         }
     }
@@ -222,6 +302,13 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
         {
             ((delegate* unmanaged[Cdecl]<delegate* unmanaged[Cdecl]<IntPtr,void>,IntPtr,void>)Export("obs_remove_main_rendered_callback"))(&OnRendered,_callbackParam);
             _registered=false;
+            // Removal synchronizes with the render callback. Never write per frame.
+            if (_pacing is not null && _emitPacing is not null)
+            {
+                if (_epoch is not null) _pacing.Hooks(_epoch.Unhooks, _epoch.ProvenRehooks);
+                try { _emitPacing(_pacing.Counts()); _emitPacing(_pacing.Timing(Stopwatch.GetTimestamp())); }
+                catch { /* Optional diagnostics must not prevent resource teardown. */ }
+            }
         }
         Graphics(() =>
         {

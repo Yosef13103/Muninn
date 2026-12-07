@@ -6,6 +6,49 @@ namespace QuickClip.Tests;
 public sealed class LibraryGalleryTests
 {
     [Fact]
+    public async Task Empty_gallery_metadata_is_independent_and_populated_values_round_trip()
+    {
+        var scratch=Directory.CreateTempSubdirectory("qc-gallery-metadata-");
+        try
+        {
+            string root=scratch.CreateSubdirectory("clips").FullName;
+            string a=Path.Combine(root,"a.mp4"),b=Path.Combine(root,"b.mp4");
+            File.WriteAllText(a,"fixture");File.WriteAllText(b,"fixture");
+            var index=new LibraryIndex(Path.Combine(scratch.FullName,"library.sqlite3"),null,_=>new ClipHeader(4,null));
+            var id=await index.RegisterRootAsync(root);await index.ReconcileAsync(id);
+            var rows=await index.ReadGalleryAsync(id,null);
+            Assert.Equal(2,rows.Count);
+            Assert.All(rows,row=>
+            {
+                Assert.Empty(row.Details.Tags);Assert.Empty(row.Details.TagDefinitions);
+                Assert.Empty(row.Details.Bookmarks);Assert.Empty(row.Details.TagColors);Assert.Empty(row.ReferenceCollectionIds);
+            });
+            // Empty arrays can be shared, but mutable color dictionaries must remain row-local.
+            Assert.NotSame(rows[0].Details.TagColors,rows[1].Details.TagColors);
+            var colors=Assert.IsType<Dictionary<string,string>>(rows[0].Details.TagColors);colors["fixture-only"]="#123456";
+            Assert.Empty(rows[1].Details.TagColors);colors.Remove("fixture-only");
+            var first=rows.Single(row=>row.Path==a);
+            var session=Guid.NewGuid();
+            var draft=first.Details with
+            {
+                Title="Edited",IsFavorite=true,Tags=["Zulu","Alpha"],
+                Bookmarks=[new(3,"Later"){SessionId=session},new(1,"Earlier"){SessionId=session}]
+            };
+            await index.SaveGalleryDetailsAsync(new ClipAnnotationTarget(a,first.Stamp,first.Details),draft,default);
+            var refreshed=await index.ReadGalleryAsync(id,null);
+            var edited=refreshed.Single(row=>row.Path==a);
+            Assert.Equal("Edited",edited.Details.Title);Assert.True(edited.Details.IsFavorite);
+            Assert.Equal(new[]{"Alpha","Zulu"},edited.Details.Tags);
+            Assert.Equal(new[]{"Earlier","Later"},edited.Details.Bookmarks.Select(m=>m.Label));
+            Assert.All(edited.Details.Bookmarks,m=>Assert.Equal(session,m.SessionId));
+            Assert.Equal(2,edited.Details.TagDefinitions.Length);
+            Assert.Empty(refreshed.Single(row=>row.Path==b).Details.Tags);
+            Assert.Empty(refreshed.Single(row=>row.Path==b).Details.TagColors);
+        }
+        finally{scratch.Delete(true);}
+    }
+
+    [Fact]
     public async Task Warm_gallery_materializes_valid_cached_rows_before_reconciliation()
     {
         var scratch = Directory.CreateTempSubdirectory("qc-warm-gallery-");
