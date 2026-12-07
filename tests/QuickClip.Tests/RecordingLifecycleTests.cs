@@ -48,6 +48,26 @@ public sealed class RecordingLifecycleTests
     }
 
     [Fact]
+    public void Minimized_suspension_stays_latched_when_timeout_changes_until_restore_or_new_owner()
+    {
+        var timer = new MinimizedGameSuspension();
+        var first = Game(1).Owner;
+        var replacement = first with { Started = first.Started + 1 };
+        Assert.False(timer.Observe(first, true, true, 1000, 60));
+        Assert.False(timer.Observe(first, true, true, 2000, 60));
+        Assert.True(timer.Observe(first, true, true, 2000, 1)); // shortening may suspend
+        Assert.True(timer.Observe(first, true, true, 3000, 120)); // extending must not restart
+        Assert.True(timer.Observe(first, true, true, 2500, 120)); // clock regression cannot revive
+        Assert.False(timer.Observe(first, false, true, 4000, 120));
+        Assert.False(timer.Observe(first, true, true, 5000, 1));
+        Assert.True(timer.Observe(first, true, true, 6000, 1));
+        Assert.False(timer.Observe(replacement, true, true, 6001, 1));
+        Assert.True(timer.Observe(replacement, true, true, 7001, 1));
+        Assert.False(timer.Observe(replacement, true, false, 7002, 1));
+        Assert.Null(timer.Owner);
+    }
+
+    [Fact]
     public void Minimized_suspension_stops_graph_once_without_failure_and_restore_starts_fresh()
     {
         var game=Game(1);var backend=new Backend();var life=new RecordingLifecycle(backend.Start,backend.Stop);

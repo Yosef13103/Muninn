@@ -6,7 +6,7 @@ using QuickClip.Recording.Obs;
 
 namespace QuickClip.ObsHost;
 
-// Read-only observations of the stock 32.2.2 game hook. Never signal or modify its IPC objects.
+// Read-only observations of the pinned stock 33.0.3 game hook. Never signal or modify its IPC objects.
 internal sealed class ObsHookTarget(ObsGameTarget target) : IDisposable
 {
     private readonly string _pid = target.Pid.ToString(CultureInfo.InvariantCulture);
@@ -27,12 +27,31 @@ internal sealed class ObsHookTarget(ObsGameTarget target) : IDisposable
         if (_info == null)
         {
             using var map = MemoryMappedFile.OpenExisting("CaptureHook_HookInfo" + _pid, MemoryMappedFileRights.Read);
-            _info = map.CreateViewAccessor(0, 44, MemoryMappedFileAccess.Read);
+            _info = map.CreateViewAccessor(0, 64, MemoryMappedFileAccess.Read);
         }
         uint id = _info.ReadUInt32(40);
         if (id == 0 || _info.ReadUInt32(8) != 1 || !OwnsSurface(_info.ReadUInt32(12)))
             throw new IOException("OBS did not identify the authorized game GPU surface.");
         return id;
+    }
+
+    // Pinned graphics-hook-info.h, pack(8): frame_interval at byte 56.
+    // Sample once, after the first verified real GPU frame. This is a config
+    // readback, not actual game/render/encoder FPS, and is not authorization.
+    internal long? ReadFrameIntervalNs() => ReadFrameIntervalNs(_info);
+
+    internal static long? ReadFrameIntervalNs(MemoryMappedViewAccessor? info)
+    {
+        try
+        {
+            if (info is null || info.Capacity < 64) return null;
+            long ns = info.ReadInt64(56);
+            return ns > 0 ? ns : null;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private bool OwnsSurface(uint hwnd)
