@@ -255,6 +255,7 @@ public partial class NativeWindow
         Activated+=(_,_)=>QueueActivityRestore();
         LocationChanged+=(_,_)=>RepositionActivityHistory();
         SizeChanged+=(_,_)=>RepositionActivityHistory();
+        DpiChanged+=(_,_)=>{activityAnchorPoint=null;RepositionActivityHistory();};
         titleJobsButton.LayoutUpdated+=(_,_)=>RepositionActivityHistory();
         titleUpdateMarker=T("\u2191",16,"AccentFg",true);titleUpdateMarker.TextAlignment=TextAlignment.Center;
         titleWarningMarker=T("!",16,"Warn",true);titleWarningMarker.TextAlignment=TextAlignment.Center;
@@ -287,6 +288,15 @@ public partial class NativeWindow
         return !closed&&modalDepth==0&&titleJobsButton!=null&&
             NativePopupPlacement.TryGetAnchor(this,titleJobsButton,out point);
     }
+    private void UpdateActivityAvailableHeight()
+    {
+        if(activityPanel==null||titleJobsButton==null||!titleJobsButton.IsLoaded||
+            PresentationSource.FromVisual(titleJobsButton)==null||Root.ActualHeight<=0)return;
+        double anchorBottom=titleJobsButton.TranslatePoint(new Point(0,titleJobsButton.ActualHeight),this).Y;
+        double windowBottom=Root.TranslatePoint(new Point(0,Root.ActualHeight),this).Y;
+        double gap=activityPopup?.Child is Border bridge?bridge.Padding.Top:0;
+        activityPanel.ConstrainHeight(windowBottom-anchorBottom-gap-8);
+    }
     private void SuspendActivityHistory()
     {
         if(activityPopup?.IsOpen!=true)return;
@@ -303,7 +313,7 @@ public partial class NativeWindow
             if(!activityRestorePending||activityPopup==null||activityPanel?.IsPinned!=true||
                 !ActivityAnchorReady(out var point))return;
             activityRestorePending=false;activityAnchorPoint=point;activityAnchorSize=titleJobsButton!.RenderSize;
-            activityPanel.Refresh();activityPopup.IsOpen=true;
+            UpdateActivityAvailableHeight();activityPanel.Refresh();activityPopup.IsOpen=true;
         }));
     }
     private void RepositionActivityHistory()
@@ -311,6 +321,7 @@ public partial class NativeWindow
         if(activityRestorePending){QueueActivityRestore();return;}
         if(activityPopup?.IsOpen!=true)return;
         if(!ActivityAnchorReady(out var point)){SuspendActivityHistory();return;}
+        UpdateActivityAvailableHeight(); // Height-only resize must also resize the feed.
         var size=titleJobsButton!.RenderSize;
         if(activityAnchorPoint==point&&activityAnchorSize==size)return;
         activityAnchorPoint=point;activityAnchorSize=size;
@@ -327,7 +338,7 @@ public partial class NativeWindow
         if(activityPopup==null||activityPanel==null||!ActivityAnchorReady(out var point))return;
         if(activityPopup.IsOpen){CloseActivityHistory();return;}
         activityRestorePending=false;activityAnchorPoint=point;activityAnchorSize=titleJobsButton!.RenderSize;
-        recordingPreview?.Close();CloseJobStorageBanner();activityPanel.Refresh();activityPopup.IsOpen=true;
+        recordingPreview?.Close();CloseJobStorageBanner();UpdateActivityAvailableHeight();activityPanel.Refresh();activityPopup.IsOpen=true;
         activityPanel.FocusFilter();
     }
     internal void RevealActivity(long id)
@@ -337,7 +348,7 @@ public partial class NativeWindow
         if(titleJobsButton!=null)titleJobsButton.Visibility=Visibility.Visible;
         if(!ActivityAnchorReady(out var point))return;
         activityRestorePending=false;activityAnchorPoint=point;activityAnchorSize=titleJobsButton!.RenderSize;
-        activityPanel.Select(ShellEventFilter.All);activityPanel.Refresh();activityPopup.IsOpen=true;
+        UpdateActivityAvailableHeight();activityPanel.Select(ShellEventFilter.All);activityPanel.Refresh();activityPopup.IsOpen=true;
         activityPanel.Reveal(id);
     }
     private void CloseActivityHistory()=>CloseActivityHistory(restoreFocus:true);

@@ -229,7 +229,14 @@ public sealed partial class NativeSettingsPresentationTests
             var unlinked = raw.Text;
             raw.Text = "unapplied";
             Click(view, "CopyThemeJson");
+            // Unapplied raw text must never be replaced by stale draft JSON on the clipboard.
+            Assert.Null(copied);
+            Assert.Equal("unapplied", raw.Text);
+            Assert.Contains("unapplied raw", Find<TextBlock>(view, "ThemeFileStatus").Text);
+            raw.Text = unlinked;
+            Click(view, "CopyThemeJson");
             Assert.Equal(unlinked, copied);
+            raw.Text = "unapplied";
             consent = false;
             input = SavedThemes.Encode(initial with { Name = "Replacement" });
             Click(view, "PasteThemeJson");
@@ -244,5 +251,67 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.Empty(settings.SavedCustomThemes);
         }
         finally { (settings.Theme, settings.CustomThemeJson, settings.SavedCustomThemes) = before; }
+    });
+
+    [Fact]
+    public Task Theme_copy_and_export_refuse_unapplied_raw_json_and_stops_without_touching_clipboard_or_file() => WithSettings(settings =>
+    {
+        var before = (settings.Theme, settings.CustomThemeJson, settings.SavedCustomThemes);
+        string folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "s07-theme-" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(folder);
+        string export = System.IO.Path.Combine(folder, "export.json");
+        try
+        {
+            settings.Theme = "Dark";
+            settings.CustomThemeJson = null;
+            settings.SavedCustomThemes = [];
+            string? copied = null;
+            int copies = 0, exportDialogs = 0;
+            var view = View();
+            view.ThemeFileAccess = new NativeThemeFileAccess(text => { copied = text; copies++; },
+                () => null, () => { exportDialogs++; return export; }, () => false, (_, _, _) => Task.FromResult(true));
+            Find<RadioButton>(view, "SettingsCategory:appearance").IsChecked = true;
+            var raw = Find<TextBox>(view, "CustomThemeJson");
+            var status = Find<TextBlock>(view, "ThemeFileStatus");
+            string applied = raw.Text;
+            System.IO.File.WriteAllText(export, "previous destination");
+
+            raw.Text = "{ \"version\": 2, \"unapplied\": true }";
+            string typed = raw.Text;
+            Click(view, "CopyThemeJson");
+            Click(view, "ExportThemeJson");
+            Assert.Equal(0, copies);
+            Assert.Null(copied);
+            Assert.Equal(0, exportDialogs);
+            Assert.Equal("previous destination", System.IO.File.ReadAllText(export));
+            Assert.Empty(System.IO.Directory.GetFiles(folder, "*.tmp"));
+            Assert.Equal(typed, raw.Text);
+            Assert.Contains("Load or discard unapplied raw edits before exporting", status.Text);
+            Click(view, "CopyThemeJson");
+            Assert.Contains("before copying", status.Text);
+
+            // Discarding restores the previous draft; only then do outputs reflect it.
+            Click(view, "DiscardThemeRaw");
+            Assert.Equal(applied, raw.Text);
+            Click(view, "CopyThemeJson");
+            Assert.Equal(applied, copied);
+            Click(view, "ExportThemeJson");
+            Assert.Equal(1, exportDialogs);
+            Assert.Equal(applied, System.IO.File.ReadAllText(export));
+
+            // Loading valid raw JSON makes the loaded document the exported one.
+            var loaded = SavedThemes.Encode(new ThemeDocument("Loaded raw", ThemePalette.Get(ThemeChoice.Dark)));
+            raw.Text = loaded;
+            Click(view, "CopyThemeJson");
+            Assert.Equal(applied, copied);
+            Click(view, "PreviewThemeJson");
+            Click(view, "CopyThemeJson");
+            Assert.Equal(loaded, copied);
+        }
+        finally
+        {
+            (settings.Theme, settings.CustomThemeJson, settings.SavedCustomThemes) = before;
+            try { System.IO.Directory.Delete(folder, true); } catch (System.IO.IOException) { }
+        }
     });
 }

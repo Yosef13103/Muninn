@@ -95,8 +95,8 @@ public partial class GamesSettingsView
         };
         public string IssueReason => Issue switch
         {
-            DetectionIssue.SourceUnavailable => "QuickClip could not verify this game source. Reconnect it and scan again.",
-            DetectionIssue.MissingExecutable => "QuickClip could not find a usable executable for this game.",
+            DetectionIssue.SourceUnavailable => $"{AppProfile.Name} could not verify this game source. Reconnect it and scan again.",
+            DetectionIssue.MissingExecutable => $"{AppProfile.Name} could not find a usable executable for this game.",
             DetectionIssue.OwnershipConflict => "Multiple game entries claim the same executable.",
             DetectionIssue.UnassociatedExecutable => "The source found an executable but could not associate it with a verified game installation.",
             DetectionIssue.MinecraftJava => "Minecraft's bundled Java runtime was not found. Locate the gameplay executable.",

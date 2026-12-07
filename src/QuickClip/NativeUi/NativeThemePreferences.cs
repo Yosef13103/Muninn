@@ -28,31 +28,46 @@ internal static class NativeThemePreferences
         string textContrast = ThemePalette.TextContrastMinimum.ToString(CultureInfo.InvariantCulture);
         string signalContrast = ThemePalette.SignalContrastMinimum.ToString(CultureInfo.InvariantCulture);
         var palette = ThemePalette.Get(ThemeChoice.Dark);
+        // Serializer-generated current-format template: continuous header, one gradient and a custom midpoint.
         var template = new ThemeDocument("My theme", palette)
         {
+            HeaderPaint = ThemeHeaderPaint.Background,
+            HeaderColor = palette[ThemeColor.Background],
             Gradients = new Dictionary<ThemeColor, ThemeGradient>
             {
-                [ThemeColor.Background] = new(45, [new(0, palette[ThemeColor.Background], 100),
-                    new(100, Colors.Black, 25)])
+                [ThemeColor.Background] = new ThemeGradient(45, [new(0, palette[ThemeColor.Background], 100),
+                    new(100, Colors.Black, 25)]).WithMidpoint(0, 60)
             }
         };
         return $"Requested aesthetic:\n{(string.IsNullOrWhiteSpace(aesthetic) ? "[Describe your desired theme here]" : aesthetic.Trim())}\n\n" +
-        $"Generate a Muninn custom theme conforming exactly to schema version {ThemeDocument.Version}. " +
+        $"Generate a Muninn custom theme conforming exactly to schema version {ThemeDocument.AuthoringVersion}, the current format. " +
         "Provide BOTH a downloadable UTF-8 .json file when supported AND the same complete raw JSON in a copyable fenced json code block. " +
         "The file must contain only the JSON object; the code block must contain exactly the same object. " +
         "No explanatory prose, comments, trailing commas, HTML entities, escaped Markdown or backslashes before line endings inside the JSON. " +
-        "Use ordinary JSON double quotes and normal line breaks, not a JSON-encoded string. " +
-        $"Use the exact case-sensitive structure below, all {ThemePalette.Colors.Length} color roles, opaque #RRGGBB values, and no unknown or duplicate keys. " +
-        $"Name: 1 to {ThemeDocument.MaxNameLength} characters after trimming, without control characters. UTF-8, maximum {ThemeDocument.MaxBytes} bytes, maximum JSON depth {ThemeDocument.MaxJsonDepth}. " +
+        "Use ordinary JSON double quotes and normal line breaks, not a JSON-encoded string.\n\n" +
+        "STRUCTURE\n" +
+        $"Use the exact case-sensitive structure below with exactly these top-level keys: version ({ThemeDocument.AuthoringVersion}), name, colors, gradients, sharedBackgroundSidebar, header, keepLowContrast. " +
+        $"All {ThemePalette.Colors.Length} color roles are required, with opaque #RRGGBB values, and unknown or duplicate keys are rejected at every level. " +
+        $"Name: 1 to {ThemeDocument.MaxNameLength} characters after trimming, without control characters. UTF-8, maximum {ThemeDocument.MaxBytes} bytes, maximum JSON depth {ThemeDocument.MaxJsonDepth}.\n" +
+        "keepLowContrast must be false. Never request or rely on a low-contrast override; the theme must pass every contrast rule below on its own.\n" +
+        "sharedBackgroundSidebar links Background and Sidebar. Use true only when both have identical colors and identical gradients (angle, stops and midpoints); otherwise use false.\n" +
+        $"header has exactly paint and color. paint is one of {string.Join(", ", Enum.GetNames<ThemeHeaderPaint>())} (case-sensitive): " +
+        "Legacy is the original look; Independent paints the header with its own solid color; Background or Sidebar continues that role's color and gradient behind the header. " +
+        "color is always required: it is the header color for Independent, otherwise repeat the Background color. The header cannot have its own gradient. " +
+        "Unless paint is Legacy, the header surface must also satisfy the gradient contrast rules below.\n\n" +
+        "CONTRAST\n" +
         $"{Roles(ThemePalette.TextRoles)} must each contrast at least {textContrast}:1 against each of {Roles(ThemePalette.TextSurfaces)}. " +
         $"{Roles(ThemePalette.SurfaceSignals)} must each contrast at least {signalContrast}:1 against Surface. " +
-        $"Warning needs {textContrast}:1 on {Roles(ThemeDocument.WarningSurfaces)} without a gradient. " +
+        $"Warning needs {textContrast}:1 on {Roles(ThemeDocument.WarningSurfaces)} without a gradient.\n\n" +
+        "GRADIENTS\n" +
         "The gradients object is required; use an empty object for a simple theme. Optional gradient entries only on " +
-        $"{string.Join(", ", ThemePalette.Colors.Where(ThemeGradient.Supports))}: each has integer angle 0 to {ThemeGradient.MaxAngle} and " +
-        $"{ThemeGradient.MinStops} to {ThemeGradient.MaxStops} stops, each with exactly position, color, opacity; strictly increasing integer position 0 to 100, opaque #RRGGBB color, integer opacity 0 to 100. " +
+        $"{string.Join(", ", ThemePalette.Colors.Where(ThemeGradient.Supports))}: each has exactly angle, stops and midpoints. Angle is an integer 0 to {ThemeGradient.MaxAngle}. " +
+        $"stops has {ThemeGradient.MinStops} to {ThemeGradient.MaxStops} stops, each with exactly position, color, opacity; strictly increasing integer position 0 to 100, opaque #RRGGBB color, integer opacity 0 to 100. " +
+        $"midpoints has exactly one integer 1 to 99 per adjacent pair of stops (stops minus one entries); {ThemeGradient.DefaultMidpoint} is the even default; it sets where the halfway blend falls between those two stops. " +
         $"Across the entire composited gradient require {textContrast}:1 for {Roles(ThemeDocument.GradientTextRoles)} and {signalContrast}:1 for {Roles(ThemeDocument.GradientSignalRoles)}. " +
-        "Composite each stop over its role's base color using opacity, then interpolate in linear light; use WCAG relative luminance and contrast. Base colors must also satisfy the rules above. " +
-        "Validate the completed JSON before returning it. The serializer-generated template below demonstrates one optional gradient; remove that entry if a solid theme is wanted. Adapt the aesthetic:\n" +
+        "Composite each stop over its role's base color using opacity, then interpolate in linear light, honoring midpoints; use WCAG relative luminance and contrast. Base colors must also satisfy the rules above.\n\n" +
+        "Validate the completed JSON before returning it. The serializer-generated template below demonstrates a continuous Background header, one gradient and a custom midpoint; " +
+        "remove the gradient entry and use an empty gradients object if a solid theme is wanted. Adapt the aesthetic:\n" +
         SavedThemes.Encode(template);
     }
 

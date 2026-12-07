@@ -67,6 +67,30 @@ public sealed class NativeActivityPanelTests
         Assert.False(p.DismissMatching.IsEnabled);Assert.Equal(1,changes);Assert.Equal(0,closes);
     });
     [Fact]
+    public Task Activity_feed_fits_height_only_resize_and_keeps_actions_reachable()=>Sta(()=>
+    {
+        var h=new ShellActivityHistory();
+        for(int i=0;i<35;i++)h.RecordNotice("Fixture activity "+i);
+        var p=Panel(h,_=>{},()=>{},()=>{});
+        var scroll=Walk(p).OfType<ScrollViewer>().Single(x=>AutomationProperties.GetAutomationId(x)=="ActivityFeed");
+        var footer=p.DismissMatching;
+        var original=p.Filters.Values.ToArray();
+        foreach(double height in new[]{490d,340d,560d,340d})
+        {
+            p.ConstrainHeight(height);
+            p.Measure(new Size(340,1000));
+            p.Arrange(new Rect(0,0,340,p.DesiredSize.Height));p.UpdateLayout();
+            Assert.InRange(p.ActualHeight,100,height+1);
+            Assert.True(scroll.ActualHeight>0);
+            Assert.True(scroll.ExtentHeight>scroll.ViewportHeight);
+            var bounds=footer.TransformToAncestor(p).TransformBounds(new Rect(footer.RenderSize));
+            Assert.InRange(bounds.Bottom,1,p.ActualHeight+1);
+            Assert.True(footer.IsEnabled);
+            Assert.Equal(original,p.Filters.Values.ToArray());
+        }
+    });
+
+    [Fact]
     public Task History_rows_navigate_or_dismiss_without_mutating_unrelated_history()=>Sta(()=>
     {
         var h=new ShellActivityHistory();h.RecordIndex(LibraryIndexOutcome.Completed);h.ObserveUpdate("v2",null);

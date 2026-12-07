@@ -158,6 +158,120 @@ public sealed class NativeThemePreferencesTests
     }
 
     [Fact]
+    public void Prompt_exposes_current_authoring_schema_with_readable_serializer_template()
+    {
+        string prompt = NativeThemePreferences.BuildGenerationPrompt("  Warm sunrise  ");
+        Assert.StartsWith("Requested aesthetic:\nWarm sunrise\n\n", prompt);
+        Assert.StartsWith("Requested aesthetic:\n[Describe your desired theme here]\n\n", NativeThemePreferences.BuildGenerationPrompt(" "));
+        int brace = prompt.IndexOf('{');
+        Assert.True(brace > prompt.IndexOf("keepLowContrast must be false", StringComparison.Ordinal), "prose must not contain braces");
+        Assert.EndsWith("}", prompt);
+        string template = prompt[brace..];
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(template) < ThemeDocument.MaxBytes);
+        // Indented (readable) serializer output, not a single minified line.
+        Assert.True(template.Split('\n').Length > 40);
+        Assert.Contains("  \"colors\": {", template);
+
+        using (var json = System.Text.Json.JsonDocument.Parse(template))
+        {
+            var root = json.RootElement;
+            Assert.Equal(["version", "name", "colors", "gradients", "sharedBackgroundSidebar", "header", "keepLowContrast"],
+                root.EnumerateObject().Select(p => p.Name));
+            Assert.Equal(ThemeDocument.AuthoringVersion, root.GetProperty("version").GetInt32());
+            Assert.Equal(ThemePalette.Colors.Select(c => c.ToString()), root.GetProperty("colors").EnumerateObject().Select(p => p.Name));
+            Assert.False(root.GetProperty("keepLowContrast").GetBoolean());
+            Assert.False(root.GetProperty("sharedBackgroundSidebar").GetBoolean());
+            Assert.Equal("Background", root.GetProperty("header").GetProperty("paint").GetString());
+            Assert.Equal(["paint", "color"], root.GetProperty("header").EnumerateObject().Select(p => p.Name));
+            var background = root.GetProperty("gradients").GetProperty("Background");
+            Assert.Equal(["angle", "stops", "midpoints"], background.EnumerateObject().Select(p => p.Name));
+            Assert.Equal(60, background.GetProperty("midpoints")[0].GetInt32());
+        }
+
+        var document = NativeThemePreferences.Parse(template);
+        Assert.Equal(ThemeHeaderPaint.Background, document.HeaderPaint);
+        Assert.False(document.KeepLowContrast);
+        Assert.True(document.CanApply);
+        Assert.Empty(document.ReadabilityIssues());
+        Assert.Equal(template, SavedThemes.Encode(document));
+
+        foreach (string expected in new[] { "downloadable UTF-8 .json file", "fenced json code block", "unknown or duplicate keys",
+            "Never request or rely on a low-contrast override", "sharedBackgroundSidebar links Background and Sidebar",
+            "Legacy, Independent, Background, Sidebar", "midpoints has exactly one integer 1 to 99", "2 to 6 stops",
+            $"maximum {ThemeDocument.MaxBytes} bytes", $"maximum JSON depth {ThemeDocument.MaxJsonDepth}",
+            string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{ThemePalette.TextContrastMinimum}:1"),
+            string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{ThemePalette.SignalContrastMinimum}:1") })
+            Assert.Contains(expected, prompt);
+        Assert.Equal(NativeThemePreferences.GenerationPrompt, NativeThemePreferences.BuildGenerationPrompt(""));
+        Assert.Equal(prompt[prompt.IndexOf('{')..], NativeThemePreferences.GenerationPrompt[NativeThemePreferences.GenerationPrompt.IndexOf('{')..]);
+    }
+
+    [Fact]
+    public void Template_schema_is_strict_and_all_prior_versions_remain_readable()
+    {
+        string prompt = NativeThemePreferences.GenerationPrompt;
+        string template = prompt[prompt.IndexOf('{')..];
+        foreach (string bad in new[]
+        {
+            template.Replace("\"version\": 5", "\"version\": 5, \"version\": 5"),
+            template.Replace("\"version\": 5", "\"version\": 5, \"extra\": 1"),
+            template.Replace("\"paint\": \"Background\"", "\"paint\": \"background\""),
+            template.Replace("\"paint\": \"Background\"", "\"paint\": \"Background\", \"paint\": \"Sidebar\""),
+            template.Replace("\"midpoints\": [", "\"midpoints\": [1, "),
+            template.Replace("\"keepLowContrast\": false", "\"keepLowContrast\": \"no\""),
+            template.Replace("\"version\": 5", "\"version\": 6"),
+            template.Replace("\"gradients\": {", "\"gradients\": {\"Bogus\": {\"angle\": 0, \"stops\": [], \"midpoints\": []}, "),
+            template.Replace("\"sharedBackgroundSidebar\": false", "\"sharedBackgroundSidebar\": true"),
+            template[..^1] + new string(' ', ThemeDocument.MaxBytes) + "}",
+        })
+            Assert.Throws<InvalidDataException>(() => NativeThemePreferences.Parse(bad));
+    }
+
+    [Fact]
+    public void Low_contrast_template_parses_but_cannot_apply_and_legacy_versions_roundtrip()
+    {
+        string prompt = NativeThemePreferences.GenerationPrompt;
+        var template = NativeThemePreferences.Parse(prompt[prompt.IndexOf('{')..]);
+        var palette = template.Palette.ToDictionary(p => p.Key, p => p.Value);
+        palette[ThemeColor.PrimaryText] = palette[ThemeColor.Background];
+        var unreadable = NativeThemePreferences.Parse(SavedThemes.Encode(template with { Palette = palette }));
+        Assert.False(unreadable.KeepLowContrast);
+        Assert.False(unreadable.CanApply);
+        Assert.NotEmpty(unreadable.ReadabilityIssues());
+
+        var dark = ThemePalette.Get(ThemeChoice.Dark);
+        var plain = Sample("Plain");
+        var gradient = new ThemeGradient(30, [new(0, dark[ThemeColor.Background], 100), new(100, Colors.Black, 25)]);
+        var cases = new (int Version, ThemeDocument Document)[]
+        {
+            (2, plain),
+            (2, plain.WithPaint(ThemeColor.Background, dark[ThemeColor.Background], gradient)),
+            (3, plain.WithPaint(ThemeColor.Background, dark[ThemeColor.Background], gradient.WithMidpoint(0, 70))),
+            (4, (plain with { SharedBackgroundSidebar = true }).WithPaint(ThemeColor.Background, dark[ThemeColor.Background], gradient)),
+            (5, plain with { HeaderPaint = ThemeHeaderPaint.Independent, HeaderColor = Color.FromRgb(1, 2, 3) }),
+            (5, plain with { KeepLowContrast = true }),
+        };
+        foreach (var (version, document) in cases)
+        {
+            string encoded = SavedThemes.Encode(document);
+            Assert.Contains($"\"version\": {version}", encoded);
+            var parsed = NativeThemePreferences.Parse(encoded);
+            Assert.Equal(encoded, SavedThemes.Encode(parsed));
+            Assert.Equal(document.KeepLowContrast, parsed.KeepLowContrast);
+            Assert.Equal(document.SharedBackgroundSidebar, parsed.SharedBackgroundSidebar);
+            Assert.Equal(document.HeaderPaint, parsed.HeaderPaint);
+        }
+
+        var v1 = System.Text.Json.Nodes.JsonNode.Parse(SavedThemes.Encode(plain))!.AsObject();
+        v1["version"] = 1;
+        v1.Remove("gradients");
+        var legacy = NativeThemePreferences.Parse(v1.ToJsonString());
+        Assert.Empty(legacy.Gradients);
+        Assert.Equal(ThemeHeaderPaint.Legacy, legacy.HeaderPaint);
+        Assert.Contains("\"version\": 2", SavedThemes.Encode(legacy));
+    }
+
+    [Fact]
     public void Explicit_recovery_preserves_valid_values_and_refuses_ambiguous_or_invalid_themes()
     {
         var document = Sample("Literal &#x20; & quote \" and slash \\");

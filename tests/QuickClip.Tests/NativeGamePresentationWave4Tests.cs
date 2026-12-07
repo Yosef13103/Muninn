@@ -23,7 +23,7 @@ public sealed class NativeGamePresentationWave4Tests
     private static NativeGameRow[] Fixture()=>[
         new("a","Alpha Arena","Steam","Steam · Ready to record",true,true,null),
         new("b","Beta","Gog","Gog · Disabled",false,false,null),
-        new("c","Gamma","Manual","QuickClip could not find a usable executable for this game.",true,false,"QuickClip could not find a usable executable for this game."),
+        new("c","Gamma","Manual","Muninn could not find a usable executable for this game.",true,false,"Muninn could not find a usable executable for this game."),
         new("d","Delta Drift","Steam","Steam · Ready to record",true,true,null)];
     private static NativeGameDetails Details(string id)=>new(id,id=="c",id=="a"?"fixture-profile":null,[new("fixture-profile","Fixture profile")],
         [new(@"C:\Fixture\"+id+".exe",id+".exe",false,false,true){CanApprove=id=="a"}],false);
@@ -480,7 +480,7 @@ public sealed class NativeGamePresentationWave4Tests
         var list=Find<ListBox>(view,"GameList");list.SelectedIndex=2;Arrange(view,1372,860);
         Assert.Equal("Needs attention",Find<ContentControl>(view,"GameDetailState").Content);
         var issue=Find<Border>(view,"GameDetailIssue");
-        Assert.Equal("QuickClip could not find a usable executable for this game.",Descendants<TextBlock>(issue).Single().Text);
+        Assert.Equal("Muninn could not find a usable executable for this game.",Descendants<TextBlock>(issue).Single().Text);
         Assert.Equal("Added manually",Find<TextBlock>(view,"GameDetailSource").Text);
         Assert.NotNull(Find<Button>(view,"RemoveManual"));
         list.SelectedIndex=1;Arrange(view,1372,860);

@@ -172,6 +172,9 @@ public partial class NativeWindow
             if(e.Key==Key.Escape&&ReferenceEquals(activeOverlay,overlay))
             {e.Handled=true;overlay.RequestDismiss(false);}
         };
+        // Activity uses a separate Popup surface; disabling the root siblings does not disable it.
+        // Cancel pending pinned restoration as well so a modal owns all input until dismissal.
+        CloseActivityHistory(restoreFocus:false);
         RetireRecordingPreview();activeOverlay=overlay;modalDepth++;
         StopGalleryHover();HideToast();InvalidateMediaLayout();
         try

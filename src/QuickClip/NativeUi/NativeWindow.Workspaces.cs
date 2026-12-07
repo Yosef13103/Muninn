@@ -162,7 +162,7 @@ public partial class NativeWindow
             var state=AppSettings.Current.Games??new();
             bool scanning=GameCatalogRuntime.Discovery.IsRunning;
             string status=GameCatalogRuntime.Discovery.Status;
-            if(!scanning)status=(state.AutoScan?"Automatic discovery on. ":"Automatic discovery off; saved and explicitly enabled store entries remain visible. ")+
+            if(!scanning)status=(state.AutoScan?"Automatic discovery on. ":"Automatic discovery off. Saved games remain; scan manually to find more. ")+
                 (string.IsNullOrWhiteSpace(status)?"No scan status.":"Last scan/status: "+status);
             var ignored=(AppSettings.Current.IgnoredGameIssues??[]).ToHashSet(StringComparer.Ordinal);
             var projected=await Task.Run(()=>

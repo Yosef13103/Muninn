@@ -75,6 +75,29 @@ public sealed class NativeOverlayTests
     });
 
     [Fact]
+    public Task Opening_modal_cancels_pending_pinned_activity_restore()=>Sta(async()=>
+    {
+        var window=new NativeWindow();
+        const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
+        var pendingRestore=typeof(NativeWindow).GetField("activityRestorePending",flags)!;
+        NativeOverlaySession? active=null;
+        try
+        {
+            // Model the actual suspended state after deactivation; never show a desktop popup.
+            pendingRestore.SetValue(window,true);
+            var pending=window.ShowInWindowOverlayAsync("Fixture modal",420,overlay=>{
+                active=overlay;return new TextBlock{Text="Modal owns input"};
+            });
+            Assert.False((bool)pendingRestore.GetValue(window)!);
+            Assert.NotNull(active);
+            Assert.True(active!.RequestDismiss(false));
+            Assert.False(await pending);
+            Assert.False((bool)pendingRestore.GetValue(window)!);
+        }
+        finally{typeof(NativeWindow).GetMethod("DisposeWindow",flags)!.Invoke(window,null);}
+    });
+
+    [Fact]
     public Task Centered_overlay_is_contained_and_restores_existing_controls()=>Sta(async()=>
     {
         var window=new NativeWindow();

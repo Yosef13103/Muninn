@@ -263,8 +263,16 @@ internal sealed partial class NativeCustomThemeCard
         }
     }
 
+    // Copy/Export serialize the applied draft. While raw text is unapplied they would silently emit stale JSON.
+    private void RequireCleanRawForOutput(string action)
+    {
+        if (draft.HasRaw)
+            throw new InvalidDataException($"Load or discard unapplied raw edits before {action}. Nothing was changed.");
+    }
+
     private void Export()
     {
+        RequireCleanRawForOutput("exporting");
         var document = draft.Visual;
         document.Validate();
         var path = access() is { } fixture ? fixture.ExportPath() : Choose(new Microsoft.Win32.SaveFileDialog
@@ -279,7 +287,11 @@ internal sealed partial class NativeCustomThemeCard
     private string? Choose(Microsoft.Win32.FileDialog dialog) =>
         dialog.ShowDialog(Window.GetWindow(this)) == true ? dialog.FileName : null;
 
-    private Task Copy() => CopyWithFallback(SavedThemes.Encode(draft.Visual), "Theme JSON copied.");
+    private Task Copy()
+    {
+        RequireCleanRawForOutput("copying");
+        return CopyWithFallback(SavedThemes.Encode(draft.Visual), "Theme JSON copied.");
+    }
 
     private async Task CopyWithFallback(string text, string message)
     {
