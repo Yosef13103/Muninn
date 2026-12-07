@@ -1,6 +1,7 @@
 #include "GroupCapture.h"
 #include "Engine.h"
 #include "ObsTransportLease.h"
+#include "ObsConsumerPacing.h"
 #include "GpuScale.h"
 #include "RecordingPreviewTap.h"
 #include "CameraOverlay.h"
@@ -1175,8 +1176,15 @@ namespace qc
             Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
             Microsoft::WRL::ComPtr<IDXGIKeyedMutex> keyed;
             bool started = false;
+            const bool diagnostics = s->videoOptions.diagnostics != 0;
+            ObsConsumerPacing pace;
             const auto current = [&] {
-                return !s->stop && !s->VideoLost() && s->generation == generation && s->ObsSourceCurrent();
+                if (s->stop || s->VideoLost() || s->generation != generation) return false;
+                if (!diagnostics) return s->ObsSourceCurrent();
+                const auto begin = NowUs();
+                const bool authorized = s->ObsSourceCurrent();
+                pace.explicitCurrent.Add(NowUs()-begin);
+                return authorized;
             };
             const auto fail = [&](const std::string& message) {
                 if (!s->stop) s->InvalidateVideo();
@@ -1226,9 +1234,11 @@ namespace qc
                 {
                     std::lock_guard guard(s->statsLock);
                     s->videoDescription={false,true,true,s->outWidth,s->outHeight,s->outWidth,s->outHeight,s->videoKbps};
+                    s->videoSample.clear();
                 }
                 int64_t previous=-1, lastKey=-1;
                 auto frameDeadline=NowUs()+12'000'000;
+                if (diagnostics) pace.Reset(NowUs());
                 // While waiting for a timeline slot, keep immediate process/window and
                 // revocation checks, but do not re-enumerate physical displays every ms.
                 // Full immutable display authorization is still required before any
@@ -1240,12 +1250,28 @@ namespace qc
                     if (NowUs()>=frameDeadline)
                         throw std::runtime_error(started ? "OBS game video stopped arriving." :
                             "OBS game hook has not delivered a video frame.");
-                    if (index<=previous) { Sleep(1); continue; }
+                    if (diagnostics)
+                    {
+                        const auto sampleNow = NowUs();
+                        if (pace.Ready(sampleNow))
+                        {
+                            try
+                            {
+                                auto sample = pace.Format(sampleNow);
+                                std::lock_guard guard(s->statsLock);
+                                s->videoSample = std::move(sample);
+                            }
+                            catch (...) { /* Optional diagnostics cannot interrupt recording. */ }
+                            pace.Reset(sampleNow);
+                        }
+                    }
+                    if (index<=previous) { if (diagnostics) ++pace.timelineWaits; Sleep(1); continue; }
                     if (!current()) break;
                     // A busy slot never stalls the game or our recorder.
                     HRESULT acquired=keyed->AcquireSync(1,0);
-                    if (acquired==WAIT_TIMEOUT || acquired==DXGI_ERROR_WAIT_TIMEOUT) { Sleep(1); continue; }
+                    if (acquired==WAIT_TIMEOUT || acquired==DXGI_ERROR_WAIT_TIMEOUT) { if (diagnostics) ++pace.slotTimeouts; Sleep(1); continue; }
                     if (acquired!=S_OK) throw std::runtime_error("OBS GPU handoff lost its keyed mutex.");
+                    const auto holdStart = diagnostics ? NowUs() : 0;
                     bool copied=false;
                     if (current() && av_hwframe_get_buffer(frames,frame,0)>=0)
                     {
@@ -1261,19 +1287,28 @@ namespace qc
                             copied=hw->device->GetDeviceRemovedReason()==S_OK;
                         }
                     }
-                    if (keyed->ReleaseSync(0)!=S_OK || !copied)
+                    const auto released = keyed->ReleaseSync(0);
+                    if (diagnostics) pace.slotHold.Add(NowUs()-holdStart);
+                    if (released!=S_OK || !copied)
                     {
                         av_frame_unref(frame);
                         if (!current()) break;
                         throw std::runtime_error("OBS GPU frame copy failed.");
                     }
-                    if (previous >= 0 && index > previous + 1) s->dropped += index - previous - 1;
+                    if (diagnostics) ++pace.copies;
+                    if (previous >= 0 && index > previous + 1)
+                    {
+                        const auto missing = index - previous - 1;
+                        s->dropped += missing;
+                        if (diagnostics) pace.missingSlots += missing;
+                    }
                     previous=index;
                     frameDeadline=NowUs()+3'000'000;
                     frame->pts=index;
                     frame->pict_type=(lastKey<0 || index-lastKey>=s->fps)?AV_PICTURE_TYPE_I:AV_PICTURE_TYPE_NONE;
                     if (frame->pict_type==AV_PICTURE_TYPE_I) lastKey=index;
                     int submitted=AVERROR(EINVAL);
+                    const auto submitStart = diagnostics ? NowUs() : 0;
                     {
                         std::lock_guard guard(s->videoLock);
                         if (current())
@@ -1286,6 +1321,11 @@ namespace qc
                                 s->camera.ReportComposition(cameraComposed, frame->width, frame->height);
                         }
                     }
+                    if (diagnostics)
+                    {
+                        pace.submitPath.Add(NowUs()-submitStart);
+                        if (submitted >= 0) ++pace.submitted;
+                    }
                     // Same bounded, opt-in encoder-input tap as the other
                     // hardware capture paths; no second capture graph.
                     // An unopened/dismissed preview publishes nothing. A concurrent open
@@ -1295,6 +1335,7 @@ namespace qc
                     av_frame_unref(frame);
                     if (!current()) break;
                     if (submitted<0) throw std::runtime_error("OBS game video encode failed.");
+                    const auto drainStart = diagnostics ? NowUs() : 0;
                     int rc;
                     while ((rc=avcodec_receive_packet(pipe.encoder,packet))==0)
                     {
@@ -1310,11 +1351,13 @@ namespace qc
                                 {
                                     const int64_t timeUs=owned->pts*1000000/s->fps;
                                     if (!s->PushVideoLocked(owned,timeUs,key,generation,source,NowUs())) continue;
+                                    if (diagnostics) ++pace.packets;
                                     if (!started) { started=true; SetEvent(s->videoStarted); }
                                 }
                         }
                         av_packet_unref(packet);
                     }
+                    if (diagnostics) pace.drainPath.Add(NowUs()-drainStart);
                     if (!current()) break;
                     if (rc!=AVERROR(EAGAIN) && rc!=AVERROR_EOF)
                         throw std::runtime_error("OBS game packet encode failed.");

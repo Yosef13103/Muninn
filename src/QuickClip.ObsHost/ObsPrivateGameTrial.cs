@@ -94,7 +94,8 @@ internal sealed class ObsPrivateGameTrial : IDisposable
             scene = ObsGameScene.Start(obs, selector.Value, Width, Height, Current, HookFree, _cursor, _limitHookFramerate);
             emit?.Invoke($"game-hook-limiter {(_limitHookFramerate ? "on" : "off")} output-fps={Fps}");
             texture = new ObsSharedFrame(obs, scene, Width, Height, (IntPtr)target.Hwnd, publisher,
-                publisher == null ? hook : null, _revoked);
+                publisher == null ? hook : null, _revoked,
+                publisher is null && Environment.GetEnvironmentVariable("MUNINN_OBS_PACING_DIAGNOSTICS") == "1" ? emit : null);
             if (emitHandle != null && !texture.WaitForGameFrame(TimeSpan.FromSeconds(12)))
             {
                 emit?.Invoke("game-frame-stage " + texture.StartupStageCode);

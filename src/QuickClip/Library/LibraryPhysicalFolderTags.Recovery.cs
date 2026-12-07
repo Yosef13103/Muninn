@@ -10,7 +10,7 @@ namespace QuickClip.Library;
 
 internal sealed partial class LibraryIndex
 {
-    private static void ValidateFolderUnion(SqliteConnection db, SqliteTransaction tx, Guid id, MediaSource source)
+    private static void ValidateFolderUnion(SqliteConnection db, SqliteTransaction tx, Guid id, MediaSource source, GalleryReadScope scope)
     {
         using var cmd = Command(db,tx,"""
             SELECT media_path,media_created,media_modified,media_bytes,media_identity
@@ -19,6 +19,9 @@ internal sealed partial class LibraryIndex
         using var row = cmd.ExecuteReader();
         if (!row.Read()) return;
         var media = ReadSource(row,0);
+        scope.RequireCurrent();
+        if (!scope.AllowsDependency(media.Path))
+            throw new LibraryConflictException("The combined replay backing source is no longer included.");
         if (SavedRecordingFolders.Paths.Equals(media.Path,source.Path))
         {
             if (media.Stamp != source.Stamp) throw new LibraryConflictException("Combined replay identity changed.");
@@ -55,7 +58,10 @@ internal sealed partial class LibraryIndex
             !ReplayStorageJournal.IsRecordedRetentionPath(root.Directory,retained.Path))
             throw new LibraryConflictException("The live remux receipt cannot be verified.");
         string nextOriginal = Path.ChangeExtension(destination,".mkv");
-        if (!SavedRecordingFolders.ContainsMedia(settings,nextOriginal) || LibraryFiles.IsExcluded(root.Directory,nextOriginal,root.ExcludedDirectories) ||
+        var scope=CaptureGalleryReadScope() ?? GalleryReadScope.ForSettings(settings,()=>settings);
+        scope.RequireCurrent();
+        if (!scope.AllowsPublic(root.Directory,original.Path) || !scope.AllowsDependency(retained.Path) ||
+            !SavedRecordingFolders.ContainsMedia(settings,nextOriginal) || LibraryFiles.IsExcluded(root.Directory,nextOriginal,root.ExcludedDirectories) ||
             !NativePreviewGate.PermitsPath(nextOriginal,false,true) ||
             LibraryFiles.InspectPath(original.Path,false)!=ClipAvailability.Missing ||
             LibraryFiles.InspectPath(nextOriginal,false)!=ClipAvailability.Missing ||

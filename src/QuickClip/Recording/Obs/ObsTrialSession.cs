@@ -27,6 +27,33 @@ internal sealed class ObsTrialSession : IDisposable
     internal uint TextureHandle => _host?.TextureHandle ?? 0;
     // First verified real frame's stock hook configuration; not observed FPS.
     internal long? HookFrameIntervalNs => _host?.HookFrameIntervalNs;
+    // Diagnostic receipts only, including after cooperative host shutdown.
+    internal string[] ProducerPacingLines => _host?.Lines.Where(IsProducerPacingLine).Distinct().Take(2).ToArray() ?? [];
+
+    // These receipts are optional numeric observations, never admission or
+    // arbitrary host output. Reject unknown fields, paths and partial lines.
+    internal static bool IsProducerPacingLine(string line)
+    {
+        const string prefix = ObsHostProcess.Prefix + "game-producer-pacing ";
+        if (line.Length > 400 || !line.StartsWith(prefix,StringComparison.Ordinal)) return false;
+        var fields = line[prefix.Length..].Split(' ');
+        string[] keys = fields[0] switch
+        {
+            "counts" => ["callbacks","admissions","holds","slot-unavailable","initial-unavailable","real","placeholder","failed-publication"],
+            "timing" => ["frequency","elapsed","callback-total","callback-max","admission-total","admission-max","hold-total","hold-max"],
+            _ => [],
+        };
+        if (keys.Length == 0 || fields.Length != keys.Length+1) return false;
+        for(int i=0;i<keys.Length;i++)
+        {
+            string key=keys[i]+"=";
+            if (!fields[i+1].StartsWith(key,StringComparison.Ordinal) ||
+                !long.TryParse(fields[i+1].AsSpan(key.Length),System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture,out long n) ||
+                n<0 || (key=="frequency=" && n==0)) return false;
+        }
+        return true;
+    }
     internal SafeProcessHandle HostProcess => _host!.ProcessHandle;
     internal ulong HostCreated => (ulong)_host!.CreatedFileTimeUtc;
     internal SafeWaitHandle Revocation => _revoked.SafeWaitHandle;
@@ -126,7 +153,8 @@ internal sealed class ObsTrialSession : IDisposable
                     (host.Lines.LastOrDefault(line => line.StartsWith(ObsHostProcess.Prefix + "failed ", StringComparison.Ordinal)) ?? ""));
             if (!current())
                 throw new InvalidOperationException("OBS game authorization changed during startup.");
-            if (host.SendTarget(target, Win32TargetProbe.Instance) != "pending" ||
+            string request = host.SendTarget(target, Win32TargetProbe.Instance);
+            if (request != "pending" ||
                 host.WaitTarget(TimeSpan.FromSeconds(18)) != OwnerTargetState.Held || !session.Current)
             {
                 var lines = host.Lines;
@@ -136,6 +164,9 @@ internal sealed class ObsTrialSession : IDisposable
                     ? "OBS could not verify a GPU frame from the authorized game window."
                     : "OBS did not receive a GPU frame from the authorized game window.";
                 // Only accept fixed codes, never arbitrary subprocess text.
+                string protocol = request != "pending" ? request : host.TargetReason;
+                if (protocol is "none" or "pending" or "held" or "discarded" or "unwatched" or "ambiguous" or "forbidden" or "process-gone" or "process-reused" or "no-window" or "window-moved" or "window-reused" or "source-unavailable" or "busy" or "closed" or "exit" or "timeout" or "uncorrelated" or "unsolicited" or "unexpected" or "invalid-texture" or "missing-texture" or "window-destroyed" or "source-invalid")
+                    reason += " (Target protocol: " + protocol + ".)";
                 const string stagePrefix = ObsHostProcess.Prefix + "game-frame-stage ";
                 var stage = lines.LastOrDefault(line => line.StartsWith(stagePrefix, StringComparison.Ordinal))?[stagePrefix.Length..];
                 if (stage is "selector-refused" or "no-callback" or "admission-lost" or "minimized" or
@@ -144,9 +175,10 @@ internal sealed class ObsTrialSession : IDisposable
                 const string hookPrefix = ObsHostProcess.Prefix + "game-hook-stage ";
                 var hookStages = lines.Where(line => line.StartsWith(hookPrefix, StringComparison.Ordinal))
                     .Select(line => line[hookPrefix.Length..])
-                    .Where(code => code is "attempt" or "unexpected-fullscreen-attempt" or "helper-missing" or "hook-file-missing" or "keepalive-failed" or "hook-not-loaded" or "hook-info-missing" or "hook-info-map-failed" or "shared-texture-unavailable" or "pipe-failed" or "hook-attach-failed" or "helper-start-failed" or "target-refused" or "helper-failed" or "capture-start" or "capture-initializing" or "hook-version-mismatch" or "memory-capture" or "shared-texture" or "capture-data-failed" or "shared-handle-failed" or "capture-stopped")
-                    .Distinct().Take(22).ToArray();
+                    .Where(code => code is "attempt" or "unexpected-fullscreen-attempt" or "helper-missing" or "hook-file-missing" or "keepalive-failed" or "hook-not-loaded" or "hook-info-missing" or "hook-info-map-failed" or "shared-texture-unavailable" or "pipe-failed" or "hook-attach-failed" or "helper-start-failed" or "target-refused" or "helper-failed" or "capture-start" or "capture-initializing" or "hook-version-mismatch" or "memory-capture" or "shared-texture" or "capture-data-failed" or "shared-handle-failed" or "capture-stopped" or "existing-hook" or "direct-hook" or "helper-hook" or "texture-mutex-failed" or "offset-helper-start-failed" or "offset-helper-read-failed" or "offset-parse-failed")
+                    .Distinct().Take(29).ToArray();
                 if (hookStages.Length != 0) reason += " (Hook stages: " + string.Join(", ", hookStages) + ".)";
+                foreach (string receipt in session.ProducerPacingLines) reason += " (" + receipt[ObsHostProcess.Prefix.Length..] + ")";
                 var studio = Process.GetProcessesByName("obs64");
                 foreach (var process in studio) process.Dispose();
                 if (studio.Length > 0) reason += " OBS Studio is running. A game-hook conflict is possible.";

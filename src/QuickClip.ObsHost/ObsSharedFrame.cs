@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Diagnostics;
 
 namespace QuickClip.ObsHost;
 
@@ -13,6 +14,8 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
     private readonly ObsSceneNtPublisher? _nt;
     private readonly ObsHookTarget? _hook;
     private readonly EventWaitHandle? _revoked;
+    private readonly ObsProducerPacing? _pacing;
+    private readonly Action<string>? _emitPacing;
     private readonly TaskCompletionSource<bool> _firstGameFrame = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly delegate* unmanaged[Cdecl]<IntPtr, IntPtr> _textureObject;
     private ObsGamePlaceholder? _placeholder;
@@ -65,11 +68,14 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
     private IntPtr Export(string name) => NativeLibrary.GetExport(_obs, name);
 
     internal ObsSharedFrame(IntPtr obs, ObsGameScene scene, uint width, uint height, IntPtr hwnd,
-        ObsSceneNtPublisher? nt = null, ObsHookTarget? hook = null, EventWaitHandle? revoked = null)
+        ObsSceneNtPublisher? nt = null, ObsHookTarget? hook = null, EventWaitHandle? revoked = null,
+        Action<string>? emitPacing = null)
     {
         (_obs, _scene, _width, _height, _hwnd, _nt) = (obs, scene, width, height, hwnd, nt);
         _hook = hook;
         _revoked = revoked;
+        _emitPacing = emitPacing;
+        _pacing = emitPacing is null ? null : new ObsProducerPacing();
         if (nt is not null) _textureObject = (delegate* unmanaged[Cdecl]<IntPtr, IntPtr>)Export("gs_texture_get_obj");
         _mainTexture = (delegate* unmanaged[Cdecl]<IntPtr>)Export("obs_get_main_texture");
         _format = (delegate* unmanaged[Cdecl]<IntPtr,int>)Export("gs_texture_get_color_format");
@@ -117,8 +123,11 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
     private static void OnRendered(IntPtr param)
     {
         var self = (ObsSharedFrame)GCHandle.FromIntPtr(param).Target!;
+        var pacing = self._pacing;
+        long begin = pacing is null ? 0 : Stopwatch.GetTimestamp();
         try { self.Publish(); }
         catch { self.Fail(); }
+        finally { if (pacing is not null) pacing.Callback(Stopwatch.GetTimestamp()-begin); }
     }
 
     internal bool WaitForGameFrame(TimeSpan timeout) =>
@@ -132,10 +141,18 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
         _nt?.Fail();
     }
 
+    private bool SceneCurrent()
+    {
+        if (_pacing is null) return _scene.IsValid;
+        long begin = Stopwatch.GetTimestamp();
+        try { return _scene.IsValid; }
+        finally { _pacing.Admission(Stopwatch.GetTimestamp()-begin); }
+    }
+
     private void Publish()
     {
         if (_failed || _disposed) return;
-        if (!_scene.IsValid) { StartupStage(FrameStage.AdmissionLost); Fail(); return; }
+        if (!SceneCurrent()) { StartupStage(FrameStage.AdmissionLost); Fail(); return; }
         bool minimized=IsIconic(_hwnd);
         var main = _mainTexture();
         bool noSize = !minimized && (_scene.Size is (0, _) or (_, 0));
@@ -144,13 +161,14 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
             StartupStage(minimized ? FrameStage.Minimized : noSize ? FrameStage.SourceSizeZero :
                 main == IntPtr.Zero ? FrameStage.MainTextureMissing : FrameStage.CopyFailed);
         // Do not report a successful first hook merely by producing a placeholder.
-        if (placeholder && !_hadGameFrame) return;
+        if (placeholder && !_hadGameFrame) { _pacing?.InitialUnavailable(); return; }
         long now = Environment.TickCount64;
         if (!placeholder || minimized) _gameSignalAt = now;
         if (placeholder && !minimized && now - _gameSignalAt >= 5_000) { Fail(); return; }
         if (!placeholder && (_texWidth(main) != _width || _texHeight(main) != _height)) { StartupStage(FrameStage.WrongCanvas); Fail(); return; }
         // Creation holds key zero. Later publications are strictly non-blocking.
-        if (_nt is null && !_first && _acquire(_texture,0,0) != 0) return;
+        if (_nt is null && !_first && _acquire(_texture,0,0) != 0) { _pacing?.SlotUnavailable(); return; }
+        long holdStart = _pacing is null ? 0 : Stopwatch.GetTimestamp();
         _first = false;
         bool copied = false;
         long? hookIntervalNs = null;
@@ -178,7 +196,7 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
                 }
             }
             _flush();
-            if (copied && !_scene.IsValid) copied = false;
+            if (copied && !SceneCurrent()) copied = false;
             if (copied && map != 0)
             {
                 if (!_hadGameFrame) hookIntervalNs = _hook!.ReadFrameIntervalNs();
@@ -194,13 +212,19 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
         finally
         {
             // Do not publish a failed render. Mark the entire lease unusable.
-            if ((_nt is null && _release(_texture,copied?1UL:0UL)!=0) || !copied) Fail();
-            else if (!placeholder && !_hadGameFrame)
+            bool released = _nt is not null || _release(_texture,copied?1UL:0UL)==0;
+            if (_pacing is not null) _pacing.Hold(Stopwatch.GetTimestamp()-holdStart);
+            if (!released || !copied) { _pacing?.FailedPublication(); Fail(); }
+            else
             {
-                StartupStage(FrameStage.Published);
-                ObservedHookFrameIntervalNs = hookIntervalNs;
-                _hadGameFrame = true;
-                _firstGameFrame.TrySetResult(true);
+                _pacing?.Published(placeholder);
+                if (!placeholder && !_hadGameFrame)
+                {
+                    StartupStage(FrameStage.Published);
+                    ObservedHookFrameIntervalNs = hookIntervalNs;
+                    _hadGameFrame = true;
+                    _firstGameFrame.TrySetResult(true);
+                }
             }
         }
     }
@@ -222,6 +246,12 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
         {
             ((delegate* unmanaged[Cdecl]<delegate* unmanaged[Cdecl]<IntPtr,void>,IntPtr,void>)Export("obs_remove_main_rendered_callback"))(&OnRendered,_callbackParam);
             _registered=false;
+            // Removal synchronizes with the render callback. Never write per frame.
+            if (_pacing is not null && _emitPacing is not null)
+            {
+                try { _emitPacing(_pacing.Counts()); _emitPacing(_pacing.Timing(Stopwatch.GetTimestamp())); }
+                catch { /* Optional diagnostics must not prevent resource teardown. */ }
+            }
         }
         Graphics(() =>
         {
