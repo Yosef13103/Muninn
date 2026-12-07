@@ -64,12 +64,17 @@ internal sealed partial class LibraryIndex
         {
             var journal=NewReplayJournal();
             // Report unresolved recovery, rather than hide the retained originals.
-            try { journal.RecoverIfPending(); } catch(Exception ex) when(RemuxFailure(ex)) { }
+            var scope=CaptureGalleryReadScope() ?? GalleryReadScope.ForSettings(settings,()=>settings);
+            try { journal.RecoverIfPending(scope); } catch(Exception ex) when(RemuxFailure(ex)) { }
             using var db=_database.Open();
             var result=new List<RemuxRetained>();
             foreach(var item in ReadRemuxStored(db,null))
             {
                 cancellation.ThrowIfCancellationRequested();
+                scope.RequireCurrent();
+                if (!scope.AllowsPublic(item.Root,item.Original.Path) ||
+                    !scope.AllowsPublic(item.Root,item.Output.Path) || !scope.AllowsDependency(item.Retained.Path) ||
+                    (item.RestoredOutput != null && !scope.AllowsDependency(item.RestoredOutput))) continue;
                 bool restored=item.RestoredOutput!=null;
                 bool canUndo=false;
                 string state=restored?"MP4 retained after restore":"Original MKV retained";
@@ -97,9 +102,12 @@ internal sealed partial class LibraryIndex
         {
             using var db=_database.Open();
             using var tx=db.BeginTransaction(deferred:false);
-            journal.Recover(db,tx);
+            var scope=CaptureGalleryReadScope() ?? GalleryReadScope.ForSettings(settings(),settings);
+            journal.Recover(db,tx,scope);
             var item=ReadRemuxStored(db,tx,operation).SingleOrDefault();
-            if(item==null||!RemuxRestoreAllowed(item,settings())||RemuxRestorePathClaimed(db,tx,item))
+            scope.RequireCurrent();
+            if(item==null||!scope.AllowsPublic(item.Root,item.Original.Path)||!scope.AllowsPublic(item.Root,item.Output.Path)||
+                !scope.AllowsDependency(item.Retained.Path)||!RemuxRestoreAllowed(item,settings())||RemuxRestorePathClaimed(db,tx,item))
                 throw new LibraryConflictException("The remux receipt is no longer eligible for restore.");
             using var ownership=MediaOwnership.Current.TryReserveVisibility([item.Output,item.Retained,item.Original],[item.ClipId])
                 ?? throw new LibraryConflictException("The clip or retained original is in use.");
@@ -118,7 +126,7 @@ internal sealed partial class LibraryIndex
             }
             journal.Apply(new(item.ClipId,false,
                 [new(item.Root,item.Output,keep,item.OutputHash),new(item.Root,item.Retained,item.Original.Path,item.OriginalHash)],
-                new(operation,details,Restore:true)),cancellation);
+                new(operation,details,Restore:true)),cancellation,scope:scope);
             var stamp=item.Original.Stamp;
             // Placement proved the name was vacant. Release a stale catalog
             // binding while retaining the former occupant's identity and annotations.
