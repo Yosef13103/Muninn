@@ -973,6 +973,150 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
             media.Out("dense-wrong-epoch.mp4"), default));
     }
 
+    // Both exact names are supported readers, but they remain distinct proof
+    // identities. Exercise real PacketRing snapshots and the native proof mux
+    // from session start and a nonzero AAC sample origin, not metadata-only mocks.
+    [Theory]
+    [InlineData("Muninn Full Mix", 0L)]
+    [InlineData("Muninn Full Mix", 1_600_000L)]
+    [InlineData("QuickClip Full Mix", 0L)]
+    [InlineData("QuickClip Full Mix", 1_600_000L)]
+    public async Task Profile_marker_proof_union_preserves_exact_streams_and_originals(string marker, long start)
+    {
+        string name = $"marker-{marker.Split(' ')[0]}-{start}";
+        string[] roles = [marker, "Game", "Chat", "Mic"];
+        var (master, _) = await GenerateAsync(name, audio: true, gop: 48, stereoNoise: true, roles: roles);
+        const long secondStart = 3_200_000, firstEnd = 4_800_000, end = 6_400_000;
+        string[] clips = [media.Out(name + "-first.mkv"), media.Out(name + "-second.mkv")];
+        Assert.Equal((start, firstEnd), Snapshot(master, clips[0], start, firstEnd));
+        Assert.Equal((secondStart, end), Snapshot(master, clips[1], secondStart, end));
+        string[] proofs = clips.Select(SharedReplayStore.ProofPath).ToArray();
+        var originals = clips.Concat(proofs).Append(master).Select(MediaSource.Capture).ToArray();
+        var hashes = originals.Select(source => SHA256.HashData(File.ReadAllBytes(source.Path))).ToArray();
+        foreach (string clip in clips) await AssertHybridRolesAsync(clip, roles, matroska: true);
+
+        string result = media.Out(name + "-union.mp4");
+        Assert.Equal(start, ReplayOverlapService.VerifyOrPack(clips, proofs, 17, start, end, result, default));
+        await AssertHybridRolesAsync(result, roles, matroska: false);
+        await MatchDecodedAsync(master, result, end, start, channels: 2, titles: roles);
+        var expected = await ReadExactPacketsAsync(master);
+        var actual = await ReadExactPacketsAsync(result);
+        Assert.Equal(expected.Keys.Order(), actual.Keys.Order());
+        foreach (int stream in expected.Keys)
+        {
+            // ReadExactPacketsAsync normalizes to the exact original clock (30
+            // ticks/s video; 48,000 ticks/s AAC). No floating-point comparison.
+            long rate = stream == 0 ? 30 : 48_000;
+            long origin = start * rate / 1_000_000;
+            long first = stream == 0 ? origin : (origin / 1024 - 1) * 1024;
+            long last = end * rate / 1_000_000;
+            var selected = expected[stream].Where(p => p.Pts >= first && p.Pts <= last)
+                .Select(p => p with { Pts = p.Pts - origin, Dts = p.Dts - origin }).ToArray();
+            Assert.NotEmpty(selected);
+            Assert.Equal(selected, actual[stream]);
+        }
+        AssertUnchanged(originals, hashes);
+    }
+
+    [Theory]
+    [InlineData("QuickClip Full Mix", "Muninn Full Mix", "Game")]
+    [InlineData("Muninn Full Mix", "QuickClip Full Mix", "Game")]
+    [InlineData("Muninn Full Mix", "muninn Full Mix", "Game")]
+    [InlineData("Muninn Full Mix", "Muninn Full Mix", "Renamed Game")]
+    public async Task Profile_marker_proof_union_refuses_changed_track_identity_even_with_same_packets(
+        string firstMarker, string secondMarker, string secondStem)
+    {
+        string name = $"marker-mismatch-{firstMarker}-{secondMarker}-{secondStem}".Replace(' ', '-');
+        var (master, _) = await GenerateAsync(name, audio: true, roles: [firstMarker, "Game", "Chat", "Mic"]);
+        string relabeled = media.Out(name + "-relabeled.mp4");
+        // Change only names; no re-encode, trim, stream reorder or epoch change.
+        await MediaFixture.Run(["-i", master, "-map", "0", "-c", "copy", "-video_track_timescale", "30",
+            "-metadata:s:a:0", $"handler_name={secondMarker}",
+            "-metadata:s:a:1", $"handler_name={secondStem}", relabeled]);
+        var expected = await ReadExactPacketsAsync(master);
+        var renamed = await ReadExactPacketsAsync(relabeled);
+        Assert.Equal(expected.Keys.Order(), renamed.Keys.Order());
+        foreach (int stream in expected.Keys) Assert.Equal(expected[stream], renamed[stream]);
+
+        string[] clips = [media.Out(name + "-first.mkv"), media.Out(name + "-second.mkv")];
+        Assert.Equal((0L, 4_000_000L), Snapshot(master, clips[0], 0, 4_000_000));
+        Assert.Equal((2_000_000L, 6_000_000L), Snapshot(relabeled, clips[1], 2_000_000, 6_000_000));
+        string[] proofs = clips.Select(SharedReplayStore.ProofPath).ToArray();
+        var originals = clips.Concat(proofs).Concat([master, relabeled]).Select(MediaSource.Capture).ToArray();
+        var hashes = originals.Select(source => SHA256.HashData(File.ReadAllBytes(source.Path))).ToArray();
+        var first = await MediaInfo.ProbeAsync(clips[0]);
+        var second = await MediaInfo.ProbeAsync(clips[1]);
+        Assert.Equal(new[] { firstMarker, "Game", "Chat", "Mic" }, first.Audio.Select(a => a.Title));
+        Assert.Equal(new[] { secondMarker, secondStem, "Chat", "Mic" }, second.Audio.Select(a => a.Title));
+        Assert.NotNull(first.PlaybackMix);
+        // Case variants are not composite roles even when Matroska chooses a
+        // default track. The native union must reject title identity itself.
+        Assert.Equal(secondMarker is "Muninn Full Mix" or "QuickClip Full Mix", second.PlaybackMix != null);
+        string result = media.Out(name + "-refused.mp4");
+        var error = Assert.Throws<ExportException>(() => ReplayOverlapService.VerifyOrPack(
+            clips, proofs, 17, 0, 6_000_000, result, default));
+        Assert.Contains("track identity changed", error.Message);
+        // VerifyOrPack operates on an unpublished stage. The production caller
+        // owns stage cleanup on failure; this fixture is not a publication test.
+        AssertUnchanged(originals, hashes);
+    }
+
+    private static void AssertUnchanged(MediaSource[] originals, byte[][] hashes)
+    {
+        for (int i = 0; i < originals.Length; i++)
+        {
+            originals[i].Verify();
+            Assert.Equal(hashes[i], SHA256.HashData(File.ReadAllBytes(originals[i].Path)));
+        }
+    }
+
+    private static async Task AssertHybridRolesAsync(string path, string[] roles, bool matroska)
+    {
+        var info = await MediaInfo.ProbeAsync(path);
+        Assert.Equal(5, info.StreamCount);
+        Assert.Equal(roles, info.Audio.Select(a => a.Title));
+        Assert.Equal(new[] { true, false, false, false }, info.Audio.Select(a => a.IsDefault));
+        Assert.Same(info.Audio[0], info.PlaybackMix);
+        Assert.Equal(roles[1..], info.EditableAudio.Select(a => a.Title));
+        using var doc = JsonDocument.Parse(await WaveBContinuityFixture.RunAsync("ffprobe.exe", [
+            "-v", "error", "-select_streams", "a", "-show_entries",
+            "stream=index:stream_tags=title,handler_name:stream_disposition=default", "-of", "json", path]));
+        var streams = doc.RootElement.GetProperty("streams").EnumerateArray().ToArray();
+        Assert.Equal(4, streams.Length);
+        for (int i = 0; i < streams.Length; i++)
+        {
+            Assert.Equal(i + 1, streams[i].GetProperty("index").GetInt32());
+            var tags = streams[i].GetProperty("tags");
+            Assert.Equal(roles[i], tags.GetProperty(matroska ? "title" : "handler_name").GetString());
+            Assert.Equal(i == 0 ? 1 : 0, streams[i].GetProperty("disposition").GetProperty("default").GetInt32());
+        }
+    }
+
+    private readonly record struct ExactPacket(long Pts, long Dts, string Hash);
+
+    private static async Task<Dictionary<int, ExactPacket[]>> ReadExactPacketsAsync(string path)
+    {
+        using var doc = JsonDocument.Parse(await WaveBContinuityFixture.RunAsync("ffprobe.exe", [
+            "-v", "error", "-show_streams", "-show_packets", "-show_data_hash", "sha256",
+            "-show_entries", "stream=index,time_base:packet=stream_index,pts,dts,data_hash", "-of", "json", path]));
+        var bases = doc.RootElement.GetProperty("streams").EnumerateArray().ToDictionary(
+            s => s.GetProperty("index").GetInt32(),
+            s => s.GetProperty("time_base").GetString()!.Split('/').Select(long.Parse).ToArray());
+        return doc.RootElement.GetProperty("packets").EnumerateArray()
+            .GroupBy(p => p.GetProperty("stream_index").GetInt32())
+            .ToDictionary(g => g.Key, g => g.Select(p => new ExactPacket(
+                Normalize(p.GetProperty("pts").GetInt64(), g.Key),
+                Normalize(p.GetProperty("dts").GetInt64(), g.Key),
+                p.GetProperty("data_hash").GetString()!)).ToArray());
+
+        long Normalize(long ticks, int stream)
+        {
+            long[] timeBase = bases[stream];
+            long numerator = checked(ticks * timeBase[0] * (stream == 0 ? 30 : 48_000));
+            Assert.Equal(0L, numerator % timeBase[1]);
+            return numerator / timeBase[1];
+        }
+    }
     private async Task<(string Path, long LastVideoUs)> GenerateAsync(string name, bool audio,
         string videoProfile = "high", int audioTracks = 4, int gop = 30, bool stereoNoise = false, string[]? roles = null)
     {
