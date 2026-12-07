@@ -121,6 +121,13 @@ internal sealed partial class LibraryIndex
 
         Guid Publish(ReplayStorageJournal journal, CancellationToken cancellation)
         {
+            var scope = CaptureGalleryReadScope();
+            scope?.RequireCurrent();
+            if (scope != null && (!scope.AllowsPublic(result.Path) || !scope.AllowsDependency(playback.Path) ||
+                (staged != null && !scope.AllowsDependency(staged.Path)) ||
+                (previous != null && !scope.AllowsPublic(previous.Media.Path)) ||
+                selection.Clips.Any(clip => !scope.AllowsPublic(clip.Media.Path))))
+                throw new LibraryConflictException("A replay publication source is no longer included.");
             bool standard = selection.Clips[0].IsStandard;
             bool validOutput = standard
                 ? staged != null && staged.Stamp == result.Stamp && result == playback &&
@@ -150,7 +157,7 @@ internal sealed partial class LibraryIndex
             using var db = _database.Open();
             using var tx = db.BeginTransaction(deferred: false);
             stage = "recovering earlier journal entries";
-            journal.Recover(db, tx);
+            journal.Recover(db, tx, scope);
             stage = "checking source rows and the output root";
             var first = selection.Clips[0];
             string? predecessor = previous == null ? null : Id(previous.Id);
@@ -280,12 +287,20 @@ internal sealed partial class LibraryIndex
             if (staged != null)
             {
                 stage = "planning original retention";
+                if (scope != null)
+                {
+                    scope.RequireCurrent();
+                    foreach (var clip in selection.Clips)
+                        if (RetainedPath(db, tx, Id(clip.Row.Details.IndexId!.Value)) is { } retainedPath &&
+                            !scope.AllowsDependency(retainedPath))
+                            throw new LibraryConflictException("A retained replay source is no longer included.");
+                }
                 foreach (var clip in selection.Clips)
                     RetainReplayMedia(db, tx, moves, Id(clip.Row.Details.IndexId!.Value), clip.Media);
                 if (previous != null)
                     RetainReplayMedia(db, tx, moves, Id(previous.Id), previous.Media);
                 moves.Add(new(outputRoot.Directory, staged, result.Path));
-                journal.Apply(new(resultId, true, moves.ToArray()), cancellation, step => stage = step);
+                journal.Apply(new(resultId, true, moves.ToArray()), cancellation, step => stage = step, scope);
             }
             // Fence scans of every input root as well as the result root.
             stage = "fencing scans and authorizing commit";
@@ -300,6 +315,7 @@ internal sealed partial class LibraryIndex
                 stage = "checking placed media";
                 using var placed = HoldReplayPlacement(moves, cancellation);
                 cancellation.ThrowIfCancellationRequested();
+                scope?.RequireCurrent();
                 stage = "committing the catalog";
                 tx.Commit();
             }
@@ -311,7 +327,8 @@ internal sealed partial class LibraryIndex
     {
         using var db = _database.Open();
         using var tx = db.BeginTransaction(deferred: false);
-        journal.Recover(db, tx);
+        var scope = CaptureGalleryReadScope() ?? GalleryReadScope.ForSettings(settings, () => settings);
+        journal.Recover(db, tx, scope);
         var active = new List<(string Id, string? Predecessor)>();
         using (var unions = Command(db, tx, """
             SELECT clip_id,predecessor_id FROM replay_unions WHERE active=1 AND cleanup_started=0 AND ($result IS NULL OR clip_id=$result) ORDER BY published_ticks DESC,clip_id DESC;
@@ -322,6 +339,8 @@ internal sealed partial class LibraryIndex
         foreach (var (id, predecessor) in active)
         {
             cancellation.ThrowIfCancellationRequested();
+            scope.RequireCurrent();
+            if (!UnionMutationAllowed(db, tx, id, predecessor, scope)) continue;
             using var visibility = ReserveUndoVisibility(db, tx, id);
             if (visibility == null) continue;
             if (HasResultDraft(db, tx, id))
@@ -340,7 +359,7 @@ internal sealed partial class LibraryIndex
                 moves.Skip(1).Select(move => move.Source).Concat(moves.Select(move => new MediaSource(move.Destination, default))))
                 ?? throw new LibraryConflictException("An original replay or its restore target is in use.");
             if (retained)
-                journal.Apply(new(Guid.ParseExact(id, "N"), false, moves.ToArray()), cancellation);
+                journal.Apply(new(Guid.ParseExact(id, "N"), false, moves.ToArray()), cancellation, scope: scope);
             Execute(db, tx, """
                 UPDATE replay_unions SET active=0 WHERE clip_id=$id;
                 UPDATE replay_unions SET active=1 WHERE clip_id=$previous;
@@ -348,6 +367,7 @@ internal sealed partial class LibraryIndex
             FenceReplayRoots(db, tx, id);
             using var placed = HoldReplayPlacement(moves, cancellation);
             cancellation.ThrowIfCancellationRequested();
+            scope.RequireCurrent();
             tx.Commit();
             return true;
         }

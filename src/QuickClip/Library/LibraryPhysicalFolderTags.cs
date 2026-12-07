@@ -19,7 +19,7 @@ internal sealed partial class LibraryIndex
         string? folder, AppSettings settings, CancellationToken token, bool undo = false) => Run(token, ct =>
     {
         var journal = NewReplayJournal();
-        journal.RecoverIfPending();
+        journal.RecoverIfPending(CaptureGalleryReadScope() ?? GalleryReadScope.ForSettings(settings, () => settings));
         using var db = _database.Open();
         using var tx = db.BeginTransaction(deferred: true);
         using var catalog = FolderMoveCatalog.ReserveRemuxAdmission();
@@ -106,7 +106,7 @@ internal sealed partial class LibraryIndex
                 if (!before.SequenceEqual(after)) throw new LibraryConflictException("The destination changes the shared replay source pool.");
                 manifestId = manifest.Id;
             }
-            ValidateFolderUnion(db, tx, id, source);
+            ValidateFolderUnion(db, tx, id, source, CaptureGalleryReadScope() ?? GalleryReadScope.ForSettings(settings,()=>settings));
             var remux = PlanRemuxFolderBinding(db, tx, id, source, destination, root, settings, ct);
             Guid? replaySource = FolderMoveCatalog.PlanFolderMove(source, destination, out var legacyProof);
             if (legacyProof == null)
@@ -142,7 +142,8 @@ internal sealed partial class LibraryIndex
             using (var db = _database.Open())
             using (var tx = db.BeginTransaction(deferred: false))
             {
-                journal.Recover(db, tx);
+                var scope = CaptureGalleryReadScope() ?? GalleryReadScope.ForSettings(settings(), settings);
+                journal.Recover(db, tx, scope);
                 using var catalog = FolderMoveCatalog.ReserveRemuxAdmission();
                 var plans = PlanFolderTags(db, tx, targets, folder, settings(), ct, undo);
                 if (!plans.SequenceEqual(confirmed)) throw new LibraryConflictException("The preview changed. Review the destinations again.");
@@ -160,7 +161,7 @@ internal sealed partial class LibraryIndex
                     ReadRemuxDetails(db, tx, Id(p.ClipId), p.Source.Path), p.ReplaySourceId, p.Remux, p.LegacyProof)).ToArray();
                 foreach (var p in plans) PrepareFolderTagDirectory(p.Root, Path.GetDirectoryName(p.Destination)!);
                 var intent = new ReplayStorageJournal.Intent(Guid.NewGuid(), false, moves, FolderMoves: decisions);
-                journal.Apply(intent, ct);
+                journal.Apply(intent, ct, scope: scope);
                 foreach (var p in plans)
                 {
                     Execute(db, tx, """
@@ -185,6 +186,7 @@ internal sealed partial class LibraryIndex
                 using var retained = MediaSource.HoldVerifiedReads(plans.Where(p => p.Remux != null).Select(p => p.Remux!.Retained), ct);
                 beforeCommit?.Invoke();
                 ct.ThrowIfCancellationRequested();
+                scope.RequireCurrent();
                 var current = settings();
                 if (!current.EnableLibraryIndex || plans.Any(p => !SavedRecordingFolders.ContainsMedia(current, p.Source.Path) ||
                     !SavedRecordingFolders.ContainsMedia(current, p.Destination) ||
@@ -196,10 +198,10 @@ internal sealed partial class LibraryIndex
             }
             // Recover finalizes the other catalog and metadata only after the library commit.
             // An interrupted finalization leaves the same durable receipt for restart.
-            journal.RecoverIfPending();
+            journal.RecoverOwnedIfPending();
             return confirmed.Length;
         }
-        finally { RecoverReplayStorageAfterMutation(); }
+        finally { RecoverReplayStorageAfterMutation(journal); }
     });
 
     private static void PrepareFolderTagDirectory(string root, string directory)

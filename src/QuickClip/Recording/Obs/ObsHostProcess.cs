@@ -279,6 +279,7 @@ internal sealed class ObsHostProcess : IDisposable, IObsHostMemorySource
 
     /// <summary>Where the owner's request stands; only <see cref="OwnerTargetState.Held"/> means the host accepted it.</summary>
     internal OwnerTargetState TargetState => _owner?.State ?? OwnerTargetState.Closed;
+    internal string TargetReason => _owner?.Reason ?? "none";
 
     /// <summary>Waits for the host's reply to a request or release; an overdue or protocol-violating reply kills the host.</summary>
     internal OwnerTargetState WaitTarget(TimeSpan wait)

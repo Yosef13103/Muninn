@@ -20,7 +20,8 @@ internal sealed partial class LibraryIndex
             string id = Id(resultId);
             using var db = _database.Open();
             using var tx = db.BeginTransaction(deferred: false);
-            journal.Recover(db, tx);
+            var scope=CaptureGalleryReadScope() ?? GalleryReadScope.ForSettings(settings,()=>settings);
+            journal.Recover(db, tx, scope);
             bool started, complete, eligible;
             long published;
             string? predecessor;
@@ -39,7 +40,7 @@ internal sealed partial class LibraryIndex
                 now.Ticks - published < TimeSpan.FromDays(settings.CombinedOriginalRetentionDays).Ticks))
                 return new OriginalCleanup(0, 0, 0, 0, false);
             var result = ReadStandardUnionResult(db, tx, id);
-            if (!SavedRecordingFolders.ContainsMedia(settings, result.Path) ||
+            if (!scope.AllowsPublic(result.Path) || !SavedRecordingFolders.ContainsMedia(settings, result.Path) ||
                 !NativePreviewGate.PermitsPath(result.Path, false))
                 throw new LibraryConflictException("The result is outside the admitted library.");
             var sources = new List<CleanupSource>();
@@ -74,7 +75,9 @@ internal sealed partial class LibraryIndex
             foreach (var source in sources)
             {
                 cancellation.ThrowIfCancellationRequested();
-                if (!SavedRecordingFolders.ContainsMedia(settings, source.PublicPath) ||
+                scope.RequireCurrent();
+                if (!scope.AllowsPublic(source.Root,source.PublicPath) || !scope.AllowsDependency(source.Media.Path) ||
+                    !SavedRecordingFolders.ContainsMedia(settings, source.PublicPath) ||
                     !NativePreviewGate.PermitsPath(source.Media.Path, false, allowMissing: true) ||
                     !ReplayStorageJournal.IsRecordedRetentionPath(source.Root, source.Media.Path) ||
                     source.Media.Stamp.Identity == result.Stamp.Identity ||
@@ -107,6 +110,7 @@ internal sealed partial class LibraryIndex
                     throw new LibraryConflictException("A retained source has other file links.");
             }
             cancellation.ThrowIfCancellationRequested();
+            scope.RequireCurrent();
             // Durable irreversible intent precedes the first unlink. Undo/extension
             // cannot race it. Retained bindings remain tombstones even after deletion.
             Execute(db, tx, "UPDATE replay_unions SET cleanup_started=1 WHERE clip_id=$id;", ("$id", id));

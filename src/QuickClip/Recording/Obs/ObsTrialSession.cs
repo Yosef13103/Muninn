@@ -126,7 +126,8 @@ internal sealed class ObsTrialSession : IDisposable
                     (host.Lines.LastOrDefault(line => line.StartsWith(ObsHostProcess.Prefix + "failed ", StringComparison.Ordinal)) ?? ""));
             if (!current())
                 throw new InvalidOperationException("OBS game authorization changed during startup.");
-            if (host.SendTarget(target, Win32TargetProbe.Instance) != "pending" ||
+            string request = host.SendTarget(target, Win32TargetProbe.Instance);
+            if (request != "pending" ||
                 host.WaitTarget(TimeSpan.FromSeconds(18)) != OwnerTargetState.Held || !session.Current)
             {
                 var lines = host.Lines;
@@ -136,6 +137,9 @@ internal sealed class ObsTrialSession : IDisposable
                     ? "OBS could not verify a GPU frame from the authorized game window."
                     : "OBS did not receive a GPU frame from the authorized game window.";
                 // Only accept fixed codes, never arbitrary subprocess text.
+                string protocol = request != "pending" ? request : host.TargetReason;
+                if (protocol is "none" or "pending" or "held" or "discarded" or "unwatched" or "ambiguous" or "forbidden" or "process-gone" or "process-reused" or "no-window" or "window-moved" or "window-reused" or "source-unavailable" or "busy" or "closed" or "exit" or "timeout" or "uncorrelated" or "unsolicited" or "unexpected" or "invalid-texture" or "missing-texture" or "window-destroyed" or "source-invalid")
+                    reason += " (Target protocol: " + protocol + ".)";
                 const string stagePrefix = ObsHostProcess.Prefix + "game-frame-stage ";
                 var stage = lines.LastOrDefault(line => line.StartsWith(stagePrefix, StringComparison.Ordinal))?[stagePrefix.Length..];
                 if (stage is "selector-refused" or "no-callback" or "admission-lost" or "minimized" or
