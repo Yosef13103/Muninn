@@ -1,4 +1,4 @@
-﻿using QuickClip.Discovery;
+using QuickClip.Discovery;
 using QuickClip.Gallery;
 using System.Text.Json;
 
@@ -64,7 +64,12 @@ internal sealed class GalleryReadScope
     internal bool AllowsDependency(string path) => roots.Any(root => AllowsWithin(root, path));
 
     internal bool AllowsRecovery(ReplayStorageJournal.Intent intent) =>
-        intent.Moves is { Length: > 0 } && intent.Moves.All(move =>
+        intent.Moves is { Length: > 0 } && ReplayStorageJournal.PlacementMoves(intent).All(move =>
             move?.Source != null && AllowsWithin(move.Root, move.Source.Path) &&
-            AllowsWithin(move.Root, move.Destination));
+            AllowsWithin(move.Root, move.Destination)) &&
+        (intent.FolderMoves == null || intent.FolderMoves.Select((entry, i) => (entry, i)).All(x =>
+            x.entry.Remux is not { } remux ||
+            AllowsWithin(intent.Moves[x.i].Root, remux.Original.Path) &&
+            AllowsWithin(intent.Moves[x.i].Root, remux.Destination) &&
+            AllowsWithin(intent.Moves[x.i].Root, remux.Retained.Path)));
 }

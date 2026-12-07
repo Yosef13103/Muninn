@@ -13,6 +13,12 @@ internal sealed partial class LibraryIndex
         ReplaySegmentCatalog catalog, Func<AppSettings> settings, CancellationToken token, Action? beforeCommit = null,
         MediaJobContext? publication = null)
     {
+        var scope = CaptureGalleryReadScope() ?? GalleryReadScope.ForSettings(settings(), settings);
+        scope.RequireCurrent();
+        if (!scope.AllowsPublic(item.Media.Source.Path) || !scope.AllowsPublic(item.Media.Destination) ||
+            (item.Proof is { } admitted && !scope.AllowsDependency(admitted.Packets.Proof.Path) &&
+             !catalog.IsPrivateProof(admitted.Packets.Proof.Path)))
+            throw new LibraryConflictException("The remux source or destination is no longer included.");
         MediaRemuxProof.Receipt? proofReceipt = null;
         if (item.Proof is { } admission)
         {
@@ -32,7 +38,7 @@ internal sealed partial class LibraryIndex
                 ?? throw new LibraryConflictException("The clip or destination is in use.");
             using var db = _database.Open();
             using var tx = db.BeginTransaction(deferred: false);
-            journal.Recover(db, tx);
+            journal.Recover(db, tx, scope);
             var root = RequireRemuxRow(db, tx, item.ClipId, item.Revision, source, catalog, settings(), item.Proof);
             source.Verify();
             string id = Id(item.ClipId);
@@ -84,7 +90,7 @@ internal sealed partial class LibraryIndex
                 journal.Apply(new(item.ClipId, true,
                     [new(root.Directory, source, retained, item.SourceSha256),
                      new(root.Directory, transfer, destination, stage.Sha256)],
-                    new(operation, details)), cancellation);
+                    new(operation, details)), cancellation, scope: scope);
                 var stamp2 = transfer.Stamp;
                 Execute(db, tx, """
                     INSERT INTO remux_retained_media(operation_id,clip_id,original_path,retained_path,original_stamp,

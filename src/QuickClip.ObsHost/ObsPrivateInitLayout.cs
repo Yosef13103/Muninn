@@ -24,8 +24,13 @@ internal sealed class ObsPrivateInitLayout : IDisposable
 
     internal static ObsPrivateInitLayout PrepareModuleLocal(string scratch, string runtime)
     {
+        if (!Path.IsPathFullyQualified(scratch) || !Path.IsPathFullyQualified(runtime))
+            throw new IOException("Module-local OBS paths must be absolute.");
+        scratch = Path.TrimEndingDirectorySeparator(Path.GetFullPath(scratch));
+        if (!string.Equals(scratch, Path.TrimEndingDirectorySeparator(Environment.CurrentDirectory), StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Module-local OBS working directory changed.");
         using var identity = WindowsIdentity.GetCurrent();
-        if (identity.User == null || new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
+        if (identity.User is not { } sid || new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
             throw new IOException("Module-local OBS requires an unelevated user.");
 
         var cwd = new DirectoryInfo(scratch);
@@ -54,6 +59,7 @@ internal sealed class ObsPrivateInitLayout : IDisposable
             foreach (string path in new[] { Path.Combine(root.FullName, "data"), Path.Combine(root.FullName, "core"), Path.Combine(scratch, "data") })
                 result.sentinels.Add(new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read));
 
+            result.SealUpdaterCache(scratch, sid);
             result.RequireModuleLocal();
             return result;
         }
@@ -71,6 +77,7 @@ internal sealed class ObsPrivateInitLayout : IDisposable
             sentinels.Count != 3 || sentinels.Any(s => s.SafeFileHandle.IsClosed || s.SafeFileHandle.IsInvalid ||
                 (File.GetAttributes(s.Name) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0))
             throw new IOException("Module-local OBS layout changed.");
+        RequireSealed();
     }
 
     internal static ObsPrivateInitLayout Prepare(string scratch)
@@ -112,20 +119,7 @@ internal sealed class ObsPrivateInitLayout : IDisposable
             foreach (string path in new[] { Path.Combine(root.FullName, "data"), Path.Combine(root.FullName, "core"), Path.Combine(scratch, "data") })
                 result.sentinels.Add(new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read));
 
-            string config = Path.Combine(scratch, "plugin_config");
-            result.cache = Directory.CreateDirectory(Path.Combine(config, "win-capture"));
-            result.directories.Add(PinDirectory(config));
-            result.directories.Add(PinDirectory(result.CachePath));
-
-            // An existing .temp file is NOT adequate: libobs treats
-            // ERROR_ALREADY_EXISTS as nonfatal. Prevent creation with an actual
-            // access-denied DACL on this dedicated cache directory only.
-            result.originalAcl = result.cache.GetAccessControl(AccessControlSections.Access).GetSecurityDescriptorBinaryForm();
-            var restricted = result.cache.GetAccessControl(AccessControlSections.Access);
-            restricted.AddAccessRule(new FileSystemAccessRule(sid,
-                FileSystemRights.CreateFiles | FileSystemRights.CreateDirectories,
-                InheritanceFlags.None, PropagationFlags.None, AccessControlType.Deny));
-            result.cache.SetAccessControl(restricted);
+            result.SealUpdaterCache(scratch, sid);
             result.RequireSealed();
             return result;
         }
@@ -134,6 +128,34 @@ internal sealed class ObsPrivateInitLayout : IDisposable
             result.Dispose();
             throw;
         }
+    }
+
+    // Only a newly created, pinned cache in the disposable CWD may receive
+    // an ACL. Never adopt a preexisting directory (including a reparse point).
+    private void SealUpdaterCache(string scratch, SecurityIdentifier sid)
+    {
+        string config = Path.Combine(scratch, "plugin_config");
+        CreateFreshDirectory(config);
+        directories.Add(PinDirectory(config));
+        string path = Path.Combine(config, "win-capture");
+        CreateFreshDirectory(path);
+        directories.Add(PinDirectory(path));
+        cache = new DirectoryInfo(path);
+
+        // An existing .temp is NOT adequate: libobs treats ERROR_ALREADY_EXISTS
+        // as nonfatal. OBS 33.0.3 returns before updater thread creation on error.
+        var restricted = cache.GetAccessControl(AccessControlSections.Access);
+        originalAcl = restricted.GetSecurityDescriptorBinaryForm();
+        restricted.AddAccessRule(new FileSystemAccessRule(sid,
+            FileSystemRights.CreateFiles | FileSystemRights.CreateDirectories,
+            InheritanceFlags.None, PropagationFlags.None, AccessControlType.Deny));
+        cache.SetAccessControl(restricted);
+    }
+
+    private static void CreateFreshDirectory(string path)
+    {
+        if (!CreateDirectoryW(path, IntPtr.Zero))
+            throw new IOException("Private OBS updater directory is not fresh.", new Win32Exception(Marshal.GetLastPInvokeError()));
     }
 
     internal void RequireSealed()
@@ -177,7 +199,10 @@ internal sealed class ObsPrivateInitLayout : IDisposable
 
     private static SafeFileHandle PinDirectory(string path)
     {
-        var handle = CreateFileW(path, 0x80, 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        // FILE_READ_ATTRIBUTES alone does not participate in file sharing
+        // enforcement. Request FILE_LIST_DIRECTORY as well, so no-delete
+        // sharing really pins this directory (including an empty cache).
+        var handle = CreateFileW(path, 0x81, 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
         if (handle.IsInvalid || !GetFileInformationByHandleEx(handle, 9, out var info, 8) ||
             (info.Attributes & (uint)FileAttributes.Directory) == 0 ||
             (info.Attributes & (uint)FileAttributes.ReparsePoint) != 0)

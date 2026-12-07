@@ -17,6 +17,10 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
     internal sealed record Intent(Guid ResultId, bool ActiveAfter, Move[] Moves, RemuxDecision? Remux = null,
         FolderMoveDecision[]? FolderMoves = null);
     private string PathName => database.PathName + ".replay-storage.json";
+    // In-memory authority belongs only to the instance that published this
+    // exact receipt. Restarted and unrelated operations must re-admit it.
+    private MediaSource? ownedReceipt;
+    private byte[]? ownedReceiptHash;
     internal bool Pending => LibraryFiles.InspectPath(PathName, false) != ClipAvailability.Missing;
     // One app process owns the profile. Fence scans that observed temporary
     // filesystem state even when the attempted SQLite transaction rolled back.
@@ -81,10 +85,12 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
             ? new[] { m, new Move(m.Root, proof, Recording.SharedReplayStore.ProofPath(m.Destination)) }
             : new[] { m }).ToArray();
 
-    internal void Apply(Intent intent, CancellationToken token, Action<string>? describeStage = null)
+    internal void Apply(Intent intent, CancellationToken token, Action<string>? describeStage = null,
+        GalleryReadScope? scope = null)
     {
         describeStage?.Invoke("validating the journal intent");
         if (!Valid(intent) || Pending) throw new IOException("Replay storage has an unresolved transaction.");
+        RequireRecoveryScope(scope, intent);
         // New media enters a managed folder only while its marker proves ownership. Returning
         // media to its recorded original path does not depend on the marker.
         var placements = PlacementMoves(intent);
@@ -103,7 +109,10 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
             file.Flush(flushToDisk: true);
         }
         Interlocked.Increment(ref ScanFence);
+        var stagedReceipt = MediaSource.Capture(staging);
         File.Move(staging, PathName);
+        ownedReceipt = stagedReceipt with { Path = PathName };
+        ownedReceiptHash = System.Security.Cryptography.SHA256.HashData(receiptBytes);
         for (int index = 0; index < placements.Length; index++)
         {
             var move = placements[index];
@@ -128,21 +137,39 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
         Recover(db, transaction, readScope);
     }
 
+    internal void RecoverOwnedIfPending()
+    {
+        if (ownedReceipt == null || !Pending) return;
+        using var db = database.Open();
+        using var transaction = db.BeginTransaction(deferred: false);
+        RecoverCore(db, transaction, null, ownedOnly: true);
+    }
+
     internal void Recover(Microsoft.Data.Sqlite.SqliteConnection db, Microsoft.Data.Sqlite.SqliteTransaction transaction,
-        GalleryReadScope? readScope = null)
+        GalleryReadScope? readScope = null) => RecoverCore(db, transaction, readScope, ownedOnly: false);
+
+    private void RecoverCore(Microsoft.Data.Sqlite.SqliteConnection db, Microsoft.Data.Sqlite.SqliteTransaction transaction,
+        GalleryReadScope? readScope, bool ownedOnly)
     {
         if (!Pending) return;
         var receipt = MediaSource.Capture(PathName);
+        if (ownedOnly && (ownedReceipt == null || !ownedReceipt.Stamp.MatchesPublishedRename(receipt.Stamp)))
+            throw new LibraryConflictException("Replay storage receipt changed; recovery requires fresh admission.");
         Intent? intent;
         using (var stream = new FileStream(receipt.OpenVerified(), FileAccess.Read))
         {
             if (stream.Length > 1024 * 1024) throw new IOException("Replay storage receipt exceeds its size limit.");
+            if (ownedOnly)
+            {
+                byte[] actual = System.Security.Cryptography.SHA256.HashData(stream);
+                if (ownedReceiptHash == null || !actual.AsSpan().SequenceEqual(ownedReceiptHash))
+                    throw new LibraryConflictException("Replay storage receipt content changed; recovery requires fresh admission.");
+                stream.Position = 0;
+            }
             intent = JsonSerializer.Deserialize<Intent>(stream);
         }
         if (intent == null || !Valid(intent)) throw new IOException("Replay storage receipt is invalid.");
-        readScope?.RequireCurrent();
-        if (readScope != null && !readScope.AllowsRecovery(intent))
-            throw new LibraryConflictException("Storage recovery needs a library source that is no longer included. Re-add the source to recover.");
+        RequireRecoveryScope(readScope, intent);
         bool committed;
         if (intent.FolderMoves is { } folderMoves)
         {
@@ -311,6 +338,15 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
         }
         if (!LibraryFiles.TryDeleteVerified(receipt.Path, receipt.Stamp, requireSingleLink: true))
             throw new IOException("Could not retire the replay storage receipt.");
+        ownedReceipt = null;
+        ownedReceiptHash = null;
+    }
+
+    private static void RequireRecoveryScope(GalleryReadScope? scope, Intent intent)
+    {
+        scope?.RequireCurrent();
+        if (scope != null && !scope.AllowsRecovery(intent))
+            throw new LibraryConflictException("Storage recovery needs a library source that is no longer included. Re-add the source to recover.");
     }
 
     private static bool Valid(Intent intent) => intent.FolderMoves != null ? ValidFolderMoves(intent) :
