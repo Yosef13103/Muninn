@@ -250,9 +250,24 @@ class ActualFixtureMedia(unittest.TestCase):
         _,cls.package,info=pin.load(p/"candidate.json")
         assert info["sourceKind"]=="dirty-editor-overlay"
         manifest=m.load(p/"manifest.json")
-        cls.ff=p/"bin/ffmpeg/ffmpeg.exe";cls.fp=p/"bin/ffmpeg/ffprobe.exe"
-        for exe in (cls.ff,cls.fp):
-            assert pin.sha(exe)==next(f["sha256"] for f in manifest["files"] if f["path"].replace("\\","/")=="ffmpeg/"+exe.name)
+        # Only independent oracle controls may reuse these binaries, not a
+        # candidate runtime. Verify the entire historical FFmpeg payload.
+        decoder=pin.contained(pin.ROOT/"4. Shared/Dependencies/ffmpeg",pin.ROOT)
+        expected={}
+        for f in manifest["files"]:
+            path=f["path"].replace("\\","/")
+            if path.startswith("ffmpeg/"):
+                name=path[len("ffmpeg/"):]
+                if not name or "/" in name or name in expected:
+                    raise ValueError("Invalid historical decoder inventory")
+                expected[name]=f
+        if set(expected)!={x.name for x in decoder.iterdir()}:
+            raise ValueError("Shared decoder inventory differs")
+        for name,f in expected.items():
+            actual=pin.contained(decoder/name,decoder)
+            if not actual.is_file() or actual.stat().st_size!=f["bytes"] or pin.sha(actual)!=f["sha256"]:
+                raise ValueError("Shared decoder differs from historical pin: "+name)
+        cls.ff=decoder/"ffmpeg.exe";cls.fp=decoder/"ffprobe.exe"
         cls.source=p/"fixtures/fixture-a.mp4"
         cls.sha=next(f["sha256"] for f in manifest["fixtures"] if f["path"]=="fixture-a.mp4")
         assert pin.sha(cls.source)==cls.sha
@@ -260,7 +275,7 @@ class ActualFixtureMedia(unittest.TestCase):
     def setUp(self):
         # Keep all scratch under Muninn evidence; these are independent decoder
         # controls, not product-produced frames or runtime qualification.
-        self.temp=tempfile.TemporaryDirectory(prefix="qa-wave9-media-",dir=pin.EVIDENCE/"wave9-20261130")
+        self.temp=tempfile.TemporaryDirectory(prefix="qa-wave9-media-",dir=pin.contained(Path(tempfile.gettempdir()),pin.ROOT))
         self.folder=Path(self.temp.name)
     def tearDown(self):self.temp.cleanup()
     def png(self,path,index,scale=None):

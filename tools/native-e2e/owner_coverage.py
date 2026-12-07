@@ -85,10 +85,10 @@ def requirements(text, links, registry):
         if id in ("E-02","E-03","E-04","E-05","E-06","A-05","A-06"): blocker+=" Independent overlapping parts are implemented; require applicable exact-pin range, persistence, playback/export and visual outcomes."
         if id=="E-01": blocker+=" Latest owner decision (2026-12-05): new adds capped at 10, preserve valid larger legacy drafts. Verify truthful above-cap feedback, unchanged rejection at 64/63/11/10, and 9 to 10 addition. Exact candidate proof required."
         if id=="R-01": blocker+=" Generated/imported fixture playback/export and publication/index subchecks are not a live recording. Require an authorized isolated record/save/index/watch/edit/export/restart journey."
-        if id=="R-03": blocker+=" Registry/scenario/source inventory and skip accounting are engineering subchecks; full current-candidate acceptance remains open."
+        if id=="R-03": blocker+=" Registry/scenario/source inventory and exact d89f1c9 skip inventory are reconciled engineering subchecks; full current-candidate acceptance remains open."
         if id=="R-05": blocker+=" Exact candidate qualification and owner hands-on review required; separate physical/display, live capture, performance and release gates."
         if id in ("E-08","E-09"): blocker+=" Core38 audio defect has an integrated mixer correction; require current-candidate decoded output and UI/owner evidence."
-        if id=="R-04": blocker+=" Historical updater protocol, migration and rollback unqualified."
+        if id=="R-04": blocker+=" Offline staging, portable activation, persisted SQLite/media identity and quarantine rollback tested; generated-PE switch/restore fixture is not an installed migration. Real historical bridge, registration, interruption/restart, update feed and release qualification remain open."
         if id in ("S-01","S-09","R-02"): blocker+=" Session mutations do not prove disk/restart persistence."
         if "owner-decision" in modalities:
             if "Owner decision (" in oracle: blocker+=" Owner decision recorded; verify its implementation, not another design decision."

@@ -416,6 +416,8 @@ public sealed class PersonalUpdaterTests : IDisposable
     [InlineData("recorder busy")]
     [InlineData("switch failure")]
     [InlineData("restore failure")]
+    [InlineData("cancel before activation")]
+    [InlineData("cancel during switch")]
     public async Task Installed_migration_fixture_uses_pinned_setup_and_recovers_profile_on_switch_failure(string outcome)
     {
         string legacy = Directory.CreateDirectory(Path.Combine(_scratch, "legacy")).FullName;
@@ -484,6 +486,7 @@ public sealed class PersonalUpdaterTests : IDisposable
             TargetSettingsDirectory = Path.Combine(target, "settings"), TargetLocalDirectory = Path.Combine(target, "local"),
             SourceQuiescenceConfirmed = true, LegacyRegistrationsConfirmedResolved = true
         };
+        using var cancellation = new CancellationTokenSource();
         int offers = 0;
         PersonalProfileMigration.PortableActivation? published = null;
         Task<PersonalProfileMigration.PortableActivation?> Migrate() => PersonalInstaller.TryMigrateInstalledFixtureAsync(
@@ -493,6 +496,7 @@ public sealed class PersonalUpdaterTests : IDisposable
             {
                 offers++;
                 Assert.Contains("Your recordings will stay in their current folders.", offer);
+                if (outcome == "cancel before activation") cancellation.Cancel();
                 return outcome != "decline";
             },
             async (package, activation) =>
@@ -505,6 +509,11 @@ public sealed class PersonalUpdaterTests : IDisposable
                     Invoke-PersonalSetup (Join-Path $Scratch 'Muninn-2.0.0-setup.exe') $Scratch (Join-Path $Scratch 'custom Muninn install') ''
                     """);
                 File.WriteAllText(registrationPath, newRegistration);
+                if (outcome == "cancel during switch")
+                {
+                    cancellation.Cancel();
+                    cancellation.Token.ThrowIfCancellationRequested();
+                }
                 if (outcome is "switch failure" or "restore failure")
                     throw new InvalidOperationException("fixture switch failed");
                 string migratedSettings = Path.Combine(activation.TargetRoot, "settings", "settings.json");
@@ -522,7 +531,7 @@ public sealed class PersonalUpdaterTests : IDisposable
                 if (outcome == "restore failure") throw new IOException("fixture registration restoration failed");
                 File.WriteAllBytes(registrationPath, originalRegistration);
                 if (File.Exists(installed)) File.Move(installed, installed + ".quarantine");
-            });
+            }, cancellation.Token);
 
         using var recorderLease = outcome == "recorder busy"
             ? File.Open(leasePath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None) : null;
@@ -532,11 +541,16 @@ public sealed class PersonalUpdaterTests : IDisposable
             Assert.NotNull(result);
             Assert.Equal(published, result);
             Assert.Equal(newRegistration, File.ReadAllText(registrationPath));
+            // Repeating an installed migration must not replay an installation switch.
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Migrate());
+            Assert.Equal(newRegistration, File.ReadAllText(registrationPath));
         }
         else
         {
             if (outcome == "decline")
                 Assert.Null(await Migrate());
+            else if (outcome is "cancel before activation" or "cancel during switch")
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Migrate());
             else if (outcome == "recorder busy")
                 await Assert.ThrowsAsync<IOException>(() => Migrate());
             else if (outcome == "restore failure")
@@ -556,12 +570,17 @@ public sealed class PersonalUpdaterTests : IDisposable
                 Assert.NotNull(published);
                 Assert.True(Directory.Exists(published!.Candidate));
             }
-            if (outcome == "switch failure")
+            if (outcome is "switch failure" or "cancel during switch")
             {
                 Assert.NotNull(published);
                 Assert.True(Directory.Exists(published!.Candidate));
                 Assert.True(File.Exists(installed + ".quarantine"));
             }
+        }
+        if (outcome == "cancel before activation")
+        {
+            Assert.Null(published);
+            Assert.Empty(Directory.EnumerateFileSystemEntries(stage));
         }
         Assert.Equal(outcome is "bad pin" or "recorder busy" ? 0 : 1, offers);
         Assert.Equal(before, Digest(db));

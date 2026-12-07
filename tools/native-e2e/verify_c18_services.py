@@ -2,6 +2,7 @@
 import argparse,json,sqlite3,subprocess,math,struct,re,hashlib
 from pathlib import Path
 import candidate_pin as pin
+import reviewed_candidate as reviewed
 from verify_library_h5 import require,load
 from motion_media_oracle import source_pts,decode_frame,mae
 from run_c18_services import DONOR,DONOR_SHA,inventory
@@ -267,7 +268,7 @@ def verify(run,restart_only=False):
     run=pin.contained(run,pin.EVIDENCE);out=pin.contained(run/"owned",run)
     _,package,info=pin.load(run/"candidate.json");review=load(run/"review.json");manifest=load(package/"manifest.json")
     require(info.get("sourceKind") in (None,"clean-integrated") and "sourcePinSha256" not in info and review["head"]==info["head"] and review["buildLogSha256"]==manifest["buildLogSha256"],"Reviewed clean pin differs")
-    require(review["passed"]>=2188 and review["skipped"]==56 and pin.sha(pin.contained(Path(review["buildLog"]),pin.EVIDENCE))==review["buildLogSha256"],"Reviewed strict regression log differs")
+    reviewed.verify_receipt(review)
     s=load(out/"service-pin.json");r=load(out/"service-result.json");runner=load(run/"runner.json")
     require(s["sourceHead"]==r["sourceHead"]==info["head"] and s["manifestSha256"]==info["manifestSha256"] and s["historicalLibraryPinSha256"]==DONOR_SHA,"Service pin drift")
     events=[json.loads(l) for l in (run/"ui.jsonl").read_text(encoding="utf-8-sig").splitlines()]
