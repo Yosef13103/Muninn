@@ -18,9 +18,12 @@ internal sealed partial class LibraryIndex
     }
 
     internal Task<RemuxProofBinding[]> ReadRemuxProofBindingsAsync(IEnumerable<string> paths, Guid? predecessor,
-        CancellationToken token, bool deferHashVerification = false) => Run(token, cancellation =>
+        CancellationToken token, bool deferHashVerification = false, GalleryReadScope? readScope = null,
+        Func<string,bool>? isPrivateProof = null) => Run(token, cancellation =>
     {
-        NewReplayJournal().RecoverIfPending();
+        var scope = readScope ?? _galleryReadScope?.Invoke();
+        scope?.RequireCurrent();
+        NewReplayJournal().RecoverIfPending(scope);
         using var db = _database.Open();
         var result = new List<RemuxProofBinding>();
         using var query = Command(db, null, """
@@ -56,6 +59,12 @@ internal sealed partial class LibraryIndex
                 var retained = original with { Path = rows.GetString(3) };
                 var physicalOutput = output with { Path = ReadText(rows, 10) ?? output.Path };
                 string root = rows.GetString(11);
+                scope?.RequireCurrent();
+                if (scope != null && (!scope.AllowsPublic(root, output.Path) ||
+                    !scope.AllowsPublic(root, original.Path) || !scope.AllowsDependency(retained.Path) ||
+                    !scope.AllowsDependency(physicalOutput.Path) ||
+                    (!scope.AllowsDependency(receipt.Proof.Path) &&
+                     !(isPrivateProof ?? FolderMoveCatalog.IsPrivateProof)(receipt.Proof.Path)))) continue;
                 if (output.Stamp != new FileStamp(rows.GetInt64(12),rows.GetInt64(13),rows.GetInt64(14),ReadText(rows,15)) ||
                     receipt.Original != original || receipt.OriginalSha256 != rows.GetString(5) ||
                     receipt.StageSha256 != rows.GetString(8) ||
@@ -77,6 +86,7 @@ internal sealed partial class LibraryIndex
             }
             catch (Exception ex) when (RemuxFailure(ex) || ex is JsonException or ArgumentException or FormatException) { }
         }
+        scope?.RequireCurrent();
         return result.ToArray();
     });
 }

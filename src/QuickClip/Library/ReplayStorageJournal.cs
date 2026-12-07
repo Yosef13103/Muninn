@@ -120,15 +120,16 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
         }
     }
 
-    internal void RecoverIfPending()
+    internal void RecoverIfPending(GalleryReadScope? readScope = null)
     {
         if (!Pending) return;
         using var db = database.Open();
         using var transaction = db.BeginTransaction(deferred: false);
-        Recover(db, transaction);
+        Recover(db, transaction, readScope);
     }
 
-    internal void Recover(Microsoft.Data.Sqlite.SqliteConnection db, Microsoft.Data.Sqlite.SqliteTransaction transaction)
+    internal void Recover(Microsoft.Data.Sqlite.SqliteConnection db, Microsoft.Data.Sqlite.SqliteTransaction transaction,
+        GalleryReadScope? readScope = null)
     {
         if (!Pending) return;
         var receipt = MediaSource.Capture(PathName);
@@ -139,6 +140,9 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
             intent = JsonSerializer.Deserialize<Intent>(stream);
         }
         if (intent == null || !Valid(intent)) throw new IOException("Replay storage receipt is invalid.");
+        readScope?.RequireCurrent();
+        if (readScope != null && !readScope.AllowsRecovery(intent))
+            throw new LibraryConflictException("Storage recovery needs a library source that is no longer included. Re-add the source to recover.");
         bool committed;
         if (intent.FolderMoves is { } folderMoves)
         {

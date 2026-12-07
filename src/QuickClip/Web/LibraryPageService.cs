@@ -171,7 +171,10 @@ internal sealed record LibraryPageQuery(int Offset, int Limit, string Query, boo
 }
 
 /// <summary>Result of reading the authoritative index: null clips means the index is unavailable.</summary>
-internal sealed record LibrarySnapshot(IReadOnlyList<ClipItem>? Clips, long Stamp, LibraryCollection[]? Collections = null, LibraryReferenceCollection[]? References = null);
+internal sealed record LibrarySnapshot(IReadOnlyList<ClipItem>? Clips, long Stamp, LibraryCollection[]? Collections = null, LibraryReferenceCollection[]? References = null)
+{
+    internal string? SourcePolicy { get; init; }
+}
 
 /// <summary>
 /// Pages the authoritative Personal library index. Holds one materialized
@@ -182,13 +185,14 @@ internal sealed class LibraryPageService
 {
     private readonly Func<CancellationToken, Task<LibrarySnapshot>> _load;
     private readonly Func<long> _currentStamp;
+    private readonly Func<string>? _sourcePolicy;
     private readonly Func<ClipItem, object?> _stamp;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private LibrarySnapshot? _cached;
     private long _storageEpoch,_storageSnapshotEpoch=-1;
     internal long StorageEpoch=>Interlocked.Read(ref _storageEpoch);
     internal bool HasCurrentStorageSnapshot=>Volatile.Read(ref _cached) is {Clips:not null} cached &&
-        cached.Stamp==_currentStamp()&&Interlocked.Read(ref _storageSnapshotEpoch)==StorageEpoch;
+        cached.Stamp==_currentStamp()&&cached.SourcePolicy==_sourcePolicy?.Invoke()&&Interlocked.Read(ref _storageSnapshotEpoch)==StorageEpoch;
     private readonly Func<string[]?, CancellationToken, Task>? _reconcileFiles;
 
     private readonly Func<IReadOnlyList<string>?>? _eligibleRoots;
@@ -209,10 +213,12 @@ internal sealed class LibraryPageService
         Func<IReadOnlyList<MediaSource>, CancellationToken, (string[] Paths, IDisposable Reads)>? hold = null,
         Func<string, CancellationToken, Task<MediaInfo>>? probe = null,
         Func<string, bool>? isEligible = null, bool thumbnails = false,
-        Func<string[]?, CancellationToken, Task>? reconcileFiles = null,Func<string[]>? directoryExclusions=null)
+        Func<string[]?, CancellationToken, Task>? reconcileFiles = null,Func<string[]>? directoryExclusions=null,
+        Func<string>? sourcePolicy=null)
     {
         _load = load;
         _currentStamp = currentStamp;
+        _sourcePolicy = sourcePolicy;
         _stamp = stamp;
         Registry = registry;
         _eligibleRoots = eligibleRoots;
@@ -593,9 +599,10 @@ internal sealed class LibraryPageService
     {
         long epoch=StorageEpoch;
         var cached=Volatile.Read(ref _cached);
-        if(cached?.Clips is not {} clips||cached.Stamp!=_currentStamp()||Interlocked.Read(ref _storageSnapshotEpoch)!=epoch)return null;
+        if(cached?.Clips is not {} clips||cached.Stamp!=_currentStamp()||cached.SourcePolicy!=_sourcePolicy?.Invoke()||
+            Interlocked.Read(ref _storageSnapshotEpoch)!=epoch)return null;
         var paths=clips.Take(limit).Select(c=>c.Path).ToArray();
-        return epoch==StorageEpoch&&ReferenceEquals(cached,Volatile.Read(ref _cached))&&cached.Stamp==_currentStamp()
+        return epoch==StorageEpoch&&ReferenceEquals(cached,Volatile.Read(ref _cached))&&cached.Stamp==_currentStamp()&&cached.SourcePolicy==_sourcePolicy?.Invoke()
             ?(paths,clips.Count>limit):null;
     }
 
@@ -781,14 +788,20 @@ internal sealed class LibraryPageService
     private async Task<LibrarySnapshot> SnapshotAsync(CancellationToken token)
     {
         var cached = Volatile.Read(ref _cached);
-        if (cached != null && cached.Stamp == _currentStamp() && Interlocked.Read(ref _storageSnapshotEpoch)==StorageEpoch) return cached;
+        bool Current(LibrarySnapshot? snapshot) => snapshot != null &&
+            snapshot.Stamp == _currentStamp() && snapshot.SourcePolicy == _sourcePolicy?.Invoke() &&
+            Interlocked.Read(ref _storageSnapshotEpoch)==StorageEpoch;
+        if (Current(cached)) return cached!;
         await _gate.WaitAsync(token);
         try
         {
             cached = Volatile.Read(ref _cached);
-            if (cached != null && cached.Stamp == _currentStamp() && Interlocked.Read(ref _storageSnapshotEpoch)==StorageEpoch) return cached;
+            if (Current(cached)) return cached!;
             long epoch=StorageEpoch;
-            var loaded = await _load(token);
+            string? policy=_sourcePolicy?.Invoke();
+            var loaded = (await _load(token)) with { SourcePolicy=policy };
+            if(policy!=_sourcePolicy?.Invoke())
+                throw new LibraryConflictException("Library sources changed. Refresh and try again.");
             if(epoch==StorageEpoch){Volatile.Write(ref _cached,loaded);Interlocked.Exchange(ref _storageSnapshotEpoch,epoch);}
             return loaded;
         }
@@ -829,9 +842,7 @@ internal sealed class LibraryPageService
         // Configured sources and excluded folders as last reconciled. A changed policy
         // needs a full disk pass: newly included folders have no current index rows.
         string? reconciledPolicy = null;
-        static string Policy(AppSettings settings) => string.Join('\n',
-            SavedRecordingFolders.Additional(settings).Prepend(settings.ClipsFolder)) + "\n\n" +
-            string.Join('\n', settings.LibraryExclusions ?? []);
+        static string Policy(AppSettings settings) => GalleryReadScope.PolicyKey(settings);
         Task Reconcile(string[]? changedDirectories, CancellationToken token) => indexActivity==null
             ? ReconcileCore(changedDirectories,token,null)
             : indexActivity.RunAsync(progress=>ReconcileCore(changedDirectories,token,progress));
@@ -845,8 +856,13 @@ internal sealed class LibraryPageService
             // current configured roots; overflow/root/missing scope => full scan.
             var exclusions = settings.LibraryExclusions ?? [];
             var scoped = !reconcile && policy == reconciledPolicy && changedDirectories is { Length: > 0 and <= 16 };
-            if (scoped && changedDirectories!.Any(path => !folders.Any(folder => LibraryFiles.Within(path, folder))))
-                scoped = false;
+            // A delayed callback from a retired watcher is not an overflow.
+            // Discard its scope without turning it into an all-root rescan.
+            if (scoped)
+            {
+                changedDirectories = changedDirectories!.Where(path => folders.Any(folder => LibraryFiles.Within(path, folder))).ToArray();
+                if (changedDirectories.Length == 0) return;
+            }
             foreach (string folder in folders)
             {
                 string[]? scopes = null;
@@ -891,7 +907,8 @@ internal sealed class LibraryPageService
             () => EligibleRoots(AppSettings.Current),
             probe: (path, token) => MediaInfo.ProbeAsync(path, token, localOnly: true),
             isEligible: CurrentlyEligible, thumbnails: Deps.FFmpeg != null, reconcileFiles: Reconcile,
-            directoryExclusions:indexActivity==null?null:()=>AppSettings.Current.LibraryExclusions??[]);
+            directoryExclusions:indexActivity==null?null:()=>AppSettings.Current.LibraryExclusions??[],
+            sourcePolicy:()=>Policy(AppSettings.Current));
     }
 
     private static bool CurrentlyEligible(string path)

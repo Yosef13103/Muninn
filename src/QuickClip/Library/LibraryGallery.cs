@@ -11,14 +11,17 @@ internal sealed partial class LibraryIndex
     private sealed record BookmarkRow(string Id, long Ticks, string? Label, string? Session);
 
     internal Task<List<GalleryRow>> ReadGalleryAsync(Guid? root, string? path, CancellationToken token = default,
-        string? exactTag = null, string[]? replayPaths = null) =>
+        string? exactTag = null, string[]? replayPaths = null, GalleryReadScope? readScope = null,
+        Action<string>? beforeUnionVerification = null) =>
         Run(token, cancellation =>
         {
-            NewReplayJournal().RecoverIfPending();
+            var authorizedScope = readScope ?? _galleryReadScope?.Invoke();
+            authorizedScope?.RequireCurrent();
+            NewReplayJournal().RecoverIfPending(authorizedScope);
             using var connection = _database.Open();
             using var transaction = connection.BeginTransaction(deferred: true);
             var activeUnions = path == null && replayPaths == null
-                ? ReadAvailableReplayUnions(connection, transaction, cancellation) : [];
+                ? ReadAvailableReplayUnions(connection, transaction, cancellation, authorizedScope, beforeUnionVerification) : [];
             using var command = Command(connection, transaction, """
                 WITH visible_unions AS (SELECT value AS id FROM json_each($unions))
                 SELECT c.id,c.path,c.bytes,c.modified_ticks,c.created_ticks,c.captured_ticks,c.captured_offset,c.game,
@@ -32,12 +35,13 @@ internal sealed partial class LibraryIndex
                     c.game_id,d.id,d.name,d.game_id,d.color,d.folder_leaf,
                     (SELECT json_group_array(json_object('Id',t.id,'Name',t.name,'GameId',nullif(t.game_id,''),'Color',t.color))
                         FROM clip_tags ct JOIN tags t ON t.id=ct.tag_id WHERE ct.clip_id=c.id),c.session_id, EXISTS(SELECT 1 FROM visible_unions v WHERE v.id=c.id),c.new_seen,
-                    (SELECT json_group_array(collection_id) FROM clip_reference_collections WHERE clip_id=c.id)
+                    (SELECT json_group_array(collection_id) FROM clip_reference_collections WHERE clip_id=c.id),r.path
                 FROM clips c JOIN roots r ON r.id=c.root_id
                 LEFT JOIN clip_collections cc ON cc.clip_id=c.id
                 LEFT JOIN collections d ON d.id=cc.collection_id
                 WHERE r.availability=0 AND c.availability=0
                     AND ($root IS NULL OR c.root_id=$root) AND ($path IS NULL OR c.path_key=$path)
+                    AND ($scope IS NULL OR r.path_key IN (SELECT value FROM json_each($scope)))
                     AND ($replayPaths IS NULL OR c.path_key IN (SELECT value FROM json_each($replayPaths)))
                     AND ($replayPaths IS NOT NULL OR NOT EXISTS(
                         SELECT 1 FROM replay_retained_media k WHERE k.clip_id=c.id))
@@ -53,12 +57,15 @@ internal sealed partial class LibraryIndex
                 """, ("$root", root?.ToString("N")), ("$path", path == null ? null : LibraryFiles.PathKey(path)),
                 ("$tag", exactTag == null ? null : LibraryFiles.TextKey(exactTag)),
                 ("$unions", JsonSerializer.Serialize(activeUnions)),
-                ("$replayPaths", replayPaths == null ? null : JsonSerializer.Serialize(replayPaths)));
+                ("$replayPaths", replayPaths == null ? null : JsonSerializer.Serialize(replayPaths)),
+                ("$scope", authorizedScope == null ? null : JsonSerializer.Serialize(authorizedScope.RootKeys)));
             using var reader = command.ExecuteReader();
             var rows = new List<GalleryRow>();
             while (reader.Read())
             {
                 cancellation.ThrowIfCancellationRequested();
+                authorizedScope?.RequireCurrent();
+                if (authorizedScope != null && !authorizedScope.AllowsPublic(reader.GetString(28), reader.GetString(1))) continue;
                 var details = new ClipDetails(ReadDate(reader, 5, 6), reader.GetString(7), ReadText(reader, 8))
                 {
                     IndexId = Guid.Parse(reader.GetString(0)),
@@ -83,6 +90,7 @@ internal sealed partial class LibraryIndex
                     details, reader.IsDBNull(11) ? null : TimeSpan.FromTicks(reader.GetInt64(11)).TotalSeconds, ReadText(reader, 14)) { IsCombined = reader.GetBoolean(25), NewSeen = reader.GetBoolean(26),
                         ReferenceCollectionIds = (JsonSerializer.Deserialize<string[]>(reader.GetString(27)) ?? []).Select(Guid.Parse).ToArray() });
             }
+            authorizedScope?.RequireCurrent();
             return rows;
         });
 

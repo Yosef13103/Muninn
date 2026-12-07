@@ -186,15 +186,19 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
     }
 
     private async Task<StandardBindings> ReadStandardBindingsAsync(IEnumerable<string> paths,Guid? previous,
-        IReadOnlyDictionary<string,MediaSource>? retained,CancellationToken token, bool deferRemuxHashes = false)
+        IReadOnlyDictionary<string,MediaSource>? retained,CancellationToken token, bool deferRemuxHashes = false,
+        GalleryReadScope? readScope = null)
     {
         var requested=paths.Distinct(SavedRecordingFolders.Paths).ToArray();
         if(requested.Length==0)return new(new(SavedRecordingFolders.Paths),new(SavedRecordingFolders.Paths),[]);
-        var bindings=await index.ReadRemuxProofBindingsAsync(requested,previous,token, deferRemuxHashes).ConfigureAwait(false);
+        readScope?.RequireCurrent();
+        var bindings=await index.ReadRemuxProofBindingsAsync(requested,previous,token, deferRemuxHashes,
+            readScope, catalog.IsPrivateProof).ConfigureAwait(false);
+        readScope?.RequireCurrent();
         var physical=new Dictionary<string,MediaSource>(SavedRecordingFolders.Paths);
         if(retained!=null)foreach(var entry in retained)physical.Add(entry.Key,entry.Value);
         foreach(var binding in bindings)physical.Add(binding.Original.Path,binding.Retained);
-        var registered=catalog.ReadStandardUnionSources(requested.Concat(bindings.Select(b=>b.Original.Path)),token,physical);
+        var registered=catalog.ReadStandardUnionSources(requested.Concat(bindings.Select(b=>b.Original.Path)),token,physical,readScope);
         var entries=new Dictionary<string,StandardBinding>(SavedRecordingFolders.Paths);
         foreach(var path in requested)
             if(registered.TryGetValue(path,out var original))
@@ -230,14 +234,20 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
                 Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase))
             .ToHashSet(SavedRecordingFolders.Paths);
         if (scope.Count < 2) return ([], []);
-        var rows = await index.ReadGalleryAsync(null, null, token).ConfigureAwait(false);
-        var standard = (await ReadStandardBindingsAsync(scope.Where(path=>!SharedReplayManifest.IsManifest(path)),null,null,token).ConfigureAwait(false)).Entries;
+        var readScope = index.CaptureGalleryReadScope();
+        var rows = await index.ReadGalleryAsync(null, null, token, readScope: readScope).ConfigureAwait(false);
+        // The caller's historical path list cannot authorize proof I/O.
+        scope.IntersectWith(rows.Select(row => row.Path));
+        if (scope.Count < 2) return ([], []);
+        var standard = (await ReadStandardBindingsAsync(scope.Where(path=>!SharedReplayManifest.IsManifest(path)),
+            null,null,token,readScope:readScope).ConfigureAwait(false)).Entries;
         return await Task.Run(() =>
         {
             var candidates = new List<ReplayOverlap.Candidate>();
             foreach (var row in rows)
             {
                 token.ThrowIfCancellationRequested();
+                readScope?.RequireCurrent();
                 if (!scope.Contains(row.Path) || row.Details.IsHidden || row.Identity == null ||
                     ClipLibrary.IsMomentsPath(row.Path)) continue;
                 var file = new MediaSource(row.Path, new(row.Stamp.Created.Ticks, row.Stamp.Modified.Ticks, row.Stamp.Length, row.Identity));
@@ -265,7 +275,8 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
             // Only open the packet proofs for clips in an actual interval component.
             var possible = ReplayOverlap.Find(candidates).SelectMany(group => group.Clips).ToArray();
             var sealedSelections = catalog.VerifyUnionSelections(possible.Where(clip => !clip.IsStandard)
-                .Select(clip => clip.Manifest).ToArray(), token);
+                .Select(clip => clip.Manifest).ToArray(), token, readScope);
+            readScope?.RequireCurrent();
             return (ReplayOverlap.Find(possible.Where(clip => clip.IsStandard || sealedSelections.ContainsKey(clip.Manifest))
                 .Select(clip => clip.IsStandard ? clip : clip with { PacketSources = sealedSelections[clip.Manifest] })),
                 candidates.ToArray());
