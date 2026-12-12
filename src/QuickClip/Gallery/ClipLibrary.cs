@@ -467,6 +467,7 @@ internal static class ThumbnailCache
             if (verified && LibraryFiles.InspectPath(directory, directory: true) != ClipAvailability.Available) return null;
             // A third of the way in tends to show the action rather than the lead-up.
             double at = sampleFraction is double sample && duration is double length ? length * sample : duration is > 0.5 ? duration.Value * 0.33 : 0;
+            int? lastExitCode = null;
             foreach (double seek in sampleFraction != null ? new[] { at } : at > 0 ? new[] { at, 0 } : [0])
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -502,6 +503,7 @@ internal static class ThumbnailCache
                     return null;
                 }
                 await drain;
+                lastExitCode = p.ExitCode;
                 if (p.ExitCode == 0 && File.Exists(staging) && new FileInfo(staging).Length > 0)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -509,6 +511,7 @@ internal static class ThumbnailCache
                     return thumb;
                 }
             }
+            Log.Event(DiagnosticCategory.Library, "Thumbnail decoder did not produce an image", DiagnosticSeverity.Warning, lastExitCode);
             return null;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }

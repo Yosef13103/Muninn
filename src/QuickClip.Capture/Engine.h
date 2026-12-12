@@ -235,6 +235,7 @@ namespace qc
         int VideoSourceLoss() const;
         bool HasVideoOutput() const;
         static bool TestAuthorizedVideoInvalidation(int backend, bool stall);
+        static int TestStillRepeat();
         static bool TestStoppedReplayOwnership();
         static bool TestDiscordReplayLayout(const std::wstring& inputPath, const std::wstring& outputPath,
             const wchar_t* secondOutput = nullptr, const wchar_t* firstProof = nullptr, const wchar_t* secondProof = nullptr,
@@ -252,6 +253,8 @@ namespace qc
         static bool TestRecordingPreview();
         /// Tests: makes the capture thread hang for this long, as a stuck capture call would.
         void TestFreezeVideo(int ms);
+        /// Tests: for this long the source yields no new frames (0 ends it), as an unchanging display would.
+        void TestQuietVideo(int ms);
         /// Tests: counts keyframes smaller than this as a flat picture (0 = the normal limit).
         void TestFlatBelow(int bytes);
         /// Tests: where a subtracted process's sound was found in Desktop's capture, or INT64_MIN while it isn't.

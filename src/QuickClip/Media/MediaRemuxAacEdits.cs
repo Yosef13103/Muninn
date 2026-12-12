@@ -19,6 +19,88 @@ internal static class MediaRemuxAacEdits
 
     private sealed record Box(string Type, byte[] Data);
 
+    // The millisecond MKV clock reports a complete 48 kHz AAC-LC frame as
+    // 21 ms. MOV can turn that into 1008 samples and discard the final 16.
+    // Only change duration fields of that exact muxer output. Every packet
+    // start and chunk offset stays fixed. Verification compares decoded PCM.
+    internal static void RestoreUntrimmedTails(string path, IReadOnlyDictionary<int, int> tracks, CancellationToken ct)
+    {
+        if (tracks.Count == 0) return;
+        using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+        var (type, firstSize) = Header(file);
+        if (type != "ftyp" || firstSize < 8 || firstSize > file.Length - 8) return;
+        file.Position = firstSize;
+        var (moov, size) = Header(file);
+        if (moov != "moov" || size is < 8 or > MaxMoovBytes || size > file.Length - firstSize) return;
+        byte[] original = new byte[size - 8];
+        file.ReadExactly(original);
+        var movie = Children(original);
+        var mvhd = One(movie, "mvhd");
+        if (!VersionZero(mvhd) || Read(mvhd.Data, 12) != MovieScale) return;
+        int ordinal = 0;
+        bool changed = false;
+        uint previousMax = 0, newMax = 0;
+        foreach (var track in movie.Where(box => box.Type == "trak").ToArray())
+        {
+            ct.ThrowIfCancellationRequested();
+            var children = Children(track.Data);
+            var header = One(children, "tkhd");
+            if (!VersionZero(header)) return;
+            previousMax = Math.Max(previousMax, Read(header.Data, 20));
+            var mediaBox = One(children, "mdia");
+            var mdia = Children(mediaBox.Data);
+            if (One(mdia, "hdlr").Data.AsSpan(8, 4).SequenceEqual("soun"u8) &&
+                tracks.TryGetValue(ordinal++, out int packets) && RestoreTail(children, mdia, header, packets))
+            {
+                Replace(children, mediaBox, new("mdia", Join(mdia)));
+                Replace(movie, track, new("trak", Join(children)));
+                changed = true;
+            }
+            newMax = Math.Max(newMax, Read(header.Data, 20));
+        }
+        if (!changed || Read(mvhd.Data, 16) != previousMax) return;
+        Write(mvhd.Data, 16, newMax);
+        byte[] revised = Join(movie);
+        Require(revised.Length == original.Length);
+        ct.ThrowIfCancellationRequested();
+        file.Position = firstSize + 8L;
+        file.Write(revised);
+    }
+
+    private static bool RestoreTail(List<Box> children, List<Box> mdia, Box header, int packets)
+    {
+        var mdhd = One(mdia, "mdhd");
+        if (!VersionZero(mdhd) || Read(mdhd.Data, 12) != SampleRate) return false;
+        var edts = children.SingleOrDefault(box => box.Type == "edts");
+        if (edts == null) return false;
+        var edits = Children(edts.Data);
+        var elst = One(edits, "elst");
+        var mediaInfo = One(mdia, "minf");
+        var minf = Children(mediaInfo.Data);
+        var sampleTable = One(minf, "stbl");
+        var stbl = Children(sampleTable.Data);
+        var stts = One(stbl, "stts");
+        var stsz = One(stbl, "stsz");
+        long entries = Read(stts.Data, 4);
+        int last = stts.Data.Length - 8;
+        uint samples = Read(mdhd.Data, 16);
+        if (!VersionZero(stts) || !VersionZero(stsz) || Read(stsz.Data, 8) != packets ||
+            entries < 1 || stts.Data.Length != 8 + 8 * entries || Read(stts.Data, last) != 1 ||
+            Read(stts.Data, last + 4) != 1008 || !VersionZero(elst) || elst.Data.Length != 20 ||
+            Read(elst.Data, 4) != 1 || Read(elst.Data, 12) != 0 || Read(elst.Data, 16) != 0x10000 ||
+            Read(elst.Data, 8) != Read(header.Data, 20) ||
+            Math.Abs((long)Read(header.Data, 20) - ToMovieTicks(samples)) > 1) return false;
+        uint full = checked(samples + 16);
+        Write(stts.Data, last + 4, FrameSamples);
+        Write(mdhd.Data, 16, full);
+        Write(elst.Data, 8, ToMovieTicks(full));
+        Write(header.Data, 20, ToMovieTicks(full));
+        Replace(children, edts, new("edts", Join(edits)));
+        Replace(minf, sampleTable, new("stbl", Join(stbl)));
+        Replace(mdia, mediaInfo, new("minf", Join(minf)));
+        return true;
+    }
+
     internal static void Apply(string path, IReadOnlyList<Track> edits, CancellationToken ct)
     {
         if (edits.Count == 0) return;

@@ -644,6 +644,282 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
         finally { CaptureEngine.Stop(); }
     }
 
+    private const int DesktopFps = 30;
+    private static readonly Color DesktopMarkerA = Color.FromRgb(112, 0, 0), DesktopMarkerB = Color.FromRgb(0, 112, 0);
+
+    /// <summary>Full-display generated window plus authorized whole-display WGC (no cursor, owner endpoint or microphone).</summary>
+    private static async Task<(TestWindow Window, MonitorInfo Display, string Encoder)> ShowOwnedDesktopAsync()
+    {
+        Assert.True(CaptureEngine.IsAvailable && Deps.FFmpeg != null && Deps.FFprobe != null);
+        CaptureEngine.Initialize();
+        var encoder = RecordingPresets.DefaultEncoder(await VideoEncoders.GetAvailableAsync());
+        Assert.NotNull(encoder);
+        var display = Monitors.List().First(m => m.IsPrimary);
+        Assert.False(string.IsNullOrWhiteSpace(display.CaptureIdentity));
+        // Dim, gentle ramp (no flashing); the window covers the whole display so only generated pixels are recorded.
+        var window = TestWindow.Show(display.Left, display.Top, display.Width, display.Height,
+            Color.FromRgb(0, 24, 64), Color.FromRgb(0, 64, 64), true, smooth: true);
+        try { PlaceOwnedWindow(window, display.Left, display.Top, display.Width, display.Height); }
+        catch { window.Dispose(); throw; }
+        return (window, display, encoder.Id);
+    }
+
+    private static CaptureEngine.StartResult StartOwnedDesktop(MonitorInfo display, string encoder, int bufferSeconds) =>
+        CaptureEngine.StartWithStatus(display.DeviceName, "", DesktopFps, 320, 180, encoder, 2000, 192, bufferSeconds,
+            false, false, false, [], false, [], new() { Backend = CaptureEngine.MonitorBackend.MonitorOnlyGraphics, Diagnostics = 1 },
+            display.CaptureIdentity, null, null);
+
+    private static long Qpc100ns()
+    {
+        long t = System.Diagnostics.Stopwatch.GetTimestamp(), f = System.Diagnostics.Stopwatch.Frequency;
+        return t / f * 10_000_000 + t % f * 10_000_000 / f;
+    }
+
+    // Static authorized content must keep advancing the replay timeline (repeats of the held frame on the
+    // fps grid), stay saveable and stay in sync with audio. Audio is only two pinned generated tone children
+    // (process-loopback INCLUDE at -80 dBFS, periods 1.0 s and 1.7 s so the absolute alignment cannot alias
+    // by a whole period); marker colour steps around a 12 s still span measure video timing and A/V skew.
+    [OptInFact("QUICKCLIP_TEST_OWNED_DESKTOP")]
+    public async Task Stationary_authorized_display_advances_a_gapless_synchronized_replay()
+    {
+        string root = RequireOwnedWindowWorktree();
+        string evidence = Path.GetDirectoryName(RequireOwnedWindowOutput(Environment.GetEnvironmentVariable("MUNINN_OWNED_DESKTOP_OUTPUT"),
+            Path.Combine(root, ".quickclip-local", "agent", "evidence")))!;
+        string fixture = Environment.GetEnvironmentVariable("MUNINN_X_AV_FIXTURE") ?? "";
+        Assert.True(Path.IsPathFullyQualified(fixture), "MUNINN_X_AV_FIXTURE must name the pinned generated fixture.");
+        using var pin = File.Open(fixture, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Assert.Equal("4F34D9495DB89BA244D12352615DB1F6732785568D2E4ADA74EB9ACF6A065825",
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(pin)));
+        var (window, display, encoder) = await ShowOwnedDesktopAsync();
+        using var ownedWindow = window;
+        string clip = Path.Combine(evidence, "stationary-desktop.mkv");
+        var tones = new[] { (Stem: 1, PeriodMs: 1000, PhaseMs: 250), (Stem: 2, PeriodMs: 1700, PhaseMs: 500) };
+        string Log(int stem) => Path.Combine(evidence, $"fixture-tone-{stem}.jsonl");
+        using var scope = new ExportProcessScope();
+        var children = new List<System.Diagnostics.Process>();
+        var drains = new List<Task<string>>();
+        var flips = new List<(long T, int Marker)>();
+        var still = new List<(long WallUs, CaptureEngine.ReplayPosition Position)>();
+        string diagnostics;
+        try
+        {
+            foreach (var (stem, period, phase) in tones)
+            {
+                var info = new System.Diagnostics.ProcessStartInfo(fixture)
+                {
+                    WorkingDirectory = evidence, UseShellExecute = false, CreateNoWindow = true,
+                    RedirectStandardOutput = true, RedirectStandardError = true,
+                };
+                foreach (string a in new[] { "tone", $"{stem}", "120", $"{period}", $"{phase}", "0.0001", Log(stem) }) info.ArgumentList.Add(a);
+                foreach (string n in new[] { "APPDATA", "LOCALAPPDATA", "TEMP", "TMP" })
+                    info.Environment[n] = Directory.CreateDirectory(Path.Combine(evidence, $"tone{stem}-{n}")).FullName;
+                var child = System.Diagnostics.Process.Start(info)!;
+                children.Add(child);
+                scope.Attach(child);
+                drains.Add(child.StandardOutput.ReadToEndAsync());
+                drains.Add(child.StandardError.ReadToEndAsync());
+            }
+            // The pinned fixture's log is CRT-buffered until exit, so readiness is "still running after startup";
+            // process-loopback INCLUDE follows the armed PIDs whenever their audio starts.
+            await Task.Delay(1000);
+            Assert.True(children.All(c => !c.HasExited), "Tone fixture readiness");
+            Assert.True(CaptureEngine.TestArmFixtureAudio(children.Select(c => ((uint)c.Id, c.StartTime.ToFileTimeUtc())).ToArray()));
+            CaptureEngine.StartResult start;
+            try { start = StartOwnedDesktop(display, encoder, 40); }
+            finally { CaptureEngine.TestArmFixtureAudio([]); }
+            Assert.Equal(new CaptureEngine.StartResult(null), start);
+
+            await WaitForOwnedWindowFrameAsync();
+            await Task.Delay(2000); // animated
+            window.Paused = true;
+            async Task Flip(int k)
+            {
+                var color = k % 2 == 0 ? DesktopMarkerA : DesktopMarkerB;
+                window.Change(w => w.Background = new SolidColorBrush(color));
+                flips.Add((Qpc100ns(), k % 2));
+                await Task.Delay(1000);
+            }
+            for (int k = 0; k < 3; k++) await Flip(k);
+            // 12 s without any new picture: longer than the 10 s authorized stall watchdog. Other activity on a
+            // live host keeps the compositor delivering frames of the unchanged display (144 fps observed), so the
+            // source is held quiet the way an idle desktop leaves it; the window is paused, so the picture holds.
+            CaptureEngine.TestQuietVideo(15_000);
+            var span = System.Diagnostics.Stopwatch.StartNew();
+            while (span.ElapsedMilliseconds < 12_000)
+            {
+                Assert.Equal(CaptureEngine.VideoLoss.None, CaptureEngine.VideoSourceLoss());
+                var position = CaptureEngine.GetReplayEpochStatus(out _, out _);
+                Assert.NotNull(position);
+                still.Add((span.ElapsedTicks * 1_000_000 / System.Diagnostics.Stopwatch.Frequency, position.Value));
+                await Task.Delay(500);
+            }
+            CaptureEngine.TestQuietVideo(0);
+            // The rolling diagnostics sample is published on a real frame: the first step after the still span
+            // publishes the window that covers it.
+            await Flip(3);
+            diagnostics = CaptureEngine.VideoDiagnostics();
+            output.WriteLine(diagnostics);
+            for (int k = 4; k < 6; k++) await Flip(k);
+            window.Paused = false;
+            await Task.Delay(3000);
+            Assert.Equal(CaptureEngine.VideoLoss.None, CaptureEngine.VideoSourceLoss());
+            output.WriteLine(CaptureEngine.VideoDiagnostics());
+            Assert.Null(await Task.Run(() => CaptureEngine.Save(clip, 26, "Stationary generated desktop")));
+        }
+        finally
+        {
+            CaptureEngine.TestQuietVideo(0);
+            CaptureEngine.Stop();
+            foreach (var (stem, _, _) in tones) File.WriteAllText(Log(stem) + ".stop", "");
+            foreach (var child in children)
+            {
+                if (!child.WaitForExit(10_000)) child.Kill();
+                child.Dispose();
+            }
+        }
+        await Task.WhenAll(drains);
+
+        // The replay marker clock kept pace with wall time and never stalled during the still span.
+        for (int i = 1; i < still.Count; i++)
+        {
+            var (a, b) = (still[i - 1].Position, still[i].Position);
+            Assert.Equal((a.Session, a.Source), (b.Session, b.Source));
+            Assert.True(b.Sequence > a.Sequence && b.FrameUs > a.FrameUs, $"Still replay stalled at sample {i}");
+        }
+        long wallUs = still[^1].WallUs - still[0].WallUs, frameUs = still[^1].Position.FrameUs - still[0].Position.FrameUs;
+        Assert.True(Math.Abs(frameUs - wallUs) <= 250_000, $"Still timeline advanced {frameUs} us over {wallUs} us");
+        var repeats = System.Text.RegularExpressions.Regex.Match(diagnostics, @"(\d+) static repeats");
+        Assert.True(repeats.Success && long.Parse(repeats.Groups[1].Value) >= 11 * DesktopFps, diagnostics);
+
+        // Valid, gapless, constant-rate video across the still span.
+        var (decode, _, decodeError) = await Proc.RunAsync(Deps.FFmpeg!, ["-v", "error", "-xerror", "-i", clip, "-f", "null", "-"]);
+        Assert.True(decode == 0 && string.IsNullOrWhiteSpace(decodeError), decodeError);
+        var (probeCode, probe, probeError) = await Proc.RunAsync(Deps.FFprobe!, ["-v", "error", "-select_streams", "v:0",
+            "-show_entries", "frame=best_effort_timestamp_time", "-of", "csv=p=0", clip]);
+        Assert.True(probeCode == 0, probeError);
+        var pts = probe.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(s => double.Parse(s.TrimEnd(','), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture))
+            .ToArray();
+        double maxGap = pts.Zip(pts.Skip(1), (a, b) => b - a).Max();
+        Assert.True(maxGap <= 1.5 / DesktopFps, $"Largest video gap {maxGap * 1000:0.#} ms");
+        double clipLength = pts[^1] - pts[0], expectedFrames = clipLength * DesktopFps + 1;
+        Assert.True(Math.Abs(pts.Length - expectedFrames) <= expectedFrames * 0.01 + 1, $"{pts.Length} frames, expected {expectedFrames:0}");
+
+        // Marker colour steps: clip time minus the wall (QPC) time each step was requested.
+        string rgb = Path.Combine(evidence, "frames.rgb");
+        await MediaFixture.Run(["-copyts", "-i", clip, "-map", "0:v:0", "-vf", "scale=4:4,format=rgb24",
+            "-fps_mode", "passthrough", "-f", "rawvideo", rgb]);
+        byte[] pixels = await File.ReadAllBytesAsync(rgb);
+        File.Delete(rgb);
+        Assert.Equal(pts.Length * 48, pixels.Length);
+        int Classify(int i)
+        {
+            double r = 0, g = 0, b = 0;
+            for (int p = 0; p < 16; p++) { r += pixels[i * 48 + p * 3]; g += pixels[i * 48 + p * 3 + 1]; b += pixels[i * 48 + p * 3 + 2]; }
+            (r, g, b) = (r / 16, g / 16, b / 16);
+            return r > 70 && g < 40 && b < 40 ? 0 : g > 70 && r < 40 && b < 40 ? 1 : -1;
+        }
+        var steps = new List<(double Pts, int Marker)>();
+        for (int i = 0, last = -1; i < pts.Length; i++)
+            if (Classify(i) is var marker and >= 0 && marker != last) { steps.Add((pts[i], marker)); last = marker; }
+        Assert.Equal(flips.Select(f => f.Marker), steps.Select(s => s.Marker));
+        var videoOffsets = steps.Select((s, k) => s.Pts - flips[k].T / 1e7).ToArray();
+        for (int k = 1; k < steps.Count; k++)
+        {
+            double clipSeconds = steps[k].Pts - steps[k - 1].Pts, wallSeconds = (flips[k].T - flips[k - 1].T) / 1e7;
+            Assert.True(Math.Abs(clipSeconds - wallSeconds) <= 2.5 / DesktopFps, $"Step {k}: {clipSeconds:0.###} s in clip, {wallSeconds:0.###} s wall");
+        }
+        // Video continuity is qualified on its own; the full receipt below additionally requires tone sync.
+        File.WriteAllText(Path.Combine(evidence, "stationary-desktop-video-receipt.json"), System.Text.Json.JsonSerializer.Serialize(new
+        {
+            definition = "videoOffset = clip PTS of marker step - QPC when the step was requested",
+            frames = pts.Length, clipSeconds = clipLength, maxGapMs = maxGap * 1000, stillWallUs = wallUs, stillTimelineUs = frameUs,
+            staticRepeats = repeats.Groups[1].Value, videoOffsetsMs = videoOffsets.Select(v => (v - videoOffsets[0]) * 1000).ToArray(),
+        }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+
+        // Generated tones: Full Mix is a:0, then one isolated track per armed child. For each tone, every
+        // whole-period alignment within 8 s of the video mapping is a candidate; only the true one agrees
+        // across both periods (the nearest false agreement is 0.1 s away).
+        var media = await MediaInfo.ProbeAsync(clip);
+        Assert.Equal(1 + tones.Length, media.Audio.Count);
+        double videoPrior = AvSyncOracle.Summarize(videoOffsets).Median;
+        var alignments = new List<double[][]>();
+        for (int track = 0; track < tones.Length; track++)
+        {
+            int stem = tones[track].Stem;
+            string raw = Path.Combine(evidence, $"tone{stem}.f32");
+            await MediaFixture.Run(["-copyts", "-i", clip, "-map", $"0:a:{track + 1}", "-af", $"aresample={AvSyncOracle.Rate}:first_pts=0",
+                "-ac", "1", "-f", "f32le", raw]);
+            float[] pcm = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, float>(await File.ReadAllBytesAsync(raw)).ToArray();
+            File.Delete(raw);
+            var onsets = AvSyncOracle.FindOnsets(pcm, stem).Select(o => o.Sample / (double)AvSyncOracle.Rate).ToArray();
+            var markers = AvSyncOracle.FixtureLog.Read(File.ReadLines(Log(stem))).Markers.Where(m => m.Stem == stem)
+                .Select(m => m.T / 1e7).ToArray();
+            Assert.True(onsets.Length > 0 && markers.Length > 0, $"Tone {stem}: {onsets.Length} onsets, {markers.Length} markers");
+            double[] Matched(double offset) => onsets.Select(o => o - markers.MinBy(m => Math.Abs(o - m - offset)))
+                .Where(d => Math.Abs(d - offset) <= 0.015).ToArray();
+            int minimum = (int)(clipLength * 1000 / tones[track].PeriodMs) - 3;
+            alignments.Add(markers.Select(m => onsets[0] - m).Where(c => Math.Abs(c - videoPrior) <= 8)
+                .Select(Matched).Where(m => m.Length >= minimum).ToArray());
+            output.WriteLine($"Tone {stem}: alignments vs video (ms) " + string.Join(", ", alignments[^1].Select(a =>
+                AvSyncOracle.Summarize(a).Median is var m ? $"{AvSyncOracle.Ms(m - videoPrior)} [{AvSyncOracle.Ms(a.Min() - m)}..{AvSyncOracle.Ms(a.Max() - m)}]" : "")));
+            Assert.True(alignments[^1].Length > 0, $"Tone {stem}: no alignment matched {minimum} markers");
+        }
+        var pairs = alignments[0].SelectMany(x => alignments[1].Select(y =>
+            (X: x, Y: y, Distance: Math.Abs(AvSyncOracle.Summarize(x).Median - AvSyncOracle.Summarize(y).Median))))
+            .OrderBy(p => p.Distance).ToArray();
+        Assert.True(pairs[0].Distance <= 0.010 && (pairs.Length == 1 || pairs[1].Distance >= 0.05),
+            $"Tone alignments disagree: {string.Join(", ", pairs.Take(3).Select(p => AvSyncOracle.Ms(p.Distance)))} ms");
+        var audio = AvSyncOracle.Summarize(pairs[0].X.Concat(pairs[0].Y));
+        Assert.True(audio.P95 - audio.P05 <= 0.020, $"Tone offset spread {AvSyncOracle.Ms(audio.P95 - audio.P05)} ms");
+
+        var skew = videoOffsets.Select(v => v - audio.Median).ToArray();
+        double before = AvSyncOracle.Summarize(skew.Take(3)).Median, after = AvSyncOracle.Summarize(skew.Skip(3)).Median;
+        File.WriteAllText(Path.Combine(evidence, "stationary-desktop-receipt.json"), System.Text.Json.JsonSerializer.Serialize(new
+        {
+            definition = "skew = (clip PTS of marker step - QPC when the step was requested) - median(tone onset - fixture endpoint-clock QPC); positive = video later",
+            frames = pts.Length, clipSeconds = clipLength, maxGapMs = maxGap * 1000, stillWallUs = wallUs, stillTimelineUs = frameUs,
+            staticRepeats = repeats.Groups[1].Value, toneMarkers = new[] { pairs[0].X.Length, pairs[0].Y.Length },
+            toneAgreementMs = pairs[0].Distance * 1000, toneSpreadMs = (audio.P95 - audio.P05) * 1000,
+            skewMs = skew.Select(s => s * 1000).ToArray(), beforeStillMs = before * 1000, afterStillMs = after * 1000,
+        }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        output.WriteLine($"skew before {before * 1000:0.#} ms, after {after * 1000:0.#} ms, repeats {repeats.Groups[1].Value}");
+        Assert.True(Math.Abs(after - before) <= 2.5 / DesktopFps, $"Still span shifted A/V by {(after - before) * 1000:0.#} ms");
+        Assert.All(skew, s => Assert.InRange(s, -0.1, 0.2));
+    }
+
+    // A capture call that stops returning (no polls) is not static content: no repeats, and the
+    // authorized replay is retired by the 10 s stall watchdog.
+    [OptInFact("QUICKCLIP_TEST_OWNED_DESKTOP")]
+    public async Task Stalled_authorized_display_capture_retires_the_replay_instead_of_repeating()
+    {
+        RequireOwnedWindowWorktree();
+        var (window, display, encoder) = await ShowOwnedDesktopAsync();
+        using var ownedWindow = window;
+        try
+        {
+            Assert.Equal(new CaptureEngine.StartResult(null), StartOwnedDesktop(display, encoder, 8));
+            var first = await WaitForOwnedWindowFrameAsync();
+            await WaitForOwnedWindowFrameAsync(first, 500_000);
+            Assert.True(CaptureEngine.GetStats().BufferBytes > 0);
+            CaptureEngine.TestFreezeVideo(14_000);
+            var stalled = System.Diagnostics.Stopwatch.StartNew();
+            var loss = CaptureEngine.VideoSourceLoss();
+            while (loss == CaptureEngine.VideoLoss.None && stalled.ElapsedMilliseconds < 13_000)
+            {
+                await Task.Delay(100);
+                loss = CaptureEngine.VideoSourceLoss();
+            }
+            output.WriteLine($"Stall retired after {stalled.ElapsedMilliseconds} ms: {loss}");
+            Assert.Equal(CaptureEngine.VideoLoss.FrameTimeout, loss);
+            Assert.InRange(stalled.ElapsedMilliseconds, 9_000, 13_000);
+            Assert.Null(CaptureEngine.GetReplayEpochStatus(out _, out _));
+            Assert.Equal(0L, CaptureEngine.GetStats().BufferBytes);
+            Assert.False(CaptureEngine.HasVideoOutput());
+        }
+        finally { CaptureEngine.Stop(); }
+    }
+
     private static string RequireOwnedWindowWorktree()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
@@ -829,7 +1105,22 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
 
         public IntPtr Handle { get; }
 
-        public static TestWindow Show(int x, int y, int width, int height, Color a, Color b, bool topmost, bool showInTaskbar = false)
+        private EventHandler? _render;
+
+        /// <summary>Stops changing the picture, so a compositor source has no new frames. The per-frame handler is
+        /// detached rather than skipped: while any Rendering handler is attached WPF presents every refresh.</summary>
+        public bool Paused
+        {
+            set => _dispatcher.Invoke(() =>
+            {
+                CompositionTarget.Rendering -= _render;
+                if (!value) CompositionTarget.Rendering += _render;
+            });
+        }
+
+        /// <param name="smooth">Ramp gently between the colours instead of alternating them (no full-screen flashing).</param>
+        public static TestWindow Show(int x, int y, int width, int height, Color a, Color b, bool topmost, bool showInTaskbar = false,
+            bool smooth = false)
         {
             var ready = new TaskCompletionSource<TestWindow>();
             var thread = new Thread(() =>
@@ -842,9 +1133,21 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
                     Left = x, Top = y, Width = width, Height = height, Background = brushes[0],
                 };
                 int n = 0;
-                CompositionTarget.Rendering += (_, _) => window.Background = brushes[n++ & 1];
+                byte Mix(byte from, byte to, double t) => (byte)Math.Round(from + (to - from) * t);
+                EventHandler render = (_, _) =>
+                {
+                    if (!smooth)
+                    {
+                        window.Background = brushes[n++ & 1];
+                        return;
+                    }
+                    double t = n++ % 120 / 60.0;
+                    if (t > 1) t = 2 - t;
+                    window.Background = new SolidColorBrush(Color.FromRgb(Mix(a.R, b.R, t), Mix(a.G, b.G, t), Mix(a.B, b.B, t)));
+                };
+                CompositionTarget.Rendering += render;
                 window.Show();
-                ready.SetResult(new TestWindow(window));
+                ready.SetResult(new TestWindow(window) { _render = render });
                 System.Windows.Threading.Dispatcher.Run();
             }) { IsBackground = true };
             thread.SetApartmentState(ApartmentState.STA);

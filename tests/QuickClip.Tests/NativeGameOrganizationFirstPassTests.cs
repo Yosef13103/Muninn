@@ -194,15 +194,33 @@ public sealed class NativeGameOrganizationFirstPassTests
                 Assert.False(Get<bool>("loading"));
                 Assert.Equal(expected.Order(),Get<ClipDto[]>("clips").Select(x=>x.Title).Order());
             }
+            // Exact identity browsing stays with Games & Apps / clip details;
+            // the folder overview no longer offers capture-identity navigation.
+            var showGame=typeof(NativeWindow).GetMethod("ShowGameClipsAsync",flags,[typeof(NativeGameClipRoute)])!;
+            async Task ShowGame(string id,params string[] expected)
+            {
+                Assert.True(await (Task<bool>)showGame.Invoke(window,[NativeGameClipRoute.Create(id,"Same game")])!);
+                for(int i=0;i<150&&Get<bool>("loading");i++)await Task.Delay(20);
+                Assert.False(Get<bool>("loading"));
+                Assert.Equal(expected.Order(),Get<ClipDto[]>("clips").Select(x=>x.Title).Order());
+            }
+            Button[] OverviewButtons()
+            {
+                var gallery=(ItemsControl)window.FindName("GalleryList");
+                var overview=gallery.Items.OfType<NativeGalleryRow>().Single(r=>r.Kind=="folder-overview");
+                return Walk(window.RenderRow(overview)).OfType<Button>().ToArray();
+            }
             var physicalParent=summary.NativeDiskFolders.Single(f=>f.Name=="Physical");
             await ClickFilter("Filterphysical-folder"+physicalParent.Id,"A","B","D");
             Assert.DoesNotContain(Walk(side).OfType<Button>(),x=>AutomationProperties.GetAutomationId(x)=="Filtergame-id"+ga);
-            await ClickFilter("FolderIdentity:"+ga,"A","D");
+            Assert.DoesNotContain(OverviewButtons(),x=>AutomationProperties.GetAutomationId(x).StartsWith("FolderIdentity:",StringComparison.Ordinal)
+                ||AutomationProperties.GetAutomationId(x).StartsWith("FolderChild:",StringComparison.Ordinal));
+            await ShowGame(ga,"A","D");
             await ClickFilter("Filterfolder"+folder.Id.ToString("D"),"A");
             await ClickFilter("Filtergame-root"+ga,"D");
             await ClickFilter("Filtertag-definition"+ta.Id,"A");
             await ClickFilter("Filterphysical-folder"+physicalParent.Id,"A","B","D");
-            await ClickFilter("FolderIdentity:"+gb,"B");
+            await ShowGame(gb,"B");
             await ClickFilter("Filtertag-definition"+tb.Id,"B");
             await ClickFilter("Filterunfoldered-legacySame game","C");
             await ClickFilter("Filterreference"+shared.Id.ToString("D"),"A","B");
@@ -218,16 +236,33 @@ public sealed class NativeGameOrganizationFirstPassTests
             await ClickFilter("Filterphysical-folder"+diskNested.Id,"A","B");
             await ClickFilter("Filterphysical-folder"+calamity.Id,"B");
             Assert.Equal("Physical / Nested / Calamity",Get<string>("filterLabel"));
+            // One meaningful icon per sidebar entry; nested folders use the folder glyph.
+            VIcon SideIcon(string id)=>Assert.Single(Walk(((Grid)Walk(side).OfType<Button>().Single(x=>AutomationProperties.GetAutomationId(x)==id).Content).Children[0]).OfType<VIcon>());
+            Assert.Equal("pad",SideIcon("Filterphysical-folder"+diskGame.Id).TagKey());
+            Assert.Equal("folder",SideIcon("Filterphysical-folder"+diskNested.Id).TagKey());
+            Assert.Equal("folder",SideIcon("Filterphysical-folder"+calamity.Id).TagKey());
             Assert.Throws<ArgumentException>(()=>NativeLibrarySession.CreatePageQuery(0,"",true,false,"physical-folder",nested));
             await ClickFilter("Filterdisk-folder"+diskRoot.Id,"A","B","C","D");
-            await ClickFilter("FolderChild:"+diskGame.Id,"A","B","D");
+            await ClickFilter("Filterphysical-folder"+diskGame.Id,"A","B","D");
             var sort=Walk(side).OfType<Button>().Single(x=>AutomationProperties.GetAutomationId(x)=="SortLibraryGames");
             string[] OrderedChildren()=>Walk(side).OfType<Button>().Select(x=>AutomationProperties.GetAutomationId(x))
                 .Where(x=>x=="Filterphysical-folder"+diskNested.Id||x=="Filterphysical-folder"+diskAlternate.Id).ToArray();
             Assert.Equal(["Filterphysical-folder"+diskAlternate.Id,"Filterphysical-folder"+diskNested.Id],OrderedChildren());
             sort.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             Assert.Equal(["Filterphysical-folder"+diskNested.Id,"Filterphysical-folder"+diskAlternate.Id],OrderedChildren());
-            await ClickFilter("FolderChild:"+diskNested.Id,"A","B");
+            // Compact breadcrumb: ancestors route to their exact physical folder.
+            await ClickFilter("Filterphysical-folder"+diskNested.Id,"A","B");
+            await ClickFilter("Filterphysical-folder"+calamity.Id,"B");
+            var bar=Walk(window.RenderRow(((ItemsControl)window.FindName("GalleryList")).Items.OfType<NativeGalleryRow>().Single(r=>r.Kind=="folder-overview")))
+                .Single(x=>AutomationProperties.GetAutomationId(x)=="FolderBreadcrumb");
+            Assert.Equal("Physical › Nested › Calamity",AutomationProperties.GetName(bar));
+            Assert.Equal(["FolderCrumb:"+diskGame.Id,"FolderCrumb:"+diskNested.Id],
+                OverviewButtons().Select(x=>AutomationProperties.GetAutomationId(x)).Where(x=>x.StartsWith("FolderCrumb:",StringComparison.Ordinal)));
+            await ClickFilter("FolderCrumb:"+diskNested.Id,"A","B");
+            Assert.Equal("Physical / Nested",Get<string>("filterLabel"));
+            Assert.Contains(Walk(side).OfType<Button>(),x=>AutomationProperties.GetAutomationId(x)=="Filterphysical-folder"+calamity.Id);
+            await ClickFilter("FolderCrumb:"+diskGame.Id,"A","B","D");
+            Assert.Equal("Physical",Get<string>("filterLabel"));
             Assert.Throws<ArgumentException>(()=>NativeLibrarySession.CreatePageQuery(0,"",true,false,"disk-folder",root));
             var exact=await session.GameStatisticsAsync(ga,true,default);
             var legacy=await session.GameStatisticsAsync("Same game",false,default,true);

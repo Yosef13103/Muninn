@@ -8,7 +8,8 @@ namespace QuickClip.Recording;
 internal static partial class CaptureEngine
 {
     internal enum MonitorBackend { Automatic, DesktopDuplication, GraphicsCapture, MonitorOnlyDuplication, MonitorOnlyGraphics, DiscordDwmMirror, GameWindowGraphics, GameDisplayFallback, ObsGame }
-    internal enum VideoLoss { None, Interrupted, WindowChanged, WindowMinimized, WindowOccluded, WindowHidden }
+    internal enum VideoLoss { None, Interrupted, WindowChanged, WindowMinimized, WindowOccluded, WindowHidden,
+        DisplayChanged, FrameTimeout, FrameReadFailed }
     internal readonly record struct StartResult(string? Error, bool WindowUnavailable = false,
         bool MonitorUnavailable = false, bool ObsUnavailable = false)
     {
@@ -407,6 +408,9 @@ internal static partial class CaptureEngine
     /// <summary>Tests: makes the capture thread hang, the way a stuck capture call would.</summary>
     internal static void TestFreezeVideo(int milliseconds) => qc_test_freeze_video(milliseconds);
 
+    /// <summary>Tests: for this long the source yields no new frames (0 ends it), as an unchanging display would.</summary>
+    internal static void TestQuietVideo(int milliseconds) => qc_test_quiet_video(milliseconds);
+
     /// <summary>Tests: counts keyframes smaller than this many bytes as a flat (black) picture.</summary>
     internal static void TestFlatBelow(int bytes) => qc_test_flat_below(bytes);
 
@@ -616,6 +620,24 @@ internal static partial class CaptureEngine
         catch (EntryPointNotFoundException) { return null; }
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowMotionResult { public int Samples, Changes, Misses; public long StartedUs, FinishedUs; }
+
+    /// <summary>Bounded same-window Windows Graphics Capture motion sample (no pixels leave native code). The caller must
+    /// hold current authorization for window capture of this owner; native code refuses changed, hidden, minimized,
+    /// cloaked or display-affinity-protected windows. Times share the GetTickCount64 clock in microseconds.</summary>
+    internal static CaptureRecoveryPolicy.Motion? ProbeWindowMotion(CaptureRecoveryPolicy.Target target, int durationMs)
+    {
+        var owner = target.Owner;
+        try
+        {
+            return qc_probe_window_motion_v1(owner.Handle, owner.ProcessId, owner.ThreadId, (ulong)owner.Started,
+                    durationMs, out var r) != 0
+                ? new(target, r.StartedUs, r.FinishedUs, r.Samples, r.Changes, true) : null;
+        }
+        catch (EntryPointNotFoundException) { return null; }
+    }
+
     public static string VideoDiagnostics()
     {
         var text = new char[8192];
@@ -659,6 +681,7 @@ internal static partial class CaptureEngine
     [DllImport(Dll)] private static extern void qc_restart_video();
     [DllImport(Dll)] private static extern void qc_set_capture_window(ulong window, int width, int height, int videoKbps);
     [DllImport(Dll)] private static extern void qc_test_freeze_video(int milliseconds);
+    [DllImport(Dll)] private static extern void qc_test_quiet_video(int milliseconds);
     [DllImport(Dll)] private static extern void qc_test_flat_below(int bytes);
     [DllImport(Dll)] private static extern int qc_test_arm_fixture_audio_v1(uint[] pids, long[] started, int count);
     [DllImport(Dll)] private static extern int qc_test_fixture_audio_arming();
@@ -711,6 +734,8 @@ internal static partial class CaptureEngine
     [DllImport(Dll)] private static extern int qc_get_stats(out Stats stats);
     [DllImport(Dll)] private static extern int qc_try_get_replay_memory_stats(out ReplayMemoryStats stats);
     [DllImport(Dll)] private static extern int qc_try_get_obs_content_health_v1(out ObsContentHealth health);
+    [DllImport(Dll)] private static extern int qc_probe_window_motion_v1(IntPtr window, uint processId, uint threadId,
+        ulong processCreated, int durationMs, out WindowMotionResult result);
     [DllImport(Dll)] private static extern int qc_get_replay_position(out ReplayPosition position);
     [DllImport(Dll)] private static extern int qc_get_replay_epoch_position(out ReplayPosition position, out long sourceStartUs);
     [DllImport(Dll)] private static extern int qc_get_replay_epoch_position_at(long requestClockUs, out ReplayPosition position, out long sourceStartUs);

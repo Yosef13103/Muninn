@@ -3,6 +3,8 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using QuickClip.Gallery;
 using static QuickClip.Library.LibraryDatabase;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
 
 namespace QuickClip.Library;
 
@@ -104,10 +106,14 @@ internal sealed partial class LibraryIndex
     public Task<LibraryScanResult> ReconcileAsync(Guid rootId, LibraryScanOptions? options = null,
         CancellationToken cancellationToken = default, Action<int, int>? progress = null) => Run(cancellationToken, token => Reconcile(rootId, options ?? new(), token, progress));
 
-    private static Task<T> Run<T>(CancellationToken token, Func<CancellationToken, T> action) =>
-        Task.Run(() =>
+    private static Task<T> Run<T>(CancellationToken token, Func<CancellationToken, T> action,
+        [CallerMemberName] string purpose = "")
+    {
+        long queuedAt = Stopwatch.GetTimestamp();
+        return Task.Run(() =>
         {
             using var operation = Log.Begin(DiagnosticCategory.Library, "SQLite operation");
+            operation?.ExecutionStarted(purpose, Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds);
             try
             {
                 token.ThrowIfCancellationRequested();
@@ -117,7 +123,7 @@ internal sealed partial class LibraryIndex
             }
             catch (OperationCanceledException)
             {
-                operation?.Cancel();
+                operation?.Cancel(token.IsCancellationRequested);
                 throw;
             }
             catch (Microsoft.Data.Sqlite.SqliteException ex)
@@ -127,7 +133,9 @@ internal sealed partial class LibraryIndex
                     Log.Event(DiagnosticCategory.Library, "SQLite busy or locked", DiagnosticSeverity.Warning, ex.SqliteErrorCode);
                 throw;
             }
+            catch (Exception ex) { operation?.Fail(ex.HResult); throw; }
         }, token);
+    }
 
     private static string Id(Guid value) => value.ToString("N");
 

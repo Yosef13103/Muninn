@@ -5,7 +5,7 @@ namespace QuickClip.NativeUi;
 
 internal static class BetaLibraryPresentation
 {
-    internal static bool MontageAvailable=>false; // Beta entry points only; project storage and backend remain intact.
+    internal static bool MontageAvailable=>false; // Standalone gallery montage is intentionally unreleased; Projects has its own entry point.
     internal static readonly string[] GameSortLabels=["A–Z","Z–A","Last clipped","Earliest clipped","Most clips","Fewest clips"];
     internal static NativeGameFacet[] SortGames(IEnumerable<NativeGameFacet> games,int sort)
     {

@@ -1,12 +1,14 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics;
 using QuickClip.Recording;
+using System.Text.Json;
 
 namespace QuickClip;
 
 internal static class Log
 {
     private static readonly DiagnosticBuffer Buffer = new();
+    private static readonly JsonSerializerOptions StructuredJson = new() { IncludeFields = true };
     private static DevelopmentDiagnostics? _development;
     private static IDisposable? _dispatcherProbe;
     private static long _nextSlowWarning;
@@ -23,6 +25,8 @@ internal static class Log
 
     internal static async Task StopDevelopmentDiagnosticsAsync()
     {
+        try { await DiagnosticSession.Current.StopAsync(); }
+        catch (Exception ex) { Failure(DiagnosticCategory.General, "Diagnostic session stopped with an error", ex); }
         if (_development == null) return;
         _dispatcherProbe?.Dispose();
         Event(DiagnosticCategory.General, "Development session stopping");
@@ -39,6 +43,14 @@ internal static class Log
         Buffer.Publish(category, severity, message, code);
     }
 
+    internal static void Structured(DiagnosticCategory category, [ConstantExpected] string kind, object data)
+    {
+        if (!Enabled) return;
+        try { Buffer.Publish(category, DiagnosticSeverity.Information, "diagnostic-" + kind + " " + JsonSerializer.Serialize(data, StructuredJson)); }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException or ArgumentException)
+        { Buffer.Publish(category, DiagnosticSeverity.Warning, "Structured diagnostic data unavailable", ex.HResult); }
+    }
+
     internal static void WarnSlowSave()
     {
         if (!Enabled) return;
@@ -51,6 +63,7 @@ internal static class Log
     public static bool Enabled => Buffer.Enabled;
     internal static string EssentialFilePath => Path.Combine(AppProfile.LocalDirectory, "quickclip-errors.log");
     public static DiagnosticSnapshot? Read(ref DiagnosticCursor cursor) => Buffer.Read(ref cursor);
+    internal static DiagnosticSnapshot? ReadIncremental(ref DiagnosticCursor cursor) => Buffer.Read(ref cursor, incremental: true);
 
     public static void SetEnabled(bool enabled)
     {
@@ -60,6 +73,7 @@ internal static class Log
 
     public static void Shutdown()
     {
+        DiagnosticSession.Current.RequestStop();
         _dispatcherProbe?.Dispose();
         Buffer.Dispose();
         CaptureEngine.UpdateDiagnosticLogging();

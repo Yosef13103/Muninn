@@ -122,7 +122,7 @@ def main():
     if a.owned:cmd=[cmd[0],"--suite",a.suite,*([a.case_id] if a.case_id else []),*cmd[1:]]
     if a.parallel_semantic:cmd=[cmd[0],"--parallel-semantic",*cmd[1:]]
     cmd=[cmd[0],"--core",str(a.core),*cmd[1:]]
-    code=run(cmd,e/"ui.jsonl",960 if a.library_c18 else 600 if library_journey or a.offscreen_continuity else 480 if a.owned and a.case_id=="performance.native-retention" else 300 if a.owned else 120)
+    code=run(cmd,e/"ui.jsonl",960 if a.library_c18 else 600 if library_journey or a.offscreen_continuity or a.owned and a.suite=="full" else 480 if a.owned and a.case_id=="performance.native-retention" else 300 if a.owned else 120)
     if code:
         if a.offscreen_continuity:
             # A failed producer is never a pass. Preserve additional diagnostic

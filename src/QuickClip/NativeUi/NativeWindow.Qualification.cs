@@ -1147,7 +1147,8 @@ public partial class NativeWindow
             var montageClips=new[]{clips.Single(c=>c.Id==shared!.Id),clips.Single(c=>c.Title=="Qualification import")};
             var montageIds=montageClips.Select(c=>c.Id).ToArray();
             selection.Clear();selection.UnionWith(montageIds);BuildSelection();UpdateLayout();
-            Assert(FindVisual<Button>(Root,"CombineSelected") is {IsEnabled:true},"Native ordered combine action exposed");
+            Assert(FindVisual<Button>(Root,"CombineSelected") is null,"Standalone montage entry hidden pending owner release approval");
+            Assert(FindVisual<Button>(Root,"OpenProjects") is {IsEnabled:true},"Projects independently accessible");
             var montageSources=new List<MediaSource>();
             foreach(var id in montageIds)
             {

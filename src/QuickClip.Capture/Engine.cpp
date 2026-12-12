@@ -471,7 +471,8 @@ namespace qc
                 MonitorFromWindow(game.handle, MONITOR_DEFAULTTONULL) == monitor;
         }
 
-        enum class VideoLoss { None, Interrupted, WindowChanged, WindowMinimized, WindowOccluded, WindowHidden };
+        enum class VideoLoss { None, Interrupted, WindowChanged, WindowMinimized, WindowOccluded, WindowHidden,
+            DisplayChanged, FrameTimeout, FrameReadFailed };
 
         VideoLoss CheckGameWindow(const QcGameWindow& game, HANDLE process, HMONITOR monitor, bool requireUnoccluded)
         {
@@ -522,6 +523,58 @@ namespace qc
             lastPts = pts;
             return true;
         }
+
+        /// Grid slot for a real frame captured at `slot` (in frame periods since t0); -1 rejects a second frame
+        /// for the same slot. A frame that's a little late still takes the next slot; only a real gap skips slots.
+        /// A repeated stationary slot never displaces changed content: the real frame takes the following slot.
+        int64_t FrameSlot(double slot, int64_t lastIndex, bool lastRepeated)
+        {
+            if (lastIndex < 0) return std::llround(slot);
+            if (slot < lastIndex + 0.5) return lastRepeated ? lastIndex + 1 : -1;
+            if (slot < lastIndex + 2.0) return lastIndex + 1;
+            return std::llround(slot);
+        }
+
+        /// Graphics Capture sends a display frame only when the picture changes. On an authorized display a
+        /// stationary picture is still recorded content, so the last real frame is submitted again (a reference
+        /// to the same GPU surface, no copy) on the frame grid. It only vouches for time this worker observed:
+        /// continuous polling and a recently re-verified physical display identity. A stalled worker leaves a
+        /// timeline gap (and the watchdog's FrameTimeout); a changed display invalidates before any repeat.
+        struct StillRepeat
+        {
+            static constexpr int64_t LagUs = 100'000;          // a late real frame still precedes the repeat of its slot
+            static constexpr int64_t MaxPollGapUs = 200'000;   // a longer gap between polls was not observed
+            static constexpr int64_t MaxVerifyAgeUs = 400'000; // polling re-checks the display identity every 250 ms
+            static constexpr int64_t Never = INT64_MIN;
+            int64_t lastPollUs = Never, verifiedUs = Never, floorIndex = 0;
+
+            void Reset() { lastPollUs = verifiedUs = Never; floorIndex = 0; }
+            /// Every poll of the source (`elapsedUs` since t0). `verified`: the display identity was checked and matched.
+            void Polled(int64_t elapsedUs, int fps, bool verified)
+            {
+                if (lastPollUs == Never || elapsedUs < lastPollUs || elapsedUs - lastPollUs > MaxPollGapUs)
+                    floorIndex = std::max<int64_t>(0, (elapsedUs * fps + 999'999) / 1'000'000);
+                lastPollUs = elapsedUs;
+                if (verified) verifiedUs = elapsedUs;
+            }
+            /// The next slot before `before` the held frame truthfully covers at this poll, or -1.
+            int64_t Next(int64_t elapsedUs, int64_t lastIndex, int64_t before) const
+            {
+                if (lastIndex < 0 || lastPollUs != elapsedUs || verifiedUs == Never ||
+                    elapsedUs - verifiedUs > MaxVerifyAgeUs) return -1;
+                const int64_t next = std::max(lastIndex + 1, floorIndex);
+                return next < before ? next : -1;
+            }
+            /// While the source is quiet, slots before this are due: never ahead of the clock less LagUs.
+            static int64_t DueBefore(int64_t elapsedUs, int fps)
+            {
+                return elapsedUs < LagUs ? 0 : (elapsedUs - LagUs) * fps / 1'000'000 + 1;
+            }
+            int64_t Due(int64_t elapsedUs, int fps, int64_t lastIndex) const
+            {
+                return Next(elapsedUs, lastIndex, DueBefore(elapsedUs, fps));
+            }
+        };
 
         const char* GameWindowError(VideoLoss loss)
         {
@@ -674,7 +727,10 @@ namespace qc
         {
             std::lock_guard guard(videoLock);
             const int64_t last = lastFrameUs;
-            if (last != 0 && now - last >= 10'000'000) InvalidateVideoLocked();
+            // A stationary authorized display still produces frames (StillRepeat),
+            // so no output for this long means the worker or its source stopped.
+            if (!last || now - last < 10'000'000) return;
+            InvalidateVideoLocked(VideoLoss::FrameTimeout);
         }
         // Caller holds videoLock. A snapshot/packet belongs to exactly one encoder epoch.
         // OBS: lifetime/revocation only. Pixels were admitted by the display gate
@@ -753,6 +809,7 @@ namespace qc
         int windowWidth = 0, windowHeight = 0, windowKbps = 0;
         std::atomic<bool> windowMode{ false };
         std::atomic<int> testFreezeMs{ 0 };        // tests: make the capture thread hang this long
+        std::atomic<int64_t> testQuietUntilUs{ 0 }; // tests: drop source frames until then, as from an unchanging display
         std::atomic<int> testFlatBelow{ 0 };       // tests: treat keyframes smaller than this as flat
 
         PacketRing ring;
@@ -1315,17 +1372,19 @@ namespace qc
                     if (NowUs()>=frameDeadline)
                         throw std::runtime_error(started ? "OBS game video stopped arriving." :
                             "OBS game hook has not delivered a video frame.");
+                    // Content health is product state (frozen-hook recovery), not a
+                    // diagnostic: a 250 ms 16-tile fingerprint, no readback stall.
+                    const auto sampleNow = NowUs();
+                    if (sampleNow >= nextHealthPublication)
+                    {
+                        nextHealthPublication = sampleNow + ObsContentHealth::IntervalUs;
+                        std::unique_lock healthGuard(s->contentHealthLock, std::try_to_lock);
+                        if (healthGuard && flags())
+                            s->contentHealth = ObsHealthPublication::Capture(content.health,
+                                s->replaySession, source, generation, sampleNow);
+                    }
                     if (diagnostics)
                     {
-                        const auto sampleNow = NowUs();
-                        if (sampleNow >= nextHealthPublication)
-                        {
-                            nextHealthPublication = sampleNow + ObsContentHealth::IntervalUs;
-                            std::unique_lock healthGuard(s->contentHealthLock, std::try_to_lock);
-                            if (healthGuard && flags())
-                                s->contentHealth = ObsHealthPublication::Capture(content.health,
-                                    s->replaySession, source, generation, sampleNow);
-                        }
                         if (pace.Ready(sampleNow))
                         {
                             try
@@ -1389,7 +1448,6 @@ namespace qc
                         s->dropped += missing;
                         if (diagnostics) pace.missingSlots += missing;
                     }
-                    if (diagnostics)
                     {
                         const auto now = NowUs();
                         content.health.Copy(now, previous >= 0 && index > previous + 1
@@ -1527,24 +1585,107 @@ namespace qc
             {
                 int64_t scaleUs = 0, scaled = 0, rejected = 0;
                 int64_t submitUs = 0, drainUs = 0, ringUs = 0, packets = 0;
-                int64_t maxWaitUs = 0, maxSubmitUs = 0;
+                int64_t maxWaitUs = 0, maxSubmitUs = 0, repeated = 0;
             } timing;
             HMONITOR boundMonitor = nullptr;
             int64_t nextDisplayCheck = 0;
+            // Stationary authorized display (Graphics Capture): the last real frame, before camera composition,
+            // held by reference for StillRepeat. Desktop Duplication repeats frames itself (dup_frames).
+            AVFrame* held = av_frame_alloc();
+            AVFrame* repeat = av_frame_alloc();
+            StillRepeat still;
+            bool repeatStatic = false, lastRepeated = false;
             auto current = [&] { return !s->stop && !s->VideoLost() && s->generation == generation; };
             auto verifySource = [&](bool checkDisplay) {
                 auto loss = s->RequiresVisibleGame() ? CheckGameWindow(s->game, s->gameProcess, boundMonitor, !s->FixedGameWindow()) :
                     GameOnMonitor(s->game, s->gameProcess, boundMonitor) ? VideoLoss::None : VideoLoss::Interrupted;
                 if (loss == VideoLoss::None && checkDisplay && !MatchesDisplayIdentity(s->monitorDevice, s->displayIdentity))
-                    loss = s->RequiresVisibleGame() ? VideoLoss::WindowChanged : VideoLoss::Interrupted;
+                    loss = s->RequiresVisibleGame() ? VideoLoss::WindowChanged : VideoLoss::DisplayChanged;
                 if (loss == VideoLoss::None) return true;
                 if (current()) s->InvalidateVideo(loss);
                 return false;
             };
             auto closeCapture = [&] {
                 if (s->generation == generation) s->preview.Revoke();
+                av_frame_unref(held);
+                still.Reset();
+                lastRepeated = false;
                 pipe.Close();
                 av_buffer_unref(&device);
+            };
+            // Places `f` in grid slot `index` (camera composed at its capture time) and submits it; `f` is released.
+            auto submit = [&](AVFrame* f, int64_t index, int64_t captureUs, int64_t now, bool hold) {
+                f->pts = index;
+                // A keyframe at least once a second by the clock, not only every `fps` frames: when the picture barely
+                // changes Graphics Capture sends few frames, and a clip can only start on a keyframe.
+                if (lastKeyIndex < 0 || index - lastKeyIndex >= s->fps)
+                {
+                    f->pict_type = AV_PICTURE_TYPE_I;
+                    lastKeyIndex = index;
+                }
+                else f->pict_type = AV_PICTURE_TYPE_NONE;
+                if (hold)
+                {
+                    av_frame_unref(held);
+                    if (av_frame_ref(held, f) < 0) av_frame_unref(held);
+                }
+                int ret;
+                {
+                    const auto camera = s->camera.LockFrame(std::min(now, s->t0 + captureUs));
+                    const bool cameraComposed = pipe.cameraOverlay.Apply(f, camera);
+                    ret = avcodec_send_frame(pipe.encoder, f);
+                    if (ret >= 0 && camera.pixels)
+                        s->camera.ReportComposition(cameraComposed, f->width, f->height);
+                }
+                if (ret >= 0 && current()) s->preview.Sample(f,{generation,source,0});
+                av_frame_unref(f);
+                return ret;
+            };
+            // Moves every finished packet into the replay buffer; true if a non-authorized keyframe looks flat.
+            auto drain = [&](int64_t now) {
+                bool flatPicture = false;
+                while (avcodec_receive_packet(pipe.encoder, packet) == 0)
+                {
+                    bool key = (packet->flags & AV_PKT_FLAG_KEY) != 0;
+                    int flatBelow = s->testFlatBelow > 0 ? s->testFlatBelow.load() : std::max(4096, pipe.encoder->width * pipe.encoder->height / 1000);
+                    if (!s->AuthorizedVideo() && key && flat.Keyframe(packet->size, flatBelow, now)) flatPicture = true;
+                    int64_t timeUs = packet->pts * 1000000 / s->fps;
+                    const int64_t ringStartUs = diagnostics ? NowUs() : 0;
+                    {
+                        std::lock_guard guard(s->videoLock);
+                        if (current())
+                            if (auto* owned = MoveEncodedPacket(packet))
+                                s->PushVideoLocked(owned, timeUs, key, generation, source, NowUs());
+                    }
+                    if (diagnostics)
+                    {
+                        ++timing.packets;
+                        timing.ringUs += NowUs() - ringStartUs;
+                    }
+                    av_packet_unref(packet);
+                }
+                return flatPicture;
+            };
+            auto countFrame = [&](int64_t now) {
+                std::lock_guard guard(s->statsLock);
+                s->frameTimes.push_back(now);
+                while (!s->frameTimes.empty() && s->frameTimes.front() < now - 1000000) s->frameTimes.pop_front();
+            };
+            // Repeats the held frame into the slots it truthfully covers before `before`. False: video was invalidated.
+            auto repeatHeld = [&](int64_t elapsedUs, int64_t before) {
+                for (int64_t next; held->buf[0] && (next = still.Next(elapsedUs, lastIndex, before)) >= 0;)
+                {
+                    if (!current()) return false;
+                    if (av_frame_ref(repeat, held) < 0) { s->InvalidateVideo(); return false; }
+                    const int64_t now = NowUs();
+                    lastIndex = next;
+                    lastRepeated = true;
+                    if (submit(repeat, next, next * 1000000 / s->fps, now, false) < 0) { s->InvalidateVideo(); return false; }
+                    drain(now);
+                    countFrame(now);
+                    if (diagnostics) ++timing.repeated;
+                }
+                return true;
             };
 
             while (current())
@@ -1704,6 +1845,8 @@ namespace qc
                         timing = {};
                     }
                     lastKeyIndex = -1;
+                    repeatStatic = s->videoOptions.backend == 4 && !window && !pipe.duplication &&
+                        s->AuthorizedVideo() && !s->displayIdentity.empty();
                     if (pipe.fallback) retryDuplicationUs = NowUs() + retryDuplicationWait;
                     else retryDuplicationWait = 5'000'000;
                     s->lastFrameUs = NowUs(); // the watchdog counts from here until the first frame
@@ -1727,22 +1870,33 @@ namespace qc
                 int64_t waitStartUs = diagnostics ? NowUs() : 0;
                 int ret = av_buffersink_get_frame(pipe.sink, frame);
                 int64_t gotFrameUs = diagnostics || !s->displayIdentity.empty() ? NowUs() : 0;
+                // Tests: polls see no new frame, the way they do while the display shows no change.
+                if (int64_t quiet = s->testQuietUntilUs.load(std::memory_order_relaxed); quiet && ret >= 0 && NowUs() < quiet)
+                {
+                    av_frame_unref(frame);
+                    ret = AVERROR(EAGAIN);
+                }
                 if (!current())
                 {
                     av_frame_unref(frame);
                     break;
                 }
-                bool checkDisplay = !s->displayIdentity.empty() && (ret < 0 || gotFrameUs >= nextDisplayCheck);
+                bool checkDisplay = !s->displayIdentity.empty() &&
+                    ((ret < 0 && ret != AVERROR(EAGAIN)) || gotFrameUs >= nextDisplayCheck);
                 if ((s->game.handle || checkDisplay) && !verifySource(checkDisplay))
                 {
                     av_frame_unref(frame);
                     break;
                 }
                 if (checkDisplay) nextDisplayCheck = gotFrameUs + 250'000;
+                const int64_t pollUs = gotFrameUs - s->t0;
+                if (repeatStatic) still.Polled(pollUs, s->fps, checkDisplay);
                 if (ret < 0)
                 {
                     if (s->AuthorizedVideo() && ret == AVERROR(EAGAIN))
                     {
+                        // No change on screen: the held picture is still what the display shows.
+                        if (repeatStatic && !repeatHeld(pollUs, StillRepeat::DueBefore(pollUs, s->fps))) break;
                         Sleep(1);
                         continue;
                     }
@@ -1750,7 +1904,7 @@ namespace qc
                     {
                         if (fixedGameWindow)
                             Log(LogCategory::Capture, "Game-window capture stopped reading frames", LogSeverity::Warning, ret);
-                        s->InvalidateVideo();
+                        s->InvalidateVideo(VideoLoss::FrameReadFailed);
                         break;
                     }
                     Log(LogCategory::Capture, "Capture interrupted; restarting", LogSeverity::Warning, ret);
@@ -1807,42 +1961,26 @@ namespace qc
                         sourceOffsetUs = captureUs - sourceUs;
                     captureUs = sourceUs + sourceOffsetUs;
                 }
-                // A frame that's a little late still takes the next slot; only a real gap skips slots.
-                double slot = static_cast<double>(captureUs) * s->fps / 1e6;
-                int64_t index;
-                if (lastIndex < 0) index = std::llround(slot);
-                else if (slot < lastIndex + 0.5) index = -1;                // same slot as the previous frame
-                else if (slot < lastIndex + 2.0) index = lastIndex + 1;
-                else index = std::llround(slot);
+                int64_t index = FrameSlot(static_cast<double>(captureUs) * s->fps / 1e6, lastIndex, lastRepeated);
                 if (index < 0)
                 {
                     if (diagnostics) ++timing.rejected;
                     av_frame_unref(frame);
                     continue;
                 }
+                // The display kept showing the held picture until this change: it fills the slots skipped since.
+                if (repeatStatic && index > lastIndex + 1 && !repeatHeld(pollUs, index))
+                {
+                    av_frame_unref(frame);
+                    break;
+                }
                 if (lastIndex >= 0 && index > lastIndex + 1 && pipe.duplication) s->dropped += index - lastIndex - 1;
                 if (diagnostics && lastIndex >= 0 && index > lastIndex + 1) paceSkipped += index - lastIndex - 1;
                 lastIndex = index;
-                frame->pts = index;
-                // A keyframe at least once a second by the clock, not only every `fps` frames: when the picture barely
-                // changes Graphics Capture sends few frames, and a clip can only start on a keyframe.
-                if (lastKeyIndex < 0 || index - lastKeyIndex >= s->fps)
-                {
-                    frame->pict_type = AV_PICTURE_TYPE_I;
-                    lastKeyIndex = index;
-                }
-                else frame->pict_type = AV_PICTURE_TYPE_NONE;
+                lastRepeated = false;
                 const int64_t submitStartUs = diagnostics ? NowUs() : 0;
-                {
-                    const auto camera = s->camera.LockFrame(std::min(now, s->t0 + captureUs));
-                    const bool cameraComposed = pipe.cameraOverlay.Apply(frame, camera);
-                    ret = avcodec_send_frame(pipe.encoder, frame);
-                    if (ret >= 0 && camera.pixels)
-                        s->camera.ReportComposition(cameraComposed, frame->width, frame->height);
-                }
-                if (ret >= 0 && current()) s->preview.Sample(frame,{generation,source,0});
+                ret = submit(frame, index, captureUs, now, repeatStatic);
                 const int64_t submitEndUs = diagnostics ? NowUs() : 0;
-                av_frame_unref(frame);
                 if (ret < 0)
                 {
                     if (s->AuthorizedVideo()) { s->InvalidateVideo(); break; }
@@ -1850,33 +1988,13 @@ namespace qc
                     closeCapture();
                     continue;
                 }
-                bool flatPicture = false;
                 if (diagnostics)
                 {
                     const int64_t submitUs = submitEndUs - submitStartUs;
                     timing.submitUs += submitUs;
                     timing.maxSubmitUs = std::max(timing.maxSubmitUs, submitUs);
                 }
-                while (avcodec_receive_packet(pipe.encoder, packet) == 0)
-                {
-                    bool key = (packet->flags & AV_PKT_FLAG_KEY) != 0;
-                    int flatBelow = s->testFlatBelow > 0 ? s->testFlatBelow.load() : std::max(4096, pipe.encoder->width * pipe.encoder->height / 1000);
-                    if (!s->AuthorizedVideo() && key && flat.Keyframe(packet->size, flatBelow, now)) flatPicture = true;
-                    int64_t timeUs = packet->pts * 1000000 / s->fps;
-                    const int64_t ringStartUs = diagnostics ? NowUs() : 0;
-                    {
-                        std::lock_guard guard(s->videoLock);
-                        if (current())
-                            if (auto* owned = MoveEncodedPacket(packet))
-                                s->PushVideoLocked(owned, timeUs, key, generation, source, NowUs());
-                    }
-                    if (diagnostics)
-                    {
-                        ++timing.packets;
-                        timing.ringUs += NowUs() - ringStartUs;
-                    }
-                    av_packet_unref(packet);
-                }
+                const bool flatPicture = drain(now);
                 if (!s->AuthorizedVideo()) s->lastFrameUs = now;
                 if (diagnostics)
                 {
@@ -1886,13 +2004,13 @@ namespace qc
                     if (++paceFrames; pipelineEndUs - paceStartUs >= 5'000'000)
                     {
                         double seconds = (pipelineEndUs - paceStartUs) / 1e6;
-                        char sample[640];
+                        char sample[700];
                         snprintf(sample, sizeof sample,
-                            "%.1f source / %.1f submitted / %.1f encoded FPS | %lld same-slot rejects | %lld missing timeline slots\n"
+                            "%.1f source / %.1f submitted / %.1f encoded FPS | %lld same-slot rejects | %lld missing timeline slots | %lld static repeats\n"
                             "CPU wall time in ms: source wait %.2f (max %.2f), accepted frame pipeline %.2f, "
                             "local scale %.2f (%lld frames), submit %.2f (max %.2f), output handling %.2f, replay insertion %.2f per packet",
                             paceCaptured / seconds, paceFrames / seconds, timing.packets / seconds,
-                            static_cast<long long>(timing.rejected), static_cast<long long>(paceSkipped),
+                            static_cast<long long>(timing.rejected), static_cast<long long>(paceSkipped), static_cast<long long>(timing.repeated),
                             paceWaitUs / 1000.0 / paceCaptured, timing.maxWaitUs / 1000.0, paceEncodeUs / 1000.0 / paceFrames,
                             timing.scaled ? timing.scaleUs / 1000.0 / timing.scaled : 0.0, static_cast<long long>(timing.scaled),
                             timing.submitUs / 1000.0 / paceFrames, timing.maxSubmitUs / 1000.0,
@@ -1904,11 +2022,7 @@ namespace qc
                         timing = {};
                     }
                 }
-                {
-                    std::lock_guard guard(s->statsLock);
-                    s->frameTimes.push_back(now);
-                    while (!s->frameTimes.empty() && s->frameTimes.front() < now - 1000000) s->frameTimes.pop_front();
-                }
+                countFrame(now);
                 if (flatPicture)
                 {
                     Log(LogCategory::Capture, "Flat picture detected; restarting capture", LogSeverity::Warning);
@@ -1927,6 +2041,8 @@ namespace qc
             closeCapture();
             av_packet_free(&packet);
             av_frame_free(&frame);
+            av_frame_free(&repeat);
+            av_frame_free(&held);
             // Same COM/WinRT factory-cache lifetime rule as companion capture.
             ClearWinrtFactoryCache();
             timeEndPeriod(1);
@@ -2295,7 +2411,7 @@ namespace qc
         if ((shared_->videoOptions.backend == 3 || shared_->videoOptions.backend == 4) && shared_->AuthorizedVideo() && !shared_->VideoLost() &&
             (!MatchesDisplayIdentity(shared_->monitorDevice, shared_->displayIdentity) ||
                 !GameOnMonitor(shared_->game, shared_->gameProcess, shared_->gameMonitor)))
-            shared_->InvalidateVideo();
+            shared_->InvalidateVideo(VideoLoss::DisplayChanged);
         if (shared_->RequiresVisibleGame() && !shared_->VideoLost())
         {
             PhysicalDpi dpi;
@@ -2378,6 +2494,11 @@ namespace qc
     void Engine::TestFreezeVideo(int ms)
     {
         shared_->testFreezeMs = ms;
+    }
+
+    void Engine::TestQuietVideo(int ms)
+    {
+        shared_->testQuietUntilUs = ms > 0 ? NowUs() + ms * 1000LL : 0;
     }
 
     void Engine::TestFlatBelow(int bytes)
@@ -2828,7 +2949,9 @@ namespace qc
                     TakeNewWindowFrame(AV_NOPTS_VALUE, lastWindowPts))) return false;
             state.CheckAuthorizedVideoStall(24'999'999);
             if (state.VideoLost()) return false;
+            // No exemption for a quiet display: a stationary one keeps producing frames (StillRepeat).
             state.CheckAuthorizedVideoStall(25'000'000);
+            if (state.videoLoss != VideoLoss::FrameTimeout) return false;
         }
         else state.InvalidateVideo(state.FixedGameWindow() ? VideoLoss::WindowHidden :
             state.RequiresVisibleGame() ? VideoLoss::WindowOccluded : VideoLoss::Interrupted);
@@ -2846,6 +2969,55 @@ namespace qc
         position.eventUs = 25'000'000;
         state.ring.Position(position);
         return state.VideoLost() && bytes == 0 && position.sequence == 0;
+    }
+
+    int Engine::TestStillRepeat()
+    {
+        // Returns 0 on success, else the number of the failed check.
+        constexpr int fps = 30;
+        StillRepeat still;
+        int64_t lastIndex = 0; // a real frame in slot 0
+        int64_t repeats = 0, firstAfterGap = -1;
+        auto poll = [&](int64_t us, bool verified) {
+            still.Polled(us, fps, verified);
+            for (int64_t next; (next = still.Due(us, fps, lastIndex)) >= 0;)
+            {
+                if (next != lastIndex + 1 && firstAfterGap < 0) firstAfterGap = next;
+                lastIndex = next;
+                ++repeats;
+            }
+        };
+        // Nothing before the display identity has been verified, or without a real frame.
+        for (int64_t us = 0; us <= 300'000; us += 1000) poll(us, false);
+        if (repeats != 0) return 1;
+        if (still.Next(300'000, -1, 1000) != -1) return 2;
+        // Continuous polling, verified every 250 ms: one slot at a time, LagUs behind the clock, no gaps.
+        for (int64_t us = 301'000; us <= 3'000'000; us += 1000) poll(us, (us - 301'000) % 250'000 == 0);
+        if (lastIndex != StillRepeat::DueBefore(3'000'000, fps) - 1 || repeats != lastIndex || firstAfterGap != -1) return 3;
+        // Only at the current poll.
+        if (still.Next(2'999'000, lastIndex, lastIndex + 10) != -1) return 4;
+        // A real frame (slot 95) after the held picture: the slots it skipped are filled up to it, not past it.
+        if (still.Next(3'000'000, lastIndex, 95) != lastIndex + 1 || still.Next(3'000'000, 94, 95) != -1) return 5;
+        // A poll gap (stalled worker) is not vouched for: the timeline resumes after it, leaving the gap.
+        const int64_t beforeGap = lastIndex;
+        poll(3'300'000, true);
+        if (lastIndex != beforeGap) return 6;
+        for (int64_t us = 3'301'000; us <= 3'500'000; us += 1000) poll(us, false);
+        if (firstAfterGap != (3'300'000 * fps + 999'999) / 1'000'000 || lastIndex != StillRepeat::DueBefore(3'500'000, fps) - 1) return 7;
+        // Verification older than MaxVerifyAgeUs stops repeats (identity checks stopped).
+        const int64_t beforeStale = lastIndex;
+        for (int64_t us = 3'501'000; us <= 4'000'000; us += 1000) poll(us, false);
+        if (lastIndex >= beforeStale + 10 || still.Due(4'000'000, fps, lastIndex) != -1) return 8;
+        // A clock that goes backwards re-floors instead of repeating into slots already used.
+        still.Polled(1'000'000, fps, true);
+        if (still.Next(1'000'000, 10, 1000) != 30) return 9;
+        // After Reset nothing is vouched for.
+        still.Reset();
+        if (still.Next(4'000'000, lastIndex, lastIndex + 10) != -1) return 10;
+        // Slot rule: a frame in the slot of a repeat takes the next slot; in the slot of a real frame it's dropped.
+        if (FrameSlot(10.2, 10, true) != 11 || FrameSlot(10.2, 10, false) != -1 || FrameSlot(11.6, 10, false) != 11 ||
+            FrameSlot(14.6, 10, true) != 15 || FrameSlot(3.4, -1, false) != 3) return 11;
+        return 0;
     }
 
     static std::string DiscordTimeline(const std::vector<PacketRing::Entry>& entries, int64_t originPts,
@@ -3203,7 +3375,17 @@ namespace qc
                     ", overlap frames " + std::to_string(mixer.OverlapFrames()) +
                     ", ahead frames " + std::to_string(mixer.AheadFrames()) +
                     ", nonzero blocks " + std::to_string(mixer.NonzeroBlocks()) +
-                    ", AAC packets " + std::to_string(track.encodedPackets.load(std::memory_order_relaxed));
+                    ", AAC packets " + std::to_string(track.encodedPackets.load(std::memory_order_relaxed)) +
+                    ", packets " + std::to_string(signal.packets) +
+                    ", timestamp fallbacks " + std::to_string(signal.timestampFallbacks) +
+                    ", discontinuities " + std::to_string(signal.discontinuities) +
+                    ", clock drift frames min " + std::to_string(mixer.MinClockDrift()) +
+                    " max " + std::to_string(mixer.MaxClockDrift()) +
+                    " last " + std::to_string(mixer.LastClockDrift()) +
+                    ", re-anchors " + std::to_string(mixer.ClockReanchors());
+                if (const auto lag = endpointSources_[i]->ArrivalLagUs(); lag[1] != INT64_MIN)
+                    text += ", arrival lag us min " + std::to_string(lag[0]) + " max " + std::to_string(lag[1]) +
+                        " last " + std::to_string(lag[2]);
             }
         }
         return text;
@@ -3236,13 +3418,13 @@ namespace qc
     bool Engine::TryObsContentHealth(QcObsContentHealth& health)
     {
         health = {};
-        if (!shared_->IsObsGame() || !shared_->videoOptions.diagnostics) return false;
+        if (!shared_->IsObsGame()) return false;
         std::unique_lock videoGuard(shared_->videoLock, std::try_to_lock);
         if (!videoGuard || !shared_->hasVideoOutput ||
             !shared_->ReplayEpochCurrentLocked(shared_->generation, shared_->nextSource)) return false;
         std::unique_lock healthGuard(shared_->contentHealthLock, std::try_to_lock);
         if (!healthGuard) return false;
-        // Diagnostic only; not a fresh display/permission grant. A caller must
+        // Health only; not a fresh display/permission grant. A caller must
         // independently authorize any probe or recovery, even after this read.
         return shared_->contentHealth.Read(health, shared_->replaySession,
             shared_->nextSource, shared_->generation, NowUs());

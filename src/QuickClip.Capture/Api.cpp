@@ -1012,6 +1012,12 @@ extern "C"
         if (g_engine) g_engine->TestFreezeVideo(milliseconds);
     }
 
+    __declspec(dllexport) void qc_test_quiet_video(int milliseconds)
+    {
+        std::shared_lock guard(g_engineLock);
+        if (g_engine) g_engine->TestQuietVideo(milliseconds);
+    }
+
     __declspec(dllexport) void qc_test_flat_below(int bytes)
     {
         std::shared_lock guard(g_engineLock);
@@ -1068,6 +1074,17 @@ extern "C"
         *health = {};
         std::shared_lock guard(g_engineLock, std::try_to_lock);
         return guard && g_engine && g_engine->TryObsContentHealth(*health);
+    }
+
+    // Engine-independent, bounded (1-5 s) same-window WGC motion sample. The
+    // caller must already hold current authorization for window capture.
+    __declspec(dllexport) int qc_probe_window_motion_v1(void* window, uint32_t processId, uint32_t threadId,
+        uint64_t processCreated, int32_t durationMs, qc::WindowMotion* result)
+    {
+        if (!result) return 0;
+        *result = {};
+        return qc::ProbeWindowMotion(static_cast<HWND>(window), processId, threadId, processCreated,
+            durationMs, *result) ? 1 : 0;
     }
 
     __declspec(dllexport) int qc_video_source_lost()
@@ -1135,6 +1152,12 @@ extern "C"
     __declspec(dllexport) int qc_test_monitor_wgc_invalidation(int stall)
     {
         return qc::Engine::TestAuthorizedVideoInvalidation(4, stall != 0);
+    }
+
+    // Pure frame-grid fixture for the stationary-display repeat gate; 0 = pass, else the failed check.
+    __declspec(dllexport) int qc_test_still_repeat()
+    {
+        return qc::Engine::TestStillRepeat();
     }
 
     __declspec(dllexport) int qc_test_window_item_refusal(int32_t hr)

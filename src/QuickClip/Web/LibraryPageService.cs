@@ -466,11 +466,17 @@ internal sealed class LibraryPageService
             var snapshot = await SnapshotAsync(token).ConfigureAwait(false);
             var clip = snapshot.Clips?.FirstOrDefault(c => SamePath(c.Path, path));
             if (clip == null) return null;
+            long diagnosticQueuedAt = System.Diagnostics.Stopwatch.GetTimestamp();
             return await Task.Run(async () =>
             {
                 if (_eligibleRoots?.Invoke() is not { Count: > 0 } roots || !IsUnderRoot(path, roots) ||
                     ClipLibrary.IsMomentsPath(path) || (_isEligible != null && !_isEligible(path))) return null;
                 using var timing = Log.Begin(DiagnosticCategory.Library, "Web thumbnail");
+                timing?.ExecutionStarted(sample == null ? "gallery-thumbnail" : "filmstrip-thumbnail",
+                    System.Diagnostics.Stopwatch.GetElapsedTime(diagnosticQueuedAt).TotalMilliseconds);
+                timing?.Unavailable();
+                try
+                {
                 var held = _hold([source], token);
                 holds.Add(held.Reads.Dispose);
                 if (held.Paths.Length != 1 || string.IsNullOrEmpty(held.Paths[0])) return null;
@@ -513,8 +519,12 @@ internal sealed class LibraryPageService
                 }, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 if (!Current()) return null;
-                timing?.Complete();
+                if (result != null) timing?.Complete();
                 return result;
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { timing?.Cancel(); throw; }
+                catch (OperationCanceledException) { timing?.Cancel(expected: false); throw; }
+                catch (Exception ex) { timing?.Fail(ex.HResult); throw; }
             }, token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExportException or

@@ -243,7 +243,14 @@ internal static class Core10
         Check.That(Sha(Launcher)==LauncherSha,"Launcher hash mismatch");
         Check.That(Sha(Path.Combine(Package,"manifest.json"))==ManifestSha,"Manifest hash mismatch");
         using var d=JsonDocument.Parse(File.ReadAllText(Path.Combine(Package,"manifest.json")));
-        foreach(var (dir,prop,count) in new[]{("bin","files",74),("fixtures","fixtures",8)})
+        // Historical exact pins keep the frozen 74-file payload. An explicit overlay-qualification
+        // package records its own strictly built payload; every row is still hash-verified and
+        // the actual tree must contain exactly those files.
+        string kind=d.RootElement.TryGetProperty("sourceKind",out var k)?k.GetString()??"":"";
+        Check.That(kind is "" or "overlay-qualification","Unsupported package source kind");
+        int binaries=kind=="overlay-qualification"?d.RootElement.GetProperty("files").GetArrayLength():74;
+        Check.That(binaries>0,"Empty package payload");
+        foreach(var (dir,prop,count) in new[]{("bin","files",binaries),("fixtures","fixtures",8)})
         {
             string root=Path.Combine(Package,dir);
             var rows=d.RootElement.GetProperty(prop).EnumerateArray().ToArray();
@@ -260,7 +267,7 @@ internal static class Core10
                 Check.That(new FileInfo(path).Length==row.GetProperty("bytes").GetInt64()&&Sha(path)==row.GetProperty("sha256").GetString(),"Package hash mismatch "+path);
             }
         }
-        Check.Log("package",new{scenarioSchema=Version,sourceSha=SourceSha,manifestSha=ManifestSha,launcherSha=LauncherSha,binaries=74,fixtures=8});
+        Check.Log("package",new{scenarioSchema=Version,sourceSha=SourceSha,manifestSha=ManifestSha,launcherSha=LauncherSha,sourceKind=kind==""?"historical-exact-pin":kind,binaries,fixtures=8});
     }
     private static void VerifyTree(string root){for(var d=new DirectoryInfo(root);d!=null;d=d.Parent)Check.That((d.Attributes&FileAttributes.ReparsePoint)==0,"Reparse ancestor");var dirs=new Stack<string>();dirs.Push(root);int count=0;while(dirs.TryPop(out var dir))foreach(var p in Directory.EnumerateFileSystemEntries(dir)){var a=File.GetAttributes(p);Check.That(++count<=10000&&(a&FileAttributes.ReparsePoint)==0,"Unsafe fixture tree");if((a&FileAttributes.Directory)!=0)dirs.Push(p);}}
     internal static void VerifyProfile(string profile)

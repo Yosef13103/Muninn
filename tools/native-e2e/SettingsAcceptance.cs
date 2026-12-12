@@ -95,14 +95,16 @@ internal static class SettingsAcceptance
         Check.That(before == context.Fixture.SettingsHash, "Preview settings changed before fallback inspection");
         using var disk = JsonDocument.Parse(File.ReadAllText(settings));
 
-        bool windowWgc = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
+        // Mirrors CaptureSourcePolicy.SupportsExplicitGameWindow: explicit game-window WGC
+        // from Windows 10 22H2. A missing choice resolves to Automatic (window, then display).
+        bool windowWgc = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19045);
         (string Name, bool Enabled)[] choices =
         [
-            (windowWgc ? "No saved choice (legacy window WGC)" : "No saved choice (stay off)", false),
+            ("Automatic (recommended)", false),
             ("Unrecognized choice (stay off)", false),
             ("Stay off", true),
             (windowWgc ? "Game-window WGC" : "Game-window WGC (unavailable)", windowWgc),
-            ("Whole-display DXGI", true)
+            ("Window, then allowed display", true)
         ];
         int savedIndex = 0;
         if (disk.RootElement.TryGetProperty(id, out var saved))

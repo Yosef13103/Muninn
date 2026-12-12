@@ -78,6 +78,15 @@ public sealed class EditorPartsTests(MediaFixture media)
     }
 
     [Fact]
+    public void Canvas_uses_largest_area_and_breaks_equal_area_ties_by_export_order()
+    {
+        var parts=EditorParts.FromLegacy([new(0,2)],new(0,0,320,180)).Add(6,3).WithCrop(new(0,0,180,320));
+        Assert.Equal((320,180),parts.Canvas(640,360));
+        Assert.Equal((180,320),parts.Move(parts.SelectedId,0).Canvas(640,360));
+        Assert.Equal((640,360),parts.WithCrop(null).Canvas(641,361));
+    }
+
+    [Fact]
     public async Task Actual_exports_repeat_overlap_in_creation_order_and_use_independent_crop_canvases()
     {
         var input=media.Out("ordered-parts-source.mp4");

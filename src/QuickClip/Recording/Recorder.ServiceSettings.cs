@@ -73,6 +73,12 @@ internal sealed record RecorderDiagnosticsSnapshot(bool Busy, bool SamplingReque
     string? VideoTiming, string? LastSaveTiming, string? Message)
 {
     internal RecordingVideoOptions? ActiveVideo { get; init; }
+    internal CaptureEngine.ReplayPosition? Position { get; init; }
+    internal CaptureEngine.ReplayMemoryStats? ReplayMemory { get; init; }
+    internal long? GraphGeneration { get; init; }
+    internal Guid? RecordingSession { get; init; }
+    internal string? BackendDescription { get; init; }
+    internal IReadOnlyList<EndpointStatus>? Audio { get; init; }
 }
 
 internal sealed partial class Recorder
@@ -92,7 +98,7 @@ internal sealed partial class Recorder
 
     // No enumeration, initialization, capture launch, or private source scan.
     // A contended recorder is reported as busy, never as off or healthy.
-    internal Task<RecorderDiagnosticsSnapshot> ReadDiagnosticsAsync() => Task.Run(() =>
+    internal Task<RecorderDiagnosticsSnapshot> ReadDiagnosticsAsync(bool includeHistory = false) => Task.Run(() =>
     {
         var settings = AppSettings.Current;
         if (!AppProfile.IsPersonal || AppSettings.SaveDisabled)
@@ -101,35 +107,65 @@ internal sealed partial class Recorder
         if (!Monitor.TryEnter(_gate))
             return new RecorderDiagnosticsSnapshot(true, settings.RecordingDiagnostics, false,
                 settings.RecordingEnabled, null, null, null, null, null, "Recorder busy; refresh again.");
-        try
-        {
-            settings = AppSettings.Current;
-            var state = State;
-            CaptureEngine.Stats? stats = null;
-            string? timing = null;
-            string? message = null;
-            if (IsRunning)
-            {
-                try
-                {
-                    var sample = CaptureEngine.GetStats();
-                    if (sample.Running != 0) stats = sample;
-                    else message = "Native recorder has not reported running statistics.";
-                    if (_activeDiagnostics && settings.RecordingDiagnostics && stats.HasValue)
-                        timing = CaptureEngine.VideoDiagnostics();
-                }
-                catch (Exception ex)
-                {
-                    Log.Failure(DiagnosticCategory.Capture, "Could not read recorder diagnostics", ex);
-                    message = "Native recording statistics are unavailable.";
-                }
-            }
-            return new RecorderDiagnosticsSnapshot(false, settings.RecordingDiagnostics,
-                IsRunning && _activeDiagnostics, settings.RecordingEnabled, state, IsRunning ? _activeEncoderId : null,
-                stats, timing, LastSaveTiming, message) { ActiveVideo = IsRunning ? _activeVideoOptions : null };
-        }
+        try { return ReadDiagnosticsUnderGate(includeHistory); }
         finally { Monitor.Exit(_gate); }
     });
+
+    private RecorderDiagnosticsSnapshot ReadDiagnosticsUnderGate(bool includeHistory)
+    {
+        var settings = AppSettings.Current;
+        var state = State;
+        CaptureEngine.Stats? stats = null;
+        string? timing = null;
+        string? message = null;
+        CaptureEngine.ReplayPosition? position = null;
+        CaptureEngine.ReplayMemoryStats? memory = null;
+        string? backend = null;
+        IReadOnlyList<EndpointStatus>? audio = null;
+        if (IsRunning)
+        {
+            try
+            {
+                var sample = CaptureEngine.GetStats();
+                if (sample.Running != 0) stats = sample;
+                else message = "Native recorder has not reported running statistics.";
+                if (_activeDiagnostics && settings.RecordingDiagnostics && stats.HasValue)
+                    timing = CaptureEngine.VideoDiagnostics();
+                if (includeHistory)
+                {
+                    string description = (timing ?? CaptureEngine.VideoDiagnostics()).Split('\n')[0];
+                    backend = string.IsNullOrWhiteSpace(description) ? null : description;
+                    position = CaptureEngine.GetReplayPosition();
+                    if (CaptureEngine.TryGetReplayMemoryStats(out var retained)) memory = retained;
+                    audio = CaptureEngine.ReadEndpointStatus();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Failure(DiagnosticCategory.Capture, "Could not read recorder diagnostics", ex);
+                message = "Native recording statistics are unavailable.";
+            }
+        }
+        return new RecorderDiagnosticsSnapshot(false, settings.RecordingDiagnostics,
+            IsRunning && _activeDiagnostics, settings.RecordingEnabled, state, IsRunning ? _activeEncoderId : null,
+            stats, timing, LastSaveTiming, message) { ActiveVideo = IsRunning ? _activeVideoOptions : null,
+                Position = position, ReplayMemory = memory, GraphGeneration = IsRunning ? _replayGeneration : null,
+                RecordingSession = IsRunning ? _replaySession : null, BackendDescription = backend, Audio = audio };
+    }
+
+    private void TraceRecordingTransition(string stage)
+    {
+        if (!Log.Enabled || !DiagnosticSession.Current.Active) return;
+        try
+        {
+            // Read existing numeric state only. The caller holds the recorder gate;
+            // teardown revocation has already happened before its final observation.
+            var snapshot = ReadDiagnosticsUnderGate(includeHistory: true);
+            Log.Structured(DiagnosticCategory.Capture, "recording-transition", new { stage,
+                recording = DiagnosticSession.RecordingData(snapshot, new { status = "not-sampled-at-transition" }) });
+        }
+        catch (Exception ex) { Log.Failure(DiagnosticCategory.Capture, "Recording transition diagnostics unavailable", ex); }
+    }
 
     internal Task<RecordingPreferenceResult> SetDiagnosticsAsync(bool expected, bool requested) => Task.Run(() =>
     {

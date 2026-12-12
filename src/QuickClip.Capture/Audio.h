@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Common.h"
+#include <array>
 #include <atomic>
 #include <deque>
 #include <map>
@@ -54,6 +55,11 @@ namespace qc
         int64_t LateFrames() const { return lateFrames_.load(std::memory_order_relaxed); }
         int64_t OverlapFrames() const { return overlapFrames_.load(std::memory_order_relaxed); }
         int64_t AheadFrames() const { return aheadFrames_.load(std::memory_order_relaxed); }
+        /// Diagnostics: capture timestamp minus frame-counted position (frames), and clock re-anchors.
+        int64_t MinClockDrift() const { return minDrift_.load(std::memory_order_relaxed); }
+        int64_t MaxClockDrift() const { return maxDrift_.load(std::memory_order_relaxed); }
+        int64_t LastClockDrift() const { return lastDrift_.load(std::memory_order_relaxed); }
+        int64_t ClockReanchors() const { return reanchors_.load(std::memory_order_relaxed); }
         float MaxPeak() const { return maxPeak_.load(std::memory_order_relaxed); }
 
     private:
@@ -63,6 +69,7 @@ namespace qc
         std::atomic<int64_t> base_{ 0 };
         std::atomic<int64_t> nonzeroBlocks_{ 0 };
         std::atomic<int64_t> lateFrames_{ 0 }, overlapFrames_{ 0 }, aheadFrames_{ 0 };
+        std::atomic<int64_t> minDrift_{ 0 }, maxDrift_{ 0 }, lastDrift_{ 0 }, reanchors_{ 0 };
         std::atomic<float> maxPeak_{ 0 };
         const bool measureSignal_, measureTiming_;
         int64_t t0Us_;
@@ -312,6 +319,12 @@ namespace qc
         AudioSource& operator=(const AudioSource&) = delete;
         QcEndpointStatus Status() const;
         QcAudioSignal SignalStatus() const;
+        /// Diagnostics: packet arrival minus the end of its capture timestamp (us): min, max, last.
+        std::array<int64_t, 3> ArrivalLagUs() const
+        {
+            std::lock_guard guard(signalLock_);
+            return { minLagUs_, maxLagUs_, lastLagUs_ };
+        }
         void RequestStop() const { SetEvent(stop_); }
         bool TestFinished() const { return testFinished_.load(); }
 
@@ -336,6 +349,7 @@ namespace qc
         mutable std::mutex signalLock_;
         QcAudioSignal signal_{};
         int64_t lastPacketUs_ = 0, recentPeakUs_ = 0;
+        int64_t minLagUs_ = INT64_MAX, maxLagUs_ = INT64_MIN, lastLagUs_ = 0;
         std::unique_ptr<ProcessAudioLease> processLease_;
         const std::shared_ptr<LegacyMicEndpointClaims> legacyMicClaims_;
         HANDLE stop_ = nullptr;

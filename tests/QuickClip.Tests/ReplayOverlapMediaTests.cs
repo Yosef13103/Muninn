@@ -938,9 +938,12 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
             string shortProof=SharedReplayStore.ProofPath(shortSource);
             var shortHash=SHA256.HashData(File.ReadAllBytes(shortSource));
             var shortProofHash=SHA256.HashData(File.ReadAllBytes(shortProof));
-            var shortAudio=Assert.Throws<ExportException>(()=>ReplayOverlapService.VerifyCompleteOriginalForRemux(
-                shortSource,shortProof,17,span.First,span.Last,media.Out(name+"-short-refused.mp4"),default));
-            Assert.Contains("does not cover the selected end",shortAudio.Message);
+            // The audio ends early in both the media and its own proof. Whole-file
+            // remux preserves that ending after checking every original packet.
+            string shortPacked = media.Out(name + "-short-intact.mp4");
+            Assert.Equal(span.First, ReplayOverlapService.VerifyCompleteOriginalForRemux(
+                shortSource, shortProof, 17, span.First, span.Last, shortPacked, default));
+            Assert.Equal(await FrameHashesAsync(shortSource), await FrameHashesAsync(shortPacked));
             var missingAudio=Assert.Throws<ExportException>(()=>ReplayOverlapService.VerifyCompleteOriginalForRemux(
                 shortSource,proof,17,span.First,span.Last,media.Out(name+"-missing-audio-refused.mp4"),default));
             Assert.Contains("missing packets from the capture proof",missingAudio.Message);
@@ -1213,7 +1216,9 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
     private static async Task<string[]> FrameHashesAsync(string path)
     {
         var (code, text, error) = await Proc.RunAsync(Deps.FFmpeg!,
-            ["-v", "error", "-i", path, "-map", "0:v", "-f", "framemd5", "-"]);
+            // Passthrough: the muxer's default VFR mode drops frames whose rounded
+            // millisecond MKV clocks collide, hiding or inventing differences.
+            ["-v", "error", "-i", path, "-map", "0:v", "-fps_mode", "passthrough", "-f", "framemd5", "-"]);
         Assert.True(code == 0, error);
         return text.Split('\n').Where(line => line.Length > 0 && line[0] != '#')
             .Select(line => line[(line.LastIndexOf(',') + 1)..].Trim()).ToArray();

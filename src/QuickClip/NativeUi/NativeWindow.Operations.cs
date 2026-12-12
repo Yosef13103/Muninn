@@ -240,13 +240,6 @@ public partial class NativeWindow
         finally{libraryMutation=false;if(!closed)BuildHeader();}
     }
 
-    private bool Confirm(string title,string message,Window? owner=null)
-    {
-        RetireRecordingPreview();StopGalleryHover();HideToast();modalDepth++;InvalidateMediaLayout();
-        try{return MessageBox.Show(owner??this,message,title,MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;}
-        finally{modalDepth--;QueueMediaLayout();}
-    }
-
     private async Task EditAnnotationsAsync(ClipDto clip)
     {
         if(standaloneMedia!=null&&activeClip?.Id==clip.Id){Notify("Library metadata requires an indexed clip.");return;}
@@ -427,16 +420,16 @@ public partial class NativeWindow
         _ => ""
     };
 
-    internal static void ApplyJobBar(ProgressBar bar, JobRowChrome view, bool reducedMotion)
+    internal static void ApplyJobBar(ProgressBar bar, JobRowChrome view)
     {
-        bool indeterminate = view.Working && !view.Fraction.HasValue && !reducedMotion;
+        bool indeterminate = view.Working && !view.Fraction.HasValue;
         bar.IsIndeterminate = indeterminate;
         bar.Value = view.Fraction.GetValueOrDefault();
         bar.Visibility = indeterminate || view.Fraction.HasValue
             ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    internal static void StyleJobProgress(ProgressBar bar, double pulseWidth)
+    internal static void StyleJobProgress(ProgressBar bar)
     {
         var track=new FrameworkElementFactory(typeof(Grid),"PART_Track");
         track.SetResourceReference(Panel.BackgroundProperty,"Sunken");
@@ -444,11 +437,9 @@ public partial class NativeWindow
         indicator.SetResourceReference(Border.BackgroundProperty,"AccentFg");
         indicator.SetValue(HorizontalAlignmentProperty,HorizontalAlignment.Left);
         track.AppendChild(indicator);
-        var pulse=new FrameworkElementFactory(typeof(Border),"UnknownProgress");
+        var pulse=new FrameworkElementFactory(typeof(ProgressSweep),"UnknownProgress");
         pulse.SetResourceReference(Border.BackgroundProperty,"AccentFg");
-        pulse.SetValue(WidthProperty,pulseWidth);
         pulse.SetValue(Border.CornerRadiusProperty,new CornerRadius(2));
-        pulse.SetValue(HorizontalAlignmentProperty,HorizontalAlignment.Center);
         pulse.SetValue(VisibilityProperty,Visibility.Collapsed);
         track.AppendChild(pulse);
 
@@ -456,12 +447,51 @@ public partial class NativeWindow
         var unknown=new Trigger{Property=ProgressBar.IsIndeterminateProperty,Value=true};
         unknown.Setters.Add(new Setter(VisibilityProperty,Visibility.Collapsed,"PART_Indicator"));
         unknown.Setters.Add(new Setter(VisibilityProperty,Visibility.Visible,"UnknownProgress"));
-        // A runtime-built ControlTemplate has no registered BeginStoryboard name.
-        // Unknown progress gets a static distinct marker, not a fictitious fraction;
-        // the rail has a separately managed working animation.
-        pulse.SetValue(OpacityProperty,.8d);
         template.Triggers.Add(unknown);
         bar.Template=template;
+    }
+
+    /// <summary>
+    /// Unknown progress: an accent band sweeps continuously across the track and never implies a fraction.
+    /// It runs only while shown in a non-minimized window; reduced motion gets a static centred band.
+    /// Re-applying the same state on status refreshes never restarts the sweep.
+    /// </summary>
+    internal sealed class ProgressSweep : Border
+    {
+        private readonly TranslateTransform shift = new();
+        private Window? window;
+
+        public ProgressSweep()
+        {
+            var band = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(1, 0), RelativeTransform = shift };
+            foreach (var (offset, alpha) in new[] { (.3, (byte)0), (.42, (byte)255), (.58, (byte)255), (.7, (byte)0) })
+                band.GradientStops.Add(new GradientStop(Color.FromArgb(alpha, 0, 0, 0), offset));
+            OpacityMask = band;
+            IsVisibleChanged += (_, _) => Refresh();
+            Loaded += (_, _) => { Watch(Window.GetWindow(this)); Refresh(); };
+            Unloaded += (_, _) => { Watch(null); Refresh(); };
+        }
+
+        internal AnimationClock? Sweep { get; private set; }
+
+        private void Watch(Window? next)
+        {
+            if (window != null) window.StateChanged -= StateChanged;
+            window = next;
+            if (window != null) window.StateChanged += StateChanged;
+        }
+
+        private void StateChanged(object? sender, EventArgs e) => Refresh();
+
+        private void Refresh()
+        {
+            bool run = IsVisible && window?.WindowState != WindowState.Minimized && !LayoutMotion.ReducedMotion;
+            if (run == (Sweep != null)) return;
+            // A detached Forever clock would keep the render loop ticking; take it out of the timing tree.
+            Sweep?.Controller?.Remove();
+            Sweep = run ? new DoubleAnimation(-.7, .7, TimeSpan.FromSeconds(1.4)) { RepeatBehavior = RepeatBehavior.Forever }.CreateClock() : null;
+            shift.ApplyAnimationClock(TranslateTransform.XProperty, Sweep);
+        }
     }
 
     private static void StyleJobsTabs(TabControl tabs)
@@ -559,7 +589,7 @@ public partial class NativeWindow
                 if(renderedJobs.TryGetValue(job.Id,out var prior)&&prior.Shape==shape)
                 {
                     prior.Status.Text=status;
-                    if(prior.Bar!=null)ApplyJobBar(prior.Bar,view,LayoutMotion.ReducedMotion);
+                    if(prior.Bar!=null)ApplyJobBar(prior.Bar,view);
                     if(prior.Retry!=null)prior.Retry.IsEnabled=!overlay.Busy&&!MutationBlocksActions();
                     int at=jobRows.Children.IndexOf(prior.Card);if(at!=index){jobRows.Children.Remove(prior.Card);jobRows.Children.Insert(index,prior.Card);}index++;continue;
                 }
@@ -596,7 +626,7 @@ public partial class NativeWindow
                 if(job.Active)
                 {
                     bar=new ProgressBar{Height=4,Maximum=1,Margin=new Thickness(0,8,0,0),Focusable=false};
-                    StyleJobProgress(bar,32);ApplyJobBar(bar,view,LayoutMotion.ReducedMotion);details.Children.Add(bar);
+                    StyleJobProgress(bar);ApplyJobBar(bar,view);details.Children.Add(bar);
                 }
                 var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
                 Button? retryButton=null;

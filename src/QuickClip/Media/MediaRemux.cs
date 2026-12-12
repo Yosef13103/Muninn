@@ -234,6 +234,7 @@ internal static class MediaRemux
                 .ConfigureAwait(false);
             job.Validating();
             MediaRemuxAacEdits.Apply(staging.Path, verification.PrimingEdits, ct);
+            MediaRemuxAacEdits.RestoreUntrimmedTails(staging.Path, verification.UntrimmedTails, ct);
             using (var writer = new FileStream(staging.Path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
                 writer.Flush(flushToDisk: true);
             // Deny writes while validating the identity and its media.

@@ -132,7 +132,7 @@ internal sealed class JobStorageBannerCard : System.Windows.Controls.Border
             percent=new TextBlock{FontSize=11,Margin=new Thickness(0,5,0,3)};
             percent.SetResourceReference(TextBlock.ForegroundProperty,"Fg2");
             progress=new System.Windows.Controls.ProgressBar{Height=4,Maximum=1};
-            NativeWindow.StyleJobProgress(progress,12);
+            NativeWindow.StyleJobProgress(progress);
             banner.AddContent(percent);banner.AddContent(progress);
             UpdateProgress(notice);
         }

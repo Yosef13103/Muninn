@@ -699,7 +699,8 @@ internal sealed partial class Recorder
                         CaptureEngine.VideoLoss.WindowMinimized => "The game window is minimized.",
                         CaptureEngine.VideoLoss.WindowOccluded => "The game window is covered by another window.",
                         CaptureEngine.VideoLoss.WindowHidden => "The game window is hidden or has no visible content.",
-                        _ => _gameWindowSource ? "Windows Graphics Capture stopped delivering game-window video."
+                        CaptureEngine.VideoLoss.DisplayChanged => "The captured display changed or was disconnected.",
+                        _ =>_gameWindowSource ? "Windows Graphics Capture stopped delivering game-window video."
                             : "Display fallback stopped delivering video.",
                     };
                 _lifecycle.FailActive(_gameWindowLoss ?? $"The display capture was interrupted. {AppProfile.Name} will retry.");
@@ -707,6 +708,8 @@ internal sealed partial class Recorder
         }
         else if (IsRunning && RetireUndeliveredRoute(s))
             _lifecycle.InvalidateGraph(); // Stop already reset the replay buffer; reconciliation below starts the next route.
+        else if (IsRunning && RetireStaleObsContent(s))
+            _lifecycle.InvalidateGraph(); // The frozen replay was reset; reconciliation starts same-window capture.
         else if (IsRunning && Environment.TickCount64 - _captureStartedAt >= 15_000 && CaptureEngine.HasVideoOutput())
             _lifecycle.MarkHealthy();
         _lifecycle.Reconcile(s.RecordingEnabled, _manualDisplay, _observedGame,
@@ -920,7 +923,7 @@ internal sealed partial class Recorder
             Log.Event(DiagnosticCategory.Capture, "Preferred capture method did not latch; a permitted alternative is recording");
         }
         if (run.Adopted == CaptureEngine.MonitorBackend.ObsGame)
-            Log.Event(DiagnosticCategory.Capture, "OBS game capture adopted; its content health is not independently verified in this build");
+            Log.Event(DiagnosticCategory.Capture, "OBS game capture adopted; frozen content is confirmed against the same game window when that capture method is permitted");
         return new(null, HookRefusal: run.HookRefusal,
             AppliedObsFallback: run.Adopted == CaptureEngine.MonitorBackend.MonitorOnlyDuplication ? AutomaticObsFallback.WholeDisplay : null);
     }
@@ -939,6 +942,24 @@ internal sealed partial class Recorder
         if (_gameRoutes.ObserveDelivery(now, _routeHealth.State, _routeHealth.LastReading, drawable,
                 s.RecordingEnabled && MaySaveActiveDisplay(s), owner, display) is null) return false;
         Log.Essential(DiagnosticCategory.Capture, "Capture method retired after sustained frame delivery loss; trying the next permitted method");
+        return true;
+    }
+
+    // A hook that keeps publishing an identical picture while the same authorized game window keeps changing is
+    // retired once per game session; static content, a missing or unauthorized window route, or a refused probe keeps OBS.
+    private bool RetireStaleObsContent(AppSettings s)
+    {
+        if (_gameRoutes.Active != CaptureEngine.MonitorBackend.ObsGame || !s.RecordingEnabled || !MaySaveActiveDisplay(s) ||
+            _sessionCollectionOwner is not { } owner || _captureDisplayIdentity is not { } display)
+            return false;
+        bool drawable = GameDetector.IsObservableOwner(owner) && !GameDetector.IsMinimizedOwner(owner);
+        if (_gameRoutes.ObserveContent(Environment.TickCount64, drawable, owner, display,
+                () => CaptureEngine.ReadObsContentHealth() is { } health ? (Environment.TickCount64 * 1000, health) : null,
+                target => CaptureEngine.ProbeWindowMotion(target, GameCaptureSessions.ContentProbeDurationMs)) is null)
+            return false;
+        Volatile.Write(ref _captureNotice, "OBS game capture stopped updating the game picture. " +
+            "Recording continues with Windows Graphics Capture of the same game window.");
+        Log.Essential(DiagnosticCategory.Capture, "OBS game capture retired after confirmed stale content; starting same-window capture");
         return true;
     }
 
@@ -1151,6 +1172,7 @@ internal sealed partial class Recorder
             _summary = $"{h}p{captureFps}{(cropped ? $" {aspect}" : "")} · {family.ToUpperInvariant()} · {RecordingPresets.Label(videoOptions.Quality)}" +
                        (endpoints == null ? "" : endpoints.Count == 0 ? " · video only" : $" · {endpoints.Count} endpoint audio tracks");
             Log.Event(DiagnosticCategory.Capture, "Recorder started");
+            TraceRecordingTransition("started");
             Volatile.Read(ref _voiceClipping)?.Connect();
             return default;
         }
@@ -1206,6 +1228,7 @@ internal sealed partial class Recorder
         lock (_gate)
         {
             endingSession = _replaySession;
+            if (IsRunning) TraceRecordingTransition("stopping-after-revocation");
             Interlocked.Increment(ref _replayGeneration);
         }
         bool released = false;
@@ -1508,6 +1531,11 @@ internal sealed partial class Recorder
     private async Task<(SavedClip Clip, ReplaySaveReceipt Receipt)?> SaveOnWorkerAsync(int? requestedSeconds, long generation,
         long? readyEpoch, long? requestedAtTick, SaveRequest request, CancellationToken cancellationToken)
     {
+        long diagnosticStarted = Stopwatch.GetTimestamp();
+        Log.Structured(DiagnosticCategory.Capture, "save", new { stage = "worker-start", saveId = request.Admission.DiagnosticId,
+            session = request.SessionId, graph = generation, readyEpoch, nativeSession = request.Position.Session,
+            source = request.Position.Source, sequence = request.Position.Sequence, frameUs = request.Position.FrameUs,
+            request.Seconds, request.SaveGateWaitMs, timingAvailable = requestedAtTick.HasValue });
         using var activity = QuickClip.Shell.BackgroundActivity.Begin("Saving clip");
         string? staged = null;
         bool complete = false;
@@ -1802,6 +1830,18 @@ internal sealed partial class Recorder
                     if (AppSettings.Current.RecordingDiagnostics && generation == _replayGeneration && IsRunning)
                         Volatile.Write(ref _lastSaveTiming, message);
                 Log.OperationEvent(DiagnosticCategory.Capture, message);
+                Log.Structured(DiagnosticCategory.Capture, "save", new { stage = "timing", saveId = request.Admission.DiagnosticId,
+                    session = sessionId, graph = generation, nativeSession = position.Session, source = position.Source,
+                    sequence = position.Sequence, firstUs = span.FirstUs, lastUs = span.LastUs,
+                    request.SaveGateWaitMs, requestToPositionMs = Stopwatch.GetElapsedTime(timingStart, positionAtTick).TotalMilliseconds,
+                    workerDispatchMs = Stopwatch.GetElapsedTime(positionAtTick, workerStarted).TotalMilliseconds,
+                    preparationMs = Stopwatch.GetElapsedTime(workerStarted, nativeStarted).TotalMilliseconds,
+                    nativeSnapshotMuxMs = Stopwatch.GetElapsedTime(nativeStarted, nativeFinished).TotalMilliseconds,
+                    measured.ProofValidationMs, measured.StagingFlushMs, measured.RenameMs, measured.ProofRegistrationMs,
+                    requestToDurableRenameMs = Stopwatch.GetElapsedTime(timingStart, durableRenameAtTick).TotalMilliseconds,
+                    metadataAdmissionMs = Stopwatch.GetElapsedTime(feedbackQueuedAtTick, metadataAtTick).TotalMilliseconds,
+                    collectionWaitMs, totalMs = Stopwatch.GetElapsedTime(timingStart).TotalMilliseconds,
+                    publishedBytes = receipt.PublishedMedia?.Stamp.Bytes });
             }
             return (clip, receipt);
         }
@@ -1831,6 +1871,10 @@ internal sealed partial class Recorder
         }
         finally
         {
+            Log.Structured(DiagnosticCategory.Capture, "save", new { stage = "worker-finished", saveId = request.Admission.DiagnosticId,
+                session = request.SessionId, graph = generation,
+                outcome = complete ? "durable" : cancellationToken.IsCancellationRequested ? "cancelled" : "failed-or-refused",
+                elapsedMs = Stopwatch.GetElapsedTime(diagnosticStarted).TotalMilliseconds });
             // A failed, refused or cancelled accepted save breaks only its own live session.
             if (admission != null && !admissionSettled)
             {

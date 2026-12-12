@@ -12,7 +12,7 @@ public sealed class ReplayAdmissionOrderTests
         internal List<string> Calls { get; } = [];
         public long Version { get; set; } = 7;
         public void SavedStandard(Guid session, MediaSource media, ClipDetails details, ReplayOverlapMode mode,
-            int limit, string root, long version, CancellationToken cancellation, bool desktop) =>
+            int limit, string root, long version, CancellationToken cancellation, bool desktop, Guid diagnosticId) =>
             Calls.Add($"save:{session}:{Path.GetFileName(media.Path)}:{mode}:{limit}:{version}:{cancellation.CanBeCanceled}");
         public void Break(Guid session, long version) => Calls.Add($"break:{session}:{version}");
         public void End(Guid session) => Calls.Add($"end:{session}");
@@ -694,6 +694,33 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         foreach (var source in new[] { a, b, c }) source.Verify();
     }
 
+    [Fact]
+    public async Task Startup_ExtendPrevious_desktop_nested_same_start_partial_buffers_combine_into_one_union()
+    {
+        // Owner repro shape: two partial-buffer saves share the capture start, then overlapping full-buffer saves.
+        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious);
+        var saves = new[] { (run.Standard(0, 1).Media, 0), (run.Standard(0, 2).Media, 0), (run.Standard(1, 3).Media, 1), (run.Standard(2, 4).Media, 2) };
+        var results = new List<string>();
+        run.Queue.Combined += results.Add;
+        var order = new ReplayAdmissionOrder(run.Queue);
+        foreach (var (source, first) in saves)
+        {
+            Assert.True(order.Saved(order.Capture(run.Session, 1, run.Settings, personal: true) with { Desktop = true }, true, source, run.Details(first)));
+            await run.Queue.WhenIdle();
+        }
+        Assert.Equal(3, results.Count);
+        var union = Assert.Single(await run.Index.ReadGalleryAsync(null, null));
+        Assert.True(union.IsCombined);
+        Assert.Equal(3.96, union.Duration);
+        Assert.Equal([union.Path], run.PublicMedia());
+        foreach (var (source, _) in saves) run.AssertRetained(source);
+        await fixture.AssertPackedContinuityAsync(union.Path, run.Master, 3_960_000);
+        order.Ended(run.Session, stopped: true);
+        await run.Queue.WhenIdle();
+        Assert.Equal([union.Path], run.PublicMedia());
+        foreach (var (source, _) in saves) run.AssertRetained(source);
+    }
+
     [Theory]
     [InlineData("new save")]
     [InlineData("session end")]
@@ -960,9 +987,11 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         var excessive = packet with { PacketCount = (int)ReplayOverlapService.MaxLiveStandardPackets };
         var tooMany = new ReplayOverlap.Group(group.Clips.Select(c => c == covered ? c with { PacketSources = [excessive] } : c).ToArray());
         Assert.False(ReplayOverlapService.WithinLiveStandardBudget(tooMany));
+        Assert.Equal("live-packet-limit", ReplayOverlapService.LiveStandardBudgetReason(tooMany));
         var hugeProof = packet.Proof with { Stamp = packet.Proof.Stamp with { Bytes = ReplayOverlapService.MaxLiveProofBytes + 1 } };
         var tooLarge = new ReplayOverlap.Group(group.Clips.Select(c => c == covered ? c with { PacketSources = [packet with { Proof = hugeProof }] } : c).ToArray());
         Assert.False(ReplayOverlapService.WithinLiveStandardBudget(tooLarge));
+        Assert.Equal("live-proof-byte-limit", ReplayOverlapService.LiveStandardBudgetReason(tooLarge));
         Assert.False(ReplayOverlapService.WithinLiveStandardBudget(new(Enumerable.Repeat(group.Clips[0], ReplayOverlapService.MaxLiveStandardClips + 1).ToArray())));
     }
 
@@ -1099,6 +1128,61 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         var result = Assert.Single(await run.Index.ReadCombinedSummariesAsync(default));
         Assert.True(result.CleanupComplete);
         Assert.False(result.UndoAvailable);
+    }
+
+    [Fact]
+    public async Task Diagnostics_correlate_startup_ExtendPrevious_desktop_proof_admission_union_timing_and_epoch_refusal()
+    {
+        bool prior = Log.Enabled;
+        Log.SetEnabled(true);
+        DiagnosticCursor cursor = default;
+        await using var history = new DiagnosticSession(() => Task.FromResult<object>(new { status = "owned-generated-media-fixture" }),
+            () => Log.ReadIncremental(ref cursor));
+        try
+        {
+            var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious);
+            history.Start();
+            Guid aId = Guid.NewGuid(), bId = Guid.NewGuid(), cId = Guid.NewGuid();
+            var a = run.Standard(0, 2).Media;
+            var b = run.Standard(1, 3).Media;
+            var results = new List<string>(); run.Queue.Combined += results.Add;
+            run.Queue.SavedStandard(run.Session, a, run.Details(0), run.Settings.OverlapMode,
+                run.Settings.MaximumCombinedReplaySeconds, run.Settings.ClipsFolder, run.Queue.Version, desktop: true, diagnosticId: aId);
+            await run.Queue.WhenIdle();
+            run.Queue.SavedStandard(run.Session, b, run.Details(1), run.Settings.OverlapMode,
+                run.Settings.MaximumCombinedReplaySeconds, run.Settings.ClipsFolder, run.Queue.Version, desktop: true, diagnosticId: bId);
+            await run.Queue.WhenIdle(); Assert.Single(results);
+            var changedEpoch = run.Standard(0, 2, epoch: 19).Media;
+            run.Queue.SavedStandard(run.Session, changedEpoch, run.Details(0), run.Settings.OverlapMode,
+                run.Settings.MaximumCombinedReplaySeconds, run.Settings.ClipsFolder, run.Queue.Version, desktop: true, diagnosticId: cId);
+            await run.Queue.WhenIdle(); Assert.Single(results);
+            await history.StopAsync();
+            string bundle = Path.Combine(Path.GetDirectoryName(run.Master)!, "diagnostic-fixture.zip"); await history.ExportAsync(bundle);
+            using var zip = System.IO.Compression.ZipFile.OpenRead(bundle);
+            using var reader = new StreamReader(zip.GetEntry("overlap.jsonl")!.Open());
+            string text = reader.ReadToEnd();
+            var rows = text.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => { using var row = System.Text.Json.JsonDocument.Parse(line); return row.RootElement.GetProperty("data").Clone(); })
+                .Where(row => (row.TryGetProperty("session", out var session) || row.TryGetProperty("Session", out session)) && session.GetGuid() == run.Session).ToArray();
+            Assert.Contains(rows, row => row.GetProperty("stage").GetString() == "queue" && row.GetProperty("reason").GetString() == "proof-admitted" && row.GetProperty("saveId").GetGuid() == aId);
+            Assert.Contains(rows, row => row.TryGetProperty("reason", out var reason) && reason.GetString() == "group-eligible" && row.GetProperty("saveId").GetGuid() == bId);
+            Assert.Contains(rows, row => row.TryGetProperty("reason", out var reason) && reason.GetString() == "source-epoch-mismatch" && row.GetProperty("saveId").GetGuid() == cId);
+            var published = Assert.Single(rows, row => row.TryGetProperty("reason", out var reason) && reason.GetString() == "published");
+            Assert.Contains(aId, published.GetProperty("saveIds").EnumerateArray().Select(id => id.GetGuid()));
+            Assert.Contains(bId, published.GetProperty("saveIds").EnumerateArray().Select(id => id.GetGuid()));
+            var timing = Assert.Single(rows, row => row.GetProperty("stage").GetString() == "union-timing");
+            Assert.Equal(published.GetProperty("resultId").GetGuid(), timing.GetProperty("resultId").GetGuid());
+            Assert.True(timing.GetProperty("stagingFlushMs").GetDouble() >= 0);
+            Assert.True(timing.GetProperty("resultBytes").GetInt64() > 0);
+            evidence.WriteLine(timing.GetRawText());
+            if (Environment.GetEnvironmentVariable("MUNINN_DIAGNOSTIC_TEST_EVIDENCE") is { Length: > 0 } destination)
+            {
+                File.Copy(bundle, Path.Combine(destination, "owned-replay-union-bundle.zip"), overwrite: false);
+                using var report = new StreamWriter(new FileStream(Path.Combine(destination, "owned-replay-union-timing.json"), FileMode.CreateNew));
+                report.Write(timing.GetRawText());
+            }
+        }
+        finally { await history.StopAsync(); Log.SetEnabled(prior); }
     }
 
     private async Task<Run> NewRunAsync(ReplayOverlapMode mode, Action<string, long>? checkFreeSpace = null)

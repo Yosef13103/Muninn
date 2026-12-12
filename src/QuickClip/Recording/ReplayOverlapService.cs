@@ -33,20 +33,25 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
         return TimeSpan.FromSeconds(Math.Min(60, 10 + Math.Ceiling(total / (32d * 1024 * 1024))));
     }
 
-    internal static bool WithinLiveStandardBudget(ReplayOverlap.Group group)
+    internal static bool WithinLiveStandardBudget(ReplayOverlap.Group group) => LiveStandardBudgetReason(group) == null;
+
+    internal static string? LiveStandardBudgetReason(ReplayOverlap.Group group)
     {
-        if (group.Clips.Length is < 2 or > MaxLiveStandardClips ||
-            group.Clips.Any(clip => !clip.IsStandard || clip.PacketSources.Length != 1) ||
-            group.RawSourcePackets > MaxLiveStandardPackets) return false;
+        if (group.Clips.Length < 2) return "fewer-than-two-inputs";
+        if (group.Clips.Length > MaxLiveStandardClips) return "live-clip-limit";
+        if (group.Clips.Any(clip => !clip.IsStandard || clip.PacketSources.Length != 1)) return "unsupported-live-input-shape";
+        if (group.RawSourcePackets > MaxLiveStandardPackets) return "live-packet-limit";
         long remaining = MaxLiveProofBytes;
         foreach (var packet in group.Clips.SelectMany(clip => clip.PacketSources))
         {
             long proof = packet.Proof.Stamp.Bytes;
-            if (packet.Source.Media.Stamp.Bytes <= 0 || packet.PacketCount <= 0 ||
-                proof <= 0 || proof > remaining) return false;
+            if (packet.Source.Media.Stamp.Bytes <= 0) return "invalid-media-size";
+            if (packet.PacketCount <= 0) return "empty-packet-proof";
+            if (proof <= 0) return "invalid-proof-size";
+            if (proof > remaining) return "live-proof-byte-limit";
             remaining -= proof;
         }
-        return true;
+        return null;
     }
 
     internal async Task<bool> IndexRecordedAsync(ReplayAutoConsolidation.Save save, AppSettings settings, CancellationToken token)
@@ -144,20 +149,27 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
     internal ReplayAutoConsolidation.Save? AdmitStandard(MediaSource media, ClipDetails details,
         ReplayOverlapMode mode, int limitSeconds, string root, CancellationToken token = default)
     {
-        if (mode is not (ReplayOverlapMode.ExtendPrevious or ReplayOverlapMode.CombineAfterRecording) || details.RecordingSessionId is not Guid session ||
-            session == Guid.Empty || media.Stamp.Identity == null || details.IsHidden ||
-            !Path.GetExtension(media.Path).Equals(".mkv", StringComparison.OrdinalIgnoreCase) ||
-            SharedReplayManifest.IsManifest(media.Path) || ClipLibrary.IsMomentsPath(media.Path))
+        ReplayAutoConsolidation.Save? Refuse(string reason, int? code = null)
+        {
+            Log.Structured(DiagnosticCategory.Library, "overlap", new { stage = "standard-proof-admission",
+                reason, session = details.RecordingSessionId, bytes = media.Stamp.Bytes, code });
             return null;
+        }
+        if (mode is not (ReplayOverlapMode.ExtendPrevious or ReplayOverlapMode.CombineAfterRecording)) return Refuse("mode-separate");
+        if (details.RecordingSessionId is not Guid session || session == Guid.Empty) return Refuse("missing-session");
+        if (media.Stamp.Identity == null) return Refuse("missing-file-identity");
+        if (details.IsHidden) return Refuse("hidden-media");
+        if (!Path.GetExtension(media.Path).Equals(".mkv", StringComparison.OrdinalIgnoreCase)) return Refuse("unsupported-format");
+        if (SharedReplayManifest.IsManifest(media.Path)) return Refuse("manifest-input");
+        if (ClipLibrary.IsMomentsPath(media.Path)) return Refuse("excluded-media");
         try
         {
             media.Verify();
-            if (ReadStandardTimeline(media, details, token) is not { } standard ||
-                standard.Manifest.Session != session)
-                return null;
+            if (ReadStandardTimeline(media, details, token) is not { } standard) return Refuse("catalog-proof-or-media-stamp-unavailable");
+            if (standard.Manifest.Session != session) return Refuse("proof-session-mismatch");
             return new(media, standard.Manifest, details, mode, limitSeconds, root, token) { IsStandard = true };
         }
-        catch (Exception ex) when (LibraryFiles.IsAccessError(ex) || ex is ExportException) { return null; }
+        catch (Exception ex) when (LibraryFiles.IsAccessError(ex) || ex is ExportException) { return Refuse("access-or-proof-error", ex.HResult); }
     }
 
     private (SharedReplayManifest Manifest, ReplaySegmentCatalog.PacketSource Packets)? ReadStandardTimeline(MediaSource media,
@@ -561,8 +573,17 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
                 throw new LibraryConflictException("Replay storage recovery needs attention. The media has been retained.");
             }
             if (verificationStarted != 0)
+            {
                 Log.OperationEvent(DiagnosticCategory.Library, FormattableString.Invariant(
                     $"Replay combination: verify and prepare {Stopwatch.GetElapsedTime(verificationStarted, packStarted).TotalMilliseconds:F0} ms, pack {Stopwatch.GetElapsedTime(packStarted, flushStarted).TotalMilliseconds:F0} ms, disk flush {Stopwatch.GetElapsedTime(flushStarted, flushFinished).TotalMilliseconds:F0} ms, registration and recovery {Stopwatch.GetElapsedTime(registrationStarted).TotalMilliseconds:F0} ms, result bytes {result.Stamp.Bytes}."));
+                Log.Structured(DiagnosticCategory.Library, "overlap", new { stage = "union-timing", resultId = id,
+                    session = timeline.Session, sourceIds = group.Clips.Select(c => c.Manifest.Id).ToArray(),
+                    verifyPrepareMs = Stopwatch.GetElapsedTime(verificationStarted, packStarted).TotalMilliseconds,
+                    packMs = Stopwatch.GetElapsedTime(packStarted, flushStarted).TotalMilliseconds,
+                    stagingFlushMs = Stopwatch.GetElapsedTime(flushStarted, flushFinished).TotalMilliseconds,
+                    registrationRecoveryMs = Stopwatch.GetElapsedTime(registrationStarted).TotalMilliseconds,
+                    resultBytes = result.Stamp.Bytes });
+            }
             // The index owns visibility. Never leave an orphan details sidecar on a refused commit.
             ClipDetailsStore.TryWrite(result.Path, details);
             return new Published(id, result, result, timeline);

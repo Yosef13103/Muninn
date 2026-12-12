@@ -122,6 +122,9 @@ public sealed class NativeGalleryOutputFirstPassTests
                     var clips=Get<ClipDto[]>("clips");Assert.Equal(2,clips.Length);
                     var red=clips.Single(c=>c.Title=="Red");var blue=clips.Single(c=>c.Title=="Blue");
                     Get<HashSet<string>>("selection").UnionWith(clips.Select(c=>c.Id));
+                    typeof(NativeWindow).GetMethod("BuildSelection",flags)!.Invoke(window,null);Layout();
+                    Assert.DoesNotContain(Children<Button>(visual),b=>AutomationProperties.GetAutomationId(b)=="CombineSelected");
+                    Assert.Contains(Children<Button>(visual),b=>AutomationProperties.GetAutomationId(b)=="OpenProjects"&&b.IsEnabled);
                     var before=MediaJobs.Current.Snapshot().Select(j=>j.Id).ToHashSet();
                     pending=Invoke("CombineSelectedAsync");
                     await Wait(()=>{Layout();return Children<ListBox>(visual).Any(x=>AutomationProperties.GetAutomationId(x)=="MontageOrder");});

@@ -42,7 +42,7 @@ internal sealed partial class NativeSettingsView
     {
         var panel = new StackPanel();
         panel.Children.Add(Text("Diagnostic events", "Fg1", null, FontWeights.SemiBold));
-        panel.Children.Add(Note("Session-only, categorized summaries and numeric status codes. Turning logging off clears the history. Copy and export use the current filters. Review before sharing."));
+        panel.Children.Add(Note("Session-only, categorized summaries and numeric status codes. Turning detailed logging off clears this event list; retained diagnostic-session history remains until replaced or exit. Copy and text export use the current filters. Review before sharing."));
         var filters = new WrapPanel { Margin = new Thickness(0, 8, 0, 4) };
         var category = RecordingPicker("DiagnosticCategory", "Diagnostic category");
         category.DisplayMemberPath = nameof(DiagnosticCategoryChoice.Label);

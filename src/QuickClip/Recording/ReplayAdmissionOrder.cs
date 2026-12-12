@@ -8,7 +8,8 @@ internal interface IReplayAdmissionQueue
 {
     long Version { get; }
     void SavedStandard(Guid session, MediaSource media, ClipDetails details,
-        ReplayOverlapMode mode, int limit, string root, long version, CancellationToken cancellation = default, bool desktop = false);
+        ReplayOverlapMode mode, int limit, string root, long version, CancellationToken cancellation = default, bool desktop = false,
+        Guid diagnosticId = default);
     void Break(Guid session, long version);
     void End(Guid session);
     void Abort(Guid session);
@@ -26,6 +27,7 @@ internal sealed class ReplayAdmissionOrder(IReplayAdmissionQueue queue)
     internal sealed record Boundary(Guid Session, long Generation, ReplayOverlapMode Mode, int Limit,
         string Root, long Version, bool Indexed, bool Desktop = false)
     {
+        internal Guid DiagnosticId { get; } = Guid.NewGuid();
         internal bool Combines => Indexed && Mode is ReplayOverlapMode.ExtendPrevious or ReplayOverlapMode.CombineAfterRecording;
     }
 
@@ -47,26 +49,34 @@ internal sealed class ReplayAdmissionOrder(IReplayAdmissionQueue queue)
     /// </summary>
     internal bool Saved(Boundary boundary, bool active, MediaSource? media, ClipDetails? details)
     {
-        if (!Live(boundary, active)) return false;
+        if (!Live(boundary, active)) { Trace(boundary, "not-live"); return false; }
         if (media == null || details == null || !boundary.Combines ||
             details.RecordingSessionId != boundary.Session)
         {
+            Trace(boundary, media == null ? "media-unverified" : details == null ? "metadata-unavailable" :
+                !boundary.Indexed ? "index-disabled" : !boundary.Combines ? "mode-separate" : "session-mismatch");
             Refused(boundary, active);
             return false;
         }
         _queued = boundary.Session;
         // The durable save no longer honors its request token; the queue owns its own shutdown.
         queue.SavedStandard(boundary.Session, media, details, boundary.Mode, boundary.Limit,
-            boundary.Root, boundary.Version, desktop: boundary.Desktop);
+            boundary.Root, boundary.Version, desktop: boundary.Desktop, diagnosticId: boundary.DiagnosticId);
+        Trace(boundary, "queued");
         return true;
     }
 
     /// <summary>A failed, refused or cancelled accepted save breaks only its own live session.</summary>
     internal void Refused(Boundary boundary, bool active)
     {
+        Trace(boundary, "accepted-save-not-admitted");
         if (Live(boundary, active) && _queued == boundary.Session)
             queue.Break(boundary.Session, boundary.Version);
     }
+
+    private static void Trace(Boundary boundary, string reason) => Log.Structured(DiagnosticCategory.Library, "overlap",
+        new { stage = "save-admission", reason, saveId = boundary.DiagnosticId, session = boundary.Session,
+            graph = boundary.Generation, mode = boundary.Mode.ToString(), boundary.Limit, boundary.Indexed, boundary.Desktop });
 
     /// <summary>
     /// Called once the graph is invalidated. A successful stop ends the session (deferred groups may

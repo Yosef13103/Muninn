@@ -31,6 +31,7 @@ internal static class MediaRemuxVerification
         private readonly MediaInfo original;
         private readonly PacketStreams source;
         internal MediaRemuxAacEdits.Track[] PrimingEdits { get; }
+        internal Dictionary<int, int> UntrimmedTails { get; } = [];
         internal int ReservedMoovBytes { get; }
 
         private SourceSnapshot(MediaInfo original, PacketStreams source)
@@ -43,10 +44,14 @@ internal static class MediaRemuxVerification
                 var track = source.Tracks[i + 1];
                 if (track.InteriorTrim)
                     throw new ExportException("Remux cannot preserve interior AAC skip or discard padding.");
+                var audio = original.Audio[i];
+                if (audio is { Profile: "LC", SampleRate: 48000, TimeBase: "1/1000" } &&
+                    track.Count >= 2 && track.FirstSkip == 0 && track.LastPadding == 0 &&
+                    track.Times[0].Pts == 0 && track.Times[^1].Duration == .021)
+                    UntrimmedTails.Add(i, track.Count);
                 // Try the native MP4 edit list for negative preroll. Its exact
                 // sample count still has to survive the container time base change.
                 if (track.FirstSkip == 0 || track.Count > 0 && track.Times[0].Pts < 0) continue;
-                var audio = original.Audio[i];
                 if (audio.Profile != "LC" || audio.SampleRate != MediaRemuxAacEdits.SampleRate ||
                     track.FirstSkip != MediaRemuxAacEdits.FrameSamples || track.LastPadding != 0 ||
                     track.Count < 2 || !ContiguousAac(track))
@@ -112,13 +117,14 @@ internal static class MediaRemuxVerification
         }
 
         internal Task VerifyAsync(string path, CancellationToken ct, bool exactProofClock = false) =>
-            VerifyOutputAsync(original, path, source, PrimingEdits, ct, exactProofClock);
+            VerifyOutputAsync(original, path, source, PrimingEdits, UntrimmedTails, ct, exactProofClock);
 
         public void Dispose() => source.Dispose();
     }
 
     private static async Task VerifyOutputAsync(MediaInfo original, string path, PacketStreams source,
-        IReadOnlyList<MediaRemuxAacEdits.Track> primingEdits, CancellationToken ct, bool exactProofClock)
+        IReadOnlyList<MediaRemuxAacEdits.Track> primingEdits, IReadOnlyDictionary<int, int> untrimmedTails,
+        CancellationToken ct, bool exactProofClock)
     {
         var output = await MediaInfo.ProbeAsync(path, ct, localOnly: true, formatWhitelist: Mp4, verifyCodecData: true).ConfigureAwait(false);
         if (original.Video is not { } before || output.Video is not { } after ||
@@ -172,7 +178,7 @@ internal static class MediaRemuxVerification
             var a = source.Tracks[ordinal + 1];
             var b = target.Tracks[ordinal + 1];
             if (a.FirstSkip != b.FirstSkip || a.LastPadding != b.LastPadding || b.InteriorTrim ||
-                (exactProofClock || a.FirstSkip != 0 || a.LastPadding != 0) &&
+                (exactProofClock || a.FirstSkip != 0 || a.LastPadding != 0 || untrimmedTails.ContainsKey(ordinal)) &&
                 await DecodedAudioHash(original.Path, "matroska,webm", ordinal, ct).ConfigureAwait(false) !=
                 await DecodedAudioHash(path, Mp4, ordinal, ct).ConfigureAwait(false))
                 throw new ExportException("Remux verification failed: AAC priming or decoded samples changed.");

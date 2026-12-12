@@ -2,9 +2,11 @@
 #include "DiscordDwmHost.h"
 #include "DiscordPlaceholder.h"
 #include "CameraOverlay.h"
+#include "ObsContentSampler.h"
 
 #include <d3d11_4.h>
 #include <d3dcompiler.h>
+#include <dwmapi.h>
 #include <dxgi1_4.h>
 #include <wrl/client.h>
 #include <windows.graphics.capture.interop.h>
@@ -583,6 +585,95 @@ bool ProbeMonitorItemRefusal(HMONITOR monitor) noexcept
         // Access denied and ambiguous COM failures remain terminal.
         return WindowItemRefusal(hr);
     } catch (...) { return false; }
+}
+
+namespace {
+bool MotionTargetCurrent(HWND window, DWORD processId, DWORD threadId, uint64_t processCreated, HANDLE process) noexcept
+{
+    DWORD owner = 0, cloaked = 0, affinity = 0;
+    FILETIME created{}, exited{}, kernel{}, user{};
+    return WaitForSingleObject(process, 0) == WAIT_TIMEOUT &&
+        GetProcessTimes(process, &created, &exited, &kernel, &user) &&
+        ((static_cast<uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime) == processCreated &&
+        IsWindow(window) && GetWindowThreadProcessId(window, &owner) == threadId && owner == processId &&
+        IsWindowVisible(window) && !IsIconic(window) &&
+        SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && !cloaked &&
+        GetWindowDisplayAffinity(window, &affinity) && affinity == WDA_NONE;
+}
+}
+
+bool ProbeWindowMotion(HWND window, DWORD processId, DWORD threadId, uint64_t processCreated,
+    int durationMs, WindowMotion& result) noexcept
+{
+    result = {};
+    if (!window || !processId || !threadId || !processCreated || durationMs < 1000 || durationMs > 5000) return false;
+    const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    struct Apartment { HRESULT hr; ~Apartment() { if (SUCCEEDED(hr)) CoUninitialize(); } } scope{apartment};
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, processId);
+    if (!process) return false;
+    struct Handle { HANDLE h; ~Handle() { CloseHandle(h); } } processScope{process};
+    const auto current = [&] { return MotionTargetCurrent(window, processId, threadId, processCreated, process); };
+    wc::GraphicsCaptureSession session{nullptr};
+    wc::Direct3D11CaptureFramePool pool{nullptr};
+    struct Close {
+        wc::GraphicsCaptureSession& s; wc::Direct3D11CaptureFramePool& p;
+        ~Close() { try { if (s) s.Close(); } catch (...) {} try { if (p) p.Close(); } catch (...) {} }
+    } closeScope{session, pool};
+    try {
+        if (!current() || !wc::GraphicsCaptureSession::IsSupported()) return false;
+        ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context; ComPtr<IDXGIDevice> dxgi;
+        check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context));
+        check_hresult(device.As(&dxgi));
+        winrt::com_ptr<IInspectable> inspectable;
+        check_hresult(CreateDirect3D11DeviceFromDXGIDevice(dxgi.Get(), inspectable.put()));
+        auto interop = winrt::get_activation_factory<wc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
+        wc::GraphicsCaptureItem item{nullptr};
+        check_hresult(interop->CreateForWindow(window, winrt::guid_of<wc::GraphicsCaptureItem>(), winrt::put_abi(item)));
+        const auto extent = item.Size();
+        if (extent.Width < 8 || extent.Height < 8) return false;
+        pool = wc::Direct3D11CaptureFramePool::CreateFreeThreaded(inspectable.as<wd::IDirect3DDevice>(),
+            wg::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, extent);
+        session = pool.CreateCaptureSession(item);
+        session.IsCursorCaptureEnabled(false);
+        if (!current()) return false;
+        ObsContentSampler sampler;
+        const auto clock = [] { return static_cast<int64_t>(GetTickCount64()) * 1000; };
+        result.startedUs = clock();
+        session.StartCapture();
+        int64_t lastPts = -1;
+        while (clock() - result.startedUs < static_cast<int64_t>(durationMs) * 1000)
+        {
+            if (!current()) return false;
+            auto frame = pool.TryGetNextFrame();
+            if (!frame) { Sleep(5); continue; }
+            const auto pts = frame.SystemRelativeTime().count();
+            const auto now = clock();
+            if (pts > lastPts && sampler.Due(now))
+            {
+                lastPts = pts;
+                ComPtr<ID3D11Texture2D> texture;
+                auto access = frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
+                check_hresult(access->GetInterface(IID_PPV_ARGS(&texture)));
+                sampler.health.Copy(now, 0);
+                sampler.Sample(device.Get(), context.Get(), texture.Get(), 0, now);
+                // Dedicated probe device: submit the 16 tile copies; never blocks Map.
+                context->Flush();
+            }
+            frame.Close();
+            if (sampler.health.unavailable) return false;
+        }
+        result.finishedUs = clock();
+        if (!current()) return false;
+        result.samples = static_cast<int32_t>(sampler.health.samples);
+        result.changes = static_cast<int32_t>(sampler.health.changes);
+        result.misses = static_cast<int32_t>(sampler.health.misses);
+        return true;
+    } catch (...) {
+        // Activation, access-denied, protected-content or device failures confirm nothing.
+        result = {};
+        return false;
+    }
 }
 
 GroupCapture::GroupCapture(): impl_(std::make_unique<Impl>()) {}

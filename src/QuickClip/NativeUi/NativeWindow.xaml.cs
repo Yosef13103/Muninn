@@ -757,7 +757,7 @@ public partial class NativeWindow : Window
             else if(breadcrumb!=null)b.ToolTip=breadcrumb;
             var g=new Grid();g.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(18)});g.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});g.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
             if(disk!=null)g.Children.Add(FolderArtwork(disk,icon));
-            else if(game!=null)g.Children.Add(GameFolderArtwork([new(game.GameId,game.Name,game.Count)],icon));
+            else if(game!=null)g.Children.Add(GameFolderArtwork(new(game.GameId,game.Name,game.Count),icon));
             else g.Children.Add(Glyph(icon,16,active?"Fg1":"Fg3"));
             var viewport=new SidebarMarquee(label,active){Margin=new Thickness(10,0,5,0)};
             Grid.SetColumn(viewport,1);g.Children.Add(viewport);
@@ -839,7 +839,7 @@ public partial class NativeWindow : Window
                 Item("disk-folder",source.Id,source.Name,"folder",source.Count,breadcrumb:source.Name);
         });
         AddMarkAllSeenAction();
-        if(BetaLibraryPresentation.MontageAvailable)SideItems.Children.Add(Btn("Projects",async()=>await ManageProjectsAsync(),"layers","SidebarButton",32,"OpenProjects"));
+        SideItems.Children.Add(Btn("Projects",async()=>await ManageProjectsAsync(),"layers","SidebarButton",32,"OpenProjects"));
         if(AppSettings.Current.TrashRetentionDays!=0)SideItems.Children.Add(Btn("Undo last deletion",async()=>await UndoTrashAsync(),"undo","SidebarButton",28,"UndoLastTrash"));
         Section("Tags",()=>{
             items.Children.Add(Btn("Manage tags",async()=>await BulkTagsAsync(),"plus","SidebarButton",28,"ManageTags"));

@@ -187,4 +187,117 @@ public sealed class GameCaptureRoutingTests
         Assert.Empty(rig.Sessions.Retired);
         Assert.Equal(new[] { "start:GameWindowGraphics" }, rig.Log);
     }
+
+    // Stale OBS content: identical published picture while the same authorized window keeps changing.
+    private static CaptureRecoveryPolicy.Reading Health(long at, ulong copies, ulong samples, long staticUs) =>
+        new(default, at, new() { State = CaptureEngine.ObsContentState.SuspectStatic, Session = 1, Source = 2, Generation = 3,
+            PublicationAgeUs = 100_000, SampleAgeUs = 200_000, CopyAgeUs = 100_000, StaticUs = staticUs, Copies = copies, Samples = samples });
+
+    private static CaptureRecoveryPolicy.Reading[] StaleSequence() =>
+        [Health(5_000_000, 240, 15, 3_800_000), Health(5_000_000, 240, 15, 3_800_000), Health(8_500_000, 480, 31, 7_500_000)];
+
+    private sealed class ContentRig
+    {
+        internal readonly Queue<CaptureRecoveryPolicy.Reading> Readings = new(StaleSequence());
+        internal int Probes;
+        internal int Changes = 6;
+        internal (long, CaptureEngine.ObsContentHealth)? Read() =>
+            Readings.TryDequeue(out var r) ? (r.ReadUs, r.Health) : null;
+        internal B? Observe(Rig rig, long nowMs, bool drawable = true, WindowOwner? owner = null)
+        {
+            var result = rig.Sessions.ObserveContent(nowMs, drawable, owner ?? Owner, "display-1", Read,
+                target => { Probes++; return new(target, 5_100_000, 8_400_000, 12, Changes, true); });
+            Assert.True(SpinWait.SpinUntil(() => !rig.Sessions.ContentProbePending, 5_000));
+            return result;
+        }
+    }
+
+    [Fact]
+    public void Confirmed_stale_obs_content_retires_once_and_restarts_on_the_same_window()
+    {
+        var rig = new Rig();
+        Assert.Equal(B.ObsGame, rig.Run(Key(S.ObsGameHook, F.GameWindow)).Adopted);
+        var content = new ContentRig();
+        Assert.Null(content.Observe(rig, 0)); // starts the bounded probe
+        Assert.Equal(1, content.Probes);
+        Assert.Equal(B.ObsGame, content.Observe(rig, 100));
+        Assert.Contains(B.ObsGame, rig.Sessions.Retired);
+        Assert.Equal("stop:ObsGame", rig.Log[^1]);
+        Assert.Null(rig.Sessions.Active);
+        rig.Log.Clear();
+        Assert.Equal(B.GameWindowGraphics, rig.Run(Key(S.ObsGameHook, F.GameWindow)).Adopted);
+        Assert.DoesNotContain("start:ObsGame", rig.Log);
+        // Content observation is inert on the window route; the retired hook is never cycled back.
+        var later = new ContentRig();
+        Assert.Null(later.Observe(rig, 200_000));
+        Assert.Equal(0, later.Probes);
+        Assert.Equal(B.GameWindowGraphics, rig.Sessions.Active);
+    }
+
+    [Fact]
+    public void Genuinely_static_window_keeps_obs_and_backs_off()
+    {
+        var rig = new Rig();
+        rig.Run(Key(S.ObsGameHook, F.GameWindow));
+        var content = new ContentRig { Changes = 0 };
+        Assert.Null(content.Observe(rig, 0));
+        Assert.Null(content.Observe(rig, 100)); // inconclusive verdict consumed; backoff starts
+        foreach (var r in StaleSequence()) content.Readings.Enqueue(r);
+        Assert.Null(content.Observe(rig, 60_099));
+        Assert.Equal(1, content.Probes);
+        Assert.Null(content.Observe(rig, 60_100));
+        Assert.Equal(2, content.Probes);
+        Assert.Equal(B.ObsGame, rig.Sessions.Active);
+        Assert.Empty(rig.Sessions.Retired);
+        Assert.DoesNotContain(rig.Log, entry => entry.StartsWith("stop:"));
+    }
+
+    [Fact]
+    public void Stale_probe_never_widens_scope_or_retires_the_last_method()
+    {
+        // OBS only: no same-window route to confirm against or fall back to.
+        var only = new Rig();
+        Assert.Equal(B.ObsGame, only.Run(Key(S.ObsGameHook, F.None)).Adopted);
+        var none = new ContentRig();
+        Assert.Null(none.Observe(only, 0));
+        Assert.Equal(0, none.Probes);
+
+        // Window route not individually authorized, window not drawable, or another owner: no probe.
+        var rig = new Rig();
+        rig.Run(Key(S.ObsGameHook, F.GameWindow));
+        var refused = new ContentRig();
+        rig.Denied.Add(B.GameWindowGraphics);
+        Assert.Null(refused.Observe(rig, 0));
+        rig.Denied.Clear();
+        Assert.Null(refused.Observe(rig, 0, drawable: false));
+        Assert.Null(refused.Observe(rig, 0, owner: new((IntPtr)9, 5, 6, 7)));
+        Assert.Equal(0, refused.Probes);
+
+        // The window route already failed in this attempt (Automatic fell through to OBS).
+        var failed = new Rig();
+        failed.Results[B.GameWindowGraphics] = WindowRefused;
+        Assert.Equal(B.ObsGame, failed.Run(Key()).Adopted);
+        var content = new ContentRig();
+        Assert.Null(content.Observe(failed, 0));
+        Assert.Equal(0, content.Probes);
+        Assert.Equal(B.ObsGame, failed.Sessions.Active);
+    }
+
+    [Fact]
+    public void Stale_verdict_from_a_replaced_graph_is_ignored()
+    {
+        var rig = new Rig();
+        rig.Run(Key(S.ObsGameHook, F.GameWindow));
+        var content = new ContentRig();
+        using var gate = new ManualResetEventSlim();
+        Assert.Null(rig.Sessions.ObserveContent(0, true, Owner, "display-1", content.Read,
+            target => { gate.Wait(5_000); return new(target, 5_100_000, 8_400_000, 12, 6, true); }));
+        rig.Sessions.Detach();
+        Assert.Equal(B.ObsGame, rig.Run(Key(S.ObsGameHook, F.GameWindow)).Adopted); // same key, new graph
+        gate.Set();
+        Assert.True(SpinWait.SpinUntil(() => !rig.Sessions.ContentProbePending, 5_000));
+        Assert.Null(content.Observe(rig, 100));
+        Assert.Empty(rig.Sessions.Retired);
+        Assert.Equal(B.ObsGame, rig.Sessions.Active);
+    }
 }

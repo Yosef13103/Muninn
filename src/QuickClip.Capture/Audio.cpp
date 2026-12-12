@@ -42,8 +42,19 @@ namespace qc
         int64_t pos = (timeUs - t0Us_) * SampleRate / 1000000;
         // Keep a stream contiguous unless its clock has really moved (40 ms): small timestamp jitter
         // would otherwise turn into clicks.
-        if (cursor.next >= 0 && std::llabs(pos - cursor.next) < SampleRate / 25)
-            pos = cursor.next;
+        if (cursor.next >= 0)
+        {
+            const int64_t drift = pos - cursor.next;
+            const bool hold = std::llabs(drift) < SampleRate / 25;
+            if (measureTiming_)
+            {
+                lastDrift_.store(drift, std::memory_order_relaxed);
+                if (drift < minDrift_.load(std::memory_order_relaxed)) minDrift_.store(drift, std::memory_order_relaxed);
+                if (drift > maxDrift_.load(std::memory_order_relaxed)) maxDrift_.store(drift, std::memory_order_relaxed);
+                reanchors_.fetch_add(!hold, std::memory_order_relaxed);
+            }
+            if (hold) pos = cursor.next;
+        }
         cursor.next = pos + frames;
         if (!data) return;
 
@@ -1058,6 +1069,9 @@ namespace qc
                     signal_.nonzeroPackets += levels.peak > 0;
                     signal_.timestampFallbacks += fallback;
                     signal_.discontinuities += discontinuity;
+                    lastLagUs_ = now - timeUs - static_cast<int64_t>(frames) * 1000000 / rate_;
+                    minLagUs_ = std::min(minLagUs_, lastLagUs_);
+                    maxLagUs_ = std::max(maxLagUs_, lastLagUs_);
                     signal_.lastPeak = levels.peak;
                     signal_.lastRms = levels.rms;
                     signal_.maxPeak = std::max(signal_.maxPeak, levels.peak);

@@ -20,6 +20,17 @@ public sealed class BetaRecordingPolicyTests
         Assert.Equal(1, qc_test_monitor_wgc_invalidation(stall));
     }
 
+    [DllImport("QuickClipCapture.dll")]
+    private static extern int qc_test_still_repeat();
+
+    [Fact]
+    public void Stationary_display_repeats_only_observed_verified_time_on_a_gapless_grid()
+    {
+        Assert.True(CaptureEngine.IsAvailable);
+        CaptureEngine.Initialize();
+        Assert.Equal(0, qc_test_still_repeat());
+    }
+
     [Theory]
     [InlineData(18361, false, false)]
     [InlineData(18362, true, false)]

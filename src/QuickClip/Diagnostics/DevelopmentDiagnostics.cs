@@ -125,7 +125,7 @@ internal sealed class DevelopmentDiagnostics
     }
 }
 
-internal enum DiagnosticOperationResult { Failed, Completed, Cancelled }
+internal enum DiagnosticOperationResult { Failed, Completed, Cancelled, Unavailable }
 
 internal sealed class DiagnosticOperation : IDisposable
 {
@@ -137,6 +137,7 @@ internal sealed class DiagnosticOperation : IDisposable
     private DiagnosticOperationResult _result;
     private int? _code;
     private bool _disposed;
+    private string? _reason;
 
     internal DiagnosticOperation(DiagnosticCategory category, string operation)
     {
@@ -146,8 +147,13 @@ internal sealed class DiagnosticOperation : IDisposable
     }
 
     internal void Complete() => _result = DiagnosticOperationResult.Completed;
-    internal void Cancel() => _result = DiagnosticOperationResult.Cancelled;
-    internal void Fail(int code) => _code = code;
+    internal void Cancel(bool expected = true) { _result = DiagnosticOperationResult.Cancelled;
+        _reason = expected ? "caller-token-cancelled" : "cancellation-unclassified"; }
+    internal void Unavailable() { _result = DiagnosticOperationResult.Unavailable; _reason = "not-produced-or-no-longer-current"; }
+    internal void Fail(int code) { _result = DiagnosticOperationResult.Failed; _code = code; _reason = "exception"; }
+    internal void ExecutionStarted(string purpose, double queueMs) => Log.Structured(_category, "operation",
+        new { id = _id, operation = _operation, purpose, stage = "execution-start", queueMs,
+            executionScope = _operation == "SQLite operation" ? "library-operation-including-filesystem-not-sql-only" : "thumbnail-operation-including-shared-flight-wait" });
 
     public void Dispose()
     {
@@ -157,6 +163,8 @@ internal sealed class DiagnosticOperation : IDisposable
         Log.OperationEvent(_category,
             FormattableString.Invariant($"{_operation} id={_id} {_result} elapsed_ms={elapsed}"),
             _result == DiagnosticOperationResult.Failed ? DiagnosticSeverity.Error : DiagnosticSeverity.Information, _code);
+        Log.Structured(_category, "operation", new { id = _id, operation = _operation, stage = "execution-finished",
+            outcome = _result.ToString(), reason = _reason, executionMs = elapsed, code = _code });
     }
 }
 

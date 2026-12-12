@@ -174,16 +174,35 @@ public sealed class NativeShellChromeTests
         Assert.False(new NativeWindow.TitleJobsPresentation().Update([completed],false,false,null,100).JustCompleted);
         var unknown=NativeWindow.PresentJobRow(running with{State=QuickClip.Media.MediaJobState.Validating,Progress=null},"running",.9,null);
         Assert.Null(unknown.Fraction);Assert.True(unknown.Working);
-        var bar=new ProgressBar{Maximum=1};
-        NativeWindow.ApplyJobBar(bar,unknown,true);Assert.False(bar.IsIndeterminate);Assert.Equal(Visibility.Collapsed,bar.Visibility);
-        NativeWindow.StyleJobProgress(bar,12);
-        bar.Measure(new Size(100,12));bar.Arrange(new Rect(0,0,100,12));bar.ApplyTemplate();
-        for(int i=0;i<5;i++)
+        var bar=new ProgressBar{Maximum=1,Width=100,Height=4};
+        NativeWindow.StyleJobProgress(bar);
+        var measured=NativeWindow.PresentJobRow(running,"running",null,null);
+        var doneRow=NativeWindow.PresentJobRow(completed,"done",1,null);
+        using(var host=new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Job progress fixture",120,20){WindowStyle=0}){RootVisual=bar})
         {
-            NativeWindow.ApplyJobBar(bar,unknown,false);Assert.True(bar.IsIndeterminate);
-            bar.UpdateLayout();
-            NativeWindow.ApplyJobBar(bar,NativeWindow.PresentJobRow(completed,"done",1,null),false);
-            Assert.False(bar.IsIndeterminate);bar.UpdateLayout();
+            void Settle(){bar.UpdateLayout();System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);}
+            var sweep=()=>(NativeWindow.ProgressSweep)bar.Template.FindName("UnknownProgress",bar);
+            NativeWindow.ApplyJobBar(bar,unknown);Settle();
+            Assert.True(bar.IsIndeterminate);Assert.Equal(Visibility.Visible,bar.Visibility);
+            Assert.True(sweep().IsVisible);
+            var clock=sweep().Sweep;
+            Assert.Equal(LayoutMotion.ReducedMotion,clock==null);
+            for(int i=0;i<5;i++)
+            {
+                // Status refreshes re-apply the same unknown state; the sweep must keep running, never restart.
+                NativeWindow.ApplyJobBar(bar,unknown);Settle();
+                Assert.True(bar.IsIndeterminate);Assert.Same(clock,sweep().Sweep);
+            }
+            NativeWindow.ApplyJobBar(bar,measured);Settle();
+            Assert.False(bar.IsIndeterminate);Assert.Equal(.4,bar.Value);Assert.Equal(Visibility.Visible,bar.Visibility);
+            Assert.False(sweep().IsVisible);Assert.Null(sweep().Sweep);
+            NativeWindow.ApplyJobBar(bar,unknown);Settle();
+            Assert.Equal(LayoutMotion.ReducedMotion,sweep().Sweep==null);
+            NativeWindow.ApplyJobBar(bar,doneRow);Settle();
+            Assert.False(bar.IsIndeterminate);Assert.Equal(Visibility.Collapsed,bar.Visibility);Assert.Null(sweep().Sweep);
+            NativeWindow.ApplyJobBar(bar,unknown);Settle();
+            host.RootVisual=null;Settle();
+            Assert.Null(sweep().Sweep);
         }
         Assert.Equal("Err",NativeWindow.PresentJobRow(failed,"failed",null,null).Ink);
         var window=new NativeWindow();

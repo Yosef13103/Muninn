@@ -12,6 +12,9 @@ namespace QuickClip.Tests;
 [Collection("Exclusive profile settings")]
 public sealed class BetaLibraryPresentationTests
 {
+    [Fact]
+    public void Standalone_montage_is_intentionally_unreleased()=>Assert.False(BetaLibraryPresentation.MontageAvailable);
+
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
     [return:MarshalAs(UnmanagedType.Bool)]
     private static extern bool CreateHardLinkW(string link,string existing,IntPtr security);
@@ -162,7 +165,6 @@ public sealed class BetaLibraryPresentationTests
             destination:root.FullName,deleted:[stale]).Disk!;
         Assert.False(partial.Attributed);Assert.Null(partial.Other);
         Assert.Equal(new[]{0d,0d,0d},partial.Fractions().Take(3));
-        Assert.False(BetaLibraryPresentation.MontageAvailable);
     }
     private sealed class Scratch(string prefix):IDisposable
     {

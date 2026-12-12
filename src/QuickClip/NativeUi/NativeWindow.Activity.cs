@@ -231,7 +231,7 @@ public partial class NativeWindow
         activityIcon=Glyph("export",14,"Fg2");body.Children.Add(activityIcon);
         titleJobsLabel=T("Jobs",12,"Fg1");titleJobsLabel.TextTrimming=TextTrimming.CharacterEllipsis;titleJobsLabel.Margin=new Thickness(7,0,0,0);
         titleJobsProgress=new ProgressBar{Height=4,Maximum=1,Width=44,Margin=new Thickness(7,0,0,0),Visibility=Visibility.Collapsed,IsHitTestVisible=false,Focusable=false};
-        StyleJobProgress(titleJobsProgress,12);
+        StyleJobProgress(titleJobsProgress);
         body.Children.Add(titleJobsLabel);body.Children.Add(titleJobsProgress);
         activityMore=T("",11,"Fg3",true);activityMore.Margin=new Thickness(7,0,0,0);body.Children.Add(activityMore);titleJobsButton.Content=body;
         grid.Children.Add(titleJobsButton);
@@ -383,13 +383,15 @@ public partial class NativeWindow
         double amount=Math.Max(.15,circumference*(activity.KnownProgress??.25));
         railJobRing.StrokeDashArray=new DoubleCollection{amount,circumference+1-amount};
         if(active!=railJobActive){railJobActive=active;railJobRing.RenderTransformOrigin=new Point(.5,.5);railJobRing.RenderTransform=new RotateTransform(-90);}
-        if(!active||LayoutMotion.ReducedMotion)railJobRing.BeginAnimation(OpacityProperty,null);
+        // Queued-only jobs are waiting, not working: the ring stays still until one runs.
+        bool working=activity.Active>activity.Queued;
+        if(!working||LayoutMotion.ReducedMotion)railJobRing.BeginAnimation(OpacityProperty,null);
         else if(!railJobRing.HasAnimatedProperties)
             railJobRing.BeginAnimation(OpacityProperty,new DoubleAnimation(1,.72,TimeSpan.FromSeconds(1.2))
                 {AutoReverse=true,RepeatBehavior=RepeatBehavior.Forever});
         if(railJobRing.RenderTransform is RotateTransform rotation)
         {
-            if(!active||activity.KnownProgress.HasValue||LayoutMotion.ReducedMotion)rotation.BeginAnimation(RotateTransform.AngleProperty,null);
+            if(!working||activity.KnownProgress.HasValue||LayoutMotion.ReducedMotion)rotation.BeginAnimation(RotateTransform.AngleProperty,null);
             else if(!rotation.HasAnimatedProperties)rotation.BeginAnimation(RotateTransform.AngleProperty,new DoubleAnimation(0,360,TimeSpan.FromSeconds(1)){RepeatBehavior=RepeatBehavior.Forever});
         }
         bool showCheck=activity.JustCompleted&&!active&&failures==0;
@@ -463,7 +465,7 @@ public partial class NativeWindow
         if(updates&&Updater.IsChecking)items.Add(("Checking for updates","refresh","Fg2",ShellActivityTarget.Updates));else if(activity.UpdateVersion is {} update)items.Add(($"Update {update} available","refresh","AccentFg",ShellActivityTarget.Updates));
         if(items.Count==0)
         {
-            titleJobsProgress.IsIndeterminate=false;titleJobsProgress.Value=0;titleJobsProgress.Visibility=Visibility.Collapsed;
+            SetTitleProgress(false,null);
             activityTarget=ShellActivityTarget.None;
             int recent=history.Snapshot().Length;
             titleJobsButton.Visibility=Visibility.Visible;
@@ -479,13 +481,21 @@ public partial class NativeWindow
         SetActivityIcon(first.Icon,first.Ink);
         activityMore.Text=items.Count>1?$"+{items.Count-1}":"";
         bool indexingFirst=first.Target==ShellActivityTarget.Library&&indexing!=null;
-        bool running=indexingFirst||first.Target==ShellActivityTarget.Jobs&&failures==0&&activity.Active>0;
-        double? progress=indexingFirst?indexing!.Fraction:activity.KnownProgress;
-        titleJobsProgress.Visibility=running&&activityWidth!=44?Visibility.Visible:Visibility.Collapsed;
-        titleJobsProgress.Value=progress.GetValueOrDefault();
-        titleJobsProgress.IsIndeterminate=running&&!progress.HasValue&&!LayoutMotion.ReducedMotion;
+        // Queued-only jobs are waiting, not working: no progress indicator until one actually runs.
+        bool running=indexingFirst||first.Target==ShellActivityTarget.Jobs&&failures==0&&activity.Active>activity.Queued;
+        SetTitleProgress(running,indexingFirst?indexing!.Fraction:activity.KnownProgress);
         titleJobsButton.ToolTip=string.Join(" - ",items.Select(x=>x.Text));Auto(titleJobsButton,"TitleJobs",first.Text);
         UpdateJobStorageBanner(jobs);
+    }
+    // Single owner of the title progress state: each refresh applies one final state, so an
+    // unchanged unknown-progress sweep is never hidden and re-shown (which would restart it).
+    private void SetTitleProgress(bool running,double? fraction)
+    {
+        if(titleJobsProgress==null)return;
+        bool shown=running&&activityWidth!=44;
+        titleJobsProgress.IsIndeterminate=shown&&!fraction.HasValue;
+        titleJobsProgress.Value=shown?fraction.GetValueOrDefault():0;
+        titleJobsProgress.Visibility=shown?Visibility.Visible:Visibility.Collapsed;
     }
     private void SetActivityIcon(string icon,string ink)
     {
@@ -498,10 +508,6 @@ public partial class NativeWindow
     {
         if(titleJobsButton==null||titleJobsLabel==null||titleJobsProgress==null||titleUpdateMarker==null||titleWarningMarker==null)return;
         titleJobsLabel.Text=view.Label;Auto(titleJobsButton,"TitleJobs",view.Description);titleJobsButton.ToolTip=view.Description;
-        bool indeterminate=view.Working&&!view.Fraction.HasValue&&!LayoutMotion.ReducedMotion&&IsLoaded;
-        titleJobsProgress.Value=view.Fraction.GetValueOrDefault();
-        titleJobsProgress.IsIndeterminate=indeterminate;
-        titleJobsProgress.Visibility=activityWidth!=44&&(indeterminate||view.Fraction.HasValue)?Visibility.Visible:Visibility.Collapsed;
         titleUpdateMarker.Visibility=Visibility.Collapsed;
         var updateText=version==null?"Update available":"Update "+version+" available";
         Auto(titleUpdateMarker,"TitleUpdateAvailable",updateText);titleUpdateMarker.ToolTip=updateText;

@@ -138,6 +138,55 @@ public sealed class WebThumbnailTests(MediaFixture media)
     }
 
     [Fact]
+    public async Task Malformed_owned_media_reports_decoder_exit_code_without_private_paths_or_stderr()
+    {
+        bool prior = Log.Enabled; Log.SetEnabled(true);
+        try
+        {
+            string path = media.Out("malformed-diagnostic-fixture.mp4"); File.WriteAllBytes(path, new byte[32]);
+            var library = Library(path, media.Dir, 1); var card = await Card(library);
+            Assert.Null(await library.ThumbnailAsync(card.Id, 480, CancellationToken.None));
+            DiagnosticCursor cursor = default;
+            var events = Log.Read(ref cursor)!.Entries;
+            Assert.Contains(events, row => row.Message == "Thumbnail decoder did not produce an image" && row.Code is not (null or 0));
+            Assert.DoesNotContain(events, row => row.Message.Contains(path, StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(events, row => row.Message.Contains("moov atom", StringComparison.OrdinalIgnoreCase));
+        }
+        finally { Log.SetEnabled(prior); }
+    }
+
+    [Fact]
+    public async Task Caller_cancelled_thumbnail_is_not_reported_as_decode_failure()
+    {
+        bool prior = Log.Enabled; Log.SetEnabled(true);
+        using var cancel = new CancellationTokenSource();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            string path = media.Out("diagnostic-cancel-fixture.mp4"); File.Copy(media.TwoTracks, path);
+            var library = Library(path, media.Dir, 0, probe: async (_, token) =>
+            {
+                entered.TrySetResult(); await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                throw new InvalidOperationException("Unreachable fixture decoder");
+            });
+            var card = await Card(library);
+            var request = library.ThumbnailAsync(card.Id, 480, cancel.Token, sample: 0);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10)); cancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request.WaitAsync(TimeSpan.FromSeconds(10)));
+            DiagnosticCursor cursor = default;
+            var entries = Log.Read(ref cursor)!.Entries;
+            var finished = entries.Where(e => e.Message.StartsWith("diagnostic-operation "))
+                .Select(e => { using var row = System.Text.Json.JsonDocument.Parse(e.Message["diagnostic-operation ".Length..]); return row.RootElement.Clone(); })
+                .Where(row => row.GetProperty("operation").GetString() == "Web thumbnail" && row.GetProperty("stage").GetString() == "execution-finished").ToArray();
+            var cancelled = Assert.Single(finished, row => row.TryGetProperty("reason", out var reason) && reason.GetString() == "caller-token-cancelled");
+            Assert.Equal("Cancelled", cancelled.GetProperty("outcome").GetString());
+            long id = cancelled.GetProperty("id").GetInt64();
+            Assert.DoesNotContain(entries, row => row.Message.Contains($"Web thumbnail id={id} Failed"));
+        }
+        finally { cancel.Cancel(); Log.SetEnabled(prior); }
+    }
+
+    [Fact]
     public async Task CachedAudioPlanNeverBypassesTheVerifiedHandle()
     {
         string path = media.Out("web-metadata-cache.mp4");

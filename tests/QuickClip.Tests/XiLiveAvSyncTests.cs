@@ -232,63 +232,32 @@ public sealed class XiLiveAvSyncTests
                     healthReads++;
                     Write(new { kind = "obs-health", snapshot });
                     if (!probeCompleted && Env("MUNINN_X_WGC_MOTION_PROBE") == "1" &&
-                        snapshot.State == CaptureEngine.ObsContentState.SuspectStatic)
+                        snapshot.State == CaptureEngine.ObsContentState.SuspectStatic && snapshot.StaticUs >= 3_000_000)
                     {
-                        const string Probe = Evidence + @"\morning-20261207\obs-health-snapshot\ObsWgcMotionProbe-v2.exe";
-                        Assert.Equal(@"F:\Projects\Codes\Muninn\5. Data\Fixtures\xi-av-1207\native-draw\AvSyncFixture.exe", fixture);
-                        Assert.Equal("4F34D9495DB89BA244D12352615DB1F6732785568D2E4ADA74EB9ACF6A065825", fixtureHash);
-                        using var probePin = File.Open(Probe, FileMode.Open, FileAccess.Read, FileShare.Read);
-                        Assert.Equal("E8271562A57159B5EB7E13B66873601ED29DF82DEA680CBC465EF2ABF90854BE", Convert.ToHexString(SHA256.HashData(probePin)));
-                        async Task<(int Exit, string Output, string Error)> Observe(long stamp, string tag)
+                        // Product frozen-hook confirmation: bounded same-window WGC motion bracketed by two OBS readings.
+                        var target = new CaptureRecoveryPolicy.Target(new(snapshot.Session, snapshot.Source, snapshot.Generation), owner, display.Identity);
+                        async Task<CaptureRecoveryPolicy.Reading> ReadNow()
                         {
-                            Verify();
-                            using var p = Launch(scope, Probe, output, tag,
-                                [hwnd.ToInt64().ToString(CultureInfo.InvariantCulture),
-                                 t.Pid.ToString(CultureInfo.InvariantCulture),
-                                 t.Window.ThreadId.ToString(CultureInfo.InvariantCulture),
-                                 stamp.ToString(CultureInfo.InvariantCulture), title]);
-                            var stdout = p.StandardOutput.ReadToEndAsync();
-                            var stderr = p.StandardError.ReadToEndAsync();
-                            var timer = Stopwatch.StartNew();
-                            try
+                            for (int attempt = 0; attempt < 10; ++attempt)
                             {
-                                while (!p.HasExited)
-                                {
-                                    Verify();
-                                    Assert.True(timer.Elapsed.TotalSeconds < 8, "WGC probe deadline");
-                                    await Task.Delay(50);
-                                }
                                 Verify();
-                                return (p.ExitCode, await stdout, await stderr);
+                                if (CaptureEngine.ReadObsContentHealth() is { } h) return new(target, Environment.TickCount64 * 1000, h);
+                                await Task.Delay(10);
                             }
-                            finally { if (!p.HasExited) { p.Kill(); p.WaitForExit(); } }
+                            throw new Xunit.Sdk.XunitException("No OBS health reading");
                         }
-                        var refused = await Observe(t.ProcessCreated + 1, "wgc-probe-refused");
-                        Assert.Equal(2, refused.Exit);
-                        Assert.True(string.IsNullOrWhiteSpace(refused.Output));
-                        Write(new { kind = "wgc-motion-refused", wrongCreationStamp = true, exit = refused.Exit, error = refused.Error });
-                        var seen = await Observe(t.ProcessCreated, "wgc-probe");
-                        Write(new { kind = "wgc-motion-probe", exit = seen.Exit, result = seen.Output, error = seen.Error });
-                        Assert.Equal(0, seen.Exit);
-                        using var data = JsonDocument.Parse(seen.Output);
-                        Assert.True(data.RootElement.GetProperty("samples").GetInt64() >= 8);
-                        Assert.True(data.RootElement.GetProperty("changes").GetInt64() >= 2);
-                        CaptureEngine.ObsContentHealth? after = null;
-                        for (int attempt = 0; attempt < 10 && after == null; ++attempt)
-                        {
-                            Verify();
-                            after = CaptureEngine.ReadObsContentHealth();
-                            if (after == null) await Task.Delay(25);
-                        }
-                        Assert.True(after.HasValue);
-                        var final = after.GetValueOrDefault();
-                        Write(new { kind = "wgc-motion-comparison", before = snapshot, after = final });
-                        Assert.Equal(snapshot.Session, final.Session);
-                        Assert.Equal(snapshot.Source, final.Source);
-                        Assert.Equal(snapshot.Generation, final.Generation);
-                        Assert.Equal(CaptureEngine.ObsContentState.SuspectStatic, final.State);
-                        Assert.Equal(snapshot.Changes, final.Changes);
-                        Assert.True(final.Samples > snapshot.Samples && final.Copies > snapshot.Copies);
+                        var wrong = target with { Owner = owner with { Started = owner.Started + 1 } };
+                        Assert.Null(await Task.Run(() => CaptureEngine.ProbeWindowMotion(wrong, GameCaptureSessions.ContentProbeDurationMs)));
+                        Write(new { kind = "wgc-motion-refused", wrongCreationStamp = true });
+                        var before = await ReadNow();
+                        var motion = await Task.Run(() => CaptureEngine.ProbeWindowMotion(target, GameCaptureSessions.ContentProbeDurationMs));
+                        var after = await ReadNow();
+                        Assert.True(motion.HasValue, "Product WGC motion probe refused the exact authorized window");
+                        var verdict = CaptureRecoveryPolicy.Assess(target, after.ReadUs, true, true, false, after, null, before, motion);
+                        Write(new { kind = "wgc-motion-comparison", before = before.Health, after = after.Health,
+                            motion = motion is { } m ? new { m.StartedUs, m.FinishedUs, m.Samples, m.Changes, m.Complete } : null, verdict = verdict.ToString() });
+                        Assert.True(motion.Value.Samples >= 8 && motion.Value.Changes >= 2, "Fixture window did not change during the probe");
+                        Assert.Equal(CaptureRecoveryPolicy.Verdict.ConfirmedStaleContent, verdict);
                         probeCompleted = true;
                     }
                 }

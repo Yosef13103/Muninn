@@ -23,7 +23,7 @@ public sealed partial class NativeSettingsPresentationTests
 
     private static NativeSettingsView DiagnosticFixture(AppSettings settings, DiagnosticBuffer buffer,
         Func<bool> admitted, Func<bool> current, Func<DiagnosticSnapshot?> read, NativeDiagnosticOutput output,
-        Func<Task<bool>>? confirm = null)
+        Func<Task<bool>>? confirm = null, NativeDiagnosticHistoryAccess? history = null)
     {
         var access = new NativeSettingsServiceAccess(admitted, () => true,
             () => new RecordingStartupPreferences(null, false, false),
@@ -41,13 +41,42 @@ public sealed partial class NativeSettingsPresentationTests
                 return RecordingPreferenceResult.Success;
             }, read,
             (_, _, _, _, _) => confirm?.Invoke() ?? Task.FromResult(true),
-            output with { Current = _ => current() });
+            output with { Current = _ => current() }, history);
         var model = new NativeSettingsModel("Dark", false, 1, "Watch", settings.RecordFps,
             RecordingPresets.FrameRates.ToArray(), "Separate", ["Separate"]);
         var view = new NativeSettingsView(model, _ => {}, _ => {}, _ => {}, _ => {}, _ => {}, _ => {}, serviceAccess: access);
         ApplyTheme(view, "Dark");
         return view;
     }
+
+    [Fact]
+    public Task Diagnostic_history_controls_keep_sampling_outside_settings_and_export_independently_of_filters() => WithSettings(settings =>
+    {
+        using var buffer = new DiagnosticBuffer();
+        bool active = false, retained = false, current = true, admitted = true, replaceOnPick = false;
+        Guid session = Guid.Empty; int starts = 0, stops = 0, exports = 0, picks = 0;
+        var history = new NativeDiagnosticHistoryAccess(() => active, () => retained, () => session,
+            budget => { Assert.Equal(128, budget); starts++; active = retained = true; session = Guid.NewGuid(); },
+            () => { stops++; active = false; return Task.CompletedTask; },
+            () => { picks++; if (replaceOnPick) session = Guid.NewGuid(); return "owned-fixture.zip"; },
+            path => { Assert.Equal("owned-fixture.zip", path); exports++; return Task.CompletedTask; });
+        var output = new NativeDiagnosticOutput(_ => current, _ => throw new InvalidOperationException("No clipboard"),
+            () => throw new InvalidOperationException("No filtered picker"), (_, _) => throw new InvalidOperationException("No filtered export"));
+        var view = DiagnosticFixture(settings, buffer, () => admitted, () => current, () => ReadDiagnosticFixture(buffer), output, history: history);
+        Assert.False(Find<Button>(view, "ExportDiagnosticBundle").IsEnabled);
+        Click(view, "StartDiagnosticSession"); Assert.True(active); Assert.Equal(1, starts);
+        current = false; view.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent));
+        Assert.True(active); Assert.Equal(0, stops);
+        Click(view, "StopDiagnosticSession"); Assert.Equal(0, stops);
+        current = true;
+        Find<TextBox>(view, "DiagnosticSearch").Text = "no matching filtered events";
+        Find<CheckBox>(view, "DiagnosticErrorsOnly").IsChecked = true;
+        Click(view, "StopDiagnosticSession"); Assert.False(active); Assert.Equal(1, stops);
+        Click(view, "ExportDiagnosticBundle"); Assert.Equal(1, exports); Assert.Equal(1, picks);
+        replaceOnPick = true; Click(view, "ExportDiagnosticBundle"); Assert.Equal(1, exports);
+        admitted = false; Click(view, "StartDiagnosticSession"); Assert.Equal(1, starts);
+        Assert.False(NativeWindow.LiveRecorderAllowed);
+    });
 
     [Fact]
     public Task Diagnostic_filters_copy_only_fresh_matching_redacted_events_and_clear_on_scope_loss() => WithSettings(settings =>

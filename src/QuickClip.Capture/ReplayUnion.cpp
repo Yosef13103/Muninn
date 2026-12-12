@@ -566,7 +566,8 @@ namespace
             // missing audio. Kept frames are already proven contiguous.
             Require(s == 0 ? end.timeUs == toUs :
                 end.duration > 0 &&
-                av_compare_ts(end.pts + end.duration + AacFrameSamples, bases[s], toUs, Microseconds) > 0,
+                (verifyCompleteOriginal ||
+                 av_compare_ts(end.pts + end.duration + AacFrameSamples, bases[s], toUs, Microseconds) > 0),
                 "An original stream does not cover the selected end.");
         }
         if (output.format)

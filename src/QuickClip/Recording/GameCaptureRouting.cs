@@ -96,6 +96,7 @@ internal sealed class GameCaptureSessions
         {
             _attempt?.Close();
             (_key, _attempt, _noticeShown, _lossSince) = (key, null, false, -1);
+            (_contentProbe, _contentProbeAfterMs, _contentBackoffMs) = (null, 0, ContentProbeBackoffMs);
             _retired.Clear();
             Serial++;
         }
@@ -172,5 +173,80 @@ internal sealed class GameCaptureSessions
         if (outcome.Status is not (CaptureAttemptStatus.Retired or CaptureAttemptStatus.ReleaseUnconfirmed)) return null;
         _retired.Add(route);
         return route;
+    }
+
+    internal const long ContentProbeBackoffMs = 60_000, ContentProbeMaxBackoffMs = 600_000;
+    internal const int ContentProbeDurationMs = 3_500;
+    private Task<CaptureRecoveryPolicy.Verdict>? _contentProbe;
+    private (long Serial, long Graph) _contentProbeFor;
+    private long _contentProbeAfterMs, _contentBackoffMs = ContentProbeBackoffMs;
+    internal bool ContentProbePending => _contentProbe is { IsCompleted: false };
+
+    /// <summary>Retires an adopted OBS hook whose published content stayed identical while an independent, bounded
+    /// Windows Graphics Capture sample of the same authorized game window kept changing (<see cref="CaptureRecoveryPolicy"/>
+    /// ConfirmedStaleContent). Runs only while that same-window route is permitted, authorized, untried and unretired, so
+    /// it never widens scope and never retires the last method. Genuinely static content yields no probe motion and only
+    /// backs off (1 to 10 minutes). The probe runs off the caller's thread; its verdict applies only to the graph that
+    /// started it. Returns the retired route once; the caller restarts through its lifecycle.</summary>
+    internal CaptureEngine.MonitorBackend? ObserveContent(long nowMs, bool drawable, WindowOwner owner, string displayIdentity,
+        Func<(long ReadUs, CaptureEngine.ObsContentHealth Health)?> read,
+        Func<CaptureRecoveryPolicy.Target, CaptureRecoveryPolicy.Motion?> probe)
+    {
+        const CaptureEngine.MonitorBackend route = CaptureEngine.MonitorBackend.ObsGame;
+        const CaptureEngine.MonitorBackend window = CaptureEngine.MonitorBackend.GameWindowGraphics;
+        if (_attempt is not { ActiveBackend: route } attempt || _key is not { } key || key.Owner != owner ||
+            !string.Equals(key.DisplayIdentity, displayIdentity, StringComparison.OrdinalIgnoreCase))
+        {
+            _contentProbe = null;
+            return null;
+        }
+        bool permitted = drawable && attempt.Plan.Contains(window) && attempt.FailureOf(window) is null &&
+            !_retired.Contains(window) && _authorized(route) && _authorized(window);
+        if (_contentProbe is { } pending)
+        {
+            if (!pending.IsCompleted) return null;
+            _contentProbe = null;
+            var verdict = pending.IsCompletedSuccessfully ? pending.Result : CaptureRecoveryPolicy.Verdict.Observe;
+            if (verdict == CaptureRecoveryPolicy.Verdict.ConfirmedStaleContent && permitted && _contentProbeFor == (Serial, Graph))
+            {
+                var outcome = attempt.Retire(route, CaptureDeliveryVerdict.ConfirmedStaleContent);
+                if (outcome.Status is not (CaptureAttemptStatus.Retired or CaptureAttemptStatus.ReleaseUnconfirmed)) return null;
+                _retired.Add(route);
+                _noticeShown = true; // The caller states the specific reason.
+                return route;
+            }
+            _contentProbeAfterMs = nowMs + _contentBackoffMs;
+            _contentBackoffMs = Math.Min(_contentBackoffMs * 2, ContentProbeMaxBackoffMs);
+            return null;
+        }
+        if (!permitted || nowMs < _contentProbeAfterMs || read() is not { } latest) return null;
+        var h = latest.Health;
+        var target = new CaptureRecoveryPolicy.Target(new(h.Session, h.Source, h.Generation), owner, displayIdentity);
+        if (CaptureRecoveryPolicy.Assess(target, latest.ReadUs, true, drawable, false, new(target, latest.ReadUs, h)) !=
+            CaptureRecoveryPolicy.Verdict.ProbeWindowMotion)
+            return null;
+        _contentProbeFor = (Serial, Graph);
+        _contentProbe = Task.Run(() =>
+        {
+            if (Read(read, target) is not { } before) return CaptureRecoveryPolicy.Verdict.Observe;
+            var motion = probe(target);
+            if (motion is null || Read(read, target) is not { } after) return CaptureRecoveryPolicy.Verdict.Observe;
+            return CaptureRecoveryPolicy.Assess(target, after.ReadUs, true, true, false, after, null, before, motion);
+        });
+        return null;
+    }
+
+    // The native read is try-lock only; retry briefly and bind the reading to the probed epoch.
+    private static CaptureRecoveryPolicy.Reading? Read(Func<(long ReadUs, CaptureEngine.ObsContentHealth Health)?> read,
+        CaptureRecoveryPolicy.Target target)
+    {
+        for (int i = 0; i < 10; i++)
+        {
+            if (read() is { } r)
+                return r.Health.Session == target.Epoch.Session && r.Health.Source == target.Epoch.Source &&
+                    r.Health.Generation == target.Epoch.Generation ? new(target, r.ReadUs, r.Health) : null;
+            Thread.Sleep(10);
+        }
+        return null;
     }
 }

@@ -23,7 +23,8 @@ internal sealed record NativeSettingsServiceAccess(
     Func<bool, bool, RecordingPreferenceResult> SaveLogEnabled,
     Func<DiagnosticSnapshot?> ReadEvents,
     Func<string, string, string, bool, string, Task<bool>> Confirm,
-    NativeDiagnosticOutput? EventOutput = null);
+    NativeDiagnosticOutput? EventOutput = null,
+    NativeDiagnosticHistoryAccess? History = null);
 
 internal sealed partial class NativeSettingsView
 {
@@ -43,7 +44,7 @@ internal sealed partial class NativeSettingsView
             host.ReadRecordingDiagnosticEvents,
             async (title, message, accept, destructive, id) => Window.GetWindow(this) is NativeWindow window &&
                 await window.ConfirmOperationOverlayAsync(title, message, accept, destructive: destructive, confirmId: id),
-            LiveDiagnosticOutput());
+            LiveDiagnosticOutput(), LiveDiagnosticHistory());
     }
 
     private static void ShowServiceResult(TextBlock status, string message)
@@ -270,6 +271,7 @@ internal sealed partial class NativeSettingsView
         var logging = SwitchControl("Detailed logging", "RecordingDiagnosticLog", false, out var log);
         Row(logs, "Detailed logging", "Keep categorized events for this session.", logging);
         var refreshEvents = BuildDiagnosticEventPanel(logs, access);
+        BuildDiagnosticHistoryPanel(logs, access);
         Unavailable(logs, "Log folder", null, "Session events are kept in memory until exported.", action: true);
 
         void Render()

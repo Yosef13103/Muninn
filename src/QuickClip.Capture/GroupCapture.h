@@ -22,6 +22,13 @@ inline bool WindowItemRefusal(HRESULT hr) noexcept
 bool ProbeWindowItemRefusal(HWND window) noexcept;
 // Creates only a monitor item, never a session, pool or capture frame.
 bool ProbeMonitorItemRefusal(HMONITOR monitor) noexcept;
+// Bounded same-window WGC motion sample used only to confirm that an adopted OBS
+// hook froze while the game window kept changing. Fingerprints never leave the
+// probe; it refuses (returns false) for a changed owner, a hidden, minimized,
+// cloaked or display-affinity-protected window, or any capture failure.
+struct WindowMotion { int32_t samples = 0, changes = 0, misses = 0; int64_t startedUs = 0, finishedUs = 0; };
+bool ProbeWindowMotion(HWND window, DWORD processId, DWORD threadId, uint64_t processCreated,
+    int durationMs, WindowMotion& result) noexcept;
 // A single authorized application's HWND group. WGC is never replaced by a monitor capture.
 // The owner calls Update/Render only on its video thread; authorization changes revoke
 // packet publication synchronously through the owning engine's video generation.
