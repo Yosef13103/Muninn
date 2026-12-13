@@ -128,6 +128,18 @@ internal sealed partial class Recorder
         }
     }
 
+    // Never waits for a start or stop in progress: a busy recorder yields no reading.
+    internal AudioGraphReading? ReadAudioGraph()
+    {
+        if (!Monitor.TryEnter(_gate)) return null;
+        try
+        {
+            var lanes = ReadRunningEndpointAudio();
+            return new(lanes.Length == 0 ? null : AudioRestartGeneration, lanes);
+        }
+        finally { Monitor.Exit(_gate); }
+    }
+
     /// <summary>The active source and its actual capture scope.</summary>
     internal static string CaptureStatusLabel(RecordingMode mode, string? game, string? display, string fallback,
         bool gameWindow = false, string? gameFallback = null, AutomaticObsFallback? obsFallback = null) =>
@@ -706,8 +718,20 @@ internal sealed partial class Recorder
                 _lifecycle.FailActive(_gameWindowLoss ?? $"The display capture was interrupted. {AppProfile.Name} will retry.");
             }
         }
-        else if (IsRunning && RetireUndeliveredRoute(s))
-            _lifecycle.InvalidateGraph(); // Stop already reset the replay buffer; reconciliation below starts the next route.
+        else if (IsRunning && ObserveUndeliveredRoute(s))
+        {
+            if (s.AutomaticGameCaptureSource == AutomaticGameCaptureSource.ObsGameHook)
+            {
+                const string message = "OBS game capture stopped delivering video. Retrying OBS.";
+                Log.Essential(DiagnosticCategory.Capture, message);
+                _lifecycle.FailActive(message);
+            }
+            else
+            {
+                Log.Essential(DiagnosticCategory.Capture, "Capture method retired after sustained frame delivery loss; trying the next permitted method");
+                _lifecycle.InvalidateGraph(); // Stop already reset the replay buffer; reconciliation below starts the next route.
+            }
+        }
         else if (IsRunning && RetireStaleObsContent(s))
             _lifecycle.InvalidateGraph(); // The frozen replay was reset; reconciliation starts same-window capture.
         else if (IsRunning && Environment.TickCount64 - _captureStartedAt >= 15_000 && CaptureEngine.HasVideoOutput())
@@ -886,8 +910,8 @@ internal sealed partial class Recorder
         return null;
     }
 
-    // Automatic and a user-selected OBS preference run through one per-session attempt. Fallback stays within the
-    // verified window unless Automatic's saved setting permits an individually allowed display; the legacy OBS
+    // Automatic and explicit OBS use a per-session attempt. Automatic fallback stays within the verified
+    // window unless its saved setting permits an individually allowed display; the legacy OBS
     // fixture trial keeps its fail-closed route. Every start re-verifies owner, display, settings and route permission.
     private GameCaptureStart StartRoutedGame(CaptureActivation activation, WindowOwner owner, AutomaticGameCaptureSource source,
         AutomaticObsFallback? fallbackChoice, Func<string?> validate, Func<CaptureEngine.MonitorBackend, CaptureEngine.StartResult> start)
@@ -897,7 +921,8 @@ internal sealed partial class Recorder
         {
             var current = AppSettings.Current;
             return current.RecordingEnabled && current.AutomaticGameCaptureSource == configured &&
-                current.AutomaticObsFallback == fallbackChoice && !Obs.ObsTrialSession.Requested;
+                (source != AutomaticGameCaptureSource.Automatic || current.AutomaticObsFallback == fallbackChoice) &&
+                !Obs.ObsTrialSession.Requested;
         }
         bool Authorized(CaptureEngine.MonitorBackend route)
         {
@@ -906,14 +931,16 @@ internal sealed partial class Recorder
             return SettingsCurrent() && route switch
             {
                 CaptureEngine.MonitorBackend.ObsGame => CaptureSourcePolicy.AutomaticDisplayRefusal(current, identity) == null,
-                CaptureEngine.MonitorBackend.GameWindowGraphics => CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable &&
+                CaptureEngine.MonitorBackend.GameWindowGraphics => source == AutomaticGameCaptureSource.Automatic &&
+                    CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable &&
                     CaptureSourcePolicy.AllowsRecordingDisplay(current, identity),
                 CaptureEngine.MonitorBackend.MonitorOnlyDuplication => GameCaptureRouting.MayWiden(source, fallbackChoice) &&
                     CaptureSourcePolicy.HasExplicitDisplayPermission(current, identity),
                 _ => false,
             };
         }
-        var key = new GameCaptureKey(owner, activation.GameId, activation.Display.Identity, activation.Display.Device, source, fallbackChoice);
+        var key = new GameCaptureKey(owner, activation.GameId, activation.Display.Identity, activation.Display.Device, source,
+            source == AutomaticGameCaptureSource.Automatic ? fallbackChoice : null);
         var run = _gameRoutes.Run(key, CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable,
             () => SettingsCurrent() && validate() == null, Authorized, start, _ => StopGraph());
         if (run.Error != null) return new(run.Error, HookRefusal: run.HookRefusal);
@@ -931,7 +958,7 @@ internal sealed partial class Recorder
     /// <summary>A one-shot, nonmodal fallback notice for the shell; null when nothing new needs saying.</summary>
     internal string? TakeCaptureNotice() => Interlocked.Exchange(ref _captureNotice, null);
 
-    private bool RetireUndeliveredRoute(AppSettings s)
+    private bool ObserveUndeliveredRoute(AppSettings s)
     {
         if (_gameRoutes.Active is null || _sessionCollectionOwner is not { } owner || _captureDisplayIdentity is not { } display)
             return false;
@@ -939,10 +966,8 @@ internal sealed partial class Recorder
         long now = Environment.TickCount64;
         _routeHealth.Observe(_gameRoutes.Graph, now, stats.Running != 0, stats.Fps, PreviewTargetFps ?? 0, stats.DroppedFrames);
         bool drawable = GameDetector.IsObservableOwner(owner) && !GameDetector.IsMinimizedOwner(owner);
-        if (_gameRoutes.ObserveDelivery(now, _routeHealth.State, _routeHealth.LastReading, drawable,
-                s.RecordingEnabled && MaySaveActiveDisplay(s), owner, display) is null) return false;
-        Log.Essential(DiagnosticCategory.Capture, "Capture method retired after sustained frame delivery loss; trying the next permitted method");
-        return true;
+        return _gameRoutes.ObserveDelivery(now, _routeHealth.State, _routeHealth.LastReading, drawable,
+            s.RecordingEnabled && MaySaveActiveDisplay(s), owner, display) is not null;
     }
 
     // A hook that keeps publishing an identical picture while the same authorized game window keeps changing is

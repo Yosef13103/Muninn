@@ -971,6 +971,45 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         await run.Queue.WhenIdle();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Standard_live_timeout_preserves_inputs_and_only_normal_end_retries(bool abort)
+    {
+        int attempts = 0;
+        TimeSpan slow = TimeSpan.Zero;
+        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious, (_, _) =>
+        {
+            if (Interlocked.Increment(ref attempts) == 1)
+                Thread.Sleep(slow);
+        });
+        var a = run.Standard(0, 2).Save!;
+        var b = run.Standard(1, 3).Save!;
+        slow = ReplayOverlapService.LiveStandardDeadline([a.Media.Stamp.Bytes, b.Media.Stamp.Bytes])!.Value
+            + TimeSpan.FromSeconds(1);
+        run.Send(a); run.Send(b);
+        await run.Queue.WhenIdle().WaitAsync(slow + TimeSpan.FromSeconds(20));
+        Assert.Equal(1, attempts);
+        Assert.Equal(2, (await run.Index.ReadGalleryAsync(null, null)).Count());
+        a.Media.Verify(); b.Media.Verify();
+
+        if (abort) run.Queue.Abort(run.Session);
+        else run.Queue.End(run.Session);
+        await run.Queue.WhenIdle().WaitAsync(TimeSpan.FromSeconds(30));
+        var gallery = await run.Index.ReadGalleryAsync(null, null);
+        if (abort)
+        {
+            Assert.Equal(1, attempts);
+            Assert.Equal(2, gallery.Count());
+            a.Media.Verify(); b.Media.Verify();
+            return;
+        }
+        Assert.Equal(2, attempts);
+        Assert.True(Assert.Single(gallery).IsCombined);
+        Assert.True(await run.Index.UndoReplayUnionAsync(run.Settings, default));
+        a.Media.Verify(); b.Media.Verify();
+    }
+
     [Fact]
     public async Task Standard_live_budget_counts_covered_inputs_and_proofs()
     {

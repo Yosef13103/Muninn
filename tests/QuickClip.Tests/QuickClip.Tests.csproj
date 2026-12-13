@@ -28,4 +28,13 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ReplayStopInput Include="..\..\src\QuickClip.Capture\*.cpp;..\..\src\QuickClip.Capture\*.h;..\Native\ReplayStop*;..\..\scripts\build-capture.ps1;..\..\deps\ffmpeg-dev\lib\*.lib;..\..\deps\ffmpeg-dev\include\**\*.h" />
+  </ItemGroup>
+  <Target Name="BuildReplayStopFixture" AfterTargets="Build"
+          Condition="'$(DesignTimeBuild)' != 'true' and ('$(RequireCaptureEngine)' == 'true' or Exists('$(TargetDir)QuickClipCapture.dll'))"
+          Inputs="@(ReplayStopInput)" Outputs="$(TargetDir)ReplayStopFixture.dll">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\scripts\build-capture.ps1&quot; -ReplayStopFixture" />
+    <Copy SourceFiles="$(MSBuildThisFileDirectory)obj\ReplayStopFixture\ReplayStopFixture.dll" DestinationFolder="$(TargetDir)" />
+  </Target>
 </Project>

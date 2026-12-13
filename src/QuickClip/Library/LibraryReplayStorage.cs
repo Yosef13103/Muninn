@@ -172,10 +172,11 @@ internal sealed partial class LibraryIndex
                 scope?.RequireCurrent();
                 if (scope != null && !scope.AllowsPublic(path))
                     throw new LibraryConflictException("The Gallery location is no longer included.");
-                if (!Path.Exists(path) && Scalar(db, null, """
-                    SELECT 1 FROM clips c JOIN replay_unions u ON u.clip_id=c.id
-                    WHERE c.path_key=$path LIMIT 1;
-                    """, ("$path", LibraryFiles.PathKey(path))) == null)
+                // A missing clip of any kind keeps its path key, so its name stays
+                // reserved even though nothing is on disk.
+                if (!Path.Exists(path) && Scalar(db, null,
+                    "SELECT 1 FROM clips WHERE path_key=$path LIMIT 1;",
+                    ("$path", LibraryFiles.PathKey(path))) == null)
                     return path;
             }
         });

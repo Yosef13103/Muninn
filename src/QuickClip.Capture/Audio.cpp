@@ -1216,14 +1216,14 @@ namespace qc
     namespace
     {
         template <typename Visitor>
-        void ForEachEndpoint(EDataFlow flow, Visitor visit)
+        bool ForEachEndpoint(EDataFlow flow, Visitor visit)
         {
             // PKEY_Device_FriendlyName
             static const PROPERTYKEY friendlyName = { { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 14 };
             ComPtr<IMMDeviceEnumerator> enumerator;
             ComPtr<IMMDeviceCollection> collection;
             if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator))) ||
-                FAILED(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &collection))) return;
+                FAILED(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &collection))) return false;
 
             std::wstring defaultId;
             ComPtr<IMMDevice> def;
@@ -1234,20 +1234,26 @@ namespace qc
                 CoTaskMemFree(id);
             }
             UINT n = 0;
-            collection->GetCount(&n);
+            if (FAILED(collection->GetCount(&n))) return false;
+            bool complete = true;
             for (UINT i = 0; i < n; i++)
             {
                 ComPtr<IMMDevice> device;
                 ComPtr<IPropertyStore> props;
-                if (FAILED(collection->Item(i, &device)) || FAILED(device->GetId(&id))) continue;
+                if (FAILED(collection->Item(i, &device)) || FAILED(device->GetId(&id)))
+                {
+                    complete = false;
+                    continue;
+                }
                 PROPVARIANT name;
                 PropVariantInit(&name);
                 if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, &props))) props->GetValue(friendlyName, &name);
                 bool more = visit(id, name.vt == VT_LPWSTR && name.pwszVal ? name.pwszVal : L"", defaultId == id);
                 PropVariantClear(&name);
                 CoTaskMemFree(id);
-                if (!more) break;
+                if (!more) return false;
             }
+            return complete;
         }
     }
 
@@ -1269,17 +1275,22 @@ namespace qc
         return count;
     }
 
-    void EnumAudioEndpoints(QcEndpointCallback callback)
+    bool EnumAudioEndpoints(QcEndpointCallback callback)
     {
         HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        if (FAILED(init) && init != RPC_E_CHANGED_MODE) return;
+        if (FAILED(init) && init != RPC_E_CHANGED_MODE) return false;
+        bool complete = true;
         for (EDataFlow flow : { eRender, eCapture })
-            ForEachEndpoint(flow, [&](const wchar_t* id, const wchar_t* name, bool isDefault)
+        {
+            const bool listed = ForEachEndpoint(flow, [&](const wchar_t* id, const wchar_t* name, bool isDefault)
             {
                 callback(flow, id, name, isDefault ? 1 : 0);
                 return true;
             });
+            if (!listed) complete = false;
+        }
         if (SUCCEEDED(init)) CoUninitialize();
+        return complete;
     }
 
     // ---------------------------------------------------------------------------------------------

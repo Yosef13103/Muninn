@@ -13,6 +13,7 @@ internal sealed partial class LibraryIndex
     internal sealed record RemuxCandidate(Guid ClipId, long Revision, MediaRemux.Candidate Media, string SourceSha256)
     {
         internal RemuxProofAdmission? Proof { get; init; }
+        internal FileStamp? CanonicalCollision { get; init; }
     }
     internal sealed record RemuxProofAdmission(ReplaySegmentCatalog.PacketSource Packets, long LastFrameUs);
     internal sealed record RemuxPlan(RemuxCandidate[] Eligible, MediaRemux.Rejected[] Rejected);
@@ -23,6 +24,7 @@ internal sealed partial class LibraryIndex
         internal string? Warning { get; init; }
         internal string Destination { get; init; } = Path.ChangeExtension(Source, ".mp4");
         internal bool RecoveryPending { get; init; }
+        internal bool Deferred { get; init; }
         // A durable replacement can complete even when its output cannot be
         // verified afterwards. Refresh the index without advertising success.
         internal bool IndexChanged => Status is RemuxStatus.Completed or RemuxStatus.OutputUnavailable || RecoveryPending;
@@ -40,6 +42,7 @@ internal sealed partial class LibraryIndex
         {
             Destination = item.Media.Destination,
             Warning = verified ? job.Message : null,
+            Deferred = job.Deferred,
             Status = verified ? RemuxStatus.Completed : completed ? RemuxStatus.OutputUnavailable :
                 job.State == MediaJobState.Cancelled ? RemuxStatus.Cancelled : RemuxStatus.Failed
         };
@@ -76,14 +79,16 @@ internal sealed partial class LibraryIndex
                 if (!SavedRecordingFolders.ContainsMedia(settings(), source.Path))
                     continue;
                 var proof = await Task.Run(() => ReadRemuxProofAdmission(catalog, source, token), token).ConfigureAwait(false);
-                await Run(token, _ =>
+                var target = await Run(token, _ =>
                 {
                     using var db = _database.Open();
                     using var tx = db.BeginTransaction(deferred: true);
-                    return RequireRemuxRow(db, tx, row.Details.IndexId!.Value, row.Details.IndexRevision,
-                        source, catalog, settings(), proof);
+                    scope.RequireCurrent();
+                    var root = RequireRemuxRow(db, tx, row.Details.IndexId!.Value, row.Details.IndexRevision,
+                        source, catalog, scope, proof);
+                    return SelectRemuxDestination(db, tx, root, source, scope);
                 }).ConfigureAwait(false);
-                var plan = await MediaRemux.PlanAsync([source.Path], token).ConfigureAwait(false);
+                var plan = await MediaRemux.PlanAsync([source.Path], token, target.Path).ConfigureAwait(false);
                 rejected.AddRange(plan.Rejected);
                 if (plan.Eligible.SingleOrDefault() is not { } media) continue;
                 if (media.Source != source) throw new LibraryConflictException("The indexed source changed.");
@@ -92,7 +97,8 @@ internal sealed partial class LibraryIndex
                 // A count is a preliminary eligibility estimate, not a replacement authorization.
                 // The actual action always captures hashes and verifies its own fresh plan.
                 string hash = countOnly ? "" : await Task.Run(() => LibraryFiles.HashMedia(handle, token), token).ConfigureAwait(false);
-                eligible.Add(new(row.Details.IndexId!.Value, row.Details.IndexRevision, media, hash) { Proof = proof });
+                eligible.Add(new(row.Details.IndexId!.Value, row.Details.IndexRevision, media, hash)
+                    { Proof = proof, CanonicalCollision = target.Collision });
             }
             catch (Exception ex) when (RemuxFailure(ex))
             {
@@ -124,13 +130,13 @@ internal sealed partial class LibraryIndex
                 {
                     using var db = _database.Open();
                     using var tx = db.BeginTransaction(deferred: true);
-                    return RequireRemuxRow(db, tx, item.ClipId, item.Revision, item.Media.Source, catalog, settings(), item.Proof);
+                    return RequireRemuxPlan(db, tx, item, catalog, GalleryReadScope.ForSettings(settings(), settings));
                 }).ConfigureAwait(false);
                 jobStarted = true;
                 var completed=await MediaRemux.ReplaceOneAsync(item.Media,item.SourceSha256,jobs,
                     (stage,job,ct)=>CommitRemuxAsync(item,stage,catalog,settings,ct,publication:job,
                         beginAutomaticCommit:beginAutomaticCommit),token,
-                        deferUntilIdle:beginAutomaticCommit != null).ConfigureAwait(false);
+                        automatic:beginAutomaticCommit != null).ConfigureAwait(false);
                 result = RemuxJobResult(item, completed);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -195,18 +201,11 @@ internal sealed partial class LibraryIndex
         LibraryFiles.IsAccessError(ex);
 
     private static LibraryRoot RequireRemuxRow(SqliteConnection db, SqliteTransaction tx, Guid id, long revision,
-        MediaSource source, ReplaySegmentCatalog catalog, AppSettings settings, RemuxProofAdmission? proof = null)
+        MediaSource source, ReplaySegmentCatalog catalog, GalleryReadScope scope, RemuxProofAdmission? proof)
     {
-        string destination = Path.ChangeExtension(source.Path, ".mp4");
-        if (!settings.EnableLibraryIndex || source.Stamp.Identity == null || !Path.GetExtension(source.Path).Equals(".mkv", StringComparison.OrdinalIgnoreCase) ||
-            !LibraryFiles.EligibleFile(source.Path) || !SavedRecordingFolders.ContainsMedia(settings, source.Path) ||
-            !SavedRecordingFolders.ContainsMedia(settings, destination) ||
-            !NativePreviewGate.PermitsPath(source.Path, false) || !NativePreviewGate.PermitsPath(destination, false, true))
+        if (source.Stamp.Identity == null || !Path.GetExtension(source.Path).Equals(".mkv", StringComparison.OrdinalIgnoreCase) ||
+            !scope.AllowsPublic(source.Path) || !NativePreviewGate.PermitsPath(source.Path, false))
             throw new LibraryConflictException("The clip is no longer in an authorized recording folder.");
-        SharedReplaySourceProtection.RequireStableDestructivePath(source.Path);
-        SharedReplaySourceProtection.RequireStableDestructivePath(destination);
-        if (LibraryFiles.InspectPath(destination, false) != ClipAvailability.Missing)
-            throw new LibraryConflictException("The sibling MP4 already exists or is unavailable.");
         var stamp = source.Stamp;
         string? root = Scalar(db, tx, """
             SELECT c.root_id FROM clips c JOIN roots r ON r.id=c.root_id
@@ -215,20 +214,86 @@ internal sealed partial class LibraryIndex
                 AND c.hidden=0 AND c.availability=0 AND r.availability=0
                 AND NOT EXISTS(SELECT 1 FROM replay_unions u WHERE u.clip_id=c.id)
                 AND NOT EXISTS(SELECT 1 FROM replay_union_members m WHERE m.clip_id=c.id)
-                AND NOT EXISTS(SELECT 1 FROM replay_retained_media m WHERE m.clip_id=c.id)
-                AND NOT EXISTS(SELECT 1 FROM clips other WHERE other.root_id=c.root_id AND other.path_key=$dest);
+                AND NOT EXISTS(SELECT 1 FROM replay_retained_media m WHERE m.clip_id=c.id);
             """, ("$id", Id(id)), ("$revision", revision), ("$path", LibraryFiles.PathKey(source.Path)),
             ("$identity", stamp.Identity), ("$created", stamp.Created), ("$modified", stamp.Modified),
-            ("$bytes", stamp.Bytes), ("$dest", LibraryFiles.PathKey(destination))) as string;
-        if (root == null) throw new LibraryConflictException("The clip changed, has replay dependencies, or its MP4 name is reserved.");
+            ("$bytes", stamp.Bytes)) as string;
+        if (root == null) throw new LibraryConflictException("The clip changed or has replay dependencies.");
+        var registered = ReadRoots(db, tx).Single(r => Id(r.Id) == root);
+        if (!scope.AllowsPublic(registered.Directory, source.Path) ||
+            LibraryFiles.IsExcluded(registered.Directory, source.Path, registered.ExcludedDirectories))
+            throw new LibraryConflictException("The recording folder is excluded.");
+        SharedReplaySourceProtection.RequireStableDestructivePath(source.Path);
         if (ReadRemuxProofAdmission(catalog, source, default) != proof ||
             LibraryFiles.InspectPath(SharedReplayStore.ProofPath(source.Path), false) != ClipAvailability.Missing)
             throw new LibraryConflictException("Replay proof changed or is not privately retained. Replan the remux.");
-        var registered = ReadRoots(db, tx).Single(r => Id(r.Id) == root);
-        if (!LibraryFiles.Within(source.Path, registered.Directory) ||
-            LibraryFiles.IsExcluded(registered.Directory, source.Path, registered.ExcludedDirectories) ||
-            LibraryFiles.IsExcluded(registered.Directory, destination, registered.ExcludedDirectories))
-            throw new LibraryConflictException("The recording folder is excluded.");
         return registered;
+    }
+
+    private static LibraryRoot RequireRemuxPlan(SqliteConnection db, SqliteTransaction tx, RemuxCandidate item,
+        ReplaySegmentCatalog catalog, GalleryReadScope scope)
+    {
+        scope.RequireCurrent();
+        var source = item.Media.Source;
+        if (item.Media.Info.Path != source.Path || !MediaRemux.IsSibling(source.Path, item.Media.Destination))
+            throw new LibraryConflictException("The planned media paths do not match this MKV.");
+        var root = RequireRemuxRow(db, tx, item.ClipId, item.Revision, source, catalog, scope, item.Proof);
+        var target = SelectRemuxDestination(db, tx, root, source, scope, item.Media.Destination);
+        if (target.Path != item.Media.Destination || target.Collision != item.CanonicalCollision)
+            throw new LibraryConflictException("The planned MP4 or its sibling changed. Replan the remux.");
+        return root;
+    }
+
+    private static (string Path, FileStamp? Collision) SelectRemuxDestination(SqliteConnection db, SqliteTransaction tx,
+        LibraryRoot root, MediaSource source, GalleryReadScope scope, string? planned = null)
+    {
+        FileStamp? collision = null;
+        foreach (string path in MediaRemux.SiblingPaths(source.Path))
+        {
+            scope.RequireCurrent();
+            if (!scope.AllowsPublic(root.Directory, path) || LibraryFiles.IsExcluded(root.Directory, path, root.ExcludedDirectories) ||
+                !NativePreviewGate.PermitsPath(path, false, true))
+                throw new LibraryConflictException("The sibling MP4 is outside the authorized recording folder.");
+            var state = LibraryFiles.InspectPath(path, false);
+            string key = LibraryFiles.PathKey(path);
+            if (state == ClipAvailability.Missing)
+            {
+                SharedReplaySourceProtection.RequireStableDestructivePath(path);
+                // A missing file can still have an owner. Also leave every other
+                // indexed MKV its canonical output, independent of batch order.
+                if (Scalar(db, tx, """
+                    SELECT 1 FROM clips WHERE root_id IN (SELECT id FROM roots)
+                        AND path_key IN ($key, $sibling) LIMIT 1;
+                    """, ("$key", key), ("$sibling", collision == null ? key :
+                        LibraryFiles.PathKey(Path.ChangeExtension(path, ".mkv")))) == null)
+                    return (path, collision);
+                if (collision == null || path == planned)
+                    throw new LibraryConflictException("The sibling MP4 name is reserved.");
+                continue;
+            }
+
+            // Never advance past a planned output, even if a second job has
+            // already indexed the new occupant. Only planning can choose a name.
+            if (state != ClipAvailability.Available || path == planned)
+                throw new LibraryConflictException("The sibling MP4 already exists or is unavailable.");
+            using var handle = LibraryFiles.OpenMedia(path);
+            var stamp = LibraryFiles.ReadStamp(handle);
+            if (stamp.Identity == null || stamp.Identity == source.Stamp.Identity || !LibraryFiles.HasSingleLink(handle) ||
+                LibraryFiles.ShouldSkip(File.GetAttributes(handle)) ||
+                Scalar(db, tx, """
+                    SELECT 1 FROM clips c WHERE c.root_id=$root AND c.path_key=$key AND c.hidden=0 AND c.availability=0
+                        AND c.file_id=$identity AND c.created_ticks=$created AND c.modified_ticks=$modified AND c.bytes=$bytes
+                        AND NOT EXISTS(SELECT 1 FROM replay_unions u WHERE u.clip_id=c.id)
+                        AND NOT EXISTS(SELECT 1 FROM replay_union_members m WHERE m.clip_id=c.id)
+                        AND NOT EXISTS(SELECT 1 FROM replay_retained_media m WHERE m.clip_id=c.id)
+                        AND NOT EXISTS(SELECT 1 FROM clips other WHERE other.root_id IN (SELECT id FROM roots)
+                            AND other.root_id<>$root AND other.path_key=$key);
+                    """, ("$root", Id(root.Id)), ("$key", key), ("$identity", stamp.Identity),
+                    ("$created", stamp.Created), ("$modified", stamp.Modified), ("$bytes", stamp.Bytes)) == null)
+                throw new LibraryConflictException("The sibling MP4 is not a verified distinct library clip.");
+            SharedReplaySourceProtection.RequireStableDestructivePath(path);
+            collision ??= stamp;
+        }
+        throw new LibraryConflictException("No free sibling MP4 name is available.");
     }
 }

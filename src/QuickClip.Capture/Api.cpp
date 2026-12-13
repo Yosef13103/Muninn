@@ -11,6 +11,9 @@
 #include <future>
 
 #include <shared_mutex>
+#ifdef QC_REPLAY_STOP_FIXTURE
+#include "../../tests/Native/ReplayStopFixture.h"
+#endif
 
 namespace
 {
@@ -18,8 +21,28 @@ namespace
     std::atomic<LogCallback> g_log{ nullptr };
 
     using ObsNtCapability = std::shared_ptr<qc::ObsTransportLease>;
-    std::shared_mutex g_engineLock;   // Save holds it shared; start/stop exclusively
+    // Serialize replacement and shutdown, including the drain. Ordinary API
+    // callers only need g_engineLock and can observe recording off during I/O.
+    std::mutex g_lifecycleLock;
+    std::shared_mutex g_engineLock;
+#ifdef QC_REPLAY_STOP_FIXTURE
+    replay_stop::ObservedEngineLock g_saveLock;
+#else
+    std::shared_mutex g_saveLock;   // Save holds it shared; start/stop exclusively
+#endif
     std::unique_ptr<qc::Engine> g_engine;
+    std::unique_ptr<qc::Engine> g_retiring;
+
+    // Pin the validated engine before releasing its publication lock. No save
+    // takes g_engineLock again while pinned, including proof/error handling.
+    struct SaveLease
+    {
+        std::shared_lock<decltype(g_saveLock)> pin{g_saveLock};
+        qc::Engine& engine = *g_engine;
+
+        explicit SaveLease(std::shared_lock<std::shared_mutex>& guard) { guard.unlock(); }
+    };
+
     std::mutex g_settingsCameraLock;
     std::unique_ptr<qc::CameraCapture> g_settingsCamera;
     int64_t g_settingsCameraToken = 0;
@@ -87,6 +110,25 @@ namespace
         }
     }
 
+    // Both writers hold g_lifecycleLock. Unpublish before waiting for existing
+    // saves, but retain the old graph for explicit invalidation until they exit.
+    void StopEngine(std::unique_lock<std::shared_mutex>& guard)
+    {
+        if (g_engine)
+        {
+            g_engine->RequestStop();
+            g_retiring = std::move(g_engine);
+            guard.unlock();
+            {
+                std::unique_lock drain(g_saveLock);
+            }
+            guard.lock();
+            g_retiring.reset();
+        }
+        DrainSettingsCamera();
+        DrainMicrophoneTest();
+    }
+
     void CopyError(const std::string& message, wchar_t* error, int length)
     {
         if (!error || length <= 0) return;
@@ -109,15 +151,19 @@ namespace
             CopyError(refusal, error, length);
             return 0;
         }
+        std::lock_guard lifecycle(g_lifecycleLock);
         std::unique_lock guard(g_engineLock);
         if (obsLease && !obsLease->Current())
         {
             CopyError("OBS NT texture authorization was revoked.", error, length);
             return 0;
         }
-        DrainSettingsCamera();
-        DrainMicrophoneTest();
-        g_engine.reset();
+        StopEngine(guard);
+        if (obsLease && !obsLease->Current())
+        {
+            CopyError("OBS NT texture authorization was revoked.", error, length);
+            return 0;
+        }
         try
         {
             auto engine = std::make_unique<qc::Engine>(config, endpointMode, endpoints, count, video, displayIdentity, game, companion, companionCount, companionMain, discord, obsLease);
@@ -216,7 +262,7 @@ extern "C"
         {
             using Result = qc::CameraConfiguration;
             std::shared_lock guard(g_engineLock, std::try_to_lock);
-            if (!guard) return static_cast<int>(Result::Busy);
+            if (!guard || g_retiring) return static_cast<int>(Result::Busy);
             if (!g_engine)
                 return static_cast<int>(enabled && visible ? Result::Unsupported : qc::CameraCapture::ConfirmInactive());
             return static_cast<int>(g_engine->ConfigureCamera(device ? device : L"", enabled != 0, visible != 0,
@@ -243,7 +289,7 @@ extern "C"
         try
         {
             std::shared_lock engine(g_engineLock, std::try_to_lock);
-            if (!engine) return -1;
+            if (!engine || g_retiring) return -1;
             if (g_engine) return 0;
             std::lock_guard guard(g_settingsCameraLock);
             if (g_settingsCamera) return -1;
@@ -327,6 +373,12 @@ extern "C"
         if (callback) qc::EnumAudioEndpoints(callback);
     }
 
+    // Legacy callers accept partial lists. Only a complete list can prove an endpoint absent.
+    __declspec(dllexport) int qc_try_enum_audio_endpoints(QcEndpointCallback callback)
+    {
+        return callback && qc::EnumAudioEndpoints(callback) ? 1 : 0;
+    }
+
     __declspec(dllexport) int qc_get_endpoint_status(QcEndpointStatus* statuses, int capacity)
     {
         if (!statuses || capacity <= 0) return 0;
@@ -382,7 +434,7 @@ extern "C"
         if (!id || wcsnlen_s(id, 512) >= 512 || milliseconds <= 0 || milliseconds > 10000 || !token)
             return E_INVALIDARG;
         std::shared_lock engineGuard(g_engineLock, std::try_to_lock);
-        if (!engineGuard.owns_lock() || g_engine) return HRESULT_FROM_WIN32(ERROR_BUSY);
+        if (!engineGuard.owns_lock() || g_engine || g_retiring) return HRESULT_FROM_WIN32(ERROR_BUSY);
         std::lock_guard guard(g_micTestLock);
         if (g_micTest && !g_micTest->TestFinished()) return HRESULT_FROM_WIN32(ERROR_BUSY);
         try
@@ -913,10 +965,9 @@ extern "C"
 
     __declspec(dllexport) void qc_stop()
     {
+        std::lock_guard lifecycle(g_lifecycleLock);
         std::unique_lock guard(g_engineLock);
-        DrainSettingsCamera();
-        DrainMicrophoneTest();
-        g_engine.reset();
+        StopEngine(guard);
     }
 
     __declspec(dllexport) void qc_set_audio_processes(uint32_t desktopExclude, const uint32_t* desktopInclude, int desktopCount,
@@ -997,6 +1048,7 @@ extern "C"
     {
         std::shared_lock guard(g_engineLock);
         if (g_engine) g_engine->RequestRebuild();
+        else if (g_retiring) g_retiring->RequestRebuild();
     }
 
     /// Records this window (a game's) instead of the monitor, at this size and bitrate; 0 goes back to the monitor.
@@ -1039,7 +1091,8 @@ extern "C"
             return 0;
         }
         std::string message;
-        if (!g_engine->Save(path, seconds, title ? title : L"", message, nullptr, nullptr, 0, -1,
+        SaveLease save(guard);
+        if (!save.engine.Save(path, seconds, title ? title : L"", message, nullptr, nullptr, 0, -1,
             nullptr, -1, nullptr, 0, false, nullptr, nullptr, static_cast<qc::Engine::MetadataProfile>(profile)))
         {
             CopyError(message, error, errorLength);
@@ -1238,7 +1291,8 @@ extern "C"
             return 0;
         }
         std::string message;
-        if (g_engine->Save(path, seconds, title ? title : L"", message, span, anchors, count, requestUs, savedVideo,
+        SaveLease save(guard);
+        if (save.engine.Save(path, seconds, title ? title : L"", message, span, anchors, count, requestUs, savedVideo,
             -1, nullptr, 0, false, nullptr, nullptr, static_cast<qc::Engine::MetadataProfile>(profile))) return 1;
         CopyError(message, error, errorLength);
         return 0;
@@ -1299,8 +1353,9 @@ extern "C"
         std::string message;
         int seconds = static_cast<int>((toUs - fromUs + 999'999) / 1'000'000);
         bool shortenedAtSessionStart = false;
-        std::remove_reference_t<decltype(*g_engine)>::ProofOwnership owned{};
-        const bool saved = g_engine->Save(path, seconds, title ? title : L"", message, span, anchors, count, toUs,
+        qc::Engine::ProofOwnership owned{};
+        SaveLease save(guard);
+        const bool saved = save.engine.Save(path, seconds, title ? title : L"", message, span, anchors, count, toUs,
             savedVideo, fromUs, &shortenedAtSessionStart, source, roundStartForward != 0, packetProof,
             proofOwnership ? &owned : nullptr, static_cast<qc::Engine::MetadataProfile>(profile));
         if (proofOwnership)
@@ -1611,3 +1666,6 @@ extern "C"
         return packets.empty() ? 0 : shortenedAtSessionStart ? 2 : 1;
     }
 }
+#ifdef QC_REPLAY_STOP_FIXTURE
+#include "../../tests/Native/ReplayStopApi.inl"
+#endif

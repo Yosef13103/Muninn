@@ -117,12 +117,17 @@ internal sealed record RecordingBufferStatus(long ReadyEpoch, TimeSpan Available
 }
 
 internal enum ReplaySaveStage { Saving, Succeeded, Failed, Cancelled }
-internal sealed record ReplaySaveActivity(long Sequence, ReplaySaveStage Stage, int RequestedSeconds, TimeSpan? ActualDuration);
+internal sealed record ReplaySaveActivity(long Sequence, ReplaySaveStage Stage, int RequestedSeconds, TimeSpan? ActualDuration,
+    long? CompletedAtMilliseconds = null);
 
 /// <summary>Only the admitted worker changes this snapshot; a rejected duplicate cannot overwrite it.</summary>
 internal sealed class ReplaySaveActivityTracker
 {
+    private readonly Func<long> _now;
     private long _sequence;
+
+    internal ReplaySaveActivityTracker(Func<long>? now = null) =>
+        _now = now ?? (() => Environment.TickCount64);
     private ReplaySaveActivity? _current;
     internal ReplaySaveActivity? Current => Volatile.Read(ref _current);
 
@@ -134,22 +139,31 @@ internal sealed class ReplaySaveActivityTracker
         try
         {
             var result = await save().ConfigureAwait(false);
+            long completedAt = _now();
             Volatile.Write(ref _current, result is { } completed
-                ? new(sequence, ReplaySaveStage.Succeeded, completed.Receipt.RequestedSeconds, completed.Receipt.ActualVideoDuration)
-                : new(sequence, ReplaySaveStage.Failed, requestedSeconds, null));
+                ? new(sequence, ReplaySaveStage.Succeeded, completed.Receipt.RequestedSeconds, completed.Receipt.ActualVideoDuration, completedAt)
+                : new(sequence, ReplaySaveStage.Failed, requestedSeconds, null, completedAt));
             return result;
         }
         catch (OperationCanceledException)
         {
-            Volatile.Write(ref _current, new(sequence, ReplaySaveStage.Cancelled, requestedSeconds, null));
+            Volatile.Write(ref _current, new(sequence, ReplaySaveStage.Cancelled, requestedSeconds, null, _now()));
             throw;
         }
         catch
         {
-            Volatile.Write(ref _current, new(sequence, ReplaySaveStage.Failed, requestedSeconds, null));
+            Volatile.Write(ref _current, new(sequence, ReplaySaveStage.Failed, requestedSeconds, null, _now()));
             throw;
         }
     }
+}
+
+/// <summary>Terminal feedback expires from completion, even if a window was closed or suspended.</summary>
+internal static class ReplaySaveFeedback
+{
+    internal static bool ShouldShow(ReplaySaveActivity? activity, long now) =>
+        activity is { Stage: not ReplaySaveStage.Saving, CompletedAtMilliseconds: long completed }
+        && now >= completed && now - completed < 3000;
 }
 
 /// <summary>Rejects a second save while the first is preparing, muxing or publishing its clip.</summary>

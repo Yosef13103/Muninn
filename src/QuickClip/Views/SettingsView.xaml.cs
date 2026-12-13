@@ -330,7 +330,7 @@ public partial class SettingsView : UserControl
                 MonitorLabel.Text = "Manual desktop display";
                 GameCaptureSourceCombo.ItemsSource = new Choice[]
                 {
-                    new("Automatic (allowed display)", AutomaticGameCaptureSource.Automatic),
+                    new("Automatic", AutomaticGameCaptureSource.Automatic),
                     new("Game window only", AutomaticGameCaptureSource.GameWindowOnly),
                     new("Game window · Allow display fallback", AutomaticGameCaptureSource.AllowDisplayFallback),
                 };
@@ -447,20 +447,22 @@ public partial class SettingsView : UserControl
                     : "Recording is blocked on this display. Other allowed displays keep their permission.";
             BackendCombo.IsEnabled = false;
             bool gameWindowOptions = CaptureSourcePolicy.GameWindowOptionsAvailable;
-            bool needsDisplayChoice = settings.AutomaticGameCaptureSource != AutomaticGameCaptureSource.Automatic;
+            bool gameWgcAvailable = CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable;
+            bool needsDisplayChoice = !gameWgcAvailable && settings.AutomaticGameCaptureSource is
+                (AutomaticGameCaptureSource.GameWindowOnly or AutomaticGameCaptureSource.AllowDisplayFallback);
             GameCaptureSourcePanel.Visibility = !_guideActive && gameWindowOptions ? Visibility.Visible : Visibility.Collapsed;
             Windows10GameDisplayButton.Visibility = !_guideActive && !gameWindowOptions && needsDisplayChoice
                 ? Visibility.Visible : Visibility.Collapsed;
-            Windows10GameDisplayButton.Content = "Use automatic display capture";
+            Windows10GameDisplayButton.Content = "Use Automatic";
             Windows10GameDisplayButton.IsEnabled = needsDisplayChoice;
             CaptureTargetHint.Text = _guideActive
                 ? "Games use allowed screens. Manual desktop recording starts only when you ask for it."
-                : !gameWindowOptions ? (needsDisplayChoice
-                    ? "Your saved game-window mode is unavailable on this Windows version. Choose automatic display capture deliberately. Individual display grants are still required."
-                    : "Windows 10 records everything visible on the game's individually allowed display using Desktop Duplication.")
+                : needsDisplayChoice ? "Your saved game-window mode is unavailable on this Windows version. Choose Automatic to use its configured fallback."
                 : settings.AutomaticGameCaptureSource switch
                 {
-                    AutomaticGameCaptureSource.Automatic => "Records everything visible on the game's allowed display, including messages and notifications, using Desktop Duplication.",
+                    AutomaticGameCaptureSource.Automatic => CaptureSourcePolicy.AutomaticSourceNote(gameWgcAvailable),
+                    AutomaticGameCaptureSource.ObsGameHook => "Uses bundled OBS Game Capture only. The game's display must be individually allowed.",
+                    AutomaticGameCaptureSource.DisplayDuplication => "Uses Desktop Duplication on the game's individually allowed display, including other visible content.",
                     AutomaticGameCaptureSource.GameWindowOnly => "Windows Graphics Capture records the game window on an allowed display and shows the Windows capture border. Capture stops if the window is covered, minimized, hidden, or unavailable.",
                     AutomaticGameCaptureSource.AllowDisplayFallback => "Tries the game window with the Windows capture border. If Windows Graphics Capture cannot open an otherwise visible game window, Desktop Duplication records everything visible on its already allowed display, including messages and notifications.",
                     _ => "Choose an automatic game capture source to resume game capture.",

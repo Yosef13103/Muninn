@@ -16,9 +16,11 @@ public sealed class GameCaptureRoutingTests
     private static GameCaptureKey Key(S source = S.Automatic, F? fallback = null, string display = "display-1") =>
         new(Owner, "game", display, @"\\.\DISPLAY1", source, fallback);
 
-    private sealed class Rig
+    private sealed class Rig(bool syntheticObsFirst = false)
     {
-        internal readonly GameCaptureSessions Sessions = new();
+        // Keep exercising the guarded content probe with an authorized synthetic alternative.
+        internal readonly GameCaptureSessions Sessions = syntheticObsFirst
+            ? new((_, _) => [B.ObsGame, B.GameWindowGraphics]) : new();
         internal readonly List<string> Log = [];
         internal readonly Dictionary<B, CaptureEngine.StartResult> Results = [];
         internal readonly HashSet<B> Denied = [];
@@ -43,9 +45,11 @@ public sealed class GameCaptureRoutingTests
         Assert.Empty(GameCaptureRouting.Plan(S.Automatic, (F)42, true));
         Assert.Equal(new[] { B.ObsGame, B.MonitorOnlyDuplication }, GameCaptureRouting.Plan(S.Automatic, null, false));
         Assert.Equal(new[] { B.ObsGame }, GameCaptureRouting.Plan(S.Automatic, F.GameWindow, false));
-        Assert.Equal(new[] { B.ObsGame, B.GameWindowGraphics }, GameCaptureRouting.Plan(S.ObsGameHook, null, true));
-        Assert.Equal(new[] { B.ObsGame, B.GameWindowGraphics }, GameCaptureRouting.Plan(S.ObsGameHook, F.WholeDisplay, true));
-        Assert.Equal(new[] { B.ObsGame }, GameCaptureRouting.Plan(S.ObsGameHook, F.None, true));
+        foreach (F? fallback in new F?[] { null, F.None, F.GameWindow, F.WholeDisplay, F.Unknown, (F)42 })
+        {
+            Assert.Equal(new[] { B.ObsGame }, GameCaptureRouting.Plan(S.ObsGameHook, fallback, true));
+            Assert.Equal(new[] { B.ObsGame }, GameCaptureRouting.Plan(S.ObsGameHook, fallback, false));
+        }
         Assert.Empty(GameCaptureRouting.Plan(S.GameWindowOnly, null, true));
         Assert.Empty(GameCaptureRouting.Plan(S.DisplayDuplication, null, true));
         Assert.True(GameCaptureRouting.Routes(S.Automatic, false));
@@ -67,23 +71,39 @@ public sealed class GameCaptureRoutingTests
     }
 
     [Fact]
-    public void Explicit_preference_fallback_notifies_once_and_failed_route_is_sticky()
+    public void Explicit_obs_refusal_retries_obs_only_and_denied_obs_starts_nothing()
     {
         var rig = new Rig { Results = { [B.ObsGame] = ObsRefused } };
         var first = rig.Run(Key(S.ObsGameHook));
-        Assert.Equal(B.GameWindowGraphics, first.Adopted);
-        Assert.Equal(CaptureFallbackNotice.PreferredUnavailable, first.Notice);
-        var text = GameCaptureRouting.NoticeText(first.Notice, first.Preferred, first.Adopted);
-        Assert.Contains("OBS game capture", text);
-        Assert.Contains("Windows Graphics Capture", text);
-        Assert.DoesNotContain("start:MonitorOnlyDuplication", rig.Log);
-
-        rig.Sessions.Detach(); // ordinary source loss stops the graph; the lifecycle restarts the same session
-        rig.Log.Clear();
+        Assert.Equal(ObsRefused.Error, first.Error);
+        Assert.Null(first.Adopted);
+        Assert.Equal(CaptureFallbackNotice.None, first.Notice);
+        Assert.Equal(new[] { "start:ObsGame" }, rig.Log);
+        rig.Results.Remove(B.ObsGame);
         var second = rig.Run(Key(S.ObsGameHook));
-        Assert.Equal(B.GameWindowGraphics, second.Adopted);
+        Assert.Equal(B.ObsGame, second.Adopted);
         Assert.Equal(CaptureFallbackNotice.None, second.Notice);
-        Assert.Equal(new[] { "start:GameWindowGraphics" }, rig.Log);
+        Assert.Equal(new[] { "start:ObsGame", "start:ObsGame" }, rig.Log);
+
+        var denied = new Rig { Denied = { B.ObsGame } };
+        Assert.NotNull(denied.Run(Key(S.ObsGameHook)).Error);
+        Assert.Empty(denied.Log);
+    }
+
+    [Fact]
+    public void Explicit_obs_delivery_loss_retries_same_backend_without_retirement()
+    {
+        var rig = new Rig();
+        var key = Key(S.ObsGameHook, F.WholeDisplay);
+        Assert.Equal(B.ObsGame, rig.Run(key).Adopted);
+        Assert.Null(rig.Loss(1_000));
+        Assert.Null(rig.Loss(10_999));
+        Assert.Equal(B.ObsGame, rig.Loss(11_000));
+        Assert.Empty(rig.Sessions.Retired);
+        Assert.Equal(B.ObsGame, rig.Sessions.Active);
+        rig.Sessions.Detach(); // Recorder schedules the same target through its existing lifecycle.
+        Assert.Equal(B.ObsGame, rig.Run(key).Adopted);
+        Assert.Equal(new[] { "start:ObsGame", "start:ObsGame" }, rig.Log);
     }
 
     [Fact]
@@ -215,8 +235,8 @@ public sealed class GameCaptureRoutingTests
     [Fact]
     public void Confirmed_stale_obs_content_retires_once_and_restarts_on_the_same_window()
     {
-        var rig = new Rig();
-        Assert.Equal(B.ObsGame, rig.Run(Key(S.ObsGameHook, F.GameWindow)).Adopted);
+        var rig = new Rig(syntheticObsFirst: true);
+        Assert.Equal(B.ObsGame, rig.Run(Key()).Adopted);
         var content = new ContentRig();
         Assert.Null(content.Observe(rig, 0)); // starts the bounded probe
         Assert.Equal(1, content.Probes);
@@ -225,7 +245,7 @@ public sealed class GameCaptureRoutingTests
         Assert.Equal("stop:ObsGame", rig.Log[^1]);
         Assert.Null(rig.Sessions.Active);
         rig.Log.Clear();
-        Assert.Equal(B.GameWindowGraphics, rig.Run(Key(S.ObsGameHook, F.GameWindow)).Adopted);
+        Assert.Equal(B.GameWindowGraphics, rig.Run(Key()).Adopted);
         Assert.DoesNotContain("start:ObsGame", rig.Log);
         // Content observation is inert on the window route; the retired hook is never cycled back.
         var later = new ContentRig();
@@ -237,8 +257,8 @@ public sealed class GameCaptureRoutingTests
     [Fact]
     public void Genuinely_static_window_keeps_obs_and_backs_off()
     {
-        var rig = new Rig();
-        rig.Run(Key(S.ObsGameHook, F.GameWindow));
+        var rig = new Rig(syntheticObsFirst: true);
+        rig.Run(Key());
         var content = new ContentRig { Changes = 0 };
         Assert.Null(content.Observe(rig, 0));
         Assert.Null(content.Observe(rig, 100)); // inconclusive verdict consumed; backoff starts
@@ -255,16 +275,16 @@ public sealed class GameCaptureRoutingTests
     [Fact]
     public void Stale_probe_never_widens_scope_or_retires_the_last_method()
     {
-        // OBS only: no same-window route to confirm against or fall back to.
+        // A saved Automatic fallback cannot authorize even a content probe under explicit OBS.
         var only = new Rig();
-        Assert.Equal(B.ObsGame, only.Run(Key(S.ObsGameHook, F.None)).Adopted);
+        Assert.Equal(B.ObsGame, only.Run(Key(S.ObsGameHook, F.WholeDisplay)).Adopted);
         var none = new ContentRig();
         Assert.Null(none.Observe(only, 0));
         Assert.Equal(0, none.Probes);
 
         // Window route not individually authorized, window not drawable, or another owner: no probe.
-        var rig = new Rig();
-        rig.Run(Key(S.ObsGameHook, F.GameWindow));
+        var rig = new Rig(syntheticObsFirst: true);
+        rig.Run(Key());
         var refused = new ContentRig();
         rig.Denied.Add(B.GameWindowGraphics);
         Assert.Null(refused.Observe(rig, 0));
@@ -286,14 +306,14 @@ public sealed class GameCaptureRoutingTests
     [Fact]
     public void Stale_verdict_from_a_replaced_graph_is_ignored()
     {
-        var rig = new Rig();
-        rig.Run(Key(S.ObsGameHook, F.GameWindow));
+        var rig = new Rig(syntheticObsFirst: true);
+        rig.Run(Key());
         var content = new ContentRig();
         using var gate = new ManualResetEventSlim();
         Assert.Null(rig.Sessions.ObserveContent(0, true, Owner, "display-1", content.Read,
             target => { gate.Wait(5_000); return new(target, 5_100_000, 8_400_000, 12, 6, true); }));
         rig.Sessions.Detach();
-        Assert.Equal(B.ObsGame, rig.Run(Key(S.ObsGameHook, F.GameWindow)).Adopted); // same key, new graph
+        Assert.Equal(B.ObsGame, rig.Run(Key()).Adopted); // same key, new graph
         gate.Set();
         Assert.True(SpinWait.SpinUntil(() => !rig.Sessions.ContentProbePending, 5_000));
         Assert.Null(content.Observe(rig, 100));

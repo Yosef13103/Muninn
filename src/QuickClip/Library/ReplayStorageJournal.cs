@@ -372,9 +372,9 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
              r.Original.Stamp.Identity != null && ValidPath(intent.Moves[x.i].Root,r.Original.Path) &&
              ValidPath(intent.Moves[x.i].Root,r.Destination) &&
              IsRecordedRetentionPath(intent.Moves[x.i].Root,r.Retained.Path) &&
-             SavedRecordingFolders.Paths.Equals(Path.ChangeExtension(r.Original.Path,".mp4"),intent.Moves[x.i].Source.Path) &&
-             SavedRecordingFolders.Paths.Equals(Path.ChangeExtension(r.Destination,".mp4"),intent.Moves[x.i].Destination) &&
-             Path.GetExtension(r.Original.Path).Equals(".mkv",StringComparison.OrdinalIgnoreCase))) &&
+             MediaRemux.IsSibling(r.Original.Path, intent.Moves[x.i].Source.Path) &&
+             MediaRemux.IsSibling(r.Destination, intent.Moves[x.i].Destination) &&
+             SavedRecordingFolders.Paths.Equals(Path.GetFileName(r.Original.Path), Path.GetFileName(r.Destination)))) &&
         intent.Moves.All(m => m.Source.Stamp.Identity != null && ValidPath(m.Root, m.Source.Path) &&
             ValidPath(m.Root, m.Destination) && !IsInternal(m.Root, m.Source.Path) && !IsInternal(m.Root, m.Destination) &&
             SavedRecordingFolders.Paths.Equals(Path.GetFileName(m.Source.Path), Path.GetFileName(m.Destination))) &&
@@ -394,8 +394,7 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
         SavedRecordingFolders.Paths.Equals(original.Root, output.Root) &&
         !IsInternal(original.Root, original.Source.Path) && IsRecordedRetentionPath(original.Root, original.Destination) &&
         IsPublicationScratch(output.Root, output.Source.Path) && !IsInternal(output.Root, output.Destination) &&
-        Path.GetExtension(original.Source.Path).Equals(".mkv", StringComparison.OrdinalIgnoreCase) &&
-        SavedRecordingFolders.Paths.Equals(Path.ChangeExtension(original.Source.Path, ".mp4"), output.Destination) &&
+        MediaRemux.IsSibling(original.Source.Path, output.Destination) &&
         Path.GetFileName(output.Source.Path).StartsWith(".quickclip-tmp-", StringComparison.OrdinalIgnoreCase) &&
         intent.Moves.All(m => m.Sha256 is { Length: 64 } hash && hash.All(Uri.IsHexDigit));
 
@@ -405,8 +404,7 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
         SavedRecordingFolders.Paths.Equals(mp4.Root,mkv.Root) &&
         !IsInternal(mp4.Root,mp4.Source.Path) && IsRecordedRetentionPath(mp4.Root,mp4.Destination) &&
         IsRecordedRetentionPath(mkv.Root,mkv.Source.Path) && !IsInternal(mkv.Root,mkv.Destination) &&
-        Path.GetExtension(mkv.Destination).Equals(".mkv",StringComparison.OrdinalIgnoreCase) &&
-        SavedRecordingFolders.Paths.Equals(Path.ChangeExtension(mkv.Destination,".mp4"),mp4.Source.Path) &&
+        MediaRemux.IsSibling(mkv.Destination, mp4.Source.Path) &&
         Path.GetExtension(mp4.Destination).Equals(".mp4",StringComparison.OrdinalIgnoreCase) &&
         Path.GetExtension(mkv.Source.Path).Equals(".mkv",StringComparison.OrdinalIgnoreCase) &&
         !Path.GetFileName(mp4.Destination).StartsWith(".quickclip-tmp-",StringComparison.OrdinalIgnoreCase) &&

@@ -94,9 +94,24 @@ internal static class MediaRemux
         return args.ToArray();
     }
 
+    // Keep the entire source stem. Truncation or sanitization could give two
+    // different MKVs the same set of siblings or change an Undo binding.
+    internal static IEnumerable<string> SiblingPaths(string source)
+    {
+        string canonical = Path.ChangeExtension(source, ".mp4");
+        yield return canonical;
+        for (int ordinal = 2; ordinal <= 32; ordinal++)
+            yield return canonical[..^4] + " (" + ordinal.ToString(CultureInfo.InvariantCulture) + ").mp4";
+    }
+
+    internal static bool IsSibling(string source, string destination) =>
+        Path.GetExtension(source).Equals(".mkv", StringComparison.OrdinalIgnoreCase) &&
+        SiblingPaths(source).Contains(destination, SavedRecordingFolders.Paths);
+
     // Both Gallery commands pass the current, authorized indexed paths here.
     // The media service never walks storage or admits an arbitrary library root.
-    internal static async Task<Plan> PlanAsync(IEnumerable<string> paths, CancellationToken ct)
+    internal static async Task<Plan> PlanAsync(IEnumerable<string> paths, CancellationToken ct,
+        string? plannedDestination = null)
     {
         var eligible = new List<Candidate>();
         var rejected = new List<Rejected>();
@@ -115,7 +130,9 @@ internal static class MediaRemux
                 if (source.Stamp.Identity == null)
                     throw new ExportException("The source has no verifiable file identity.");
                 using var read = source.OpenVerified();
-                string destination = Path.ChangeExtension(source.Path, ".mp4");
+                string destination = plannedDestination ?? Path.ChangeExtension(source.Path, ".mp4");
+                if (plannedDestination != null && !IsSibling(source.Path, destination))
+                    throw new ExportException("The planned MP4 is not a sibling of this MKV.");
                 RequireAvailableDestination(destination);
                 var info = await MediaInfo.ProbeAsync(source.Path, ct, localOnly: true, formatWhitelist: Matroska, verifyCodecData: true)
                     .ConfigureAwait(false);
@@ -179,7 +196,7 @@ internal static class MediaRemux
     // replacement, not the intermediate staged file. The callback owns the
     // exclusive library/journal reservation after queue read handles are released.
     internal static async Task<MediaJobView> ReplaceOneAsync(Candidate candidate,string sourceSha256,MediaJobs jobs,
-        Func<StagedRemux,MediaJobContext,CancellationToken,Task<string>> commit,CancellationToken ct,bool deferUntilIdle=false)
+        Func<StagedRemux,MediaJobContext,CancellationToken,Task<string>> commit,CancellationToken ct,bool automatic=false)
     {
         StagedRemux? staged=null;
         MediaJobContext? publication=null;
@@ -190,7 +207,7 @@ internal static class MediaRemux
                 [candidate.Source],candidate.Destination,async (job,token)=>
                 {
                     publication=job;
-                    await ReplayDiskAdmission.Current.WaitForBackgroundAsync(sourceDirectory, "remux", token, deferUntilIdle:deferUntilIdle).ConfigureAwait(false);
+                    await ReplayDiskAdmission.Current.WaitForBackgroundAsync(sourceDirectory, "remux", token, deferUntilIdle:automatic).ConfigureAwait(false);
                     using var source=candidate.Source.OpenVerified(sequential: true);
                     if(!LibraryFiles.HasSingleLink(source) || LibraryFiles.HashMedia(source,token)!=sourceSha256)
                         throw new ExportException("The original bytes changed since remux planning.");
@@ -201,14 +218,14 @@ internal static class MediaRemux
                     ActivityName="Remuxing clip",AllowRetry=false,CommitWithOwnReservation=true,
                     Replace=async (_,token)=>
                     {
-                        await ReplayDiskAdmission.Current.WaitForBackgroundAsync(sourceDirectory, "remux commit", token, deferUntilIdle:deferUntilIdle).ConfigureAwait(false);
+                        await ReplayDiskAdmission.Current.WaitForBackgroundAsync(sourceDirectory, "remux commit", token, deferUntilIdle:automatic).ConfigureAwait(false);
                         try { return await commit(staged??throw new ExportException("Verified remux staging failed."),
                             publication??throw new ExportException("Remux publication context is unavailable."),token).ConfigureAwait(false); }
                         catch(LibraryConflictException ex){throw new ExportException(ex.Message);}
                     },
                     Cleanup=()=>staged?.Dispose()
                 });
-            using var cancellation=ct.Register(()=>jobs.Cancel(submission.Id));
+            using var cancellation=ct.Register(()=>jobs.Cancel(submission.Id, defer: automatic));
             var completed=await submission.Completion.ConfigureAwait(false);
             return completed;
         }

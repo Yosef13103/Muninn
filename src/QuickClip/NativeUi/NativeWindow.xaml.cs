@@ -298,14 +298,15 @@ public partial class NativeWindow : Window
     }
     // Creation is separate from popup presentation so the same lifecycle can be qualified
     // in a headless WPF tree without opening a native popup on an owner desktop.
-    internal ContextMenu PrepareGalleryMenu(FrameworkElement target,IEnumerable<(string,Action)> actions,bool atPointer,Action<bool> active)
+    internal ContextMenu PrepareGalleryMenu(FrameworkElement target,IEnumerable<(string,Action)> actions,bool atPointer,Action<bool> active,bool aboveTarget=false)
     {
         CloseGalleryMenu();
         SuppressGalleryHover();
-        var anchor=atPointer?Mouse.GetPosition(Root):target.TranslatePoint(new Point(0,target.ActualHeight),Root);
+        var anchor=atPointer?Mouse.GetPosition(Root):target.TranslatePoint(new Point(0,aboveTarget?0:target.ActualHeight),Root);
         var cm=new ContextMenu{PlacementTarget=Root,Placement=PlacementMode.Custom,StaysOpen=false,MinWidth=236,MaxHeight=Math.Max(80,Root.ActualHeight)};
         cm.CustomPopupPlacementCallback=(menuSize,targetSize,_)=>{
             var point=new Point(anchor.X*targetSize.Width/Math.Max(1,Root.ActualWidth),anchor.Y*targetSize.Height/Math.Max(1,Root.ActualHeight));
+            if(aboveTarget)point.Y-=menuSize.Height+4;
             return [new CustomPopupPlacement(ClampGalleryMenu(point,menuSize,targetSize),PopupPrimaryAxis.None)];
         };
         bool retired=false;
@@ -358,6 +359,12 @@ public partial class NativeWindow : Window
         "Edit details"=>("info",1,false),"Assign game folder"=>("folder",2,false),
         "Cross-game collections"=>("layers",2,false),"Show in Explorer"=>("folder",2,false),
         "Copy to folder"=>("copy",2,false),"Undo combination"=>("undo",3,false),
+        "Select loaded clips"=>("select",-1,false),
+        "Add to favorites" or "Remove from favorites"=>("star",4,false),
+        "Physical folder tag" or "Assign to game folder"=>("folder",5,false),
+        "Manage cross-game collections"=>("layers",5,false),
+        "Remux to MP4"=>("refresh",6,false),"Montage" or "Find overlaps"=>("layers",6,false),
+        "Send to phone"=>("share",7,false),"Copy selected clips to folder"=>("copy",7,false),
         "Move to deleted"=>("trash",3,true),_=>("more",0,false)
     };
     internal void CloseGalleryMenu(bool keyboardDismiss=false)=>dismissGalleryMenu?.Invoke(keyboardDismiss);
@@ -462,10 +469,45 @@ public partial class NativeWindow : Window
     {
         var b=Btn("",action,null,"RailButton",50,"Nav"+n);b.Width=56;b.Margin=new Thickness(0,0,0,2);b.Padding=new Thickness(0);
         var p=new StackPanel{HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
-        var ic=Glyph(icon,20,n==page?"Fg1":"Fg3");ic.HorizontalAlignment=HorizontalAlignment.Center;p.Children.Add(n=="Jobs"?BuildJobsRailGlyph(ic):ic);
+        var ic=Glyph(icon,20,n==page?"Fg1":"Fg3");ic.HorizontalAlignment=HorizontalAlignment.Center;
+        p.Children.Add(n switch { "Jobs" => BuildJobsRailGlyph(ic), "Settings" => BuildSettingsRailGlyph(ic), _ => ic });
         var text=T(n,11,n==page?"Fg1":"Fg3");text.HorizontalAlignment=HorizontalAlignment.Center;text.Margin=new Thickness(0,3,0,0);p.Children.Add(text);
         b.Content=p;b.ToolTip=n;Auto(b,"Nav"+n,n);return b;
     }
+    private TextBlock? settingsAudioWarning;
+    private VIcon? settingsRailGlyph;
+
+    private Grid BuildSettingsRailGlyph(VIcon glyph)
+    {
+        settingsRailGlyph = glyph;
+        var grid = new Grid { Width = 36, Height = 20, IsHitTestVisible = false };
+        grid.Children.Add(glyph);
+        var mark = T("!", 14, "Warn", true);
+        mark.HorizontalAlignment = HorizontalAlignment.Right;
+        mark.VerticalAlignment = VerticalAlignment.Top;
+        mark.Margin = new Thickness(0, -4, 0, 0);
+        mark.IsHitTestVisible = false;
+        mark.Visibility = Visibility.Collapsed;
+        AutomationProperties.SetAutomationId(mark, "SettingsAudioWarning");
+        grid.Children.Add(mark);
+        settingsAudioWarning = mark;
+        return grid;
+    }
+
+    private void ShowSettingsAudioWarning(bool warn)
+    {
+        var visibility = warn ? Visibility.Visible : Visibility.Collapsed;
+        if (settingsAudioWarning == null || settingsAudioWarning.Visibility == visibility) return;
+        settingsAudioWarning.Visibility = visibility;
+        var button = rails["Settings"];
+        button.ToolTip = warn ? "Settings — Audio needs attention" : "Settings";
+        AutomationProperties.SetItemStatus(button, SettingsRailStatus());
+    }
+
+    private string SettingsRailStatus() => settingsAudioWarning?.Visibility == Visibility.Visible
+        ? (page == "Settings" ? "Current workspace, Audio needs attention" : "Audio needs attention")
+        : (page == "Settings" ? "Current workspace" : "");
+
     private void UpdateTrashRail()
     {
         if(rails.TryGetValue("Deleted",out var deleted))
@@ -474,7 +516,18 @@ public partial class NativeWindow : Window
     private void SetRail(bool animate)
     {
         UpdateTrashRail();
-        foreach(var (n,b) in rails){bool current=n==page||n=="Deleted"&&page=="Recently Deleted";AutomationProperties.SetItemStatus(b,current?"Current workspace":"");if(current)Res(b,Control.BackgroundProperty,"Raised");else b.ClearValue(Control.BackgroundProperty);if(b.Content is StackPanel p)foreach(var child in p.Children){if(child is VIcon i)Res(i,VIcon.InkProperty,current?"Fg1":"Fg3");if(child is TextBlock t)Res(t,TextBlock.ForegroundProperty,current?"Fg1":"Fg3");}}
+        if (settingsRailGlyph != null) Res(settingsRailGlyph, VIcon.InkProperty, page == "Settings" ? "Fg1" : "Fg3");
+        foreach(var (n,b) in rails)
+        {
+            bool current=n==page||n=="Deleted"&&page=="Recently Deleted";
+            AutomationProperties.SetItemStatus(b,n=="Settings"?SettingsRailStatus():current?"Current workspace":"");
+            if(current)Res(b,Control.BackgroundProperty,"Raised");else b.ClearValue(Control.BackgroundProperty);
+            if(b.Content is StackPanel p)foreach(var child in p.Children)
+            {
+                if(child is VIcon i)Res(i,VIcon.InkProperty,current?"Fg1":"Fg3");
+                if(child is TextBlock t)Res(t,TextBlock.ForegroundProperty,current?"Fg1":"Fg3");
+            }
+        }
         AlignRailIndicator(animate);
     }
     private void AlignRailIndicator(bool animate)
@@ -611,10 +664,10 @@ public partial class NativeWindow : Window
         Resources["WorkspaceSidebar"] = Resources["WorkspaceDrawer"] = Resources["Side"];
         Resources["DialogScrim"]=B(name switch{"Light"=>"#5214141e","Onyx"=>"#b3000000",_=>"#99050508"});BuildRail();
     }
-    private async Task ReloadLibraryAsync(string[]? scopes=null,bool background=false)
+    private async Task ReloadLibraryAsync(string[]? scopes=null,bool background=false,LibraryPageService.GalleryRetry? retry=null)
     {
         if(closed||!IsGallery||libraryMutation||session.MutationActive||diskRefresh is {IsCompleted:false})return;
-        var task=session.RefreshFromDiskAsync(lifetime.Token,scopes);diskRefresh=task;
+        var task=session.RefreshFromDiskAsync(background&&galleryDrain!=null?galleryDrain.Token:lifetime.Token,scopes,retry);diskRefresh=task;
         try {await RefreshAsync(true,preserveScroll:true,background:background);}
         finally
         {
@@ -659,6 +712,7 @@ public partial class NativeWindow : Window
         var originalSummary=summary;
         var originalWindow=galleryWindow;
         var generation=++queryGeneration;queryLifetime?.Cancel();
+        int watcher=watcherGeneration;
         using var ct=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);queryLifetime=ct;
         if(!background)StopGalleryHover();
         double? priorScroll=preserveScroll&&!background?GalleryScroll()?.VerticalOffset:null;
@@ -695,11 +749,14 @@ public partial class NativeWindow : Window
             }
             clips=result.Items;
             ObserveNewBadges();QueueGameStatistics();
+            if(watcher==watcherGeneration)galleryRetry=session.Library.PendingGalleryRetry;
         }
         catch(OperationCanceledException)when(ct.IsCancellationRequested){return;}
         catch(Exception ex)
         {
             if(generation!=queryGeneration||closed)return;
+            if(watcher==watcherGeneration)
+                galleryRetry=ex is LibraryPageService.IncompleteScanException?session.Library.PendingGalleryRetry:null;
             Log.Failure(DiagnosticCategory.Library,"Native library read failed",ex);
             if(append&&galleryWindow!=null)
             {
@@ -729,6 +786,7 @@ public partial class NativeWindow : Window
                 if(replacedBySkeleton&&priorScroll is double old&&error.Length==0)
                     GalleryScroll()?.ScrollToVerticalOffset(old);
                 if(error.Length==0){QueueOverlapContext();QueueGalleryContinuation();}
+                if(watcher==watcherGeneration)ScheduleGalleryChanges();
             }
         }
     }
@@ -878,6 +936,7 @@ public partial class NativeWindow : Window
     private Button? galleryDrawer, galleryImport, galleryOpen, galleryOverlap, galleryFavorite, gallerySort, gallerySelect, galleryNext;
     private TextBlock? galleryTitle, galleryCount;
     private readonly Dictionary<string,Button> gallerySizes=new(StringComparer.Ordinal);
+    private Border? gallerySizeSelector;
     private UIElement[]? galleryHeadingChildren,galleryActionChildren;
     private static void RestoreGalleryChildren(Panel panel,UIElement[] children)
     {
@@ -917,7 +976,7 @@ public partial class NativeWindow : Window
                 b.Width=28;b.Padding=new Thickness(0);b.ToolTip="Gallery size "+n;
                 gallerySizes.Add(n,b);Append(h,b,n=="S"?0:2);
             }
-            seg.Child=h;Append(GalleryActions,seg,5);
+            seg.Child=h;gallerySizeSelector=seg;Append(GalleryActions,seg,5);
             gallerySelect=Btn("Select",()=>{selectMode=!selectMode;if(!selectMode)selection.Clear();UpdateGallerySelection();},"select","SmallTextActionButton",26,"SelectMode");Append(GalleryActions,gallerySelect,7);
             galleryNext=Btn("Load more",async()=>await LoadMoreGalleryAsync(),null,"SmallTextActionButton",26,"LoadMoreGallery");Append(GalleryActions,galleryNext,4);
             Append(GalleryActions,CreateGalleryTagFilterButton(),4);Append(GalleryActions,Btn("Screenshots",async()=>await ShowScreenshotsAsync(),null,"StandardButton",28,"ScreenshotsView"),4);
@@ -927,6 +986,7 @@ public partial class NativeWindow : Window
         }
         RestoreGalleryChildren(Heading,galleryHeadingChildren!);
         RestoreGalleryChildren(GalleryActions,galleryActionChildren!);
+        ApplySelectionHeaderScope();
         UpdateGalleryTagFilterButton();
         galleryTitle!.Text=filterLabel;galleryTitle.ToolTip=GameStatisticsText()??filterLabel;
         galleryCount!.Text=loading?"Loading…":galleryAppending&&!galleryAppendFailed?"Loading clips…":backgroundGalleryRefresh?"Refreshing…":
@@ -961,6 +1021,16 @@ public partial class NativeWindow : Window
         if(page is "Player" or "Editor"){Grid.SetRow(OtherWorkspace,1);Grid.SetRowSpan(OtherWorkspace,1);}
         GalleryHeader.InvalidateMeasure();
     }
+    private void ApplySelectionHeaderScope()
+    {
+        var visibility=selectMode||selection.Count>0?Visibility.Collapsed:Visibility.Visible;
+        if(gallerySizeSelector!=null)gallerySizeSelector.Visibility=visibility;
+        foreach(var button in GalleryActions.Children.OfType<Button>())
+            if(AutomationProperties.GetAutomationId(button) is "ImportClip" or "OpenStandaloneFile" or
+                "RemuxClips" or "MarkAllNewSeen" or "FindLibraryOverlaps" or "ScreenshotsView")
+                button.Visibility=visibility;
+        GalleryHeader.InvalidateMeasure();
+    }
     private double PrepareGalleryHeader(double available)
     {
         if(galleryImport==null||!IsGallery)return 0;
@@ -990,7 +1060,7 @@ public partial class NativeWindow : Window
         Label(galleryOverlap!,"Find overlapping clips",expanded);
         Label(galleryFavorite!,"Favorites",expanded);
         Label(gallerySort!,newest?"Newest":"Oldest",expanded);
-        Label(gallerySelect!,"Select",expanded);
+        Label(gallerySelect!,selectMode?"Done":"Select",expanded||selectMode);
         if(galleryTagFilterButton is {} tagButton)
         {
             if(tagButton.Content is StackPanel tagPanel&&tagPanel.Children.OfType<TextBlock>().SingleOrDefault() is {} tagLabel)
@@ -1451,26 +1521,58 @@ public partial class NativeWindow : Window
     }
     private void BuildSelection()
     {
-        SelectionActions.Children.Clear();SelectionBar.Visibility=IsGallery&&!loading&&error.Length==0&&selection.Count>0?Visibility.Visible:Visibility.Collapsed;
-        if(selection.Count==0)return;Append(SelectionActions,IconBtn("x",()=>{selection.Clear();selectMode=false;UpdateGallerySelection();},"Clear selection",26,26));Append(SelectionActions,T($"{selection.Count} selected",13,"Fg1",true),8);
-        Append(SelectionActions,Btn("Select page",()=>{selection.UnionWith(clips.Select(c=>c.Id));UpdateGallerySelection();},null,"GhostButton",28),6);
-        Append(SelectionActions,Btn("Favorite",async()=>await BulkFavoriteAsync(true),"star","GhostButton",28,"BulkFavorite"),6);
-        Append(SelectionActions,Btn("Unfavorite",async()=>await BulkFavoriteAsync(false),null,"GhostButton",28,"BulkUnfavorite"),4);
+        SelectionActions.Children.Clear();
+        SelectionBar.Visibility=IsGallery&&!loading&&error.Length==0&&selection.Count>0?Visibility.Visible:Visibility.Collapsed;
+        if(SelectionBar.Visibility!=Visibility.Visible)return;
+        Append(SelectionActions,IconBtn("x",()=>{
+            selection.Clear();selectMode=false;UpdateGallerySelection();
+            gallerySelect?.Focus();
+        },"Clear selection",28,28));
+        Append(SelectionActions,T($"{selection.Count} selected",13,"Fg1",true),8);
         Append(SelectionActions,Btn("Tags",async()=>await BulkTagsAsync(),null,"GhostButton",28,"BulkTags"),4);
-        if(QuickClip.Library.PersonalLibrary.Enabled&&selection.Count<=64)
-            Append(SelectionActions,Btn("Folder tag",async()=>await PhysicalFolderTagAsync(),"folder","GhostButton",28,"BulkPhysicalFolderTag"),4);
-        Append(SelectionActions,Btn("Collection",async()=>await ManageReferenceCollectionsAsync(),"folder","GhostButton",28,"BulkReferenceCollection"),4);
-        Append(SelectionActions,Btn("Game folder",async()=>await ManageCollectionsAsync(),"folder","GhostButton",28,"BulkCollection"),4);
-        if (QuickClip.Library.PersonalLibrary.Enabled && clips.Any(c=>selection.Contains(c.Id)&&c.IndexId.HasValue))
-            Append(SelectionActions,Btn("Remux to MP4",async()=>await RemuxClipsAsync(selectedOnly:true),"refresh","GhostButton",28,"RemuxSelectedClips"),4);
-        if(BetaLibraryPresentation.MontageAvailable&&selection.Count is >=2 and <=16 && clips.Count(c=>selection.Contains(c.Id))==selection.Count)
-            Append(SelectionActions,Btn("Montage",async()=>await CombineSelectedAsync(),"layers","GhostButton",28,"CombineSelected"),4);
-        if(selection.Count is >=1 and <=32 && !NativePreviewGate.Protected && Application.Current is App {NativeProduction:true})
-                    Append(SelectionActions,Btn("Send to phone",async()=>await SendToPhoneAsync(selection.ToArray()),"share","GhostButton",28,"SendSelectedToPhone"),4);
-                if(selection.Count is >=1 and <=32)
-            Append(SelectionActions,Btn("Copy to folder",async()=>await CopyGalleryClipsAsync(selection.ToArray()),"copy","GhostButton",28,"CopySelectedToFolder"),4);
-        if(selection.Count is >=2 and <=128)Append(SelectionActions,Btn("Find overlaps",async()=>await FindOverlapsAsync(selection.ToArray()),"layers","GhostButton",28,"FindSelectedOverlaps"),4);
-        if(selection.Count is >=1 and <=256)Append(SelectionActions,Btn("Delete",async()=>await TrashClipsAsync(selection.ToArray()),"trash","GhostButton",28,"TrashSelected"),4);
+        Button? more=null;
+        more=Btn("More",()=>{
+            if(more!=null)PrepareSelectedClipMenu(more).IsOpen=true;
+        },"more","GhostButton",28,"SelectedClipMore");
+        AutomationProperties.SetName(more,"More selected clip actions");
+        Append(SelectionActions,more,4);
+        if(NativeTrashSelection.CanConfirm(selection.Count))
+            Append(SelectionActions,Btn("Delete",async()=>await TrashClipsAsync(selection.ToArray()),"trash","GhostButton",28,"TrashSelected"),4);
+        else
+        {
+            var limit=T("Delete limit reached",12,"Fg2");
+            limit.ToolTip=NativeTrashSelection.LimitMessage;
+            AutomationProperties.SetName(limit,NativeTrashSelection.LimitMessage);
+            Append(SelectionActions,limit,4);
+        }
+    }
+    internal ContextMenu PrepareSelectedClipMenu(FrameworkElement target)
+    {
+        var ids=selection.ToArray();
+        var actions=new List<(string,Action)>();
+        void Add(string name,Action action)=>actions.Add((name,()=>{
+            if(!closed&&IsGallery&&!loading&&error.Length==0&&selection.SetEquals(ids))action();
+        }));
+        if(clips.Any(c=>!selection.Contains(c.Id)))
+            Add("Select loaded clips",()=>{selection.UnionWith(clips.Select(c=>c.Id));UpdateGallerySelection();});
+        Add("Add to favorites",async()=>await BulkFavoriteAsync(true));
+        Add("Remove from favorites",async()=>await BulkFavoriteAsync(false));
+        if(QuickClip.Library.PersonalLibrary.Enabled&&ids.Length<=64)
+            Add("Physical folder tag",async()=>await PhysicalFolderTagAsync());
+        Add("Manage cross-game collections",async()=>await ManageReferenceCollectionsAsync());
+        Add("Assign to game folder",async()=>await ManageCollectionsAsync());
+        if(QuickClip.Library.PersonalLibrary.Enabled&&clips.Any(c=>selection.Contains(c.Id)&&c.IndexId.HasValue))
+            Add("Remux to MP4",async()=>await RemuxClipsAsync(selectedOnly:true));
+        if(BetaLibraryPresentation.MontageAvailable&&ids.Length is >=2 and <=16&&clips.Count(c=>selection.Contains(c.Id))==ids.Length)
+            Add("Montage",async()=>await CombineSelectedAsync());
+        if(ids.Length is >=2 and <=128)Add("Find overlaps",async()=>await FindOverlapsAsync(ids));
+        if(ids.Length is >=1 and <=32)
+        {
+            if(!NativePreviewGate.Protected&&Application.Current is App {NativeProduction:true})
+                Add("Send to phone",async()=>await SendToPhoneAsync(ids));
+            Add("Copy selected clips to folder",async()=>await CopyGalleryClipsAsync(ids));
+        }
+        return PrepareGalleryMenu(target,actions,false,_=>{},aboveTarget:true);
     }
     private void OnKey(object sender,KeyEventArgs e)
     {
@@ -1485,7 +1587,7 @@ public partial class NativeWindow : Window
         if(!IsGallery){if(page is "Player" or "Editor")HandleMediaKey(e);return;}
         if(e.Key==Key.D0&&Keyboard.Modifiers==ModifierKeys.Control){SetGallerySize("M");e.Handled=true;}
         else if(e.Key==Key.Escape){selection.Clear();selectMode=false;UpdateGallerySelection();e.Handled=true;}else if(e.Key==Key.A&&Keyboard.Modifiers.HasFlag(ModifierKeys.Control)){selectMode=true;selection.UnionWith(clips.Select(c=>c.Id));UpdateGallerySelection();e.Handled=true;}
-        else if(e.Key==Key.Delete&&selection.Count>0){_=TrashClipsAsync(selection.ToArray());e.Handled=true;}
+        else if(e.Key==Key.Delete&&selection.Count>0){if(!e.IsRepeat)_=TrashClipsAsync(selection.ToArray());e.Handled=true;}
         else if(e.Key==Key.F2&&selection.Count==1&&clips.FirstOrDefault(c=>selection.Contains(c.Id)) is {} c){Rename(c);e.Handled=true;}
     }
     private void DisposeWindow()

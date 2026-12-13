@@ -49,6 +49,65 @@ public sealed class NativeResponsiveWaveTests
         using var output=System.IO.File.Create(System.IO.Path.Combine(path,file));encoder.Save(output);
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(300)]
+    public Task Gallery_selection_uses_one_compact_action_row_and_preserves_bulk_limits(int count)=>NativeOverlayTests.Sta(()=>{
+        var window=new NativeWindow();
+        try
+        {
+            var root=(FrameworkElement)window.Content;
+            var top=(Panel)window.FindName("GalleryActions");
+            var bottom=(Panel)window.FindName("SelectionActions");
+            var bar=(FrameworkElement)window.FindName("SelectionBar");
+            Field(window,"libraryReady",true);
+            Field(window,"loading",false);
+            SeedContinuation(window,400,350);
+            var selected=(HashSet<string>)typeof(NativeWindow).GetField("selection",Private)!.GetValue(window)!;
+            selected.UnionWith(Enumerable.Range(0,count).Select(i=>"m_"+i.ToString("x32")));
+            Field(window,"selectMode",true);
+            Call(window,"BuildHeader");Call(window,"UpdateGallerySelection");
+            foreach(var width in new[]{692d,900d,1440d})
+            {
+                Arrange(root,width,620);
+                Assert.Equal(Visibility.Visible,bar.Visibility);
+                Assert.Equal(Visibility.Collapsed,Find<Button>(top,"ImportClip").Visibility);
+                Assert.Equal(Visibility.Collapsed,Find<Button>(top,"FindLibraryOverlaps").Visibility);
+                var done=Find<Button>(top,"SelectMode");
+                Assert.Equal("Done",AutomationProperties.GetName(done));
+                Assert.Equal(Visibility.Collapsed,((Border)typeof(NativeWindow).GetField("gallerySizeSelector",Private)!.GetValue(window)!).Visibility);
+                var filter=Find<Button>(top,"GalleryTagFilter");
+                Assert.True(Math.Abs(Bounds(done,top).Y-Bounds(filter,top).Y)<=2,$"Selection tools wrapped at {width} DIPs.");
+                var buttons=bottom.Children.OfType<Button>().ToArray();
+                Assert.Equal(count<=256?4:3,buttons.Length);
+                Assert.All(buttons,b=>Assert.True(Math.Abs(Bounds(b,bar).Y-Bounds(buttons[0],bar).Y)<=2,
+                    $"{width} DIPs, {count} selected: {AutomationProperties.GetName(b)} drifted from the action row; {Bounds(b,bar)}."));
+                Capture(root,$"selection-{count}-{width}.png");
+                Assert.Equal($"{count} selected",bottom.Children.OfType<TextBlock>().First().Text);
+                var more=Find<Button>(bottom,"SelectedClipMore");
+                Assert.Equal("More selected clip actions",AutomationProperties.GetName(more));
+                var menu=window.PrepareSelectedClipMenu(more);
+                var labels=menu.Items.OfType<MenuItem>().Select(i=>AutomationProperties.GetName(i)).ToArray();
+                Assert.Contains("Add to favorites",labels);
+                Assert.Contains("Remove from favorites",labels);
+                Assert.Contains("Manage cross-game collections",labels);
+                Assert.Contains("Select loaded clips",labels);
+                Assert.Equal(count<=32,labels.Contains("Copy selected clips to folder"));
+                Assert.Equal(count<=128,labels.Contains("Find overlaps"));
+                Assert.Equal(count<=256,buttons.Any(b=>AutomationProperties.GetAutomationId(b)=="TrashSelected"));
+                window.CloseGalleryMenu();
+            }
+            selected.Clear();Field(window,"selectMode",false);Call(window,"UpdateGallerySelection");Arrange(root,900,620);
+            Assert.Equal(Visibility.Collapsed,bar.Visibility);
+            Assert.Equal(Visibility.Visible,Find<Button>(top,"ImportClip").Visibility);
+            Assert.Equal(Visibility.Visible,Find<Button>(top,"FindLibraryOverlaps").Visibility);
+            Assert.Equal("Select",AutomationProperties.GetName(Find<Button>(top,"SelectMode")));
+            Assert.Equal(Visibility.Visible,((Border)typeof(NativeWindow).GetField("gallerySizeSelector",Private)!.GetValue(window)!).Visibility);
+        }
+        finally{Call(window,"DisposeWindow");}
+        return Task.CompletedTask;
+    });
+
     [Fact]
     public Task Gallery_header_preserves_controls_across_counts_no_results_and_rapid_resize()=>NativeOverlayTests.Sta(()=>{
         var window=new NativeWindow();

@@ -30,7 +30,10 @@ public partial class NativeWindow
     private void LeaveSettingsWorkspace()
     {
         if (OtherWorkspace.Content is NativeSettingsView settings)
+        {
             settingsLocation = settings.RememberLocation();
+            settings.DetachAudioWarnings();
+        }
         setupGuide?.Attach(null);
     }
 
@@ -69,6 +72,7 @@ public partial class NativeWindow
         if(transition||((page is "Player" or "Editor")&&!await LeaveMediaAsync(rememberEditor:true)))return;
         await DrainTrashWorkspaceAsync();LeaveSettingsWorkspace();
         StopDiscoveryView();queryGeneration++;queryLifetime?.Cancel();
+        PauseGalleryChanges();
         page=target;
         bool showHeader=target=="Recently Deleted";
         GalleryHeader.Visibility=showHeader?Visibility.Visible:Visibility.Collapsed;
@@ -98,6 +102,7 @@ public partial class NativeWindow
                 ()=>Navigate("Games"),()=>Navigate("Keys"),()=>size,SetGallerySize,session.StorageUsageAsync,
                 location: setupStep.HasValue ? null : settingsLocation, setupGuide: setupGuide);
             view.TrashRetentionChanged+=UpdateTrashRail;
+            view.AttachAudioWarnings(audioWarnings, ShowSettingsAudioWarning);
             view.AttachUpdateSettings(model.Dense);
             view.RefreshResourceStatus(lastLiveResources);
             view.WorkspaceSizingChanged=ApplyWorkspaceSizing;

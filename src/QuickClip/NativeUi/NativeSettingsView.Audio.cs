@@ -14,6 +14,27 @@ namespace QuickClip.NativeUi;
 
 internal sealed partial class NativeSettingsView
 {
+    private AudioRouteWarnings routeWarnings = new();
+    private Action<bool>? updateSettingsRail;
+    private Action<AudioGraphReading?>? refreshAudioWarnings;
+
+    internal void AttachAudioWarnings(AudioRouteWarnings warnings, Action<bool> updateRail)
+    {
+        routeWarnings = warnings;
+        updateSettingsRail = updateRail;
+        // Navigation is built after the audio panel. Paint the existing result without another poll.
+        RefreshAudioWarnings(null);
+    }
+
+    internal void DetachAudioWarnings()
+    {
+        // A device listing or a save can complete after navigation.
+        updateSettingsRail = null;
+        routeWarnings = new();
+    }
+
+    internal void RefreshAudioWarnings(AudioGraphReading? reading) => refreshAudioWarnings?.Invoke(reading);
+
     private void BuildAudioRouting(GroupUi group, AppSettings settings)
     {
         Func<Task<IReadOnlyList<AudioEndpoint>>>? enumerate = null;
@@ -23,7 +44,7 @@ internal sealed partial class NativeSettingsView
                 if (!NativeWindow.LiveRecorderAllowed || !CaptureEngine.IsAvailable)
                     throw new InvalidOperationException("Capture engine unavailable");
                 CaptureEngine.Initialize();
-                return CaptureEngine.EnumAudioEndpoints();
+                return CaptureEngine.ReadAudioInventory();
             });
 
         bool preview = !NativeWindow.LiveRecorderAllowed;
@@ -66,6 +87,7 @@ internal sealed partial class NativeSettingsView
         bool needsDecision = false; // direct mode: the draft could not be saved without the user
         bool reorderingAudio=false;
         long? offeredRestartGeneration = null;
+        var warningLines = new List<(EndpointTrack Track, ToggleButton Enabled, TextBlock Title, TextBlock Line)>();
 
         var levelTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(350) };
 
@@ -167,7 +189,7 @@ internal sealed partial class NativeSettingsView
             if (source.Endpoints is { } plan)
                 return plan.Count == 0 ? "Advanced: video only — no enabled endpoints."
                     : $"Advanced: {plan.Count} enabled exact endpoint track(s); no additional Desktop or microphone mix." +
-                    (checkedDevices && plan.Any(t => EndpointAudio.FindEndpoint(t, endpoints) == null) ? " Missing devices retained; capture readiness not confirmed." : "");
+                    (checkedDevices && plan.Any(t => EndpointAudio.FindEndpoint(t, endpoints) == null) ? " Some selections were absent from the last device list." : "");
             if (source.Mics.Count == 0) return "Simple: Desktop only.";
             var mics = source.Mics;
             int tracks = source.SeparateMics ? mics.Count : Math.Min(1, mics.Count);
@@ -203,9 +225,29 @@ internal sealed partial class NativeSettingsView
             if (direct&&!reorderingAudio) _ = CommitDirectAsync();
         }
 
-        void Render()
+        // Reads status and repaints in place; it never lists devices, opens a stream or edits routing.
+        void ShowWarnings(AudioGraphReading? reading = null, IReadOnlyList<AudioEndpoint>? inventory = null)
+        {
+            // The saved selection is the one the running graph was built from, not a pending draft.
+            var saved = AudioRoutingPreferences.Read(settings);
+            var found = routeWarnings.Project(saved, inventory, reading);
+            foreach (var (track, enabled, title, line) in warningLines)
+            {
+                var warning = enabled.IsChecked == true
+                    ? found.FirstOrDefault(w => EndpointAudio.SameDevice(w.Flow, w.DeviceId, track.Flow, track.DeviceId)) : null;
+                if (warning == null && line.Visibility == Visibility.Collapsed) continue;
+                line.Text = warning == null ? "" : "! " + warning.Message;
+                line.Visibility = warning == null ? Visibility.Collapsed : Visibility.Visible;
+                AutomationProperties.SetName(line, warning == null ? "" : $"Warning, {title.Text}: {warning.Message}");
+            }
+            ShowAudioCategoryWarning(found.Count > 0);
+            updateSettingsRail?.Invoke(found.Count > 0);
+        }
+
+        void Render(IReadOnlyList<AudioEndpoint>? freshInventory = null)
         {
             rows.Children.Clear();
+            warningLines.Clear();
             if (draft.Exact)
             {
                 rows.Children.Add(SubText("Only enabled endpoints are recorded. No additional desktop or microphone capture is added. An empty enabled list records video only."));
@@ -240,7 +282,8 @@ internal sealed partial class NativeSettingsView
                         var endpoint = EndpointAudio.FindEndpoint(track, endpoints);
                         string availability = endpoint != null
                             ? (string.IsNullOrWhiteSpace(endpoint.Name) ? track.DeviceId : endpoint.Name) + (endpoint.IsDefault ? " — Windows default" : "")
-                            : checkedDevices ? "Disconnected; selection retained" : "Availability not checked";
+                            : !checkedDevices ? "Availability not checked"
+                            : track.Enabled ? "Absent from last device list; selection retained" : "Disconnected at last check; selection retained";
                         string kind = track.Flow == EndpointFlow.Playback ? "Playback output" : "Microphone";
                         string Title(string value) => string.IsNullOrWhiteSpace(value) ? kind : value;
                         var include = SwitchControl("Include source in recordings", "AudioTrackEnabled:" + index, track.Enabled, out var enabled);
@@ -253,10 +296,15 @@ internal sealed partial class NativeSettingsView
                         words.Children.Add(title);
                         words.Children.Add(SubText(kind));
                         var device = SubText(availability);
-                        if (endpoint == null && checkedDevices) device.SetResourceReference(TextBlock.ForegroundProperty, "Warn");
                         AutomationProperties.SetAutomationId(device, "AudioTrackAvailability:" + index);
                         device.ToolTip = track.DeviceId;
                         words.Children.Add(device);
+                        var warningLine = SubText("");
+                        warningLine.SetResourceReference(TextBlock.ForegroundProperty, "Warn");
+                        warningLine.Visibility = Visibility.Collapsed;
+                        AutomationProperties.SetAutomationId(warningLine, "AudioTrackWarning:" + index);
+                        words.Children.Add(warningLine);
+                        warningLines.Add((track, enabled, title, warningLine));
                         var label = new TextBox { Text = track.Label, MaxLength = 100, MinWidth = 80, Margin = new Thickness(0, 4, 10, 4) };
                         AutomationProperties.SetName(label, "Track label");
                         AutomationProperties.SetAutomationId(label, "AudioTrackLabel:" + index);
@@ -400,6 +448,7 @@ internal sealed partial class NativeSettingsView
                 UpdateMic();
             }
             UpdateSummary();
+            ShowWarnings(inventory: freshInventory);
         }
 
         void UpdateTrack(EndpointTrack track, Func<EndpointTrack, EndpointTrack> update, bool commit = true)
@@ -408,7 +457,7 @@ internal sealed partial class NativeSettingsView
             var index = draft.Tracks.FindIndex(t => EndpointAudio.SameDevice(t.Flow, t.DeviceId, track.Flow, track.DeviceId));
             if (index < 0) return;
             draft.Tracks[index] = update(draft.Tracks[index]);
-            if (commit) Edited(); else UpdateSummary();
+            if (commit) { Edited(); ShowWarnings(); } else UpdateSummary();
         }
 
         void AddPicker(Panel target, string[] labels, string id, Action<int> add, bool canAdd)
@@ -472,7 +521,7 @@ internal sealed partial class NativeSettingsView
                 {
                     offeredRestartGeneration = generation;
                     needsDecision = true;
-                    status.Text = "Not saved yet: this change restarts the running replay and discards what it holds. Apply it or discard the change.";
+                    status.Text = "Not saved yet. This will reset the current recording buffer. Apply it or discard the change.";
                     UpdateSummary();
                     return;
                 }
@@ -531,7 +580,7 @@ internal sealed partial class NativeSettingsView
                     AudioRoutingApplyResult.SavedWithoutRestart => "Routing saved without restarting replay.",
                     AudioRoutingApplyResult.Rejected => "Routing not saved. Previous preferences retained; draft kept.",
                     AudioRoutingApplyResult.StaleDraft => "Routing changed elsewhere. Reloaded current settings; apply your changes again.",
-                    AudioRoutingApplyResult.ConfirmationRequired => "Not saved yet: this change restarts the running replay and discards what it holds. Apply it or discard the change.",
+                    AudioRoutingApplyResult.ConfirmationRequired => "Not saved yet. This will reset the current recording buffer. Apply it or discard the change.",
                     AudioRoutingApplyResult.CompanionBusy => "Stop the active Discord recording before changing audio routing.",
                     AudioRoutingApplyResult.Restored => "New graph could not start. Previous audio routing restored; replay buffer restarted.",
                     AudioRoutingApplyResult.RestoredRecorderUnavailable => "Previous routing restored, but recording is not currently available.",
@@ -570,6 +619,7 @@ internal sealed partial class NativeSettingsView
                     }
                     else if (reload) ReloadSaved();
                     RefreshPresentation();
+                    ShowWarnings();
                 }
                 catch (Exception ex)
                 {
@@ -588,6 +638,11 @@ internal sealed partial class NativeSettingsView
         {
             if (Locked() || listing || enumerate == null) return;
             listing = true;
+            var projection = routeWarnings;
+            var revision = projection.Revision;
+            var saved = AudioRoutingPreferences.Read(settings).Copy();
+            bool CurrentListing() => projection == routeWarnings && revision == projection.Revision &&
+                saved.GraphEquivalent(AudioRoutingPreferences.Read(settings));
             // Direct edits stay live while Windows lists endpoints.
             if (direct) refresh.IsEnabled = false; else SetBusy(true);
             DeviceStatus("Listing Windows audio endpoints...");
@@ -601,6 +656,7 @@ internal sealed partial class NativeSettingsView
             catch (Exception ex)
             {
                 Log.Failure(DiagnosticCategory.Audio, "Listing native audio endpoints failed", ex);
+                if (CurrentListing()) projection.InventoryFailed();
                 endpoints = []; checkedDevices = false;
                 DeviceStatus("Could not list audio devices. Saved selections retained.");
             }
@@ -608,7 +664,7 @@ internal sealed partial class NativeSettingsView
             {
                 listing = false;
                 if (direct) refresh.IsEnabled = true; else SetBusy(false);
-                Render();
+                Render(checkedDevices && CurrentListing() ? endpoints : null);
             }
         }
 
@@ -629,8 +685,28 @@ internal sealed partial class NativeSettingsView
             }
         };
         levelTimer.Tick += (_, _) => { levelTimer.Stop(); Edited(); };
+        // A slow status read while Settings is on screen keeps the category mark current.
+        refreshAudioWarnings = reading => ShowWarnings(reading);
         Render();
         return panel;
+    }
+
+    private TextBlock? audioCategoryWarning;
+
+    private void ShowAudioCategoryWarning(bool warn)
+    {
+        if (!guideCategories.TryGetValue("audio", out var nav) || nav.Content is not DockPanel content) return;
+        if (audioCategoryWarning == null)
+        {
+            if (!warn) return;
+            audioCategoryWarning = Text("!", "Warn", 13, FontWeights.Bold);
+            audioCategoryWarning.VerticalAlignment = VerticalAlignment.Center;
+            AutomationProperties.SetAutomationId(audioCategoryWarning, "AudioCategoryWarning");
+            DockPanel.SetDock(audioCategoryWarning, Dock.Right);
+            content.Children.Insert(content.Children.Count - 1, audioCategoryWarning); // the title stays last to fill
+        }
+        audioCategoryWarning.Visibility = warn ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetName(nav, warn ? "Audio, needs attention" : "Audio");
     }
 
     private Button ActionButton(string label, string id)

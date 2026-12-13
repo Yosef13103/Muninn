@@ -189,6 +189,9 @@ public partial class App : Application
         };
         Host.QuitRequested += Quit;
         Host.Start(readOnlyPreview: webPreview || nativePreview);
+        if (!AppSettings.SaveDisabled && AppSettings.Current.LoadFailed)
+            Host.Notify("Settings could not be read",
+                "Recording is off and saving settings is paused for this session. Close and reopen to retry.", warning: true);
         SingleInstance.Listen(a => Dispatcher.BeginInvoke(() => HandleArgs(a)));
 
         if (webPreview)

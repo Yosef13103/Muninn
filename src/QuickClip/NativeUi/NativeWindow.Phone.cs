@@ -21,6 +21,7 @@ public partial class NativeWindow
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         Task? preparing = null;
+        var attempt = new PhonePreparationState(cancel.Token);
         try
         {
             await ShowInWindowOverlayAsync("Send to phone", 520, overlay =>
@@ -47,10 +48,15 @@ public partial class NativeWindow
                 }, null, "StandardButton", 32, "PhoneRevoke");
                 actions.Children.Add(close);
                 Button? start = null;
+                void SyncPreparationControls()
+                {
+                    overlay.Busy = attempt.Preparing;
+                    network.IsEnabled = consent.IsEnabled = attempt.CanConfigure;
+                    start!.IsEnabled = attempt.CanStart(network.SelectedIndex >= 0, consent.IsChecked == true);
+                }
                 async Task PrepareAsync(LanShareSession.Adapter adapter)
                 {
-                    overlay.Busy = true;
-                    start!.IsEnabled = network.IsEnabled = consent.IsEnabled = false;
+                    bool admitted = false;
                     try
                     {
                         await LanShareSession.PrepareAndAdmitAsync(ids.Length, images ?? [], async i =>
@@ -62,6 +68,7 @@ public partial class NativeWindow
                             submitted.Add(job.Id);
                             return await job.Completion.WaitAsync(cancel.Token);
                         }, selected => sessionTransfer = LanShareSession.Start(adapter, selected, true), cancel.Token);
+                        cancel.Token.ThrowIfCancellationRequested();
                         // QR content is confined to this overlay; never emit it in a log, toast or job.
                         using var generator = new QRCodeGenerator();
                         using var data = generator.CreateQrCode(sessionTransfer!.Address.AbsoluteUri, QRCodeGenerator.ECCLevel.M);
@@ -81,29 +88,48 @@ public partial class NativeWindow
                         };
                         status.Text = "Scan with your phone on the same network. Session expires in 10 min.";
                         timer.Start();
+                        admitted = true;
                     }
                     catch (OperationCanceledException) { status.Text = "Transfer cancelled."; }
                     catch (Exception)
                     {
                         // Exception strings from networking are intentionally not logged.
                         status.Text = "Could not prepare the selected media or open a local transfer. No external upload occurred.";
-                        if (sessionTransfer != null) { await sessionTransfer.DisposeAsync(); sessionTransfer = null; }
                     }
                     finally
                     {
-                        overlay.Busy = false;
-                        if (cancel.IsCancellationRequested) overlay.RequestDismiss(false);
+                        try
+                        {
+                            if (!admitted)
+                            {
+                                timer.Stop(); qr.Source = null; qr.Visibility = Visibility.Collapsed;
+                            }
+                            if (!admitted && sessionTransfer != null)
+                            {
+                                var abandoned = sessionTransfer;
+                                sessionTransfer = null;
+                                await abandoned.DisposeAsync();
+                            }
+                        }
+                        finally
+                        {
+                            attempt.Finish(admitted);
+                            SyncPreparationControls();
+                            if (cancel.IsCancellationRequested) overlay.RequestDismiss(false);
+                        }
                     }
                 }
                 start = Btn("Prepare and start", () =>
                 {
-                    if (network.SelectedIndex < 0 || consent.IsChecked != true || preparing != null) return;
-                    preparing = PrepareAsync(adapters[network.SelectedIndex]);
+                    int index = network.SelectedIndex;
+                    if (!attempt.TryStart(index >= 0, consent.IsChecked == true)) return;
+                    SyncPreparationControls();
+                    preparing = PrepareAsync(adapters[index]);
                 }, null, "PrimaryButton", 32, "PhoneStart");
-                start.IsEnabled = false;
-                network.SelectionChanged += (_, _) => start.IsEnabled = network.SelectedIndex >= 0 && consent.IsChecked == true && preparing == null;
-                consent.Checked += (_, _) => start.IsEnabled = network.SelectedIndex >= 0 && preparing == null;
-                consent.Unchecked += (_, _) => start.IsEnabled = false;
+                SyncPreparationControls();
+                network.SelectionChanged += (_, _) => SyncPreparationControls();
+                consent.Checked += (_, _) => SyncPreparationControls();
+                consent.Unchecked += (_, _) => SyncPreparationControls();
                 start.Margin = new Thickness(8, 0, 0, 0); actions.Children.Add(start);
                 overlay.FixedActions = actions; overlay.InitialFocus = network;
                 overlay.AllowOutsideDismiss = () => false;

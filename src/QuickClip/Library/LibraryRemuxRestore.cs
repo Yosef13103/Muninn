@@ -43,7 +43,7 @@ internal sealed partial class LibraryIndex
     private static bool RemuxRestoreAllowed(RemuxStored item,AppSettings settings)
     {
         return settings.EnableLibraryIndex && item.Current && item.RestoredOutput==null &&
-            SavedRecordingFolders.Paths.Equals(Path.ChangeExtension(item.Original.Path,".mp4"),item.Output.Path) &&
+            MediaRemux.IsSibling(item.Original.Path, item.Output.Path) &&
             LibraryFiles.Within(item.Original.Path,item.Root) &&
             ReplayStorageJournal.IsRecordedRetentionPath(item.Root,item.Retained.Path) &&
             SavedRecordingFolders.ContainsMedia(settings,item.Original.Path) && SavedRecordingFolders.ContainsMedia(settings,item.Output.Path) &&

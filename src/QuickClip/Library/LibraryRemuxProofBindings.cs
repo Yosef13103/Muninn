@@ -68,7 +68,7 @@ internal sealed partial class LibraryIndex
                 if (output.Stamp != new FileStamp(rows.GetInt64(12),rows.GetInt64(13),rows.GetInt64(14),ReadText(rows,15)) ||
                     receipt.Original != original || receipt.OriginalSha256 != rows.GetString(5) ||
                     receipt.StageSha256 != rows.GetString(8) ||
-                    !SavedRecordingFolders.Paths.Equals(output.Path, Path.ChangeExtension(original.Path, ".mp4")) ||
+                    !MediaRemux.IsSibling(original.Path, output.Path) ||
                     !LibraryFiles.Within(output.Path, root) ||
                     !ReplayStorageJournal.IsRecordedRetentionPath(root, retained.Path) ||
                     (physicalOutput.Path != output.Path && !ClipLibrary.IsRetainedReplayPath(physicalOutput.Path)))

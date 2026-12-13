@@ -86,7 +86,7 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
     // materialize the complete authorized snapshot again.
     internal async Task<(Guid RootId, LibraryScanResult Scan)> ReconcileRootAsync(
         string root, string[] exclusions, string[]? scopes, CancellationToken token,
-        Action<string, double?>? progress = null)
+        Action<string, double?>? progress = null, Action<string, LibraryScanResult>? scanned = null)
     {
         var index = _index.Value;
         progress?.Invoke("Waiting for library index", null);
@@ -101,17 +101,28 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
             Action<int, int>? report = progress == null ? null : (visited, indexed) =>
                 progress($"Indexing · {indexed:N0} clips found, {visited:N0} entries checked", null);
             scan = await index.ReconcileAsync(id, new(RelativeDirectory: scopes is { Length: > 0 } ? scopes[0] : null), token, report);
+            NoteRecordedRepairs(scan);
+            scanned?.Invoke(scopes is { Length: > 0 } ? Path.Combine(root, scopes[0]) : root, scan);
             if (scopes != null)
                 foreach (string scope in scopes.Skip(1))
                 {
                     await ReplayDiskAdmission.Current.WaitForBackgroundAsync(root, "library indexing", token).ConfigureAwait(false);
                     var next = await index.ReconcileAsync(id, new(RelativeDirectory: scope), token, report);
+                    NoteRecordedRepairs(next);
+                    scanned?.Invoke(Path.Combine(root, scope), next);
                     if (!next.Complete) scan = next;
                 }
         }
         finally { _scanGate.Release(); }
 
         return (id, scan);
+    }
+
+    // A scan can win the race with the save callback, which then changes
+    // nothing. Cached Gallery pages still have to see the recovered details.
+    private void NoteRecordedRepairs(LibraryScanResult scan)
+    {
+        if (scan.RecordedRepairs > 0) Interlocked.Increment(ref _organizationRevision);
     }
 
     internal async Task<List<ClipItem>> ReadIndexedClipsAsync(CancellationToken token, Guid? id = null,

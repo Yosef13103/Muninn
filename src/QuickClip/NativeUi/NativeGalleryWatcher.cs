@@ -9,9 +9,17 @@ namespace QuickClip.NativeUi;
 /// not an empty set. The owning caller serializes access.</summary>
 internal sealed class GalleryDiskChanges
 {
+    private const int MaxDirectories=16;
     private readonly HashSet<string> directories=new(StringComparer.OrdinalIgnoreCase);
     private bool full;
     internal bool Pending=>full||directories.Count!=0;
+    // Retry backlog stays with the scheduler. Never turn it into watcher overflow.
+    internal bool TryAddRetry(string directory)
+    {
+        if(full||directories.Count>=MaxDirectories)return false;
+        Add(directory);
+        return true;
+    }
     internal void Add(string? directory)
     {
         if(full)return;
@@ -19,7 +27,7 @@ internal sealed class GalleryDiskChanges
         if(directories.Any(parent=>LibraryFiles.Within(directory,parent)))return;
         directories.RemoveWhere(child=>LibraryFiles.Within(child,directory));
         directories.Add(directory);
-        if(directories.Count>16)Add(null);
+        if(directories.Count>MaxDirectories)Add(null);
     }
     internal void Merge(string[]? scopes)
     {

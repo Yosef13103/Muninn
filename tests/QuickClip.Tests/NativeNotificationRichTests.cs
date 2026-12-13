@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -37,7 +36,7 @@ public sealed class NativeNotificationRichTests
     }
 
     private static AppSettings Reload() =>
-        (AppSettings)typeof(AppSettings).GetMethod("Load", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, null)!;
+        AppSettings.Load(AppSettings.FilePath);
 
     private static void CopyFeedback(AppSettings to, AppSettings from)
     {

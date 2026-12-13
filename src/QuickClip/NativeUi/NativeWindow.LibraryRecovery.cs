@@ -77,6 +77,7 @@ public partial class NativeWindow
     private async Task TrashClipsAsync(string[] ids)
     {
         if(!RecoveryAvailable||ids.Length==0)return;
+        if(!NativeTrashSelection.CanConfirm(ids.Length)){Notify(NativeTrashSelection.LimitMessage);return;}
         if(AppSettings.Current.TrashRetentionDays==0){Notify("Recently Deleted is disabled. Enable retention in Settings.");return;}
         if(!await ConfirmLibraryOverlayAsync("Move to deleted",$"Move {ids.Length} selected clip(s) to Deleted? Original files remain retained and can be restored. This does not free disk space.","Move to deleted"))return;
         await RunGalleryRecoveryAsync("Moving clips",async ct=>{

@@ -124,6 +124,36 @@ public sealed class RecorderServiceSettingsTests
     }
 
     [Fact]
+    public async Task Fresh_window_does_not_show_an_expired_save_success()
+    {
+        const long saved = 100_000;
+        var activity = new ReplaySaveActivityTracker(() => saved);
+        var receipt = new ReplaySaveReceipt("fixture.mp4","Game",Guid.NewGuid(),30,
+            TimeSpan.FromSeconds(4.5),TimeSpan.FromSeconds(5),TimeSpan.Zero,TimeSpan.FromSeconds(4.5),1,1,null,[]);
+        await activity.RunAsync(30,() => Task.FromResult<(SavedClip,ReplaySaveReceipt)?>(
+            (new SavedClip("fixture.mp4","fixture",4),receipt)));
+        Assert.False(ReplaySaveFeedback.ShouldShow(activity.Current, saved - 1));
+        Assert.True(ReplaySaveFeedback.ShouldShow(activity.Current, saved));
+        Assert.True(ReplaySaveFeedback.ShouldShow(activity.Current, saved + 2999));
+        Assert.False(ReplaySaveFeedback.ShouldShow(activity.Current, saved + 3000));
+
+        // The recorder outlives the window and still holds the success when a new one opens.
+        Assert.Equal(ReplaySaveStage.Succeeded,activity.Current!.Stage);
+        Assert.False(ReplaySaveFeedback.ShouldShow(activity.Current, saved + 60_000));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Terminal_unsuccessful_feedback_also_expires(bool cancelled)
+    {
+        var ended = new ReplaySaveActivity(1, cancelled ? ReplaySaveStage.Cancelled : ReplaySaveStage.Failed, 30, null, 11_000);
+        Assert.True(ReplaySaveFeedback.ShouldShow(ended, 12_000));
+        Assert.False(ReplaySaveFeedback.ShouldShow(ended, 14_000));
+        Assert.False(ReplaySaveFeedback.ShouldShow(new(2, ReplaySaveStage.Saving, 30, null), 12_000));
+    }
+
+    [Fact]
     public void Ordinary_save_reports_filling_and_errors_before_admission()
     {
         var filling = new RecorderState(true, null, "", [], []) { Mode = RecordingMode.GameTriggered };

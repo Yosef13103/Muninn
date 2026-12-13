@@ -338,7 +338,7 @@ public partial class NativeWindow
         var stack=new SemanticStack();
         var grid=new System.Windows.Controls.Primitives.UniformGrid{Columns=3};
         stack.Children.Add(grid);root.Children.Add(new ScrollViewer{Content=stack,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
-        var groups=new[]{("Library",new[]{("Ctrl+K","Focus search"),("Ctrl+A","Select visible page"),("F2","Rename selected clip"),("Esc","Clear selection")}),("Watch and editor",new[]{("Space","Play / pause"),("Left / Right","Step one frame"),("Shift + Left / Right","Seek one second"),("Ctrl + Left / Right","Seek five seconds"),("Home / End","Go to start / end"),("I / O","Set in / out of the selected part"),("Shift + I / O","Go to in / out"),("L","Loop the selected part"),("M","Mute preview"),("+ / - / 0","Zoom timeline in / out / fit"),("R","Add a part"),("1 to 9","Select part"),("[ / ]","Previous / next clip"),("E","Quick edit from Watch"),("Ctrl+Z / Ctrl+Y","Undo / redo edit"),("Ctrl+E","Export as new clip"),("Ctrl+S","Replace original (asks first)"),("Ctrl+.","Toggle inspector"),("Ctrl+Tab","Switch Quick edit / Advanced"),("F2","Edit clip details"),("F","Toggle fullscreen"),("Ctrl+0","Reset video viewport"),("F11","Toggle fullscreen"),("Esc","Exit fullscreen / return to library")}),("Timeline",new[]{("Drag","Scrub with live video"),("Drag a range edge","Trim the part"),("Shift + drag","Move the selected part"),("Ctrl + drag / Shift + wheel","Pan the timeline"),("Ctrl + wheel","Zoom around pointer"),("Esc","Cancel the active gesture")})};
+        var groups=new[]{("Library",new[]{("Ctrl+K","Focus search"),("Ctrl+A","Select loaded clips"),("F2","Rename selected clip"),("Esc","Clear selection")}),("Watch and editor",new[]{("Space","Play / pause"),("Left / Right","Step one frame"),("Shift + Left / Right","Seek one second"),("Ctrl + Left / Right","Seek five seconds"),("Home / End","Go to start / end"),("I / O","Set in / out of the selected part"),("Shift + I / O","Go to in / out"),("L","Loop the selected part"),("M","Mute preview"),("+ / - / 0","Zoom timeline in / out / fit"),("R","Add a part"),("1 to 9","Select part"),("[ / ]","Previous / next clip"),("E","Quick edit from Watch"),("Ctrl+Z / Ctrl+Y","Undo / redo edit"),("Ctrl+E","Export as new clip"),("Ctrl+S","Replace original (asks first)"),("Ctrl+.","Toggle inspector"),("Ctrl+Tab","Switch Quick edit / Advanced"),("F2","Edit clip details"),("F","Toggle fullscreen"),("Ctrl+0","Reset video viewport"),("F11","Toggle fullscreen"),("Esc","Exit fullscreen / return to library")}),("Timeline",new[]{("Drag","Scrub with live video"),("Drag a range edge","Trim the part"),("Shift + drag","Move the selected part"),("Ctrl + drag / Shift + wheel","Pan the timeline"),("Ctrl + wheel","Zoom around pointer"),("Esc","Cancel the active gesture")})};
         void Filter()
         {
             grid.Children.Clear();int count=0;string query=search.Text.Trim();
@@ -547,21 +547,40 @@ public partial class NativeWindow
         overlay.AllowOutsideDismiss=()=>confirming==null;
         string lastJobStates="";
         var recoveryButtons=new List<Button>();
+        var replacementButtons=new List<Button>();
+        EditorReplacement.Retained[] replacementSnapshot=[];
+        int replacementPage=0;
+        var replacementRows=new StackPanel();
+        var pager=new WrapPanel{Visibility=Visibility.Collapsed};
+        Action<int>? turnReplacementPage=null;
+        var previousPage=Btn("Previous",()=>turnReplacementPage?.Invoke(-1),null,"GhostButton",28,"RecoveryPrevious");
+        var nextPage=Btn("Next",()=>turnReplacementPage?.Invoke(1),null,"GhostButton",28,"RecoveryNext");
+        var pageLabel=T("",12,"Fg2");
+        Auto(pageLabel,"ReplacementRecoveryPageStatus","Replacement page");
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(pageLabel,System.Windows.Automation.AutomationLiveSetting.Polite);
+        Append(pager,previousPage);Append(pager,pageLabel,6);Append(pager,nextPage,6);
+        bool canPageBack=false,canPageForward=false;
         var renderedJobs=new Dictionary<Guid,(Border Card,TextBlock Status,ProgressBar? Bar,Button? Retry,string Shape)>();
         var noJobs=T("No media jobs.",13,"Fg2");
         var retainedStatus=T("",12,"Fg2");
         retainedStatus.TextWrapping=TextWrapping.Wrap;
         var retainedContent=new StackPanel();
         retainedContent.Children.Add(retainedStatus);
+        retainedContent.Children.Add(pager);
         retainedContent.Children.Add(retainedRows);
-        retainedTab.Content=new ScrollViewer{Content=retainedContent,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        retainedContent.Children.Add(replacementRows);
+        var retainedScroll=new ScrollViewer{Content=retainedContent,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        retainedTab.Content=retainedScroll;
         bool MutationBlocksActions() => libraryMutation || session.MutationActive;
         bool CanRestore() => !ended&&!inventoryBusy&&!overlay.Busy&&activeClip==null&&!MutationBlocksActions()&&!MediaJobs.Current.Busy;
         void SetBusy(bool busy){overlay.Busy=busy;close.IsEnabled=!busy;}
         void UpdateRecoveryAvailability()
         {
             bool canRestore=CanRestore()&&confirming==null;
-            foreach (var button in recoveryButtons) button.IsEnabled=canRestore;
+            foreach (var button in recoveryButtons.Concat(replacementButtons)) button.IsEnabled=canRestore;
+            bool canPage=!ended&&!inventoryBusy&&!overlay.Busy&&confirming==null;
+            previousPage.IsEnabled=canPage&&canPageBack;
+            nextPage.IsEnabled=canPage&&canPageForward;
             if(recheck!=null)recheck.IsEnabled=canRestore;
             retainedStatus.Text=MutationBlocksActions()?"Recovery is available after the library operation finishes.":
                 inventoryBusy?"Checking retained originals…":"";
@@ -713,6 +732,62 @@ public partial class NativeWindow
             }
             UpdateRecoveryAvailability();
         }
+        void TurnReplacementPage(int delta)
+        {
+            if(ended||inventoryBusy||overlay.Busy||confirming!=null)return;
+            bool fromPrevious=previousPage.IsKeyboardFocused,fromNext=nextPage.IsKeyboardFocused;
+            replacementPage+=delta;
+            RenderReplacementPage();
+            retainedScroll.ScrollToTop();
+            if(fromPrevious&&!previousPage.IsEnabled)nextPage.Focus();
+            else if(fromNext&&!nextPage.IsEnabled)previousPage.Focus();
+        }
+        void RenderReplacementPage()
+        {
+            var page=ReplacementRecoveryPage.Slice(replacementSnapshot,replacementPage);
+            replacementPage=page.Index;
+            canPageBack=page.Index>0;
+            canPageForward=page.Index+1<page.Pages;
+            bool pagerHadFocus=pager.IsKeyboardFocusWithin;
+            pager.Visibility=page.Pages>1?Visibility.Visible:Visibility.Collapsed;
+            pageLabel.Text=$"Replacements: page {page.Index+1} of {page.Pages}";
+            replacementRows.Children.Clear();replacementButtons.Clear();
+            foreach(var item in page.Rows)AddReplacementRow(item);
+            UpdateRecoveryAvailability();
+            if(pagerHadFocus&&page.Pages==1)close.Focus();
+        }
+        void AddReplacementRow(EditorReplacement.Retained item)
+        {
+            var row=new SemanticStack{Margin=new Thickness(4,5,4,5)};Auto(row,"Retained"+item.Id,item.Name+" — "+item.State);row.Children.Add(T(item.Name,14,"Fg1",true));
+            var details=H();details.Children.Add(T($"{item.State} · {Bytes(item.RetainedBytes)} retained",12,item.State=="needsAttention"?"Warn":"Fg2"));
+            if(item.CanUndo)
+            {
+                var confirmation=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,8,0,0)};
+                var question=T("Restore the verified original? The edited version remains retained for recovery.",13,"Fg1");question.TextWrapping=TextWrapping.Wrap;confirmation.Children.Add(question);
+                var actions=new WrapPanel{Margin=new Thickness(0,6,0,0)};confirmation.Children.Add(actions);
+                Button? undo=null;
+                void CancelConfirmation(){confirming=null;confirmation.Visibility=Visibility.Collapsed;UpdateRecoveryAvailability();if(undo?.Focus()!=true)close.Focus();}
+                var cancel=Btn("Cancel",CancelConfirmation,null,"GhostButton",28,"CancelUndoReplacement"+item.Id);actions.Children.Add(cancel);
+                var accept=Btn("Restore original",async()=>
+                {
+                    if(confirming!=item.Id||!CanRestore()){feedback.Text="Wait for active media jobs.";return;}
+                    SetBusy(true);confirmation.IsEnabled=false;
+                    try{await session.UndoReplacementAsync(item.Id,viewToken);feedback.Text="Undo queued.";UpdateJobs();}
+                    catch(OperationCanceledException){}
+                    catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Native Undo submission rejected",ex);feedback.Text="Undo unavailable; no unverified file will be moved.";}
+                    finally{SetBusy(false);confirmation.IsEnabled=true;CancelConfirmation();await UpdateInventoryAsync();}
+                },null,"PrimaryButton",28,"ConfirmUndoReplacement"+item.Id);Append(actions,accept,6);
+                undo=Btn("Undo replacement",()=>
+                {
+                    if(confirming!=null||!CanRestore()){feedback.Text="Close the active clip and finish jobs before restoring.";return;}
+                    confirming=item.Id;undo!.IsEnabled=false;confirmation.Visibility=Visibility.Visible;cancel.Focus();UpdateRecoveryAvailability();
+                },null,"GhostButton",28,"UndoReplacement"+item.Id);
+                replacementButtons.Add(undo);
+                System.Windows.Automation.AutomationProperties.SetHelpText(undo,"Restore only a verified retained original; close any active clip and finish media jobs first.");
+                Append(details,undo,8);row.Children.Add(details);row.Children.Add(confirmation);
+            }
+            if(!row.Children.Contains(details))row.Children.Add(details);var card=Surface("Raised",8);card.Padding=new Thickness(8);card.Margin=new Thickness(0,0,0,6);card.Child=row;replacementRows.Children.Add(card);
+        }
         async Task UpdateInventoryAsync(bool recover=false)
         {
             if(ended||inventoryBusy||confirming!=null||overlay.Busy||MutationBlocksActions()||MediaJobs.Current.Busy)return;
@@ -731,6 +806,7 @@ public partial class NativeWindow
                 var remuxItems=QuickClip.Library.PersonalLibrary.Enabled?await session.RemuxInventoryAsync(viewToken):[];
                 if(ended)return;
                 if(MutationBlocksActions()||MediaJobs.Current.Busy){inventoryDirty=true;return;}
+                bool hadRowFocus=retainedRows.IsKeyboardFocusWithin||replacementRows.IsKeyboardFocusWithin;
                 retainedRows.Children.Clear();
                 recoveryButtons.Clear();
                 retainedTab.Header=$"Retained originals  {items.Length+remuxItems.Length}";
@@ -768,43 +844,15 @@ public partial class NativeWindow
                     }
                     var card=Surface("Raised",8);card.Padding=new Thickness(8);card.Margin=new Thickness(0,0,0,6);card.Child=row;retainedRows.Children.Add(card);
                 }
-                foreach(var item in items)
-                {
-                    var row=new SemanticStack{Margin=new Thickness(4,5,4,5)};Auto(row,"Retained"+item.Id,item.Name+" — "+item.State);row.Children.Add(T(item.Name,14,"Fg1",true));
-                    var details=H();details.Children.Add(T($"{item.State} · {Bytes(item.RetainedBytes)} retained",12,item.State=="needsAttention"?"Warn":"Fg2"));
-                    if(item.CanUndo)
-                    {
-                        var confirmation=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,8,0,0)};
-                        var question=T("Restore the verified original? The edited version remains retained for recovery.",13,"Fg1");question.TextWrapping=TextWrapping.Wrap;confirmation.Children.Add(question);
-                        var actions=new WrapPanel{Margin=new Thickness(0,6,0,0)};confirmation.Children.Add(actions);
-                        Button? undo=null;
-                        void CancelConfirmation(){confirming=null;confirmation.Visibility=Visibility.Collapsed;UpdateRecoveryAvailability();if(undo?.Focus()!=true)close.Focus();}
-                        var cancel=Btn("Cancel",CancelConfirmation,null,"GhostButton",28,"CancelUndoReplacement"+item.Id);actions.Children.Add(cancel);
-                        var accept=Btn("Restore original",async()=>
-                        {
-                            if(confirming!=item.Id||!CanRestore()){feedback.Text="Wait for active media jobs.";return;}
-                            SetBusy(true);confirmation.IsEnabled=false;
-                            try{await session.UndoReplacementAsync(item.Id,viewToken);feedback.Text="Undo queued.";UpdateJobs();}
-                            catch(OperationCanceledException){}
-                            catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Native Undo submission rejected",ex);feedback.Text="Undo unavailable; no unverified file will be moved.";}
-                            finally{SetBusy(false);confirmation.IsEnabled=true;CancelConfirmation();await UpdateInventoryAsync();}
-                        },null,"PrimaryButton",28,"ConfirmUndoReplacement"+item.Id);Append(actions,accept,6);
-                        undo=Btn("Undo replacement",()=>
-                        {
-                            if(confirming!=null||!CanRestore()){feedback.Text="Close the active clip and finish jobs before restoring.";return;}
-                            confirming=item.Id;undo!.IsEnabled=false;confirmation.Visibility=Visibility.Visible;cancel.Focus();UpdateRecoveryAvailability();
-                        },null,"GhostButton",28,"UndoReplacement"+item.Id);
-                        recoveryButtons.Add(undo);
-                        System.Windows.Automation.AutomationProperties.SetHelpText(undo,"Restore only a verified retained original; close any active clip and finish media jobs first.");
-                        Append(details,undo,8);row.Children.Add(details);row.Children.Add(confirmation);
-                    }
-                    if(!row.Children.Contains(details))row.Children.Add(details);var card=Surface("Raised",8);card.Padding=new Thickness(8);card.Margin=new Thickness(0,0,0,6);card.Child=row;retainedRows.Children.Add(card);
-                }
+                replacementSnapshot=items;
+                RenderReplacementPage();
+                if(hadRowFocus)close.Focus();
             }
             catch(OperationCanceledException){}
             catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Native recovery inventory unavailable",ex);feedback.Text="Recovery inventory unavailable; files retained.";}
             finally{inventoryBusy=false;if(recover)SetBusy(false);UpdateRecoveryAvailability();}
         }
+        turnReplacementPage=TurnReplacementPage;
         clear=Btn("Clear completed",()=>
         {
             if(ended||overlay.Busy)return;

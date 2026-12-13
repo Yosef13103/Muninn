@@ -54,10 +54,10 @@ internal sealed partial class LibraryIndex
         var hash = row.GetString(4); var outputHash = row.GetString(7);
         Guid? proofId = row.IsDBNull(8) ? null : Guid.ParseExact(row.GetString(8),"N");
         string? proofJson = ReadText(row,9);
-        if (row.Read() || output != source || !SavedRecordingFolders.Paths.Equals(Path.ChangeExtension(original.Path,".mp4"),source.Path) ||
+        if (row.Read() || output != source || !MediaRemux.IsSibling(original.Path, source.Path) ||
             !ReplayStorageJournal.IsRecordedRetentionPath(root.Directory,retained.Path))
             throw new LibraryConflictException("The live remux receipt cannot be verified.");
-        string nextOriginal = Path.ChangeExtension(destination,".mkv");
+        string nextOriginal = Path.Combine(Path.GetDirectoryName(destination)!, Path.GetFileName(original.Path));
         var scope=CaptureGalleryReadScope() ?? GalleryReadScope.ForSettings(settings,()=>settings);
         scope.RequireCurrent();
         if (!scope.AllowsPublic(root.Directory,original.Path) || !scope.AllowsDependency(retained.Path) ||

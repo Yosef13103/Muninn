@@ -126,9 +126,11 @@ internal static class CaptureSourcePolicy
         fallback == AutomaticObsFallback.GameWindow && windowAvailable;
 
     internal static string AutomaticSourceNote(bool windowOptionsAvailable) =>
-        "Automatic records the exact game window with Windows Graphics Capture first (WGC, Windows border), then authorized OBS game capture of the same window, then an individually allowed display (DXGI). " +
-        "Whole-display capture includes other visible content. You can restrict or disable fallback." +
-        (windowOptionsAvailable ? "" : " Game-window WGC is unavailable on this Windows build.");
+        (windowOptionsAvailable
+            ? "With fallback enabled, Automatic tries the exact game window with Windows Graphics Capture (WGC, Windows border) before OBS game capture. "
+            : "Game-window WGC is unavailable on this Windows build. Automatic starts with OBS game capture. ") +
+        "Stay off uses OBS alone. An individually allowed display (DXGI) is tried only when the Automatic fallback permits it. " +
+        "Whole-display capture includes other visible content.";
 
     // The first fallback step Automatic may take after a definite OBS refusal. For an
     // unsaved choice (null) on a build with game-window WGC that is GameWindow, and a

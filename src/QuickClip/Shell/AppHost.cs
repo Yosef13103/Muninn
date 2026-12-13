@@ -34,9 +34,8 @@ internal sealed class AppHost : IDisposable
     private Task _autoRemuxTail=Task.CompletedTask;
     private Task _combinedCleanupTail=Task.CompletedTask;
     private readonly CancellationTokenSource _autoRemuxStop=new();
-    private readonly AutomaticRemuxQueue<(ReplaySaveReceipt Receipt, long Queued)> _autoRemuxQueue = new();
+    private readonly AutomaticRemuxScheduler _autoRemux = new();
     private DispatcherTimer? _autoRemuxTimer;
-    private AutomaticRemuxAttempt? _autoRemuxAttempt;
     private bool _recorderCommandsClosing;
     private bool _sourceBalloonShown;
     private long? _activityBalloonId;
@@ -300,9 +299,9 @@ internal sealed class AppHost : IDisposable
     private void QueueAutomaticRemux(ReplaySaveReceipt receipt)
     {
         _dispatcher.VerifyAccess();
-        if (!_autoRemuxQueue.TryEnqueue((receipt, System.Diagnostics.Stopwatch.GetTimestamp()), _autoRemuxAttempt != null))
+        if (!_autoRemux.TryEnqueue(receipt, System.Diagnostics.Stopwatch.GetTimestamp()))
         {
-            NotifySource("MKV retained", "Automatic MP4 conversion is busy. Remux the clip from Gallery.");
+            NotifySource("MKV retained", "Automatic MP4 conversion could not be queued. The original is available in Gallery.");
             return;
         }
         _autoRemuxTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(250),
@@ -314,13 +313,13 @@ internal sealed class AppHost : IDisposable
     {
         var recorder = Recorder.Instance;
         bool allowed = RecorderCommandsAllowed;
-        if (_autoRemuxAttempt is { } active)
+        if (_autoRemux.Active is { } active)
         {
             if (!allowed || !recorder.TryWithAutomaticRemuxIdle(active.Idle, _ => true))
-                active.Interrupt();
+                active.Interrupt(recorderBusy: allowed);
             return;
         }
-        if (_autoRemuxQueue.Count == 0)
+        if (_autoRemux.Count == 0)
         {
             _autoRemuxTimer?.Stop();
             return;
@@ -328,47 +327,44 @@ internal sealed class AppHost : IDisposable
         (long Capture, long Save)? idle = null;
         if (allowed)
             recorder.TryWithAutomaticRemuxIdle(null, observed => { idle = observed; return true; });
-        if (!_autoRemuxQueue.TryTake(idle, out var queued) || idle is not { } stamp) return;
-        var attempt = new AutomaticRemuxAttempt(stamp);
-        _autoRemuxAttempt = attempt;
-        _autoRemuxTail = RunAutomaticRemuxAsync(recorder, queued.Receipt, queued.Queued, attempt);
+        if (_autoRemux.TryStart(idle, out var queued) is { } attempt)
+            _autoRemuxTail = RunAutomaticRemuxAsync(recorder, queued.Receipt, queued.Queued, attempt);
     }
 
     private async Task RunAutomaticRemuxAsync(Recorder recorder, ReplaySaveReceipt receipt,
         long queued, AutomaticRemuxAttempt attempt)
     {
         var token = attempt.Token;
+        bool retry = false;
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
             var result = await Task.Run(async () =>
             {
-                if (!recorder.TryWithAutomaticRemuxIdle(attempt.Idle, _ => true))
-                    throw new Library.LibraryConflictException("Recorder became busy. The MKV remains available in Gallery.");
+                attempt.RequireAdmission(recorder.TryWithAutomaticRemuxIdle(attempt.Idle, _ => true));
                 token.ThrowIfCancellationRequested();
                 return await Library.PersonalLibrary.Current.RemuxFreshRecordingAsync(receipt, token,
-                    beginAutomaticCommit: () =>
-                    {
-                        if (!recorder.TryWithAutomaticRemuxIdle(attempt.Idle, _ => attempt.TryBeginCommit()))
-                            throw new Library.LibraryConflictException(
-                                "The recorder became busy before MP4 replacement. The MKV is still available in Gallery.");
-                    }).ConfigureAwait(false);
+                    beginAutomaticCommit: () => attempt.RequireAdmission(
+                        recorder.TryWithAutomaticRemuxIdle(attempt.Idle, _ => attempt.TryBeginCommit())))
+                    .ConfigureAwait(false);
             }, token);
+            retry = attempt.ShouldRetry(result);
             if (AppSettings.Current.RecordingDiagnostics)
                 Log.Event(DiagnosticCategory.Library, FormattableString.Invariant(
                     $"Automatic remux: queue {System.Diagnostics.Stopwatch.GetElapsedTime(queued, started).TotalMilliseconds:F0} ms, processing {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms."));
             if (result?.IndexChanged == true && _window != null &&
                 Application.Current.MainWindow is NativeUi.NativeWindow native)
                 native.QueueRecordedLibraryPublication(result.Output ?? result.Source);
-            if (attempt.WasInterrupted && result is { RecoveryPending: false, Status:
-                Library.LibraryIndex.RemuxStatus.Cancelled or Library.LibraryIndex.RemuxStatus.NotStarted })
-                NotifyAutomaticRemuxInterrupted();
-            else if (result?.Error is { } error && !_recorderCommandsClosing)
+            if (!retry && result?.Error is { } error && !_recorderCommandsClosing)
                 NotifySource("MP4 conversion needs attention", error);
+        }
+        catch (AutomaticRemuxDeferredException)
+        {
+            retry = attempt.RecorderBusy;
         }
         catch (OperationCanceledException) when (attempt.WasInterrupted && token.IsCancellationRequested)
         {
-            NotifyAutomaticRemuxInterrupted();
+            retry = attempt.RecorderBusy;
         }
         catch (Library.LibraryConflictException ex)
         {
@@ -384,21 +380,14 @@ internal sealed class AppHost : IDisposable
         {
             try { await attempt.DisposeAsync(); }
             catch (Exception ex) { Log.Failure(DiagnosticCategory.Library, "Automatic remux cancellation failed", ex); }
-            _autoRemuxAttempt = null;
+            _autoRemux.Finish(retry && RecorderCommandsAllowed);
         }
-    }
-
-    private void NotifyAutomaticRemuxInterrupted()
-    {
-        if (_window != null && !_recorderCommandsClosing)
-            NotifySource("MKV retained", "The recorder became busy before MP4 conversion finished. Remux the clip from Gallery.");
     }
 
     private void StopAutomaticRemux()
     {
         _autoRemuxTimer?.Stop();
-        _autoRemuxQueue.Clear();
-        _autoRemuxAttempt?.Interrupt();
+        _autoRemux.Stop();
     }
 
     private void OnRecorderState(RecorderState state) => _dispatcher.BeginInvoke(() =>

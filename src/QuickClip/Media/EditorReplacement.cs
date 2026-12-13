@@ -142,7 +142,8 @@ internal sealed class EditorReplacement(string journal)
                 AccountingSources=new MediaSource?[]{backupStamp is {} b?new(r.Backup,b):null,
                     parkedStamp is {} p?new(r.Parked,p):null}.OfType<MediaSource>().ToArray()
             };
-        }).Where(r=>r.RetainedBytes>0 || r.State=="needsAttention").OrderByDescending(r=>r.State=="needsAttention").ThenByDescending(r=>r.CanUndo).ToArray();
+        }).Where(r=>r.RetainedBytes>0 || r.State is "needsAttention" or "indexPending")
+            .OrderByDescending(r=>r.State=="needsAttention").ThenByDescending(r=>r.State=="indexPending").ThenByDescending(r=>r.CanUndo).ToArray();
     }
 
     internal async Task ReconcileIndexAsync(Receipt r, Func<string,FileStamp?,CancellationToken,Task> sync, CancellationToken ct)

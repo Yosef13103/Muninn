@@ -195,6 +195,8 @@ namespace qc
         ~Engine();
         static int DisplayAdapterIndex(const wchar_t* device);
         bool Start(std::string& error, bool& windowUnavailable);
+        // The API writer closes capture before draining saves and destroying the graph.
+        void RequestStop();
         /// Desktop records everything but `desktopExclude`'s process tree (nothing when that is 0) plus the trees of
         /// `desktopInclude`, less the sound of `desktopSubtract`'s trees (some of the Chat and Music processes), taken
         /// out sample for sample. Chat and Music record their processes' trees.
@@ -271,6 +273,9 @@ namespace qc
         VoiceTap& Voice() { return voiceTap_; }
 
         struct Shared;
+#ifdef QC_REPLAY_STOP_FIXTURE
+        std::shared_ptr<Shared> ReplayStopState() const { return shared_; }
+#endif
 
     private:
         void AudioLoop();
@@ -339,5 +344,5 @@ namespace qc
 
     int EnumOutputs(QcOutput* outputs, int max);
     int EnumMicrophones(QcAudioDevice* devices, int max);
-    void EnumAudioEndpoints(QcEndpointCallback callback);
+    bool EnumAudioEndpoints(QcEndpointCallback callback);
 }

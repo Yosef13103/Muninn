@@ -13,7 +13,8 @@ internal sealed partial class LibraryIndex
         ReplaySegmentCatalog catalog, Func<AppSettings> settings, CancellationToken token, Action? beforeCommit = null,
         MediaJobContext? publication = null, Action? beginAutomaticCommit = null)
     {
-        var scope = CaptureGalleryReadScope() ?? GalleryReadScope.ForSettings(settings(), settings);
+        var configured = GalleryReadScope.ForSettings(settings(), settings);
+        var scope = CaptureGalleryReadScope() ?? configured;
         scope.RequireCurrent();
         if (!scope.AllowsPublic(item.Media.Source.Path) || !scope.AllowsPublic(item.Media.Destination) ||
             (item.Proof is { } admitted && !scope.AllowsDependency(admitted.Packets.Proof.Path) &&
@@ -32,14 +33,14 @@ internal sealed partial class LibraryIndex
         {
             var source = item.Media.Source;
             string destination = item.Media.Destination;
-            if (stage.Candidate != item.Media || !SavedRecordingFolders.Paths.Equals(destination, Path.ChangeExtension(source.Path, ".mp4")))
+            if (stage.Candidate != item.Media || !MediaRemux.IsSibling(source.Path, destination))
                 throw new LibraryConflictException("The verified remux receipt does not match this clip.");
             using var ownership = MediaOwnership.Current.TryReserveVisibility([source, new(destination, default)], [item.ClipId])
                 ?? throw new LibraryConflictException("The clip or destination is in use.");
             using var db = _database.Open();
             using var tx = db.BeginTransaction(deferred: false);
             journal.Recover(db, tx, scope);
-            var root = RequireRemuxRow(db, tx, item.ClipId, item.Revision, source, catalog, settings(), item.Proof);
+            var root = RequireRemuxPlan(db, tx, item, catalog, configured);
             source.Verify();
             string id = Id(item.ClipId);
             var details=ReadRemuxDetails(db,tx,id,source.Path);
@@ -82,7 +83,8 @@ internal sealed partial class LibraryIndex
                 transfer = finished;
                 cancellation.ThrowIfCancellationRequested();
                 using var proofAdmission = catalog.ReserveRemuxAdmission();
-                RequireRemuxRow(db, tx, item.ClipId, item.Revision, source, catalog, settings(), item.Proof);
+                scope.RequireCurrent();
+                RequireRemuxPlan(db, tx, item, catalog, configured);
                 using var proofRead = proofReceipt?.Proof.OpenVerified();
                 if (proofReceipt != null && LibraryFiles.HashMedia(proofRead!, cancellation) != proofReceipt.ProofSha256)
                     throw new LibraryConflictException("The verified replay proof changed.");
@@ -136,6 +138,7 @@ internal sealed partial class LibraryIndex
                     throw new LibraryConflictException("Media placement changed before remux commit.");
                 // If the folder was removed or excluded during the transfer,
                 // roll back even after successful physical placement.
+                scope.RequireCurrent();
                 var currentSettings = settings();
                 if (!currentSettings.EnableLibraryIndex || !SavedRecordingFolders.ContainsMedia(currentSettings, source.Path) ||
                     !SavedRecordingFolders.ContainsMedia(currentSettings, destination))

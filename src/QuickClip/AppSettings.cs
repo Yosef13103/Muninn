@@ -72,7 +72,7 @@ internal sealed class AppSettings
         get => _recordingEnabled;
         set
         {
-            if (_recordingEnabled == value) return;
+            if (_recordingEnabled == value || (value && LoadFailed)) return;
             _recordingEnabled = value;
             if (!value) Interlocked.Increment(ref _recordingDisableRevision);
         }
@@ -322,6 +322,9 @@ internal sealed class AppSettings
 
     /// <summary>Read from an existing settings file (QuickClip has run here before).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool LoadedFromFile { get; private set; }                   // "stable" or "nightly"; unset = the kind of build this is
+    internal bool LoadFailed { get; private set; }
+    private string? _settingsFilePath;
+    private bool _createSettingsFile;
 
     public string? EncoderCacheKey { get; set; }
     public List<string>? EncoderCache { get; set; }
@@ -334,29 +337,35 @@ internal sealed class AppSettings
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() },
     };
 
-    private static readonly Lazy<AppSettings> Settings = new(Load);
+    private static readonly Lazy<AppSettings> Settings = new(() => Load(FilePath));
     public static AppSettings Current => Settings.Value;
 
-    private static AppSettings Load()
+    internal static AppSettings Load(string filePath)
     {
+        string? json = null;
         try
         {
-            if (File.Exists(FilePath) && Parse(File.ReadAllText(FilePath)) is { } loaded)
-            {
-                loaded.LoadedFromFile = true;
-                return loaded;
-            }
+            json = File.ReadAllText(filePath, new System.Text.UTF8Encoding(false, true));
+            var loaded = Parse(json);
+            loaded.LoadedFromFile = true;
+            loaded._settingsFilePath = filePath;
+            return loaded;
+        }
+        catch (Exception ex) when (json is null && (ex is FileNotFoundException or DirectoryNotFoundException))
+        {
+            return new AppSettings { _settingsFilePath = filePath, _createSettingsFile = true };
         }
         catch (Exception ex)
         {
             Log.Essential(DiagnosticCategory.Settings, "Could not read settings", ex);
+            return new AppSettings { _settingsFilePath = filePath, LoadFailed = true, RecordingEnabled = false };
         }
-        return new AppSettings();
     }
 
     internal static AppSettings Parse(string json)
     {
-        var settings = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? new AppSettings();
+        var settings = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions)
+            ?? throw new JsonException("Settings must contain a JSON object.");
         settings.NativeSettingsScale = (settings.NativeSettingsScale ?? new InterfaceScale(100,100)).Normalize();
         settings.Camera = (settings.Camera ?? new()).Normalized();
         settings.ClipOverlay = (settings.ClipOverlay ?? new()).Migrate();
@@ -497,6 +506,7 @@ internal sealed class AppSettings
 
     internal bool TrySave(bool? recordingEnabled = null, CameraOptions? camera = null, AudioRoutingPreferences? audioRouting = null, RecordingEncoderPreferences? encoder = null, bool? recordingDiagnostics = null, Shell.RecordingStartupPreferences? startup = null, bool? desktopCaptureEnabled = null, RecordingQualityPreferences? recommendedQuality = null, AutomaticObsFallback? automaticObsFallback = null, string? persistentDesktopDisplay = null)
     {
+        if (LoadFailed) return false;
         if (SaveDisabled)
         {
             if (recordingEnabled is { } inMemory) RecordingEnabled = inMemory;
@@ -514,10 +524,11 @@ internal sealed class AppSettings
         string? staged = null;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+            string filePath = _settingsFilePath ?? FilePath;
+            Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
             lock (JsonOptions)
             {
-                staged = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                staged = filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 var snapshot = recordingEnabled.HasValue || camera != null || audioRouting != null || encoder != null || recordingDiagnostics.HasValue || startup != null || desktopCaptureEnabled.HasValue || recommendedQuality != null || automaticObsFallback.HasValue || persistentDesktopDisplay != null ? (AppSettings)MemberwiseClone() : this;
                 if (recordingEnabled is { } enabled) snapshot.RecordingEnabled = enabled;
                 if (desktopCaptureEnabled is { } desktop) snapshot.DesktopCaptureEnabled = desktop;
@@ -530,7 +541,9 @@ internal sealed class AppSettings
                 recommendedQuality?.Write(snapshot);
                 if (automaticObsFallback is { } fallback) snapshot.AutomaticObsFallback = fallback;
                 File.WriteAllText(staged, snapshot.ToJson());
-                File.Move(staged, FilePath, overwrite: true);
+                // First-run defaults must not replace a profile that appeared after loading.
+                File.Move(staged, filePath, overwrite: !_createSettingsFile);
+                _createSettingsFile = false;
                 staged = null;
                 if (recordingEnabled is { } committed) RecordingEnabled = committed;
                 if (desktopCaptureEnabled is { } desktopCommitted) DesktopCaptureEnabled = desktopCommitted;

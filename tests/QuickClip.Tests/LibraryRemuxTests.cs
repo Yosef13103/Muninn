@@ -31,6 +31,56 @@ public sealed class LibraryRemuxTests(MediaFixture media)
 
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Recorder_refusal_at_handoff_defers_quietly_then_commits_exactly_once(bool occupiedName)
+    {
+        var f = await Fixture();
+        string canonical = Path.ChangeExtension(f.Source, ".mp4");
+        string destination = occupiedName ? Path.Combine(f.Root, "original (2).mp4") : canonical;
+        string? occupiedHash = null;
+        if (occupiedName)
+        {
+            File.Copy(media.TwoTracks, canonical);
+            occupiedHash = Hash(canonical);
+            await f.Index.ReconcileAsync(f.RootId);
+        }
+        var source = MediaSource.Capture(f.Source);
+        var details = ClipDetailsStore.Read(new FileInfo(f.Source), "", null);
+        string hash = Hash(f.Source);
+        var jobs = new MediaJobs(MediaOwnership.Current, () => 1);
+        int notices = 0;
+        jobs.Terminal += _ => notices++;
+        try
+        {
+            await using var busy = new AutomaticRemuxAttempt((1, 1));
+            var paused = await f.Index.RemuxFreshRecordingAsync(source, details, f.Catalog, () => f.Settings,
+                jobs, busy.Token, beginAutomaticCommit: () => busy.RequireAdmission(false));
+            Assert.True(busy.ShouldRetry(paused), paused?.Error);
+            Assert.Empty(jobs.Snapshot());
+            Assert.Equal(0, notices);
+            source.Verify();
+            Assert.Equal(hash, Hash(f.Source));
+            Assert.False(File.Exists(destination));
+            if (occupiedName) Assert.Equal(occupiedHash, Hash(canonical));
+            Assert.Empty(await f.Index.RemuxInventoryAsync(f.Settings, default));
+
+            await using var idle = new AutomaticRemuxAttempt((2, 2));
+            var completed = await f.Index.RemuxFreshRecordingAsync(source, details, f.Catalog, () => f.Settings,
+                jobs, idle.Token, beginAutomaticCommit: () => idle.RequireAdmission(idle.TryBeginCommit()));
+            Assert.Equal(LibraryIndex.RemuxStatus.Completed, completed?.Status);
+            Assert.Equal(destination, completed?.Output);
+            if (occupiedName) Assert.Equal(occupiedHash, Hash(canonical));
+            Assert.False(idle.ShouldRetry(completed));
+            Assert.Equal(1, notices);
+            Assert.True(Assert.Single(jobs.Snapshot()).CanReveal);
+            Assert.True(Assert.Single(await f.Index.RemuxInventoryAsync(f.Settings, default)).CanUndo);
+            Assert.False(f.Index.RemuxRecoveryPending);
+        }
+        finally { await jobs.StopAsync(); }
+    }
+
     [Fact]
     public async Task Automatic_handoff_refusal_keeps_the_original_explicitly_eligible()
     {
@@ -69,6 +119,224 @@ public sealed class LibraryRemuxTests(MediaFixture media)
         Assert.Equal(before.Details.IndexId, eligible.ClipId);
         Assert.Equal(original, eligible.Media.Source);
         Assert.Equal(hash, eligible.SourceSha256);
+    }
+
+    [Fact]
+    public async Task Indexed_same_stem_mp4_leaves_original_eligible_for_remux_to_a_free_sibling()
+    {
+        var f = await Fixture();
+        var original = MediaSource.Capture(f.Source);
+        string originalHash = Hash(f.Source);
+        var before = Assert.Single(await f.Index.ReadGalleryAsync(f.RootId, null));
+        Guid clipId = before.Details.IndexId!.Value;
+        string occupied = Path.ChangeExtension(f.Source, ".mp4");
+        var control = await f.Index.PlanRemuxAsync(f.Catalog, () => f.Settings, [clipId], default);
+        Assert.Empty(control.Rejected);
+        Assert.Equal(occupied, Assert.Single(control.Eligible).Media.Destination);
+
+        File.Copy(media.TwoTracks, occupied);
+        var unrelated = MediaSource.Capture(occupied);
+        string unrelatedHash = Hash(occupied);
+        await f.Index.ReconcileAsync(f.RootId);
+        var rows = await f.Index.ReadGalleryAsync(f.RootId, null);
+        var sourceRow = Assert.Single(rows.Where(row => row.Path == f.Source));
+        var unrelatedRow = Assert.Single(rows.Where(row => row.Path == occupied));
+        Assert.Equal(clipId, sourceRow.Details.IndexId);
+        Guid unrelatedId = unrelatedRow.Details.IndexId!.Value;
+        Assert.NotEqual(clipId, unrelatedId);
+
+        var plan = await f.Index.PlanRemuxAsync(f.Catalog, () => f.Settings, [clipId], default);
+        original.Verify();
+        unrelated.Verify();
+        Assert.Equal(originalHash, Hash(f.Source));
+        Assert.Equal(unrelatedHash, Hash(occupied));
+        Assert.False(f.Index.RemuxRecoveryPending);
+
+        Assert.True(plan.Rejected.Length == 0, string.Join(Environment.NewLine, plan.Rejected.Select(item => item.Reason)));
+        var candidate = Assert.Single(plan.Eligible);
+        Assert.Equal(clipId, candidate.ClipId);
+        Assert.Equal(sourceRow.Details.IndexRevision, candidate.Revision);
+        Assert.Equal(original, candidate.Media.Source);
+        Assert.Equal(originalHash, candidate.SourceSha256);
+        string destination = candidate.Media.Destination;
+        Assert.True(SavedRecordingFolders.Paths.Equals(f.Root, Path.GetDirectoryName(destination)));
+        Assert.Equal(".mp4", Path.GetExtension(destination));
+        Assert.False(SavedRecordingFolders.Paths.Equals(occupied, destination));
+        Assert.Equal(ClipAvailability.Missing, LibraryFiles.InspectPath(destination, directory: false));
+
+        var jobs = new MediaJobs(MediaOwnership.Current, () => 1);
+        try
+        {
+            var results = new List<LibraryIndex.RemuxResult>();
+            await foreach (var result in f.Index.RemuxBatchAsync(plan, f.Catalog, () => f.Settings, jobs, default))
+                results.Add(result);
+
+            var completed = Assert.Single(results);
+            unrelated.Verify();
+            Assert.Equal(unrelatedHash, Hash(occupied));
+            Assert.True(completed.Status == LibraryIndex.RemuxStatus.Completed, completed.Error);
+            Assert.Equal(destination, completed.Output);
+            Assert.False(File.Exists(f.Source));
+            string journalStorage = Path.Combine(f.Root, ManagedLibraryArea.PreferredName, ReplayStorageJournal.Folder);
+            string retained = Assert.Single(Directory.GetFiles(journalStorage, "*.mkv"));
+            (original with { Path = retained }).Verify();
+            Assert.Equal(originalHash, Hash(retained));
+
+            var reopened = new LibraryIndex(f.Db);
+            Assert.False(reopened.RemuxRecoveryPending);
+            var after = await reopened.ReadGalleryAsync(f.RootId, null);
+            Assert.Equal(2, after.Count);
+            Assert.Equal(clipId, Assert.Single(after.Where(row => row.Path == destination)).Details.IndexId);
+            Assert.Equal(unrelatedId, Assert.Single(after.Where(row => row.Path == occupied)).Details.IndexId);
+        }
+        finally { await jobs.StopAsync(); }
+    }
+
+    [Fact]
+    public async Task Sibling_fallback_requires_a_readable_current_indexed_occupant()
+    {
+        var f = await Fixture();
+        string canonical = Path.ChangeExtension(f.Source, ".mp4");
+        var original = MediaSource.Capture(f.Source);
+        async Task ExpectBlocked()
+        {
+            var plan = await f.Index.PlanRemuxAsync(f.Catalog, () => f.Settings, null, default);
+            Assert.Empty(plan.Eligible);
+            Assert.Equal(f.Source, Assert.Single(plan.Rejected).Path);
+            original.Verify();
+        }
+
+        File.Copy(media.TwoTracks, canonical);
+        await ExpectBlocked(); // No index identity.
+        await f.Index.ReconcileAsync(f.RootId);
+        using (File.Open(canonical, FileMode.Open, FileAccess.Read, FileShare.None))
+            await ExpectBlocked();
+        File.Move(canonical, media.Out(Guid.NewGuid().ToString("N") + ".mp4"));
+        await ExpectBlocked(); // Vacant on disk, still claimed in SQLite.
+        File.Copy(media.TwoTracks, canonical);
+        await ExpectBlocked(); // Same bytes, different file identity.
+    }
+
+    [Fact]
+    public async Task Claimed_planned_sibling_blocks_only_its_job_and_never_retargets()
+    {
+        var f = await Fixture();
+        string canonical = Path.ChangeExtension(f.Source, ".mp4");
+        string second = Path.Combine(f.Root, "original (2).mkv");
+        string reserved = Path.Combine(f.Root, "original (3).mp4");
+        File.Copy(media.TwoTracks, canonical);
+        File.Copy(f.Source, second);
+        File.Copy(media.TwoTracks, reserved);
+        await f.Index.ReconcileAsync(f.RootId);
+        File.Delete(reserved);
+        var original = MediaSource.Capture(f.Source);
+        var occupied = MediaSource.Capture(canonical);
+        var plan = await f.Index.PlanRemuxAsync(f.Catalog, () => f.Settings, null, default);
+        Assert.Empty(plan.Rejected);
+        var firstJob = Assert.Single(plan.Eligible, x => x.Media.Source.Path == f.Source);
+        var secondJob = Assert.Single(plan.Eligible, x => x.Media.Source.Path == second);
+        Assert.Equal(Path.ChangeExtension(second, ".mp4"), secondJob.Media.Destination);
+        Assert.Equal(Path.Combine(f.Root, "original (4).mp4"), firstJob.Media.Destination);
+
+        var jobs = new MediaJobs(MediaOwnership.Current, () => 1);
+        try
+        {
+            foreach (var path in new[] { Path.Combine(f.Root, "arbitrary.mp4"), Path.Combine(f.Root, "original (5).mp4"),
+                Path.Combine(f.Root, "subfolder", "original (4).mp4") })
+            {
+                var forged = firstJob with { Media = firstJob.Media with { Destination = path } };
+                await foreach (var result in f.Index.RemuxBatchAsync(new([forged], []), f.Catalog, () => f.Settings, jobs, default))
+                    Assert.Equal(LibraryIndex.RemuxStatus.Blocked, result.Status);
+            }
+            Assert.Empty(jobs.Snapshot());
+            File.Copy(media.TwoTracks, firstJob.Media.Destination);
+            var claimed = MediaSource.Capture(firstJob.Media.Destination);
+            var results = new List<LibraryIndex.RemuxResult>();
+            await foreach (var result in f.Index.RemuxBatchAsync(new([firstJob, secondJob], []), f.Catalog, () => f.Settings, jobs, default))
+                results.Add(result);
+            Assert.Equal(2, results.Count);
+            Assert.Equal(LibraryIndex.RemuxStatus.Blocked, results[0].Status);
+            Assert.Equal(claimed.Path, results[0].Destination);
+            Assert.Null(results[0].Output);
+            Assert.Equal(secondJob.Media.Destination, results[1].Output);
+            Assert.False(File.Exists(reserved));
+            Assert.False(File.Exists(Path.Combine(f.Root, "original (5).mp4")));
+            original.Verify();
+            occupied.Verify();
+            claimed.Verify();
+            Assert.False(f.Index.RemuxRecoveryPending);
+        }
+        finally { await jobs.StopAsync(); }
+    }
+
+    [Fact]
+    public async Task Sibling_rollback_reopen_and_undo_preserve_both_clip_identities()
+    {
+        var f = await Fixture();
+        string canonical = Path.ChangeExtension(f.Source, ".mp4");
+        File.Copy(media.TwoTracks, canonical);
+        await f.Index.ReconcileAsync(f.RootId);
+        var original = MediaSource.Capture(f.Source);
+        var occupied = MediaSource.Capture(canonical);
+        var otherId = Assert.Single(await f.Index.ReadGalleryAsync(f.RootId, canonical)).Details.IndexId;
+        var plan = await f.Index.PlanRemuxAsync(f.Catalog, () => f.Settings, null, default);
+        var item = Assert.Single(plan.Eligible);
+        string destination = item.Media.Destination;
+        var jobs = new MediaJobs(MediaOwnership.Current, () => 1);
+        try
+        {
+            await foreach (var result in MediaRemux.StageBatchAsync(new([item.Media], []), jobs, default))
+            {
+                Assert.True(result.Stage != null, result.Message);
+                using var stage = result.Stage!;
+                // Claim the name after the last catalog check, before journal placement.
+                MediaSource? late = null;
+                await Assert.ThrowsAsync<IOException>(() => f.Index.CommitRemuxAsync(item, stage, f.Catalog,
+                    () => f.Settings, default, beginAutomaticCommit: () =>
+                    {
+                        File.Copy(media.TwoTracks, destination);
+                        late = MediaSource.Capture(destination);
+                    }));
+                Assert.NotNull(late);
+                late.Verify();
+                original.Verify();
+                occupied.Verify();
+                Assert.False(f.Index.RemuxRecoveryPending);
+                File.Delete(destination);
+
+                var failure = await Assert.ThrowsAsync<IOException>(() => f.Index.CommitRemuxAsync(item, stage,
+                    f.Catalog, () => f.Settings, default, () => throw new IOException("Injected rollback")));
+                Assert.Equal("Injected rollback", failure.Message);
+                original.Verify();
+                occupied.Verify();
+                Assert.False(File.Exists(destination));
+                Assert.False(f.Index.RemuxRecoveryPending);
+
+                FileStream? receipt = null;
+                try
+                {
+                    Assert.Equal(destination, await f.Index.CommitRemuxAsync(item, stage, f.Catalog, () => f.Settings,
+                        default, () => receipt = File.Open(f.Db + ".replay-storage.json", FileMode.Open, FileAccess.Read, FileShare.Read)));
+                    Assert.True(f.Index.RemuxRecoveryPending);
+                }
+                finally { receipt?.Dispose(); }
+                var reopened = new LibraryIndex(f.Db);
+                var entry = Assert.Single(await reopened.RemuxInventoryAsync(f.Settings, default));
+                Assert.False(reopened.RemuxRecoveryPending);
+                Assert.True(entry.CanUndo, entry.State);
+                Assert.Equal(stage.Sha256, Hash(destination));
+                Assert.True(await reopened.RestoreRemuxAsync(Guid.ParseExact(entry.Id, "N"), () => f.Settings, default));
+                original.Verify();
+                occupied.Verify();
+                Assert.Equal(item.SourceSha256, Hash(f.Source));
+                Assert.False(File.Exists(destination));
+                var rows = await reopened.ReadGalleryAsync(f.RootId, null);
+                Assert.Equal(item.ClipId, Assert.Single(rows, r => r.Path == f.Source).Details.IndexId);
+                Assert.Equal(otherId, Assert.Single(rows, r => r.Path == canonical).Details.IndexId);
+                Assert.False(reopened.RemuxRecoveryPending);
+            }
+        }
+        finally { await jobs.StopAsync(); }
     }
 
     [Fact]

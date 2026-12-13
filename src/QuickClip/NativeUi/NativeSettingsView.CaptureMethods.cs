@@ -18,7 +18,7 @@ internal sealed partial class NativeSettingsView
 
         var games = new (AutomaticGameCaptureSource Value, string Label, string Hint, bool Available)[]
         {
-            (AutomaticGameCaptureSource.Automatic, "Automatic", "OBS → game window → allowed display", true),
+            (AutomaticGameCaptureSource.Automatic, "Automatic", "Uses Automatic fallback", true),
             (AutomaticGameCaptureSource.ObsGameHook, "OBS", "Bundled game capture only", true),
             (AutomaticGameCaptureSource.GameWindowOnly, "WGC", "Game window only", gameWgc),
             (AutomaticGameCaptureSource.DisplayDuplication, "DXGI", "Allowed game display", true)
@@ -87,7 +87,7 @@ internal sealed partial class NativeSettingsView
                 if (accepted) DisplaySelectionChanged?.Invoke();
             }
         };
-        Row(group, "Automatic fallback", "Automatic tries the game window first. Whole-display DXGI requires individual display permission and includes other visible content.", fallback);
+        Row(group, "Automatic fallback", "Applies to Automatic only. Stay off uses OBS alone. Whole-display DXGI requires individual display permission and includes other visible content.", fallback);
 
 
         void AddMethods<T>(string title, string description, string id, string tileId,

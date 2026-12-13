@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Security.Cryptography;
 using QuickClip.Gallery;
 using QuickClip.Library;
@@ -195,7 +196,14 @@ internal sealed class LibraryPageService
     internal long StorageEpoch=>Interlocked.Read(ref _storageEpoch);
     internal bool HasCurrentStorageSnapshot=>Volatile.Read(ref _cached) is {Clips:not null} cached &&
         cached.Stamp==_currentStamp()&&cached.SourcePolicy==_sourcePolicy?.Invoke()&&Interlocked.Read(ref _storageSnapshotEpoch)==StorageEpoch;
-    private readonly Func<string[]?, CancellationToken, Task>? _reconcileFiles;
+    // Published as one immutable generation under the snapshot gate. Only the
+    // native scheduler needs these paths. Never put them in a DTO or the log.
+    internal sealed record GalleryRetry(string Policy, ImmutableDictionary<string, (int Failures, long At)> Scopes);
+    internal sealed class IncompleteScanException() : IOException("Library reconciliation incomplete.");
+    private volatile GalleryRetry? _galleryRetry;
+    internal GalleryRetry? PendingGalleryRetry =>
+        _galleryRetry is { } retry && retry.Policy == _sourcePolicy?.Invoke() ? retry : null;
+    private readonly Func<string[]?, CancellationToken, GalleryRetry?, Task>? _reconcileFiles;
 
     private readonly Func<IReadOnlyList<string>?>? _eligibleRoots;
     private readonly Func<string[]>? _directoryExclusions;
@@ -215,7 +223,7 @@ internal sealed class LibraryPageService
         Func<IReadOnlyList<MediaSource>, CancellationToken, (string[] Paths, IDisposable Reads)>? hold = null,
         Func<string, CancellationToken, Task<MediaInfo>>? probe = null,
         Func<string, bool>? isEligible = null, bool thumbnails = false,
-        Func<string[]?, CancellationToken, Task>? reconcileFiles = null,Func<string[]>? directoryExclusions=null,
+        Func<string[]?, CancellationToken, GalleryRetry?, Task>? reconcileFiles = null,Func<string[]>? directoryExclusions=null,
         Func<string>? sourcePolicy=null)
     {
         _load = load;
@@ -648,14 +656,14 @@ internal sealed class LibraryPageService
     // Serialize with snapshot loading and retain stable IDs for unchanged media.
     internal Task RefreshFromDiskAsync(CancellationToken token) => RefreshFromDiskAsync(null, token);
 
-    internal async Task RefreshFromDiskAsync(string[]? changedDirectories, CancellationToken token)
+    internal async Task RefreshFromDiskAsync(string[]? changedDirectories, CancellationToken token, GalleryRetry? retry = null)
     {
         if (_reconcileFiles == null) throw new InvalidOperationException("Filesystem refresh is unavailable.");
         await _gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
             Invalidate();
-            await _reconcileFiles(changedDirectories, token).ConfigureAwait(false);
+            await _reconcileFiles(changedDirectories, token, retry).ConfigureAwait(false);
         }
         finally { Invalidate(); _gate.Release(); }
     }
@@ -876,65 +884,110 @@ internal sealed class LibraryPageService
     /// </summary>
     public static LibraryPageService ForPersonalLibrary(SessionMediaRegistry registry, bool reconcileOnFirstLoad = false, LibraryIndexActivity? indexActivity = null)
     {
+        LibraryPageService service = null!;
         bool reconcile = reconcileOnFirstLoad;
         // Configured sources and excluded folders as last reconciled. A changed policy
         // needs a full disk pass: newly included folders have no current index rows.
         string? reconciledPolicy = null;
         static string Policy(AppSettings settings) => GalleryReadScope.PolicyKey(settings);
-        Task Reconcile(string[]? changedDirectories, CancellationToken token) => indexActivity==null
-            ? ReconcileCore(changedDirectories,token,null)
-            : indexActivity.RunAsync(progress=>ReconcileCore(changedDirectories,token,progress));
-        async Task ReconcileCore(string[]? changedDirectories, CancellationToken token, Action<string,double?>? progress)
+        Task Reconcile(string[]? changedDirectories, CancellationToken token, GalleryRetry? retry = null) => indexActivity==null
+            ? ReconcileCore(changedDirectories,token,null,retry)
+            : indexActivity.RunAsync(progress=>ReconcileCore(changedDirectories,token,progress,retry));
+        async Task ReconcileCore(string[]? changedDirectories, CancellationToken token, Action<string,double?>? progress, GalleryRetry? retry)
         {
             var settings = AppSettings.Current;
             string policy = Policy(settings);
+            var previous = service.PendingGalleryRetry;
+            bool scoped = !reconcile && policy == reconciledPolicy && changedDirectories is { Length: > 0 and <= 16 };
+            if (retry != null && (!scoped || retry.Policy != policy || !ReferenceEquals(previous, retry)))
+                throw new LibraryConflictException("Library sources changed. Refresh and try again.");
             var folders = await Task.Run(() => EligibleRoots(settings), token).ConfigureAwait(false);
-            if (folders is not { Length: > 0 }) throw new IOException("Library roots unavailable.");
+            if (folders is not { Length: > 0 })
+            {
+                service._galleryRetry = null;
+                throw new IOException("Library roots unavailable.");
+            }
             // Watch events never authorize new roots. Revalidate scopes against
             // current configured roots; overflow/root/missing scope => full scan.
             var exclusions = settings.LibraryExclusions ?? [];
-            var scoped = !reconcile && policy == reconciledPolicy && changedDirectories is { Length: > 0 and <= 16 };
+            bool Authorized(string path) => folders.Any(folder => LibraryFiles.Within(path, folder));
+            var remaining = ImmutableDictionary.CreateBuilder<string, (int Failures, long At)>(StringComparer.OrdinalIgnoreCase);
+            if (scoped && previous != null)
+                foreach (var entry in previous.Scopes)
+                    if (Authorized(entry.Key)) remaining.Add(entry.Key, entry.Value);
             // A delayed callback from a retired watcher is not an overflow.
             // Discard its scope without turning it into an all-root rescan.
-            if (scoped)
+            if (scoped) changedDirectories = changedDirectories!.Where(Authorized).ToArray();
+            bool hasVerifiedResult = false;
+            List<string> incomplete = [];
+            void Scanned(string path, LibraryScanResult scan)
             {
-                changedDirectories = changedDirectories!.Where(path => folders.Any(folder => LibraryFiles.Within(path, folder))).ToArray();
-                if (changedDirectories.Length == 0) return;
+                // A parent scan supersedes its descendants. A healthy sibling
+                // or a narrower event must not retire a failed parent.
+                foreach (var covered in remaining.Keys.Where(key => LibraryFiles.Within(key, path)).ToArray())
+                    remaining.Remove(covered);
+                if (scan.RootAvailability == ClipAvailability.Available && (scan.Complete || scan.Indexed > 0))
+                    hasVerifiedResult = true;
+                if (!scan.Complete || scan.RootAvailability != ClipAvailability.Available)
+                    incomplete.Add(path);
             }
             foreach (string folder in folders)
             {
+                token.ThrowIfCancellationRequested();
+                if (policy != Policy(AppSettings.Current))
+                    throw new LibraryConflictException("Library sources changed. Refresh and try again.");
                 string[]? scopes = null;
                 if (scoped)
                 {
                     var relative = changedDirectories!.Where(path => LibraryFiles.Within(path, folder))
                         .Select(path => Path.GetRelativePath(folder, path)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                     if (relative.Length == 0) continue;
+                    // The index checks the entire ancestor chain and handles a
+                    // missing retry directory itself. Never widen that retry.
                     if (relative.All(path => path != "." && !ClipLibrary.IsExcluded(path, exclusions) &&
-                        LibraryFiles.InspectPath(Path.Combine(folder, path), directory: true) == ClipAvailability.Available))
+                        (retry?.Scopes.ContainsKey(Path.Combine(folder, path)) == true ||
+                         LibraryFiles.InspectPath(Path.Combine(folder, path), directory: true) == ClipAvailability.Available)))
                         scopes = relative;
                 }
                 // Reconcile only. The snapshot loader below materializes all
                 // authorized rows once, with the same per-file identity checks.
-                var loaded = await PersonalLibrary.Current.ReconcileRootAsync(folder, exclusions, scopes, token,
-                    progress==null?null:(label,_)=>progress(label,null)).ConfigureAwait(false);
-                if (!loaded.Scan.Complete || loaded.Scan.RootAvailability != ClipAvailability.Available)
-                    throw new IOException("Library reconciliation incomplete.");
+                await PersonalLibrary.Current.ReconcileRootAsync(folder, exclusions, scopes, token,
+                    progress==null?null:(label,_)=>progress(label,null), Scanned).ConfigureAwait(false);
             }
+            token.ThrowIfCancellationRequested();
+            if (policy != Policy(AppSettings.Current))
+                throw new LibraryConflictException("Library sources changed. Refresh and try again.");
+            long now = Environment.TickCount64;
+            foreach (string path in incomplete)
+            {
+                int failures = previous != null && previous.Scopes.TryGetValue(path, out var last) ? last.Failures : 0;
+                remaining[path] = (Math.Min(failures + 1, 7), now);
+            }
+            service._galleryRetry = remaining.Count == 0 ? null : new(policy, remaining.ToImmutable());
             reconcile = false;
             reconciledPolicy = policy;
+            if (incomplete.Count == 0) return;
+            if (!hasVerifiedResult && folders.All(remaining.ContainsKey)) throw new IncompleteScanException();
+            Log.Event(DiagnosticCategory.Library, "Gallery reconciliation partial; displaying verified clips only.");
         }
-        return new(
+        return service = new(
             async token =>
             {
                 long stamp = PersonalLibrary.Current.OrganizationRevision;
                 var settings = AppSettings.Current;
                 string[] exclusions = settings.LibraryExclusions ?? [];
                 string[]? folders = await Task.Run(() => EligibleRoots(settings), token);
-                if (folders is not { Length: > 0 }) return new(null, stamp);
+                if (folders is not { Length: > 0 })
+                {
+                    service._galleryRetry = null;
+                    return new(null, stamp);
+                }
                 // A fresh isolated preview must discover actual files, not depend
                 // on a previously opened WPF Gallery or synthetic fixture rows.
                 if (reconcile || reconcileOnFirstLoad && Policy(settings) != reconciledPolicy) await Reconcile(null, token);
                 var clips = await PersonalLibrary.Current.ReadIndexedClipsAsync(token, folders: folders, exclusions: exclusions);
+                if (clips.Count == 0 && service.PendingGalleryRetry is { } pending && folders.All(pending.Scopes.ContainsKey))
+                    throw new IncompleteScanException();
                 var collections = await PersonalLibrary.Current.ReadExistingCollectionsAsync(token);
                 var references=await PersonalLibrary.Current.ReadReferenceCollectionsAsync(token);
                 return new(clips, stamp, collections,references); // Never stamp an older snapshot with a newer mutation.

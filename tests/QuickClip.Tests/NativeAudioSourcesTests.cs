@@ -55,7 +55,7 @@ public sealed class NativeAudioSourcesTests
     }
 
     private static AppSettings Load() =>
-        (AppSettings)typeof(AppSettings).GetMethod("Load", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, null)!;
+        AppSettings.Load(AppSettings.FilePath);
 
     private static AudioEndpoint[] Devices() =>
     [
@@ -270,6 +270,190 @@ public sealed class NativeAudioSourcesTests
         ((FrameworkElement)Find<Button>(root, "AudioApplyRouting").Parent).Visibility == Visibility.Visible;
 
     [Fact]
+    public Task Settings_rail_warns_before_navigation_and_shares_recovery_with_audio() =>
+        NativeOverlayTests.Sta(async () =>
+        {
+            Assert.True(AppSettings.SaveDisabled);
+            Assert.False(NativeWindow.LiveRecorderAllowed);
+            var settings = AppSettings.Current;
+            var before = AudioRoutingPreferences.Read(settings);
+            var track = new EndpointTrack(EndpointFlow.Playback, "render-a", "Speakers");
+            AudioGraphReading Reading(EndpointStage stage, int result = 0) =>
+                new(7, [new(track, new EndpointStatus(0, track.Flow, stage, result, 48000, 2, 48000, 0, null, null))]);
+            NativeWindow? window = null;
+            try
+            {
+                settings.UseAudioEndpoints = true;
+                settings.EndpointTracks = [track];
+                window = new NativeWindow();
+                var rail = (Panel)window.FindName("RailTop");
+                var workspace = (ContentControl)window.FindName("OtherWorkspace");
+                var button = Find<Button>(rail, "NavSettings");
+                var badge = Find<TextBlock>(button, "SettingsAudioWarning");
+                Assert.IsNotType<NativeSettingsView>(workspace.Content);
+                Assert.Equal(Visibility.Collapsed, badge.Visibility);
+                window.RefreshAudioWarnings(Reading(EndpointStage.Initialize, unchecked((int)0x8889000A)));
+                Assert.Equal("!", badge.Text);
+                Assert.Equal(Visibility.Visible, badge.Visibility);
+                Assert.False(badge.IsHitTestVisible);
+                Assert.False(badge.Focusable);
+                Assert.True(button.Focusable);
+                Assert.True(button.IsTabStop);
+                Assert.Equal("Settings", AutomationProperties.GetName(button));
+                Assert.Equal("Audio needs attention", AutomationProperties.GetItemStatus(button));
+                Assert.Contains("Audio needs attention", Assert.IsType<string>(button.ToolTip));
+
+                var apply = typeof(NativeWindow).GetMethod("ApplyViewport", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                foreach (double width in new[] { 900d, 1440d })
+                {
+                    window.Width = width;
+                    apply.Invoke(window, [false]);
+                    var root = (FrameworkElement)window.Content;
+                    root.Measure(new Size(width, 900));
+                    root.Arrange(new Rect(0, 0, width, 900));
+                    root.UpdateLayout();
+                    Assert.Same(button, Find<Button>(rail, "NavSettings"));
+                    Assert.True(badge.ActualWidth > 0);
+                    var bounds = badge.TransformToAncestor(button).TransformBounds(new Rect(badge.RenderSize));
+                    Assert.InRange(bounds.Left, 0, button.ActualWidth - bounds.Width + 0.5);
+                }
+
+                window.RefreshAudioWarnings(Reading(EndpointStage.Pending));
+                Click(rail, "NavSettings");
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                var view = Assert.IsType<NativeSettingsView>(workspace.Content);
+                var category = Find<RadioButton>(view, "SettingsCategory:audio");
+                Assert.Equal("Audio, needs attention", AutomationProperties.GetName(category));
+                category.IsChecked = true;
+                var line = Find<TextBlock>(view, "AudioTrackWarning:0");
+                Assert.Contains("0x8889000A", line.Text);
+                Assert.Equal("Current workspace, Audio needs attention", AutomationProperties.GetItemStatus(button));
+                window.RefreshAudioWarnings(Reading(EndpointStage.Streaming));
+                Assert.Same(button, Find<Button>(rail, "NavSettings"));
+                Assert.Same(line, Find<TextBlock>(view, "AudioTrackWarning:0"));
+                Assert.Equal(Visibility.Collapsed, line.Visibility);
+                Assert.Equal(Visibility.Collapsed, badge.Visibility);
+                Assert.Equal("Settings", AutomationProperties.GetName(button));
+                Assert.Equal("Audio", AutomationProperties.GetName(category));
+                Assert.Equal("Current workspace", AutomationProperties.GetItemStatus(button));
+            }
+            finally
+            {
+                if (window != null)
+                    typeof(NativeWindow).GetMethod("DisposeWindow", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null);
+                before.Write(settings);
+            }
+        });
+
+    [Fact]
+    public async Task Only_fresh_complete_inventory_for_the_saved_route_can_mark_it_missing()
+    {
+        await Sta(() =>
+        {
+            var track = new EndpointTrack(EndpointFlow.Playback, "render-a", "Speakers");
+            var settings = new AppSettings { UseAudioEndpoints = true, EndpointTracks = [track] };
+            var view = View();
+            bool failed = true;
+            AudioEndpoint[] devices = [new(track.Flow, "render-b", track.Label, true)];
+            var panel = view.CreateAudioRoutingPanel(settings, () => failed
+                ? Task.FromException<IReadOnlyList<AudioEndpoint>>(new IOException("Fixture listing failed"))
+                : Task.FromResult<IReadOnlyList<AudioEndpoint>>(devices), new DirectRoute(settings).Apply);
+            bool warned = false;
+            view.AttachAudioWarnings(new(), value => warned = value);
+            Click(panel, "AudioRefreshDevices");
+            Assert.False(warned);
+            failed = false;
+            Click(panel, "AudioRefreshDevices");
+            Assert.True(warned);
+            Assert.Contains("Not found", Find<TextBlock>(panel, "AudioTrackWarning:0").Text);
+            failed = true;
+            Click(panel, "AudioRefreshDevices");
+            Assert.False(warned);
+            failed = false;
+            Click(panel, "AudioRefreshDevices");
+            Assert.True(warned);
+            devices = Devices();
+            Click(panel, "AudioRefreshDevices");
+            Assert.False(warned);
+            Assert.Equal(track, Assert.Single(settings.EndpointTracks));
+        });
+    }
+
+    [Fact]
+    public Task A_listing_started_on_a_retired_graph_cannot_mark_the_replacement_missing() =>
+        NativeOverlayTests.Sta(async () =>
+        {
+            var track = new EndpointTrack(EndpointFlow.Playback, "render-a", "Speakers");
+            var settings = new AppSettings { UseAudioEndpoints = true, EndpointTracks = [track] };
+            var listing = new TaskCompletionSource<IReadOnlyList<AudioEndpoint>>();
+            var view = View();
+            var panel = view.CreateAudioRoutingPanel(settings, () => listing.Task, new DirectRoute(settings).Apply);
+            bool warned = false;
+            view.AttachAudioWarnings(new(), value => warned = value);
+            view.RefreshAudioWarnings(new(1, [new(track, null)]));
+            Click(panel, "AudioRefreshDevices");
+            Assert.False(Find<Button>(panel, "AudioRefreshDevices").IsEnabled);
+            view.RefreshAudioWarnings(new(2, [new(track, null)]));
+            listing.SetResult([]);
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Assert.True(Find<Button>(panel, "AudioRefreshDevices").IsEnabled);
+            Assert.False(warned);
+            Assert.Equal(Visibility.Collapsed, Find<TextBlock>(panel, "AudioTrackWarning:0").Visibility);
+        });
+
+    [Fact]
+    public async Task A_stale_panel_cannot_project_a_failure_for_a_previously_selected_route()
+    {
+        await Sta(() =>
+        {
+            var track = new EndpointTrack(EndpointFlow.Playback, "render-a", "Speakers");
+            var settings = new AppSettings { UseAudioEndpoints = true, EndpointTracks = [track] };
+            var view = View();
+            var panel = view.CreateAudioRoutingPanel(settings, () => Task.FromResult<IReadOnlyList<AudioEndpoint>>(Devices()),
+                new DirectRoute(settings).Apply, direct: true);
+            view.RefreshAudioWarnings(new(1, [new(track, new EndpointStatus(0, track.Flow, EndpointStage.Initialize,
+                unchecked((int)0x8889000A), 0, 0, 0, 0, null, null))]));
+            Assert.Equal(Visibility.Visible, Find<TextBlock>(panel, "AudioTrackWarning:0").Visibility);
+            settings.EndpointTracks = [track with { DeviceId = "render-b" }];
+            Click(panel, "AudioRefreshDevices");
+            Assert.Equal(Visibility.Collapsed, Find<TextBlock>(panel, "AudioTrackWarning:0").Visibility);
+            Assert.Equal("Audio", AutomationProperties.GetName(Find<RadioButton>(view, "SettingsCategory:audio")));
+        });
+    }
+
+    [Fact]
+    public async Task Confirmed_route_failure_marks_the_card_and_audio_category_until_streaming()
+    {
+        await Sta(() =>
+        {
+            Assert.True(AppSettings.SaveDisabled);
+            var settings = new AppSettings { UseAudioEndpoints = true,
+                EndpointTracks = [new(EndpointFlow.Playback, "render-a", "Speakers")] };
+            var lane = new EndpointStatus(0, EndpointFlow.Playback, EndpointStage.Initialize,
+                unchecked((int)0x8889000A), 0, 0, 0, 0, null, null);
+            var view = View();
+            var panel = view.CreateAudioRoutingPanel(settings, () => Task.FromResult<IReadOnlyList<AudioEndpoint>>(Devices()),
+                new DirectRoute(settings).Apply, direct: true);
+            view.RefreshAudioWarnings(new(1, [new(settings.EndpointTracks[0], lane)]));
+            var nav = Find<RadioButton>(view, "SettingsCategory:audio");
+            var warning = Find<TextBlock>(panel, "AudioTrackWarning:0");
+            Assert.Equal(Visibility.Visible, warning.Visibility);
+            Assert.StartsWith("! ", warning.Text);
+            Assert.Contains("0x8889000A", AutomationProperties.GetName(warning));
+            Assert.Equal(Visibility.Visible, Find<TextBlock>(nav, "AudioCategoryWarning").Visibility);
+            Assert.Equal("Audio, needs attention", AutomationProperties.GetName(nav));
+
+            lane = lane with { Stage = EndpointStage.Streaming, HResult = 0 };
+            view.RefreshAudioWarnings(new(1, [new(settings.EndpointTracks[0], lane)]));
+            Assert.Equal(Visibility.Collapsed, warning.Visibility);
+            Click(panel, "AudioRefreshDevices");
+            Assert.Equal(Visibility.Collapsed, Find<TextBlock>(panel, "AudioTrackWarning:0").Visibility);
+            Assert.Equal(Visibility.Collapsed, Find<TextBlock>(nav, "AudioCategoryWarning").Visibility);
+            Assert.Equal("Audio", AutomationProperties.GetName(nav));
+        });
+    }
+
+    [Fact]
     public async Task Direct_choices_persist_once_each_without_add_apply_or_duplicates()
     {
         await Sta(() =>
@@ -361,7 +545,7 @@ public sealed class NativeAudioSourcesTests
 
             // A graph change waits, and taking it back needs no decision.
             Find<ToggleButton>(panel, "AudioTrackEnabled:0").IsChecked = false;
-            Assert.Contains("Not saved yet", Status(panel));
+            Assert.Contains("This will reset the current recording buffer", Status(panel));
             Assert.True(DecisionShown(panel));
             Assert.True(settings.EndpointTracks[0].Enabled);
             Find<ToggleButton>(panel, "AudioTrackEnabled:0").IsChecked = true;
@@ -441,7 +625,7 @@ public sealed class NativeAudioSourcesTests
             Click(panel, "AudioApplyRouting");
             Assert.Equal((0, 0), (route.Saves, route.Restarts));
             Assert.True(DecisionShown(panel));
-            Assert.Contains("Not saved yet", Status(panel));
+            Assert.Contains("This will reset the current recording buffer", Status(panel));
             Click(panel, "AudioApplyRouting");
             Assert.Equal((1, 1), (route.Saves, route.Restarts));
             Assert.False(settings.EndpointTracks[0].Enabled);

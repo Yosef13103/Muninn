@@ -17,7 +17,10 @@ internal sealed record LibraryScanOptions(int MaxEntries = 100_000, int MaxDepth
 
 internal sealed record LibraryScanResult(
     Guid RootId, int Visited, int Indexed, int HeaderReads, int MarkedMissing,
-    int Unreadable, bool Complete, ClipAvailability RootAvailability);
+    int Unreadable, bool Complete, ClipAvailability RootAvailability)
+{
+    public int RecordedRepairs { get; init; }
+}
 
 internal sealed record IndexedClip(Guid Id, Guid RootId, string Path, MediaCategory Category,
     DateTimeOffset CapturedAt, CaptureDateSource DateSource, string Game, string Title, string? GameId,

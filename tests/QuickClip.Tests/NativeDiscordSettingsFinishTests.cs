@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -34,7 +33,7 @@ public sealed class NativeDiscordSettingsFinishTests
         Find<ComboBox>(root, id).SelectedIndex = index;
     private static string Result(DependencyObject root) => Find<TextBlock>(root, "DiscordConfigurationStatus").Text;
     private static AppSettings Load() =>
-        (AppSettings)typeof(AppSettings).GetMethod("Load", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, null)!;
+        AppSettings.Load(AppSettings.FilePath);
 
     private static Task Sta(Action action)
     {

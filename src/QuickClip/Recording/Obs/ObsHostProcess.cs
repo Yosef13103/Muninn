@@ -14,12 +14,11 @@ internal enum ObsHostOutcome { Ready, Exited, TimedOut }
 internal sealed class ObsHostProcess : IDisposable, IObsHostMemorySource
 {
     internal const string Prefix = "qc-obs-host: ";
-    private const int MaxLines = 200, MaxLineLength = 400;
 
     private readonly Process _process;
     private readonly ExportProcessScope _scope;
     private ObsNtPinnedPayload? _pinnedPayload;
-    private readonly List<string> _lines = [];
+    private readonly DiagnosticLines _lines = new();
     private readonly TaskCompletionSource _waiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly object _input = new();
@@ -65,7 +64,38 @@ internal sealed class ObsHostProcess : IDisposable, IObsHostMemorySource
     internal int? ExitCode => _process.HasExited ? _process.ExitCode : null;
 
     /// <summary>Bounded copy of the host's protocol and warning lines.</summary>
-    internal IReadOnlyList<string> Lines { get { lock (_lines) return [.. _lines]; } }
+    internal IReadOnlyList<string> Lines => _lines.Snapshot();
+
+    internal sealed class DiagnosticLines
+    {
+        private const int StartupLines = 48, RecentLines = 152, MaxLineLength = 400;
+        private readonly List<string> _startup = new(StartupLines);
+        private readonly Queue<string> _recent = new(RecentLines);
+        private readonly object _gate = new();
+
+        // Keep the startup context and the recent failure within the original storage budget.
+        internal void Add(string line)
+        {
+            lock (_gate)
+            {
+                if (_startup.Count < StartupLines)
+                {
+                    _startup.Add(line);
+                    return;
+                }
+                if (_recent.Count == RecentLines) _recent.Dequeue();
+                _recent.Enqueue(line);
+            }
+        }
+
+        internal string[] Snapshot()
+        {
+            lock (_gate) return [.. _startup, .. _recent];
+        }
+
+        internal static string Bound(string line) =>
+            line.Length > MaxLineLength ? line[..MaxLineLength] : line;
+    }
 
     /// <summary>
     /// Starts the host and waits until it reports libobs ready, it exits, or <paramref name="deadline"/> passes
@@ -375,11 +405,8 @@ internal sealed class ObsHostProcess : IDisposable, IObsHostMemorySource
             _owner?.Close("exit");
             return;
         }
-        if (line.Length > MaxLineLength) line = line[..MaxLineLength];
-        lock (_lines)
-        {
-            if (_lines.Count < MaxLines) _lines.Add(line);
-        }
+        line = DiagnosticLines.Bound(line);
+        _lines.Add(line);
         const string intervalPrefix = Prefix + "game-hook-interval-ns ";
         if (line.StartsWith(intervalPrefix, StringComparison.Ordinal))
         {

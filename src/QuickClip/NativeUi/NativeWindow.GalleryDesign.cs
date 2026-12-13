@@ -164,6 +164,7 @@ public partial class NativeWindow
             if(selectMode)Res(select,Control.BackgroundProperty,"AccentTint");else select.ClearValue(Control.BackgroundProperty);
             System.Windows.Automation.AutomationProperties.SetItemStatus(select,selectMode?"Selection mode on":"Selection mode off");
         }
+        ApplySelectionHeaderScope();
         BuildSelection();
         UpdateRemuxAction();
     }

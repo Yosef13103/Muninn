@@ -738,21 +738,23 @@ internal sealed class NativeWaveformLane : FrameworkElement
     protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e){base.OnPropertyChanged(e);if(e.Property==IsVisibleProperty&&IsVisible)DrawPlayhead();}
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
-        base.OnMouseLeftButtonDown(e);if(model.Duration<=0)return;
-        scrubbing=true;startPosition=model.Position;CaptureMouse();double t=model.XToTime(e.GetPosition(this).X,ActualWidth);model.SetPosition(t);Scrub?.Invoke(t,false);e.Handled=true;
+        base.OnMouseLeftButtonDown(e);if(model.Duration<=0||scrubbing||!CaptureMouse())return;
+        scrubbing=true;startPosition=model.Position;double t=model.XToTime(e.GetPosition(this).X,ActualWidth);model.SetPosition(t);Scrub?.Invoke(t,false);e.Handled=true;
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);if(!scrubbing||!IsMouseCaptured)return;
+        if(e.LeftButton!=MouseButtonState.Pressed){FlushGesture();return;}
         double t=model.XToTime(e.GetPosition(this).X,ActualWidth);model.SetPosition(t);Scrub?.Invoke(t,false);
     }
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
-        base.OnMouseLeftButtonUp(e);if(!scrubbing)return;scrubbing=false;
-        double t=model.XToTime(e.GetPosition(this).X,ActualWidth);model.SetPosition(t);ReleaseMouseCapture();Scrub?.Invoke(t,true);e.Handled=true;
+        base.OnMouseLeftButtonUp(e);if(!scrubbing)return;
+        model.SetPosition(model.XToTime(e.GetPosition(this).X,ActualWidth));FlushGesture();e.Handled=true;
     }
-    protected override void OnLostMouseCapture(MouseEventArgs e){base.OnLostMouseCapture(e);if(scrubbing){scrubbing=false;Scrub?.Invoke(model.Position,true);}}
-    internal void CancelGesture(){if(!scrubbing)return;scrubbing=false;if(IsMouseCaptured)ReleaseMouseCapture();model.SetPosition(startPosition);Scrub?.Invoke(startPosition,true);}
+    protected override void OnLostMouseCapture(MouseEventArgs e){base.OnLostMouseCapture(e);FlushGesture();}
+    internal void FlushGesture(){if(!scrubbing)return;scrubbing=false;if(IsMouseCaptured)ReleaseMouseCapture();Scrub?.Invoke(model.Position,true);}
+    internal void CancelGesture(){if(!scrubbing)return;model.SetPosition(startPosition);FlushGesture();}
     internal bool Scrubbing=>scrubbing;
     protected override void OnMouseWheel(MouseWheelEventArgs e){base.OnMouseWheel(e);if(model.Wheel(Keyboard.Modifiers,e.Delta,e.GetPosition(this).X,ActualWidth))e.Handled=true;}
 }

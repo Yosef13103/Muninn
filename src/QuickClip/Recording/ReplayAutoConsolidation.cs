@@ -496,8 +496,18 @@ internal sealed class ReplayAutoConsolidation(
             return true;
         }
         catch (OperationCanceledException) when (!shutdown.IsCancellationRequested)
-        { Observe(group.Saves.Any(s => s.Cancellation.IsCancellationRequested) ? "save-cancelled" :
-            lifetime.IsCancellationRequested ? "live-deadline-expired" : stage == "viewer-release" ? "viewer-deadline-expired" : "cancelled-unclassified"); return false; }
+        {
+            // A live budget miss is a deferral, not a lost group. Keep the exact
+            // admitted inputs for one revalidated attempt at normal session end.
+            // Save cancellation and shutdown still take precedence.
+            if (group.Saves.Any(save => save.Cancellation.IsCancellationRequested))
+                Observe("save-cancelled");
+            else if (liveStandard && lifetime.IsCancellationRequested)
+                return BudgetRefused("live-deadline-expired");
+            else
+                Observe(stage == "viewer-release" ? "viewer-deadline-expired" : "cancelled-unclassified");
+            return false;
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Log.Failure(DiagnosticCategory.Library, "Automatic replay combination left clips separate", ex);

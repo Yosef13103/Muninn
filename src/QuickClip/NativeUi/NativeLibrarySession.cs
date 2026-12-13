@@ -140,8 +140,9 @@ internal sealed partial class NativeLibrarySession : IDisposable
         const string disabled="Recently Deleted is disabled. Enable retention before moving clips to Trash.";
         if(!RetentionEnabled())throw new ExportException(disabled);
         var frozen=ids.ToArray();
-        if(frozen.Length is <1 or >256||frozen.Distinct(StringComparer.Ordinal).Count()!=frozen.Length)
-            throw new ArgumentException("Select up to 256 distinct clips.");
+        if(!NativeTrashSelection.CanConfirm(frozen.Length))throw new ArgumentException(NativeTrashSelection.LimitMessage);
+        if(frozen.Distinct(StringComparer.Ordinal).Count()!=frozen.Length)
+            throw new ArgumentException("Select distinct clips.");
         var result=await RunMutationAsync(async()=>{
             // Admission may have awaited active presentation readers. Recheck
             // the current policy, not the value at the time the command was queued.
@@ -338,7 +339,7 @@ internal sealed partial class NativeLibrarySession : IDisposable
             },token).ConfigureAwait(false);
         },token);
     internal Task<EditorReplacement.Retained[]> RetainedAsync(CancellationToken token)=>
-        Task.Run(()=>replacement.Inventory(RecoveryAllowed).Take(64).ToArray(),token);
+        Task.Run(()=>replacement.Inventory(RecoveryAllowed),token);
     internal WebLibraryImport CreateImporter(Func<CancellationToken,Task<string?>> select)=>
         new(MediaJobs.Current,select,
             ()=>PersonalLibrary.Enabled?AppSettings.Current.ClipsFolder:null,
@@ -450,7 +451,9 @@ internal sealed partial class NativeLibrarySession : IDisposable
         int result=await PersonalLibrary.Current.ApplyTagDeltaAsync(targets,add?[tag]:[],add?[]:[tag],ct,globalOnly:true);
         Library.Invalidate();return result;
     }
-    internal Task RefreshFromDiskAsync(CancellationToken ct,string[]? changedDirectories=null)=>ReadAsync(async()=>{await Library.RefreshFromDiskAsync(changedDirectories,ct).ConfigureAwait(false);return true;},ct);
+    internal Task RefreshFromDiskAsync(CancellationToken ct,string[]? changedDirectories=null,
+        LibraryPageService.GalleryRetry? retry=null)=>ReadAsync(async()=>{
+        await Library.RefreshFromDiskAsync(changedDirectories,ct,retry).ConfigureAwait(false);return true;},ct);
     internal Task<int> MarkNewSeenAsync(Guid[] ids,CancellationToken ct)=>
         ReadAsync(()=>PersonalLibrary.Current.MarkNewSeenAsync(ids,ct),ct);
     internal Task<LibraryGameStatistics> GameStatisticsAsync(string game,bool byGameId,CancellationToken ct,bool legacyOnly=false)=>

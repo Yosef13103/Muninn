@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using QuickClip.Gallery;
+using QuickClip.Library;
 using QuickClip.Media;
 using QuickClip.Web;
 
@@ -280,7 +281,7 @@ public sealed class WebEditorExportTests(MediaFixture media)
     }
 
     [Fact]
-    public void Replacement_failure_rolls_back_and_cancellation_preserves_source()
+    public async Task Replacement_failure_rolls_back_and_cancellation_preserves_source()
     {
         var dir = media.Out("replace-failure");
         Directory.CreateDirectory(dir);
@@ -300,6 +301,26 @@ public sealed class WebEditorExportTests(MediaFixture media)
         Assert.Equal(after,Hash(stage));
         store.RecoverAll(_=>true);
         Assert.Equal(before,Hash(path));
+        var pending = Assert.Single(store.Inventory(_=>true));
+        Assert.Equal("indexPending",pending.State);
+        Assert.Equal(0L,pending.RetainedBytes);
+        Assert.False(pending.CanUndo);
+        var reconciled = new List<(string Path, FileStamp? Stamp)>();
+        Task Sync(string restoredPath, FileStamp? restoredStamp, CancellationToken _)
+        {
+            reconciled.Add((restoredPath,restoredStamp));
+            return reconciled.Count == 1 ? Task.FromException(new IOException("Index unavailable")) : Task.CompletedTask;
+        }
+        await store.RecoverIndexAsync(_=>true,Sync,default);
+        Assert.Single(reconciled);
+        Assert.Equal(pending.Id,Assert.Single(store.Inventory(_=>true)).Id);
+        Assert.Equal(before,Hash(path));
+        await store.RecoverIndexAsync(_=>true,Sync,default);
+        Assert.Empty(store.Inventory(_=>true));
+        Assert.Equal(before,Hash(path));
+        Assert.Equal(after,Hash(stage));
+        await store.RecoverIndexAsync(_=>true,Sync,default);
+        Assert.Equal(new[]{(path,(FileStamp?)original.Stamp),(path,(FileStamp?)original.Stamp)},reconciled);
     }
 
     [Fact]

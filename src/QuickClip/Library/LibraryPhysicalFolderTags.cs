@@ -23,8 +23,24 @@ internal sealed partial class LibraryIndex
         using var db = _database.Open();
         using var tx = db.BeginTransaction(deferred: true);
         using var catalog = FolderMoveCatalog.ReserveRemuxAdmission();
-        return PlanFolderTags(db, tx, targets, folder, settings, ct, undo);
+        var plans = PlanFolderTags(db, tx, targets, folder, settings, ct, undo);
+        CheckTrashDependencies(plans, settings, ct, applying: false);
+        return plans;
     });
+
+    private static void CheckTrashDependencies(PhysicalFolderTagPlan[] plans, AppSettings settings,
+        CancellationToken ct, bool applying)
+    {
+        var trash = new NativeTrashJournal(Path.Combine(AppProfile.LocalDirectory, "native-trash"),
+            p => SavedRecordingFolders.RootFor(settings, p));
+        foreach (var plan in plans)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (trash.HasFolderMoveDependency(plan.ClipId, plan.Source.Path, plan.Destination,
+                finishUnmovedFor: applying ? plan.Source.Stamp : null))
+                throw new LibraryConflictException("This clip has unfinished trash recovery. Resolve it before moving.");
+        }
+    }
 
     private PhysicalFolderTagPlan[] PlanFolderTags(SqliteConnection db, SqliteTransaction tx,
         ClipAnnotationTarget[] targets, string? requested, AppSettings settings, CancellationToken ct, bool undo)
@@ -94,9 +110,6 @@ internal sealed partial class LibraryIndex
                     throw new LibraryConflictException("The clip has a link outside its verified project folders.");
             if (new EditorReplacement(Path.Combine(AppProfile.LocalDirectory, "editor-replacements")).HasFolderMoveDependency(source.Path, destination))
                 throw new LibraryConflictException("This clip has an editor replacement recovery record. Restore or resolve it first.");
-            if (new NativeTrashJournal(Path.Combine(AppProfile.LocalDirectory, "native-trash"),
-                p => SavedRecordingFolders.RootFor(settings, p)).HasFolderMoveDependency(id, source.Path, destination))
-                throw new LibraryConflictException("This clip has unfinished trash recovery. Resolve it before moving.");
             Guid? manifestId = null;
             if (SharedReplayManifest.IsManifest(source.Path))
             {
@@ -145,7 +158,8 @@ internal sealed partial class LibraryIndex
                 var scope = CaptureGalleryReadScope() ?? GalleryReadScope.ForSettings(settings(), settings);
                 journal.Recover(db, tx, scope);
                 using var catalog = FolderMoveCatalog.ReserveRemuxAdmission();
-                var plans = PlanFolderTags(db, tx, targets, folder, settings(), ct, undo);
+                var planningSettings = settings();
+                var plans = PlanFolderTags(db, tx, targets, folder, planningSettings, ct, undo);
                 if (!plans.SequenceEqual(confirmed)) throw new LibraryConflictException("The preview changed. Review the destinations again.");
                 if (plans.Length == 0) return 0;
                 using var ownership = MediaOwnership.Current.TryReserveVisibility(
@@ -156,6 +170,7 @@ internal sealed partial class LibraryIndex
                             new[] { p.LegacyProof!, new MediaSource(SharedReplayStore.ProofPath(p.Destination), default) })),
                     plans.SelectMany(p => p.ManifestId is Guid replay ? new[] { p.ClipId, replay } : new[] { p.ClipId }))
                     ?? throw new LibraryConflictException("One or more clips are in use. Close playback and try again.");
+                CheckTrashDependencies(plans, planningSettings, ct, applying: true);
                 var moves = plans.Select(p => new ReplayStorageJournal.Move(p.Root, p.Source, p.Destination)).ToArray();
                 var decisions = plans.Select(p => new ReplayStorageJournal.FolderMoveDecision(p.ClipId,
                     ReadRemuxDetails(db, tx, Id(p.ClipId), p.Source.Path), p.ReplaySourceId, p.Remux, p.LegacyProof)).ToArray();

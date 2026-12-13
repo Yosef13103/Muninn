@@ -1,3 +1,4 @@
+using Microsoft.Win32.SafeHandles;
 using System.Text.Json;
 using QuickClip.Gallery;
 using QuickClip.Media;
@@ -91,7 +92,8 @@ internal sealed partial class NativeTrashJournal(string directory,Func<string,st
         catch(Exception ex)when(LibraryFiles.IsAccessError(ex)||ex is JsonException or ArgumentException or NotSupportedException)
         {return null;}
     }
-    internal bool HasFolderMoveDependency(Guid clipId, string source, string destination)
+    // Only apply, after reserving media ownership, may supply a stamp to finish empty attempts.
+    internal bool HasFolderMoveDependency(Guid clipId, string source, string destination, FileStamp? finishUnmovedFor = null)
     {
         var state = LibraryFiles.InspectPath(directory, true);
         if (state == ClipAvailability.Missing) return false;
@@ -100,21 +102,46 @@ internal sealed partial class NativeTrashJournal(string directory,Func<string,st
         {
             if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out var id) || Read(id) is not { } receipt)
                 return true;
-            if (!Marked(receipt, "done") && !Marked(receipt, "purged") &&
-                (receipt.IndexId == clipId || SavedRecordingFolders.Paths.Equals(receipt.Original, source) ||
-                 SavedRecordingFolders.Paths.Equals(receipt.Original, destination)))
+            if (Marked(receipt, "done") || Marked(receipt, "purged")) continue;
+            bool sameSource = SavedRecordingFolders.Paths.Equals(receipt.Original, source);
+            if (receipt.IndexId != clipId && !sameSource && !SavedRecordingFolders.Paths.Equals(receipt.Original, destination))
+                continue;
+            if (!sameSource || receipt.IndexId != clipId || !receipt.Managed ||
+                (finishUnmovedFor.HasValue && finishUnmovedFor.Value != receipt.Before) ||
+                !TryResolveUnmoved(receipt, source, finishUnmovedFor.HasValue))
                 return true;
         }
         return false;
     }
 
-    private void Write(Receipt r)
+    // Read cannot open a receipt while MoveAsync still holds its write handle.
+    // Pin the exact original through the absence checks. A rename-tolerant match
+    // is insufficient here, as are inaccessible markers or unowned storage.
+    private bool TryResolveUnmoved(Receipt r, string source, bool finish)
+    {
+        SafeFileHandle original;
+        try { original = new MediaSource(source, r.Before).OpenVerified(); }
+        catch (Exception ex) when (LibraryFiles.IsAccessError(ex) || ex is ExportException) { return false; }
+        using (original)
+        {
+            if (!RetainedStorageValid(r) ||
+                LibraryFiles.InspectPath(Path.GetDirectoryName(r.Retained)!, true) != ClipAvailability.Available ||
+                !Missing(r.Retained) || !Missing(Marker(r, "trashed")) || !Missing(Marker(r, "restoring")) ||
+                !Missing(Marker(r, "purging")) || !Missing(Marker(r, "done")) || !Missing(Marker(r, "purged")))
+                return false;
+            // Preview is read-only. Once apply owns the confirmed source, close
+            // this empty attempt before its original path changes (including Undo).
+            if (finish) Mark(r, "done");
+            return true;
+        }
+    }
+
+    private FileStream CreateReceipt(Receipt r)
     {
         if(!Valid(r))throw new ExportException("Invalid trash receipt.");
         Directory.CreateDirectory(directory);
         if(LibraryFiles.InspectPath(directory,true)!=ClipAvailability.Available)throw new IOException("Trash recovery storage unavailable.");
-        using var stream=new FileStream(ReceiptPath(r.Id),FileMode.CreateNew,FileAccess.Write,FileShare.Read);
-        JsonSerializer.Serialize(stream,r);stream.Flush(true);
+        return new FileStream(ReceiptPath(r.Id),FileMode.CreateNew,FileAccess.Write,FileShare.Read);
     }
     internal sealed record BatchResult(int Completed,string[] Errors,bool Cancelled);
     internal Task<BatchResult> RestoreBatchAsync(Guid[] ids,Func<string,bool> allowed,
@@ -187,7 +214,11 @@ internal sealed partial class NativeTrashJournal(string directory,Func<string,st
         // change cannot revoke an already admitted item. Restore/purge keep
         // their independent identity and confirmation policies.
         RequireRetention();
-        Write(r);token.ThrowIfCancellationRequested();
+        // Keep the writer through rename. LibraryFiles.OpenMedia shares only
+        // reads, so even a separate journal cannot classify a live intent.
+        using var stream=CreateReceipt(r);
+        JsonSerializer.Serialize(stream,r);stream.Flush(true);
+        token.ThrowIfCancellationRequested();
         ReplayAutoConsolidation.Current.Invalidate([r.Original]);
         if(!LibraryFiles.TryMoveVerifiedWithinVolume(r.Original,r.Before,r.Retained))
             throw new ExportException("Clip changed or is locked. Nothing was moved.");

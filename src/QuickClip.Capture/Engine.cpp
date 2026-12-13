@@ -7,6 +7,9 @@
 #include "RecordingPreviewTap.h"
 #include "CameraOverlay.h"
 #include "ReplayUnion.h"
+#ifdef QC_REPLAY_STOP_FIXTURE
+#include "../../tests/Native/ReplayStopFixture.h"
+#endif
 
 #include <dxgi1_2.h>
 #include <dwmapi.h>
@@ -735,10 +738,14 @@ namespace qc
         // Caller holds videoLock. A snapshot/packet belongs to exactly one encoder epoch.
         // OBS: lifetime/revocation only. Pixels were admitted by the display gate
         // before the keyed copy; Save re-verifies the display outside videoLock.
+        bool SnapshotStillAuthorizedLocked(int capturedGeneration, int64_t source) const
+        {
+            return !VideoLost() && source > 0 && source == nextSource &&
+                capturedGeneration == generation && (!IsObsGame() || ObsLeaseLive());
+        }
         bool ReplayEpochCurrentLocked(int capturedGeneration, int64_t source) const
         {
-            return !stop && !VideoLost() && source > 0 && source == nextSource &&
-                capturedGeneration == generation && (!IsObsGame() || ObsLeaseLive());
+            return !stop && SnapshotStillAuthorizedLocked(capturedGeneration, source);
         }
         // A completed replay does not need a new frame to publish. It still
         // needs the same authorized, live encoder epoch and physical target.
@@ -778,6 +785,7 @@ namespace qc
                 if (stop || VideoLost()) av_packet_free(&packet);
                 else ring.Push(packet, stream, timeUs, true);
             }
+            else if (stop) av_packet_free(&packet);
             else ring.Push(packet, stream, timeUs, true);
         }
         int aspectWidth = 0, aspectHeight = 0;     // record the centered part with this shape; 0 = the whole monitor
@@ -2515,6 +2523,7 @@ namespace qc
         int generation;
         {
             std::lock_guard guard(shared_->videoLock);
+            if (shared_->stop || shared_->VideoLost()) return;
             shared_->preview.Revoke();
             generation = ++shared_->generation;
         }
@@ -2531,6 +2540,7 @@ namespace qc
         while (!shared_->stop)
         {
             Sleep(250);
+            if (shared_->stop) break;
             shared_->preview.Expire();
             int64_t now = NowUs(), quiet = now - shared_->lastFrameUs;
             if (shared_->AuthorizedVideo())
@@ -2596,12 +2606,23 @@ namespace qc
     void Engine::ReleaseRecordingPreview(int64_t token) { shared_->preview.Release(token); }
     bool Engine::TestRecordingPreview() { return RecordingPreviewTap::TestLifecycle(); }
 
-    Engine::~Engine()
+    void Engine::RequestStop()
     {
-        shared_->stop = true;
-        if (shared_->obsLease) shared_->obsLease->Revoke();
+        // Close admission before waiting on any worker. OBS can hold videoLock
+        // inside the encoder. The destructor fences in-flight pushes before clear.
+        if (shared_->stop.exchange(true)) return;
+        // API writers exclude route changes. Signal independent device workers
+        // now, keeping mixers, encoders and source authority alive for Save.
+        for (const auto& entry : sources_) entry.second->RequestStop();
+        for (const auto& source : endpointSources_) source->RequestStop();
         shared_->preview.Revoke();
         shared_->camera.Stop();
+    }
+
+    Engine::~Engine()
+    {
+        RequestStop();
+        if (shared_->obsLease) shared_->obsLease->Revoke();
         if (watchThread_.joinable()) watchThread_.join();
         if (audioThread_.joinable()) audioThread_.join();
         {
@@ -2687,6 +2708,7 @@ namespace qc
         while (!shared_->stop)
         {
             Sleep(20);
+            if (shared_->stop) break;
             if (canceller_) canceller_->Process();
             int64_t upTo = (NowUs() - shared_->t0) * SampleRate / 1000000 - latency;
             playbackMix.clear();
@@ -3132,7 +3154,7 @@ namespace qc
             return false;
         }
         int64_t endSample = endUs * SampleRate / 1000000;
-        for (int i = 0; i < 50; i++)
+        for (int i = 0; i < 50 && !shared_->stop; i++)
         {
             bool ready = std::all_of(tracks_.begin(), tracks_.end(), [&](const auto& t) { return t->mixer->Position() >= endSample + 2048; });
             if (ready) break;
@@ -3156,7 +3178,7 @@ namespace qc
             video = shared_->video;
             capturedGeneration = shared_->generation;
             capturedSource = shared_->nextSource;
-            if (video && !shared_->VideoLost() && (!requiredSource || requiredSource == capturedSource) &&
+            if (video && !shared_->stop && !shared_->VideoLost() && (!requiredSource || requiredSource == capturedSource) &&
                 (!(requiredSource || shared_->IsObsGame()) || shared_->ReplayEpochCurrentLocked(capturedGeneration, capturedSource)))
                 entries = shared_->ring.Snapshot(
                     requestedFromUs >= 0 ? requestedFromUs : endUs - static_cast<int64_t>(seconds) * 1000000,
@@ -3255,6 +3277,9 @@ namespace qc
             if (proofOwnership) *proofOwnership = createdProof;
         }
 
+#ifdef QC_REPLAY_STOP_FIXTURE
+        if (ret >= 0) replay_stop::PauseSave(false);
+#endif
         for (auto& e : entries)
         {
             AVPacket* p = e.packet;
@@ -3315,10 +3340,15 @@ namespace qc
                 avformat_close_input(&saved);
             }
         }
+#ifdef QC_REPLAY_STOP_FIXTURE
+        replay_stop::PauseSave(true);
+#endif
         const auto epochEnded = [&] {
             if (!(requiredSource || shared_->IsObsGame())) return false;
             std::lock_guard guard(shared_->videoLock);
-            return !shared_->ReplayEpochCurrentLocked(capturedGeneration, capturedSource);
+            // Ordinary stop closes admission only. This snapshot still needs
+            // its original source, encoder generation and live authorization.
+            return !shared_->SnapshotStillAuthorizedLocked(capturedGeneration, capturedSource);
         };
         if (VideoSourceLost() || epochEnded())
         {
@@ -3445,3 +3475,6 @@ namespace qc
         stats.droppedFrames = shared_->dropped;
     }
 }
+#ifdef QC_REPLAY_STOP_FIXTURE
+#include "../../tests/Native/ReplayStopSource.inl"
+#endif

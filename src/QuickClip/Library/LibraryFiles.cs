@@ -422,11 +422,13 @@ internal static class LegacyLibraryMetadata
 {
     private sealed record Entry(long CreatedTicks, long ModifiedTicks, long Length, ClipDetails? Details);
 
+    internal static string FilePath(string directory, string path) => Path.Combine(directory,
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant()))) + ".json");
+
     public static LegacyRead Read(string? directory, string path, FileStamp stamp)
     {
         if (directory == null) return new(LegacyMetadataStatus.None);
-        string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
-        string file = Path.Combine(directory, key + ".json");
+        string file = FilePath(directory, path);
         try
         {
             if (LibraryFiles.InspectPath(file, directory: false) is { } state && state != ClipAvailability.Available)

@@ -282,7 +282,7 @@ public sealed class NativeSettingsAcceptanceRecTests
     }
 
     private static AppSettings Load() =>
-        (AppSettings)typeof(AppSettings).GetMethod("Load", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, null)!;
+        AppSettings.Load(AppSettings.FilePath);
 
     private static object? InWorkspace(NativeWindow window, string method, params object[] args) =>
         typeof(NativeWindow).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, args);

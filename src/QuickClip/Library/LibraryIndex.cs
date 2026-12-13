@@ -349,6 +349,7 @@ internal sealed partial class LibraryIndex
                 }
             }
 
+        int markedMissing = 0;
         using (var transaction = connection.BeginTransaction(deferred: false))
         {
             if (journal.Pending || storageVersion != journal.ScanVersion)
@@ -372,7 +373,6 @@ internal sealed partial class LibraryIndex
                         AND created_ticks=$created AND modified_ticks=$modified AND bytes=$bytes;
                     """, ("$duration", ticks), ("$id", clipId), ("$created", stamp.Created),
                     ("$modified", stamp.Modified), ("$bytes", stamp.Bytes));
-            int markedMissing = 0;
             foreach (var old in missing)
                 markedMissing += Execute(connection, transaction,
                     """
@@ -384,8 +384,11 @@ internal sealed partial class LibraryIndex
                     Execute(connection, transaction, "UPDATE clips SET availability=2 WHERE id=$id;", ("$id", old.Id));
             token.ThrowIfCancellationRequested();
             transaction.Commit();
-            return new(id, visited, seen.Count, headerReads, markedMissing, unreadable.Count + errors, complete, ClipAvailability.Available);
         }
+        // The save callback may never have run (exit or crash after publishing).
+        int recordedRepairs = RepairLateRecordings(connection, id, seen, readScope, token);
+        return new(id, visited, seen.Count, headerReads, markedMissing, unreadable.Count + errors, complete, ClipAvailability.Available)
+        { RecordedRepairs = recordedRepairs };
 
         LibraryScanResult Unavailable()
         {

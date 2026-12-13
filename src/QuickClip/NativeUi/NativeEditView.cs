@@ -1180,7 +1180,7 @@ internal sealed class NativeEditView : IDisposable
     private double laneHeight=StemRow;
     internal double LaneHeight=>laneHeight;
     internal void SetTier(EditorTier value){if(tierApplied&&tier==value)return;tierApplied=true;tier=value;foreach(var rule in tierRules)rule(value);RefreshParts(force:true);}
-    internal void FlushGesture(){quickRuler.FlushGesture();advancedRuler.FlushGesture();foreach(var row in soundRows)row.Lane.FlushGesture();}
+    internal void FlushGesture(){quickRuler.FlushGesture();advancedRuler.FlushGesture();foreach(var lane in lanes)lane.FlushGesture();foreach(var row in soundRows)row.Lane.FlushGesture();}
     /// <summary>Esc during a ruler or lane gesture restores the pre-gesture state.</summary>
     internal bool CancelGestures()
     {

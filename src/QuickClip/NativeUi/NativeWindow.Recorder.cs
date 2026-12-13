@@ -17,8 +17,6 @@ public partial class NativeWindow
     private Grid? captureMark;
     private ProgressBar? captureFill;
     private (ReplayMark Mark, string Ink, bool ReducedMotion)? drawnReplayMark;
-    private ReplaySaveActivity? observedSaveActivity;
-    private long saveFeedbackUntil;
     private string? captureWarning;
     private TextBlock? captureLabel;
     private Button? captureSave;
@@ -208,13 +206,7 @@ public partial class NativeWindow
         var sample=recorder?.BufferStatus;
         if(sample?.ReadyEpoch!=state.ReadyEpoch)sample=null;
         var activity=recorder?.SaveActivity;
-        long now=Environment.TickCount64;
-        if(activity!=observedSaveActivity)
-        {
-            observedSaveActivity=activity;
-            saveFeedbackUntil=activity is { Stage: not ReplaySaveStage.Saving }?now+3000:0;
-        }
-        bool terminal=now<saveFeedbackUntil;
+        bool terminal=ReplaySaveFeedback.ShouldShow(activity,Environment.TickCount64);
         var facts=new ReplayFacts(ReplaySourceFor(state),sample?.Available.TotalSeconds,sample?.TargetSeconds,
             activity?.Stage==ReplaySaveStage.Saving,
             DisplayDenied:state.DisplayDenied,
@@ -270,11 +262,30 @@ public partial class NativeWindow
         if(!LiveRecorderAllowed||recorderViewStarted)return;
         recorderViewStarted=true;captureTimer.Tick+=CaptureTick;captureTimer.Start();
         UpdateCaptureChrome();
+        PollAudioWarnings();
     }
-    private void CaptureTick(object? sender,EventArgs e){UpdateCaptureChrome();PollLiveResources();}
+    private void CaptureTick(object? sender,EventArgs e){UpdateCaptureChrome();PollLiveResources();PollAudioWarnings();}
+
+    private readonly AudioRouteWarnings audioWarnings = new();
+
+    private void PollAudioWarnings()
+    {
+        if (closed || !LiveRecorderAllowed || !IsVisible || WindowState == WindowState.Minimized) return;
+        RefreshAudioWarnings(AppSettings.Current.UseAudioEndpoints ? Recorder.Instance.ReadAudioGraph() : null);
+    }
+
+    internal void RefreshAudioWarnings(AudioGraphReading? reading)
+    {
+        if (page == "Settings" && OtherWorkspace.Content is NativeSettingsView view)
+            view.RefreshAudioWarnings(reading);
+        else
+            ShowSettingsAudioWarning(audioWarnings.Project(AudioRoutingPreferences.Read(AppSettings.Current), null, reading).Count > 0);
+    }
+
     private void StopRecorderView()
     {
         captureTimer.Stop();captureTimer.Tick-=CaptureTick;StopLiveResources();
+        if (OtherWorkspace.Content is NativeSettingsView view) view.DetachAudioWarnings();
         RetireRecordingPreview();capturePill?.SetPreviewAction(null);
         recorderViewStarted=false;
         if(captureMark!=null)

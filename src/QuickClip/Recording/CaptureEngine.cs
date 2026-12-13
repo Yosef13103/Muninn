@@ -192,7 +192,7 @@ internal static partial class CaptureEngine
     private delegate void LogCallback(DiagnosticCategory category, DiagnosticSeverity severity, IntPtr message, int code);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall, CharSet = CharSet.Unicode)]
-    private delegate void EndpointCallback(int flow, [MarshalAs(UnmanagedType.LPWStr)] string id,
+    internal delegate void EndpointCallback(int flow, [MarshalAs(UnmanagedType.LPWStr)] string id,
         [MarshalAs(UnmanagedType.LPWStr)] string name, int isDefault);
 
     private static class DiagnosticCallback
@@ -252,6 +252,17 @@ internal static partial class CaptureEngine
     {
         var endpoints = new List<AudioEndpoint>();
         qc_enum_audio_endpoints((flow, id, name, isDefault) => endpoints.Add(new AudioEndpoint((EndpointFlow)flow, id, name, isDefault != 0)));
+        return endpoints;
+    }
+
+    internal static IReadOnlyList<AudioEndpoint> ReadAudioInventory(Func<EndpointCallback, int>? enumerate = null)
+    {
+        var endpoints = new List<AudioEndpoint>();
+        enumerate ??= qc_try_enum_audio_endpoints;
+        int complete = enumerate((flow, id, name, isDefault) =>
+            endpoints.Add(new AudioEndpoint((EndpointFlow)flow, id, name, isDefault != 0)));
+        if (complete != 1 || endpoints.Any(e => !Enum.IsDefined(e.Flow) || string.IsNullOrWhiteSpace(e.Id)))
+            throw new InvalidOperationException("Audio endpoint inventory incomplete.");
         return endpoints;
     }
 
@@ -657,6 +668,7 @@ internal static partial class CaptureEngine
     [DllImport(Dll)] private static extern int qc_enum_outputs([Out] Output[] outputs, int max);
     [DllImport(Dll)] private static extern int qc_enum_microphones([Out] AudioDevice[] devices, int max);
     [DllImport(Dll)] private static extern void qc_enum_audio_endpoints(EndpointCallback callback);
+    [DllImport(Dll)] private static extern int qc_try_enum_audio_endpoints(EndpointCallback callback);
     [DllImport(Dll, CharSet = CharSet.Unicode)] private static extern int qc_start(ref Config config, [Out] char[] error, int errorLength);
     [DllImport(Dll, CharSet = CharSet.Unicode)] private static extern int qc_start_endpoints(ref Config config, [In] EndpointConfig[] endpoints,
         int count, [Out] char[] error, int errorLength);

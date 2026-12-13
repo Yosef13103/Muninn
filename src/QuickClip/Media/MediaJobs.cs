@@ -16,6 +16,7 @@ internal sealed record MediaJobView(Guid Id, string Name, bool Share, MediaJobSt
     // A completion-time identity is available; the reveal action rechecks it.
     internal bool CanReveal { get; init; }
     internal MediaSource? VerifiedOutput { get; init; }
+    internal bool Deferred { get; init; }
 }
 
 internal sealed record MediaJobRequest(string Name, bool Share, IReadOnlyList<MediaSource> Sources, string? Destination,
@@ -196,11 +197,17 @@ internal sealed class MediaJobs
         return Visit(0);
     }
 
-    internal void Cancel(Guid id)
+    internal void Cancel(Guid id) => Cancel(id, defer: false);
+
+    internal void Cancel(Guid id, bool defer)
     {
         lock (_gate)
         {
             if (_entries.Find(e => e.Id == id && e.Active) is not { } entry) return;
+            // The first cancellation owns the reason. A late recorder poll must
+            // never turn an explicit Jobs cancellation into an automatic retry.
+            if (entry.Cancel.IsCancellationRequested) return;
+            entry.Deferred = defer;
             if (entry.State == MediaJobState.Queued) Finish(entry, MediaJobState.Cancelled);
             else _ = entry.Cancel.CancelAsync();
         }
@@ -312,6 +319,12 @@ internal sealed class MediaJobs
                     "The job output is no longer available for verification.";
             }
         }
+        catch (AutomaticRemuxDeferredException)
+        {
+            lock (_gate)
+                if (!ct.IsCancellationRequested) entry.Deferred = true;
+            state = MediaJobState.Cancelled;
+        }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { state = MediaJobState.Cancelled; }
         catch (Exception ex)
         {
@@ -339,9 +352,19 @@ internal sealed class MediaJobs
         entry.Reservation?.Dispose();
         entry.Cancel.Dispose();
         var terminal=entry.View();
-        // Notification observers must never prevent queue settlement.
-        try { Terminal?.Invoke(terminal); }
-        catch(Exception ex) { Log.Failure(DiagnosticCategory.Editor,"Job feedback",ex); }
+        if (state == MediaJobState.Cancelled && entry.Deferred)
+        {
+            // The automatic scheduler still owns this intent. Settle its worker
+            // without adding a spurious failure/cancellation to Jobs or Activity.
+            entry.Dismissed = true;
+            terminal = terminal with { Deferred = true };
+        }
+        else
+        {
+            // Notification observers must never prevent queue settlement.
+            try { Terminal?.Invoke(terminal); }
+            catch(Exception ex) { Log.Failure(DiagnosticCategory.Editor,"Job feedback",ex); }
+        }
         entry.Completion.TrySetResult(terminal);
         int excess = _entries.Count(e => !e.Active) - MaxHistory;
         if (excess > 0)
@@ -359,6 +382,7 @@ internal sealed class MediaJobs
         internal readonly CancellationTokenSource Cancel = new();
         internal readonly TaskCompletionSource<MediaJobView> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal MediaJobState State;
+        internal bool Deferred;
         internal long Started, Finished, LastReport, PhaseStarted = Environment.TickCount64;
         internal double? Progress;
         internal string? Output, Message;

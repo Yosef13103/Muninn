@@ -57,6 +57,14 @@ public sealed class ExploreEditorHiddenTests
                     void Set(string n,object? v)=>typeof(NativeWindow).GetField(n,flags)!.SetValue(window,v);
                     object? Call(string n,params object?[] a)=>typeof(NativeWindow).GetMethod(n,flags)!.Invoke(window,a);
                     var session=Assert.IsType<NativeLibrarySession>(Get("session"));
+                    TextBlock DraftLifetime()=>Find<TextBlock>(Assert.IsType<StackPanel>(window.FindName("MediaIdentity")),"DraftLifetime");
+                    async Task<string[]> SaveNotices()
+                    {
+                        var history=ShellActivityHistory.Current;
+                        long previous=history.Snapshot().Select(entry=>entry.Id).DefaultIfEmpty().Max();
+                        await (Task)Call("SaveEditsFromHeaderAsync")!;
+                        return history.Snapshot().Where(entry=>entry.Id>previous).Select(entry=>entry.Title).ToArray();
+                    }
                     async Task<ClipDto[]> Rows()=>(await session.Library.PageAsync(new(0,100,"",true,false),0,default)).Items;
                     var clips=await Rows();Assert.Single(clips);Set("clips",clips);Set("libraryReady",true);
                     await Assert.ThrowsAsync<ExportException>(()=>session.OpenSelectedFileAsync(excluded,default));
@@ -70,8 +78,29 @@ public sealed class ExploreEditorHiddenTests
                     }
                     bool Ready()=>Get("playback") is PlaybackStateDto p&&p.Status==PlaybackStateDto.Ready&&Get("edit") is NativeEditView;
                     await Until(Ready,"indexed editor ready");
+                    Assert.Equal(Visibility.Collapsed,DraftLifetime().Visibility);
+                    var indexedView=Assert.IsType<NativeEditView>(Get("edit"));
+                    var indexedCrop=new EditCrop(12,12,160,120);
+                    Assert.True(indexedView.SetCrop(indexedCrop));
+                    Assert.Contains("Edits saved to the library.",await SaveNotices());
+                    var indexedDraft=await session.Drafts.ReadAsync(normal.Clip.Id,default,native:true);
+                    Assert.Equal(indexedCrop,indexedDraft.Selection?.Crop);
+
+                    var newerCrop=new EditCrop(16,16,180,120);
+                    Assert.True(indexedView.SetCrop(newerCrop));
+                    Set("draftRevision","stale revision");
+                    var failedSave=await SaveNotices();
+                    Assert.Contains(failedSave,notice=>notice.StartsWith("Saved edits changed.",StringComparison.Ordinal));
+                    Assert.DoesNotContain("Edits saved to the library.",failedSave);
+                    Assert.Equal(newerCrop,indexedView.Selection.Crop);
+                    Assert.Equal(indexedCrop,(await session.Drafts.ReadAsync(normal.Clip.Id,default,native:true)).Selection?.Crop);
+                    Set("draftRevision",indexedDraft.Revision);
+                    Assert.Contains("Edits saved to the library.",await SaveNotices());
+
                     await window.OpenSelectedFileAsync(external);
                     await Until(Ready,"standalone editor ready");
+                    Assert.Equal("Session only",DraftLifetime().Text);
+                    Assert.Equal(Visibility.Visible,DraftLifetime().Visibility);
                     var standalone=Assert.IsType<NativeLibrarySession.StandaloneMedia>(Get("standaloneMedia"));
                     Assert.Equal(external,(await standalone.Library.ResolveEditAsync(standalone.Clip.Id,default)).Source.Path);
                     Assert.False(session.Library.Registry.TryGetBinding(standalone.Clip.Id,out _,out _));
@@ -79,6 +108,7 @@ public sealed class ExploreEditorHiddenTests
                     Assert.Equal(original,File.ReadAllBytes(external));Assert.Equal(root,settings.ClipsFolder);Assert.Empty(settings.AdditionalClipSources);
                     var view=Assert.IsType<NativeEditView>(Get("edit"));
                     await (Task)Call("ChangeModeAsync","Advanced")!;
+                    Assert.Equal(Visibility.Visible,DraftLifetime().Visibility);
                     view.SelectTab("Export");view.ShowExportOptions();
                     var visual=(Grid)window.Content;visual.Measure(new Size(1440,900));visual.Arrange(new Rect(0,0,1440,900));visual.UpdateLayout();
                     Assert.Equal("Export as new",AutomationProperties.GetName(Find<Button>(visual,"ExportClip")));
@@ -94,6 +124,11 @@ public sealed class ExploreEditorHiddenTests
                     Assert.Equal("source",view.Selection.Format);Assert.Equal("libx264",encoder.SelectedValue);
                     Find<RadioButton>(view.Inspector,"ExportFormatMP4").IsChecked=true;
                     Assert.True(view.SetCrop(new EditCrop(20,20,200,120)));
+                    var sessionSave=await SaveNotices();
+                    Assert.Contains("Edits kept for this session.",sessionSave);
+                    Assert.DoesNotContain("Edits saved to the library.",sessionSave);
+                    Assert.Equal(Visibility.Visible,DraftLifetime().Visibility);
+                    Assert.Single(Directory.GetFileSystemEntries(outside));
                     await (Task)Call("ShowNativeWorkspaceAsync","Settings")!;
                     Assert.Null(Get("player"));Call("Navigate","Editor");
                     await Until(()=>Ready()&&Get("standaloneMedia")!=null,"standalone session return");
@@ -106,6 +141,13 @@ public sealed class ExploreEditorHiddenTests
                     Assert.Equal((200,120),(result.Video!.Width,result.Video.Height));Assert.Single(result.Audio);
                     Assert.Single(await Rows());
                     Assert.Equal(original,File.ReadAllBytes(external));
+                    await (Task)Call("DisposeMediaAsync",false)!;
+                    await window.OpenSelectedFileAsync(external);
+                    await Until(Ready,"standalone file reopened with a fresh editor");
+                    Assert.NotSame(standalone,Get("standaloneMedia"));
+                    Assert.Null(Assert.IsType<NativeEditView>(Get("edit")).Selection.Crop);
+                    Assert.Equal(Visibility.Visible,DraftLifetime().Visibility);
+                    Assert.Equal(2,Directory.GetFileSystemEntries(outside).Length);
                     // The same existing Gallery Import service, not Open File,
                     // is responsible for the actual byte-identical managed copy.
                     await (Task)Call("DisposeMediaAsync",false)!;

@@ -6,10 +6,19 @@
     Needs Visual Studio's C++ tools and the FFmpeg headers from scripts\get-deps.ps1 (deps\ffmpeg-dev).
     The QuickClip project runs this automatically when the engine sources change.
 #>
+param([switch]$ReplayStopFixture)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $src = Join-Path $root 'src\QuickClip.Capture'
 $out = Join-Path $src 'bin'
+$binary = 'QuickClipCapture'
+$fixtureFlags = ''
+if ($ReplayStopFixture) {
+    # Never place fixture objects, exports or DLLs in the application build or native cache.
+    $out = Join-Path $root 'tests\QuickClip.Tests\obj\ReplayStopFixture'
+    $binary = 'ReplayStopFixture'
+    $fixtureFlags = '/DQC_REPLAY_STOP_FIXTURE '
+}
 $ffdev = Join-Path $root 'deps\ffmpeg-dev'
 if (-not (Test-Path (Join-Path $ffdev 'include\libavcodec\avcodec.h'))) { throw 'FFmpeg headers are missing; run scripts\get-deps.ps1.' }
 New-Item -ItemType Directory -Force -Path $out | Out-Null
@@ -29,8 +38,8 @@ $libs = 'avcodec.lib avformat.lib avfilter.lib avutil.lib swresample.lib dxgi.li
 $optionalMediaFoundation = '/DELAYLOAD:MF.dll /DELAYLOAD:MFPlat.DLL /DELAYLOAD:MFReadWrite.dll'
 $commands = @(
     "call `"$vcvars`" >nul 2>nul",
-    "cl /nologo /O2 /EHsc $groupCoroutineFlags /MT /W4 /DUNICODE /D_UNICODE /external:I `"$ffdev\include`" /external:W0 /c /Fo`"$out\GroupCapture.obj`" `"$src\GroupCapture.cpp`"",
-    "cl /nologo /O2 /EHsc /std:c++20 /MT /W4 /DUNICODE /D_UNICODE /external:I `"$ffdev\include`" /external:W0 /LD /Fo`"$out\\`" $sources `"$out\GroupCapture.obj`" /link /OUT:`"$out\QuickClipCapture.dll`" /IMPLIB:`"$out\QuickClipCapture.lib`" /LIBPATH:`"$ffdev\lib`" $optionalMediaFoundation $libs"
+    "cl /nologo /O2 /EHsc $groupCoroutineFlags /MT /W4 /DUNICODE /D_UNICODE /external:I `"$ffdev\include`" /external:W0 ${fixtureFlags}/c /Fo`"$out\GroupCapture.obj`" `"$src\GroupCapture.cpp`"",
+    "cl /nologo /O2 /EHsc /std:c++20 /MT /W4 /DUNICODE /D_UNICODE /external:I `"$ffdev\include`" /external:W0 /LD ${fixtureFlags}/Fo`"$out\\`" $sources `"$out\GroupCapture.obj`" /link /OUT:`"$out\$binary.dll`" /IMPLIB:`"$out\$binary.lib`" /LIBPATH:`"$ffdev\lib`" $optionalMediaFoundation $libs"
 ) -join ' && '
 cmd /c $commands
 if ($LASTEXITCODE -ne 0) { throw 'Building the recording engine failed.' }

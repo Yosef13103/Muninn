@@ -28,20 +28,20 @@ internal static class GameCaptureRouting
     /// <summary>Ordered candidate routes. Automatic prefers the proven same-window WGC route because OBS hook content
     /// health cannot yet be verified in production (frozen and legitimately static content are indistinguishable without
     /// an independent probe). A saved "no fallback" keeps its OBS-only meaning; an invalid saved value plans nothing.
-    /// A user-selected OBS preference may fall back only to the same window, never to a display.</summary>
+    /// Explicit OBS ignores the saved Automatic fallback and attempts OBS alone.</summary>
     internal static CaptureEngine.MonitorBackend[] Plan(AutomaticGameCaptureSource source, AutomaticObsFallback? fallback, bool windowAvailable)
     {
         static CaptureEngine.MonitorBackend[] R(params CaptureEngine.MonitorBackend[] routes) => routes;
         const CaptureEngine.MonitorBackend obs = CaptureEngine.MonitorBackend.ObsGame;
         const CaptureEngine.MonitorBackend window = CaptureEngine.MonitorBackend.GameWindowGraphics;
         const CaptureEngine.MonitorBackend display = CaptureEngine.MonitorBackend.MonitorOnlyDuplication;
-        if (!Routes(source, false) || fallback is { } saved && (!Enum.IsDefined(saved) || saved == AutomaticObsFallback.Unknown))
+        if (source == AutomaticGameCaptureSource.ObsGameHook) return R(obs);
+        if (source != AutomaticGameCaptureSource.Automatic ||
+            fallback is { } saved && (!Enum.IsDefined(saved) || saved == AutomaticObsFallback.Unknown))
             return R();
         if (fallback == AutomaticObsFallback.None) return R(obs);
         bool widen = MayWiden(source, fallback);
-        return source == AutomaticGameCaptureSource.ObsGameHook
-            ? windowAvailable ? R(obs, window) : R(obs)
-            : windowAvailable ? widen ? R(window, obs, display) : R(window, obs)
+        return windowAvailable ? widen ? R(window, obs, display) : R(window, obs)
             : widen ? R(obs, display) : R(obs);
     }
 
@@ -70,7 +70,8 @@ internal static class GameCaptureRouting
 /// restarts. A key change starts a fresh session. Hooks are rebound on every call so each start revalidates the current
 /// activation. Not thread-safe; the Recorder serializes calls.
 /// </summary>
-internal sealed class GameCaptureSessions
+internal sealed class GameCaptureSessions(
+    Func<AutomaticObsFallback?, bool, CaptureEngine.MonitorBackend[]>? planAutomaticRoutes = null)
 {
     private GameCaptureKey? _key;
     private PreferredCaptureAttempt? _attempt;
@@ -100,7 +101,9 @@ internal sealed class GameCaptureSessions
             _retired.Clear();
             Serial++;
         }
-        var full = GameCaptureRouting.Plan(key.Source, key.Fallback, windowAvailable);
+        var full = key.Source == AutomaticGameCaptureSource.Automatic && planAutomaticRoutes != null
+            ? planAutomaticRoutes(key.Fallback, windowAvailable)
+            : GameCaptureRouting.Plan(key.Source, key.Fallback, windowAvailable);
         CaptureEngine.MonitorBackend? explicitPreference = key.Source == AutomaticGameCaptureSource.ObsGameHook
             ? CaptureEngine.MonitorBackend.ObsGame : null;
         var preferred = explicitPreference ?? (full.Length > 0 ? full[0] : CaptureEngine.MonitorBackend.ObsGame);
@@ -143,7 +146,8 @@ internal sealed class GameCaptureSessions
     /// both missed timeline slots and low throughput in the current reading for <see cref="GameCaptureRouting.SustainedLossMs"/>,
     /// for the same owner and display, while the window is drawable and authorization is current, and an untried permitted
     /// alternative must remain. Repeated identical frames (static or paused content) and generic interruption never qualify.
-    /// Stop runs before this returns; the caller restarts through its lifecycle. Returns the retired route.</summary>
+    /// Stop runs before this returns for a retired route. Explicit OBS instead returns its failed route for a
+    /// same-backend retry through the lifecycle, without retiring it.</summary>
     internal CaptureEngine.MonitorBackend? ObserveDelivery(long nowMs, CaptureHealthState state, CaptureHealthReading? reading,
         bool drawable, bool authorized, WindowOwner owner, string displayIdentity)
     {
@@ -166,6 +170,11 @@ internal sealed class GameCaptureSessions
         if (CaptureRecoveryPolicy.Assess(target, nowUs, authorized, drawable, recoveryAttempted: false,
                 delivery: new(target, nowUs, true)) != CaptureRecoveryPolicy.Verdict.SustainedDeliveryLoss)
             return null;
+        if (key.Source == AutomaticGameCaptureSource.ObsGameHook)
+        {
+            _lossSince = -1;
+            return route;
+        }
         // Never retire the last permitted method; recording continues and the HUD keeps showing missing frames.
         if (!_attempt.Plan.Any(r => r != route && _attempt.FailureOf(r) is null && !_retired.Contains(r))) return null;
         var outcome = _attempt.Retire(route, CaptureDeliveryVerdict.SustainedDeliveryFailure);

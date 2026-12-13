@@ -26,6 +26,7 @@ public partial class NativeWindow
     // Interactive scrub from the ruler, stem lanes and the Watch seek bar.
     // Safety bound only: re-issuing while a slow exact decode (long GOP) is in flight would abort it and starve presentation.
     private const long ScrubStallMs=600;
+    private const long SeekDeadlineMs=8000;
     private const double SettleTolerance=.08;
     // An exact decoder seek lands on a real frame, not an arbitrary fractional timestamp.
     // Keep zero-start strict; otherwise allow one verified source frame interval plus
@@ -35,12 +36,12 @@ public partial class NativeWindow
             ? Math.Max(SettleTolerance,1.0/frameRate+.025) : SettleTolerance;
     private bool SeekFrameMatches(double target,double position) =>
         Math.Abs(position-target)<=SeekFrameTolerance(target,info?.FrameRate??0);
-    private bool scrubbing,scrubInFlight,scrubResume;
+    private bool scrubbing,scrubInFlight;
     private double scrubTarget,scrubIssued;
     private long scrubIssuedAt;
     private double? settleTarget;
-    private long settleUntil;
-    private bool settleIssued,resumeAfterSettle;
+    private bool resumeAfterSettle;
+    private bool PlayingIntent=>initialCursor!=null?initialPlaying:resumeAfterSettle||playback?.Paused==false;
     private long scrubGeneration;
     private double? confirmedScrub;
     internal readonly ScrubTrace scrubTrace=new();
@@ -160,10 +161,10 @@ public partial class NativeWindow
     private void BeginScrub()
     {
         scrubGeneration++;
-        scrubResume=resumeAfterSettle||playback?.Paused==false;
-        scrubbing=true;settleTarget=null;settleIssued=false;resumeAfterSettle=false;confirmedScrub=null;
-        scrubInFlight=false;scrubTrace.Add("begin",playback?.PositionSeconds??0);
+        bool resume=PlayingIntent;
         if(playback?.Paused==false)RunCommand(PlaybackAction.Pause);
+        scrubbing=true;settleTarget=null;resumeAfterSettle=resume;confirmedScrub=null;
+        scrubInFlight=false;scrubTrace.Add("begin",playback?.PositionSeconds??0);
     }
     private void IssueScrub(double seconds,double duration)
     {
@@ -171,7 +172,7 @@ public partial class NativeWindow
         try
         {
             if(!player.Scrub(activeClip.Id,seconds,duration,exact:true))return;
-            scrubInFlight=true;scrubIssued=seconds;scrubIssuedAt=Environment.TickCount64;seekPendingUntil=scrubIssuedAt+1500;scrubTrace.Add("issue",seconds);
+            scrubInFlight=true;scrubIssued=seconds;scrubIssuedAt=Environment.TickCount64;seekPendingUntil=scrubIssuedAt+SeekDeadlineMs;scrubTrace.Add("issue",seconds);
             poll.Start();
         }
         catch(BridgeException){scrubInFlight=false;}
@@ -186,24 +187,31 @@ public partial class NativeWindow
         if(player==null||activeClip==null||!scrubbing||!scrubInFlight)return;
         // A restart from initial load/older seek is not confirmation of this
         // request. Never abort an in-flight exact decode merely because a timer elapsed.
-        if(!player.TryReadSettledPosition(activeClip.Id,out double position)||!SeekFrameMatches(scrubIssued,position))return;
-        scrubTrace.Add(fromRestart?"restart":"settled-poll",position);scrubInFlight=false;
+        if(!player.TryReadSettledPosition(activeClip.Id,out double position))return;
+        if(!SeekFrameMatches(scrubIssued,position))
+        {
+            // The decoder is idle but landed elsewhere. Free the slot for newer input,
+            // without treating this frame as confirmation or retrying the same target.
+            if(Environment.TickCount64-scrubIssuedAt<ScrubStallMs)return;
+            scrubTrace.Add("miss",position);
+        }
+        else scrubTrace.Add(fromRestart?"restart":"settled-poll",position);
+        scrubInFlight=false;seekPendingUntil=0;
         if(Math.Abs(scrubTarget-scrubIssued)>1e-4)IssueScrub(scrubTarget,playback?.DurationSeconds??info?.Duration??0);
     }
     private void EndScrub(double seconds)
     {
         if(!scrubbing)BeginScrub();
-        resumeAfterSettle=scrubResume;
-        scrubbing=false;scrubInFlight=false;scrubResume=false;
-        settleTarget=seconds;settleUntil=Environment.TickCount64+1500;settleIssued=false;
-        seekPendingUntil=settleUntil;scrubTrace.Add("final",seconds);PresentScrub(seconds);
+        scrubInFlight=false;scrubTarget=seconds;
+        scrubTrace.Add("final",seconds);PresentScrub(seconds);
         ResetPresentationSample();
         try
         {
             // One exact final command, not per-pointer synchronous seeking.
             // Mark issued only after mpv accepts the command.
             playback=player!.Command(new(activeClip!.Id,PlaybackAction.Seek,seconds));
-            settleIssued=true;UpdatePlayback();poll.Start();
+            scrubbing=false;settleTarget=seconds;seekPendingUntil=Environment.TickCount64+SeekDeadlineMs;
+            UpdatePlayback();
         }
         catch(Exception ex)
         {
@@ -212,30 +220,29 @@ public partial class NativeWindow
     }
     private bool TryFinishScrub(bool fromRestart=false)
     {
-        if(!settleIssued||settleTarget is not double target||player==null||activeClip==null)return false;
+        if(settleTarget is not double target||player==null||activeClip==null)return false;
         if(player.TryReadSettledPosition(activeClip.Id,out double position)&&SeekFrameMatches(target,position))
         {
             scrubTrace.Add(fromRestart?"restart":"settled-poll",position);scrubTrace.Add("accept",position);
-            settleTarget=null;settleIssued=false;confirmedScrub=position;
+            settleTarget=null;seekPendingUntil=0;confirmedScrub=position;
             latestNativePosition=position;playback=playback! with{PositionSeconds=position};
             scrubTrace.Add("final-settled",position);
             PresentNativePosition(position);
-            bool resume=resumeAfterSettle;resumeAfterSettle=false;
-            if(resume)
+            if(resumeAfterSettle)
             {
                 long generation=scrubGeneration;
                 Dispatcher.BeginInvoke(new Action(()=>{
-                    if(!closed&&generation==scrubGeneration&&settleTarget==null&&!scrubbing&&Ready)RunCommand(PlaybackAction.Play);
+                    if(!closed&&!closingPending&&generation==scrubGeneration&&resumeAfterSettle&&Ready)RunCommand(PlaybackAction.Play);
                 }));
             }
             return true;
         }
-        if(Environment.TickCount64<settleUntil)return false;
+        if(Environment.TickCount64<seekPendingUntil)return false;
         // Report failure rather than silently accepting an arbitrary late position.
         scrubTrace.Add("settle-timeout",target);CancelScrubState();
         Notify("Seek did not settle at the requested position.");return false;
     }
-    private void CancelScrubState(){scrubGeneration++;scrubbing=false;scrubInFlight=false;scrubResume=false;settleTarget=null;settleIssued=false;resumeAfterSettle=false;confirmedScrub=null;}
+    private void CancelScrubState(){scrubGeneration++;scrubbing=false;scrubInFlight=false;seekPendingUntil=0;settleTarget=null;resumeAfterSettle=false;confirmedScrub=null;}
 
     /// <summary>
     /// Playback scope is independent of edited preview. The controller owns
@@ -251,6 +258,6 @@ public partial class NativeWindow
     private void StopPresentation()
     {
         if(renderingPlayback)CompositionTarget.Rendering-=RenderPlaybackPosition;
-        renderingPlayback=false;lastPresentationFrame=null;seekPendingUntil=0;ResetPresentationSample();CancelScrubState();
+        renderingPlayback=false;lastPresentationFrame=null;ResetPresentationSample();CancelScrubState();
     }
 }
