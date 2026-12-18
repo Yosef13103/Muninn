@@ -21,7 +21,11 @@ using Muninn.Web;
 
 namespace Muninn.Tests;
 
-[Collection("WPF controls")]
+// These real Library journeys temporarily replace the process-wide clips root.
+[CollectionDefinition(nameof(NativeOverlapReviewTests), DisableParallelization = true)]
+public sealed class NativeOverlapReviewCollection { }
+
+[Collection(nameof(NativeOverlapReviewTests))]
 public sealed class NativeOverlapReviewTests
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;

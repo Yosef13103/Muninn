@@ -86,7 +86,8 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
     // materialize the complete authorized snapshot again.
     internal async Task<(Guid RootId, LibraryScanResult Scan)> ReconcileRootAsync(
         string root, string[] exclusions, string[]? scopes, CancellationToken token,
-        Action<string, double?>? progress = null, Action<string, LibraryScanResult>? scanned = null)
+        Action<string, double?>? progress = null, Action<string, LibraryScanResult>? scanned = null,
+        Func<bool>? current = null)
     {
         var index = _index.Value;
         progress?.Invoke("Waiting for library index", null);
@@ -96,7 +97,9 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
         try
         {
             await ReplayDiskAdmission.Current.WaitForBackgroundAsync(root, "library indexing", token).ConfigureAwait(false);
+            if (current?.Invoke() == false) throw new LibraryConflictException("Library sources changed during publication.");
             id = await index.RegisterRootAsync(root, exclusions: exclusions, cancellationToken: token, updateExclusions: true);
+            if (current?.Invoke() == false) throw new LibraryConflictException("Library sources changed during publication.");
             progress?.Invoke("Indexing Gallery", null);
             Action<int, int>? report = progress == null ? null : (visited, indexed) =>
                 progress($"Indexing · {indexed:N0} clips found, {visited:N0} entries checked", null);
@@ -320,6 +323,27 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
     {
         if (!Enabled) throw new LibraryConflictException("Tag colors require the library index.");
         return OrganizationChangedAsync(_index.Value.SetTagColorAsync(tag, color, token));
+    }
+
+    internal async Task<bool> IndexPublishedRecordingAsync(string path, CancellationToken token)
+    {
+        if (!Enabled) return false;
+        var settings = AppSettings.Current;
+        string[] exclusions = settings.LibraryExclusions ?? [];
+        var roots = Web.LibraryPageService.EligibleRoots(settings);
+        string? root = roots?.Where(candidate => LibraryFiles.Within(path, candidate))
+            .OrderByDescending(candidate => candidate.Length).FirstOrDefault();
+        if (root == null || !IsCachedPathEligible(path, [root], exclusions)) return false;
+
+        string policy = GalleryReadScope.PolicyKey(settings);
+        var (_, scan) = await ReconcileRootAsync(root, exclusions, [Path.GetRelativePath(root, path)], token,
+            current: () => Enabled && GalleryReadScope.PolicyKey(AppSettings.Current) == policy);
+        if (!scan.Complete || scan.Indexed == 0) return false;
+
+        // A watcher may have seen the media rename before the sidecar landed.
+        await RepairRecordedCollectionAsync(path, token);
+        Interlocked.Increment(ref _organizationRevision);
+        return true;
     }
 
     internal async Task RepairRecordedCollectionAsync(string path, CancellationToken token)

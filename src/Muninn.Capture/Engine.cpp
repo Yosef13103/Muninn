@@ -2166,7 +2166,8 @@ namespace qc
             shared_->discordStartupGrant = discord->grantUntil;
             shared_->discordOptions.mainWidth = std::clamp(discord->mainWidth, DiscordMainWidthMinimum,
                 DiscordMainWidthMaximum);
-            shared_->discordOptions.allowWide = discord->allowWide != 0;
+            shared_->discordOptions.allowWide = (discord->flags & DiscordWide) != 0;
+            shared_->discordOptions.hideCaptureBorder = (discord->flags & DiscordHideCaptureBorder) != 0;
             if (discord->imagePath && wcsnlen_s(discord->imagePath, 32768) < 32768)
                 shared_->discordOptions.imagePath = discord->imagePath;
         }

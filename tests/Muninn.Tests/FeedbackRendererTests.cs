@@ -481,6 +481,35 @@ public sealed class FeedbackRendererTests
         return Task.CompletedTask;
     });
 
+    [Fact]
+    public Task Only_live_desktop_source_pill_gets_a_non_activating_hit_target() => NativeOverlayTests.Sta(async () =>
+    {
+        using var overlay = OffScreen(new Rect(-26000, -26000, 1920, 1080));
+        var menu = () => new System.Windows.Controls.ContextMenu();
+        overlay.ShowRecordingIndicator("fixture", OverlayAnchor.TopRight, MicrophoneIndicatorState.Quiet,
+            mode: RecordingMode.ManualDesktop, desktopDisplayMenu: menu);
+        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        var picker = overlay.VisibleDesktopPickerHandle;
+        Assert.NotEqual(IntPtr.Zero, picker);
+        Assert.Equal(0x08000000, GetWindowLong(picker, -20) & (0x08000000 | 0x20));
+        Assert.NotEqual(0, GetWindowLong(overlay.WindowHandle, -20) & 0x20);
+        Assert.True(GetWindowRect(picker, out var target));
+        Assert.True(GetWindowRect(overlay.WindowHandle, out var hud));
+        Assert.InRange(target.Right - target.Left, 1, hud.Right - hud.Left - 1);
+        Assert.InRange(target.Left, hud.Left, hud.Right - 1);
+        foreach (var mode in new[] { RecordingMode.Companion, RecordingMode.Utility, RecordingMode.GameTriggered })
+        {
+            overlay.ShowRecordingIndicator("fixture", OverlayAnchor.TopRight, MicrophoneIndicatorState.Quiet,
+                mode: mode, desktopDisplayMenu: menu);
+            Assert.Equal(IntPtr.Zero, overlay.VisibleDesktopPickerHandle);
+        }
+        overlay.ShowRecordingIndicator("fixture", OverlayAnchor.TopRight, MicrophoneIndicatorState.Quiet,
+            mode: RecordingMode.ManualDesktop);
+        Assert.Equal(IntPtr.Zero, overlay.VisibleDesktopPickerHandle);
+        overlay.Hide();
+        Assert.False(overlay.IsVisible);
+    });
+
     // A rectangle far outside every monitor: the real window is created, styled and placed,
     // but nothing is ever visible.
     private static ClipNotificationOverlay OffScreen(Rect bounds) => new()

@@ -818,6 +818,11 @@ extern "C"
         return 0;
     }
 
+    __declspec(dllexport) int qc_discord_border_access(int request)
+    {
+        return qc::DiscordBorderAccess(request != 0);
+    }
+
     __declspec(dllexport) int qc_obs_display_adapter(const wchar_t* device)
     {
         return qc::Engine::DisplayAdapterIndex(device);
@@ -868,14 +873,14 @@ extern "C"
         const QcDiscordConfig* discord, wchar_t* error, int errorLength)
     {
         if (!config || !video || !discord ||
-            (discord->allowWide != 0 && discord->allowWide != 1) ||
+            (discord->flags & ~(DiscordWide | DiscordHideCaptureBorder)) != 0 ||
             video->backend < 0 || video->backend > 5 ||
             count < -1 || count > 16 || (count > 0 && !endpoints) ||
             video->nvencPreset < 0 || video->nvencPreset > 2 ||
             config->outWidth < 64 || config->outWidth > qc::DiscordMaxDimension ||
             config->outHeight < 64 || config->outHeight > qc::DiscordMaxDimension ||
             config->outWidth * config->outHeight > qc::DiscordCanvasPixelBudget ||
-            config->outWidth > (discord->allowWide ? qc::DiscordMaximumWidth(config->outHeight) :
+            config->outWidth > ((discord->flags & DiscordWide) != 0 ? qc::DiscordMaximumWidth(config->outHeight) :
                 qc::DiscordStandardWidth(config->outHeight)) ||
             (config->outWidth & 7) || (config->outHeight & 1))
         {

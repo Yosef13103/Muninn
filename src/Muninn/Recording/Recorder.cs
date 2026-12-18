@@ -846,6 +846,12 @@ internal sealed partial class Recorder
                     _gameFallbackReason != null ? "Display (DDA) · WGC unavailable" :
                     _lifecycle.Mode == RecordingMode.GameTriggered ? "Display · DDA" : null));
         Volatile.Write(ref _bufferStatus, RecordingBufferStatus.Create(epoch, position, retainedStart, _replayBufferSeconds));
+        // The graph UUID is renewed at native start. Only a Discord graph supplies this
+        // watermark. Hold the save admission gate so a pinned old snapshot cannot pass it.
+        if (epoch.HasValue && _discordActive &&
+            s.OverlapMode == ReplayOverlapMode.CombineAfterRecording && position is { } discordPosition)
+            _saveGate.TryWithRemuxIdleVersion(_ =>
+                _admission.AdvanceDiscord(new(_replaySession, discordPosition.Source, retainedStart)));
         UpdatePollCadence();
     }
 
@@ -1199,7 +1205,7 @@ internal sealed partial class Recorder
                     Preset = videoOptions.NvencPreset, Diagnostics = diagnostics ? 1 : 0 },
                 displayIdentity, gameOwner, companion, discordComposition,
                 companion == null ? 0 : _discordEvidence.GrantUntil, _discordDisplays.Monitor, pendingObs,
-                obsDisplays: obsDisplays);
+                obsDisplays: obsDisplays, showDiscordBorder: s.DiscordShowCaptureBorder);
             Error = result.Error;
             if (Error != null)
             {
@@ -1654,6 +1660,7 @@ internal sealed partial class Recorder
                 var boundary = capturedBoundary with
                 {
                     Session = session,
+                    Discord = discord,
                     Desktop = _desktopSource != null && _utilityActive == null && !discord && _lifecycle.Mode == RecordingMode.ManualDesktop
                 };
                 request = new(position, sourceStart, seconds, session, boundary,

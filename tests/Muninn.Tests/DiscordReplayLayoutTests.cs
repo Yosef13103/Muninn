@@ -184,7 +184,7 @@ public sealed class DiscordReplayLayoutTests
     }
 
     [DllImport("MuninnCapture.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern int qc_test_discord_replay_layout(string input, string output);
+    internal static extern int qc_test_discord_replay_layout(string input, string output);
 
     [DllImport("MuninnCapture.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int qc_test_discord_replay_proofs(string input, string first, string second, string firstProof, string secondProof);

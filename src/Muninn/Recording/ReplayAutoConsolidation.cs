@@ -22,6 +22,7 @@ internal sealed class ReplayAutoConsolidation(
         /// </summary>
         internal bool IsStandard { get; init; }
         internal bool Desktop { get; init; }
+        internal bool Discord { get; init; }
         internal Guid DiagnosticId { get; init; }
     }
 
@@ -38,6 +39,10 @@ internal sealed class ReplayAutoConsolidation(
         internal long Version { get; } = version;
         internal Deferral WaitingFor { get; set; }
         internal Guid Session => Saves[0].Manifest.Session;
+        internal DiscordReplayFrontier? DiscordClosure { get; set; }
+
+        internal bool IsClosedBy(DiscordReplayFrontier frontier) =>
+            Saves.All(save => save.IsStandard && save.Discord && !save.Desktop && frontier.Closes(save.Manifest));
 
         internal string? Refusal(Save next)
         {
@@ -46,7 +51,7 @@ internal sealed class ReplayAutoConsolidation(
             if (Saves.Count >= ReplayOverlap.MaxClips) return "group-clip-limit";
             if (Saves.Any(save => save.Media == next.Media)) return "duplicate-media";
             if (first.IsStandard != next.IsStandard) return "format-mismatch";
-            if (first.Desktop != next.Desktop) return "capture-scope-mismatch";
+            if (first.Desktop != next.Desktop || first.Discord != next.Discord) return "capture-scope-mismatch";
             if (first.Manifest.Session != next.Manifest.Session) return "session-mismatch";
             if (first.Manifest.Epoch != next.Manifest.Epoch) return "source-epoch-mismatch";
             if (first.Mode != next.Mode) return "mode-mismatch";
@@ -69,10 +74,10 @@ internal sealed class ReplayAutoConsolidation(
 
     private sealed record StandardAdmission(MediaSource Media, ClipDetails Details,
         ReplayOverlapMode Mode, int Limit, string Root, CancellationToken Cancellation, bool Desktop, Guid DiagnosticId,
-        Task<MediaSource?>? Placement);
+        Task<MediaSource?>? Placement, bool Discord);
 
     private sealed record Work(Guid Session, Save? Clip, long Version, bool End, StandardAdmission? Standard = null,
-        bool Abort = false, bool ViewerReleased = false)
+        bool Abort = false, bool ViewerReleased = false, DiscordReplayFrontier? DiscordFrontier = null)
     {
         internal long QueuedAt { get; } = Stopwatch.GetTimestamp();
     }
@@ -118,7 +123,7 @@ internal sealed class ReplayAutoConsolidation(
     // Catalog admission runs here on the queue worker, never under the capture gate.
     internal void SavedStandard(Guid session, MediaSource media, ClipDetails details,
         ReplayOverlapMode mode, int limit, string root, long version, CancellationToken cancellation = default, bool desktop = false,
-        Guid diagnosticId = default, Task<MediaSource?>? placement = null)
+        Guid diagnosticId = default, Task<MediaSource?>? placement = null, bool discord = false)
     {
         if (session == Guid.Empty) return;
         if (mode != ReplayOverlapMode.CombineAfterRecording || details.RecordingSessionId != session)
@@ -128,7 +133,7 @@ internal sealed class ReplayAutoConsolidation(
             Break(session, version);
             return;
         }
-        Enqueue(new(session, null, version, false, new(media, details, mode, limit, root, cancellation, desktop, diagnosticId, placement)));
+        Enqueue(new(session, null, version, false, new(media, details, mode, limit, root, cancellation, desktop, diagnosticId, placement, discord)));
     }
     internal void Break(Guid session, long version) => Enqueue(new(session, null, version, false));
     internal void End(Guid session)
@@ -148,11 +153,13 @@ internal sealed class ReplayAutoConsolidation(
     long IReplayAdmissionQueue.Version => Version;
     void IReplayAdmissionQueue.SavedStandard(Guid session, MediaSource media, ClipDetails details,
         ReplayOverlapMode mode, int limit, string root, long version, CancellationToken cancellation, bool desktop, Guid diagnosticId,
-        Task<MediaSource?>? placement) =>
-        SavedStandard(session, media, details, mode, limit, root, version, cancellation, desktop, diagnosticId, placement);
+        Task<MediaSource?>? placement, bool discord) =>
+        SavedStandard(session, media, details, mode, limit, root, version, cancellation, desktop, diagnosticId, placement, discord);
     void IReplayAdmissionQueue.Break(Guid session, long version) => Break(session, version);
     void IReplayAdmissionQueue.End(Guid session) => End(session);
     void IReplayAdmissionQueue.Abort(Guid session) => Abort(session);
+    void IReplayAdmissionQueue.AdvanceDiscord(DiscordReplayFrontier frontier) =>
+        Enqueue(new(frontier.Session, null, Version, false, DiscordFrontier: frontier));
 
     // Called after delete confirmation, before the shell job or any await.
     // Retire matching candidates even if Undo restores their file identities.
@@ -190,6 +197,13 @@ internal sealed class ReplayAutoConsolidation(
         lock (_queueGate)
         {
             if (_stopped) { TraceWork(work, "queue-stopped"); return; }
+            if (work.DiscordFrontier.HasValue)
+            {
+                if (!_admitted.Contains(work.Session)) return;
+                // Only the latest watermark is needed. Append it after the saves and
+                // break markers that were already queued for this session.
+                _queue.RemoveAll(item => item.Session == work.Session && item.DiscordFrontier.HasValue);
+            }
             if (work.ViewerReleased)
             {
                 if (_viewerReleaseQueued || _worker == null && _viewerDeferred.Count == 0) return;
@@ -290,9 +304,23 @@ internal sealed class ReplayAutoConsolidation(
             }
             return;
         }
+        if (work.DiscordFrontier is { } frontier)
+        {
+            if (settings().OverlapMode != ReplayOverlapMode.CombineAfterRecording || !_sessions.TryGetValue(work.Session, out var discordGroups))
+                return;
+            var closed = discordGroups.Where(group => group.IsClosedBy(frontier)).ToArray();
+            foreach (var group in closed)
+            {
+                discordGroups.Remove(group);
+                group.DiscordClosure = frontier;
+                await CombineOrDeferAsync(group, token).ConfigureAwait(false);
+            }
+            return;
+        }
         if (work.Abort)
         {
             _sessions.Remove(work.Session);
+            _viewerDeferred.RemoveAll(group => group.Session == work.Session);
             _breaks.Remove(work.Session);
             return;
         }
@@ -312,7 +340,7 @@ internal sealed class ReplayAutoConsolidation(
                     admitted = await service().AdmitStandardAsync(media, standard.Details, standard.Mode,
                         standard.Limit, standard.Root, admissionLifetime.Token).ConfigureAwait(false);
                     if (admitted != null)
-                        admitted = admitted with { Cancellation = standard.Cancellation, Desktop = standard.Desktop,
+                        admitted = admitted with { Cancellation = standard.Cancellation, Desktop = standard.Desktop, Discord = standard.Discord,
                             DiagnosticId = standard.DiagnosticId };
                 }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested &&
@@ -335,17 +363,8 @@ internal sealed class ReplayAutoConsolidation(
             }
             _breaks.Remove(work.Session);
             if (!_sessions.Remove(work.Session, out var ready)) return;
-            foreach (var group in ready.Where(g => g.Saves.Count > 1))
-            {
-                await TryCombineAsync(group, token).ConfigureAwait(false);
-                if (group.WaitingFor != Deferral.None)
-                {
-                    _viewerDeferred.Add(group);
-                    Pending?.Invoke(group.WaitingFor == Deferral.Archive
-                        ? "Waiting for archive cleanup. Original clips remain available."
-                        : "Waiting for playback to finish. Original clips remain available.");
-                }
-            }
+            foreach (var group in ready)
+                await CombineOrDeferAsync(group, token).ConfigureAwait(false);
             await CleanupSessionAsync(work.Session, token).ConfigureAwait(false);
             return;
         }
@@ -384,7 +403,10 @@ internal sealed class ReplayAutoConsolidation(
             if (refused == null)
             {
                 previous.Saves.Add(next);
-                if (previous.Saves.Count == 2) Pending?.Invoke("Overlapping clips will be checked after this session ends.");
+                if (previous.Saves.Count == 2)
+                    Pending?.Invoke(next.Discord
+                        ? "Overlapping clips will be checked after they leave the Discord replay buffer."
+                        : "Overlapping clips will be checked after this session ends.");
                 return;
             }
         }
@@ -409,6 +431,17 @@ internal sealed class ReplayAutoConsolidation(
         _viewerDeferred.Any(group => group.Session == session) ? Task.CompletedTask :
             service().CleanupDueAsync(settings(), token, session: session);
 
+    private async Task CombineOrDeferAsync(Group group, CancellationToken token)
+    {
+        if (group.Saves.Count < 2) return;
+        await TryCombineAsync(group, token).ConfigureAwait(false);
+        if (group.WaitingFor == Deferral.None) return;
+        _viewerDeferred.Add(group);
+        Pending?.Invoke(group.WaitingFor == Deferral.Archive
+            ? "Waiting for archive cleanup. Original clips remain available."
+            : "Waiting for playback to finish. Original clips remain available.");
+    }
+
     private async Task<bool> TryCombineAsync(Group group, CancellationToken shutdown)
     {
         Guid attemptId = Guid.NewGuid();
@@ -418,7 +451,7 @@ internal sealed class ReplayAutoConsolidation(
         void Observe(string reason, int? code = null) => Log.Structured(DiagnosticCategory.Library, "overlap",
             new { stage, reason, attemptId, session = group.Session, saveIds = group.Saves.Select(s => s.DiagnosticId).ToArray(),
                 sourceIds = group.Saves.Select(s => s.Manifest.Id).ToArray(), sourceEpoch = group.Saves[0].Manifest.Epoch,
-                mode = group.Saves[0].Mode.ToString(), Ended = true, ViewerBusy = group.WaitingFor == Deferral.Viewer,
+                mode = group.Saves[0].Mode.ToString(), Ended = !group.DiscordClosure.HasValue, ViewerBusy = group.WaitingFor == Deferral.Viewer,
                 clips = group.Saves.Count, inputBytes = group.Saves.Sum(s => (double)s.Media.Stamp.Bytes),
                 elapsedMs = Stopwatch.GetElapsedTime(attemptStarted).TotalMilliseconds, resultId, code });
         group.WaitingFor = Deferral.None;
@@ -490,7 +523,7 @@ internal sealed class ReplayAutoConsolidation(
             if (WasInvalidated(group.Version, paths)) { Observe("invalidated"); return false; }
             stage = "union"; Observe("start");
             var result = await replay.CombineRecordedAsync(selection, null, settings(), first.Limit,
-                Commit, token).ConfigureAwait(false);
+                Commit, token, group.DiscordClosure).ConfigureAwait(false);
             resultId = result.Id;
             Observe("published");
             try { Combined?.Invoke(result.Media.Path); }

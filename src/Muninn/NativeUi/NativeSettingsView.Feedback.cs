@@ -996,7 +996,7 @@ internal sealed partial class NativeSettingsView
                 ("GIF", "GIF (animated)", "Up to 120 frames and 32 MP of frames; frame delays set the duration"),
                 ("PNG", "PNG", "One frame, transparency kept, decoded to at most 128 px"),
                 ("JPEG", "JPEG / JPG", "One frame, no transparency"),
-                ("WebP", "WebP", "One frame only; needs the Windows WebP codec"),
+                ("WebP", "WebP", "One frame only"),
                 ("WebM", "WebM (animated)", "VP8 or VP9 with transparency, up to 30 s"),
             })
             {

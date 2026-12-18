@@ -16,7 +16,8 @@ internal sealed partial class NativeSettingsView
     private readonly Dictionary<string, RadioButton> guideCategories = new(StringComparer.Ordinal);
 
     internal static bool ShouldOfferSetup(AppSettings settings) =>
-        !settings.ReplayOnboardingCompleted && (!settings.LoadedFromFile || settings.GuidedSetupStep.HasValue);
+        !settings.CanRunBeginnerSetup && !settings.BeginnerSetupPending && !settings.ReplayOnboardingCompleted &&
+        (!settings.LoadedFromFile || settings.GuidedSetupStep.HasValue);
 
     private readonly Border setupGuideSlot = new();
     private Border? setupReviewRow;
@@ -66,7 +67,7 @@ internal sealed partial class NativeSettingsView
         6 => ("Allowed displays","Only allow displays you want recorded. Display capture can include private messages."),
         3 => ("Audio sources","Choose the audio sources you want included in new clips."),
         5 => ("Games to record","Review detected games and choose which may record."),
-        9 => ("Discord companion","Review Discord companion preferences. You can open its settings below."),
+        9 => ("Discord clips","Review which Discord windows can be recorded."),
         2 => ("Save shortcut","Choose a shortcut for saving clips."),
         7 => ("Notifications","Choose the feedback you want when saving clips."),
         8 => ("Save location","Choose where clips go and review your choices before finishing."),
@@ -354,7 +355,8 @@ internal sealed partial class NativeSettingsView
         {
             int count = NativeGuideStages.Length, last = count - 1;
             int index=GuideIndex(step);
-            Visibility = settings.ReplayOnboardingCompleted && !active && !completedNow && !settings.GuidedSetupStep.HasValue ? Visibility.Collapsed : Visibility.Visible;
+            Visibility = settings.BeginnerSetupPending || settings.ReplayOnboardingCompleted && !active &&
+                !completedNow && !settings.GuidedSetupStep.HasValue ? Visibility.Collapsed : Visibility.Visible;
             var shown = active ? Visibility.Visible : Visibility.Collapsed;
             progress.Visibility = position.Visibility = footer.Visibility = shown;
             Back.Visibility = Next.Visibility = Pause.Visibility = shown;

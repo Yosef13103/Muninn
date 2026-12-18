@@ -8,7 +8,7 @@ using Muninn.Media;
 namespace Muninn.Recording;
 
 internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCatalog catalog,
-    Action<string, long>? checkFreeSpace = null)
+    Action<string, long>? checkFreeSpace = null, Func<Guid, bool>? isRecordingSession = null)
 {
     internal sealed record Published(Guid Id, MediaSource Media, MediaSource Playback, SharedReplayManifest Manifest);
 
@@ -336,16 +336,20 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
     }
 
     internal Task<Published> CombineRecordedAsync(ReplayOverlap.Group selection, Published? previous,
-        AppSettings settings, int limitSeconds, Action<Action> commit, CancellationToken token) =>
-        CombineCoreAsync(selection, previous, settings, limitSeconds, commit, token);
+        AppSettings settings, int limitSeconds, Action<Action> commit, CancellationToken token,
+        DiscordReplayFrontier? discordClosure = null) =>
+        CombineCoreAsync(selection, previous, settings, limitSeconds, commit, token, discordClosure);
 
     private Task<Published> CombineCoreAsync(ReplayOverlap.Group selection, Published? previous, AppSettings settings,
-        int limitSeconds, Action<Action>? commit, CancellationToken token) =>
+        int limitSeconds, Action<Action>? commit, CancellationToken token, DiscordReplayFrontier? discordClosure = null) =>
         Task.Run(async () =>
         {
             var group = ReplayOverlap.Select(selection.Clips, limitSeconds) with { CustomName = selection.CustomName };
             var first = group.Clips[0];
-            if (Recorder.Instance.IsRecordingSession(first.Manifest.Session))
+            bool closedDiscord = discordClosure is { } frontier && settings.OverlapMode == ReplayOverlapMode.CombineAfterRecording &&
+                commit != null && group.Clips.All(clip => clip.IsStandard && frontier.Closes(clip.Manifest));
+            if (!closedDiscord && (isRecordingSession?.Invoke(first.Manifest.Session) ??
+                Recorder.Instance.IsRecordingSession(first.Manifest.Session)))
                 throw new LibraryConflictException("Wait for this recording session to end before combining its clips.");
             var originals = group.Clips.Select(clip => clip.Media).ToArray();
             if (ArchivePending(originals))
@@ -364,7 +368,10 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
                 throw new LibraryConflictException("The previous combined replay has an edit draft.");
             if (first.IsStandard)
             {
-                var standardResult = await CombineStandardAsync(group, previous, commit, token, settings.CombinedOriginalRetentionDays >= 0).ConfigureAwait(false);
+                // The combined MP4 does not carry the original Discord layout timeline.
+                // Keep the source recordings available even when retention normally removes originals.
+                var standardResult = await CombineStandardAsync(group, previous, commit, token,
+                    !closedDiscord && settings.CombinedOriginalRetentionDays >= 0).ConfigureAwait(false);
                 catalog.CompleteAutomatic(originals);
                 return standardResult;
             }

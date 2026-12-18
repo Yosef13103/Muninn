@@ -253,7 +253,12 @@ public partial class NativeWindow
     private void ApplyPlaybackScope()
     {
         if(!Ready||player==null||activeClip==null)return;
-        player.SetNativeScope(activeClip.Id,ActiveScope,loopPart&&mode!="Watch");
+        try { player.SetNativeScope(activeClip.Id,ActiveScope,loopPart&&mode!="Watch",info?.Duration); }
+        catch(BridgeException ex)
+        {
+            Log.Failure(DiagnosticCategory.Editor,"Native playback scope unavailable",ex);
+            Notify(ex.Message);
+        }
     }
     private void StopPresentation()
     {

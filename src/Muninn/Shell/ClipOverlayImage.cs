@@ -89,12 +89,14 @@ internal static class ClipOverlayImage
 
     internal static BitmapSource? Load(string? path) => LoadAsset(path)?.First;
 
+    internal static Asset? LoadAsset(string? path) => LoadImageAsync(path, CancellationToken.None).GetAwaiter().GetResult();
+
     internal static Task<Asset?> LoadAssetAsync(string? path, CancellationToken cancellationToken = default) =>
         string.Equals(Path.GetExtension(path), ".webm", StringComparison.OrdinalIgnoreCase)
             ? WebmOverlayAnimation.LoadAsync(path!, cancellationToken)
-            : Task.Run(() => LoadAsset(path), cancellationToken);
+            : Task.Run(() => LoadImageAsync(path, cancellationToken), cancellationToken);
 
-    internal static Asset? LoadAsset(string? path)
+    private static async Task<Asset?> LoadImageAsync(string? path, CancellationToken token)
     {
         if (string.IsNullOrEmpty(path) || Discovery.CatalogPaths.LocalPath(path) == null) return null;
         try
@@ -105,35 +107,50 @@ internal static class ClipOverlayImage
             var data = new byte[(int)file.Length];
             file.ReadExactly(data);
             using var stream = new MemoryStream(data, writable: false);
-            BitmapDecoder decoder = Path.GetExtension(path).ToLowerInvariant() switch
+            string extension = Path.GetExtension(path).ToLowerInvariant();
+            if (extension == ".webp")
+            {
+                if (StillWebpOverlay.ReadSize(data) is not { } size) return null;
+                try
+                {
+                    var wic = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                    if (DecodeStill(wic, stream) is { } still) return still;
+                }
+                catch (Exception ex) when (ex is NotSupportedException or System.Runtime.InteropServices.COMException) { }
+                return await StillWebpOverlay.DecodeAsync(data, size.Width, size.Height, token).ConfigureAwait(false);
+            }
+            BitmapDecoder decoder = extension switch
             {
                 ".png" => new PngBitmapDecoder(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None),
                 ".jpg" or ".jpeg" => new JpegBitmapDecoder(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None),
                 ".gif" => new GifBitmapDecoder(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None),
-                ".webp" when data.AsSpan().StartsWith("RIFF"u8) && data.Length >= 12 &&
-                    data.AsSpan(8, 4).SequenceEqual("WEBP"u8) => BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None),
                 _ => throw new NotSupportedException(),
             };
             if (decoder is GifBitmapDecoder gif) return DecodeGif(gif, data);
-            if (decoder.Frames.Count != 1) return null;
-            var frame = decoder.Frames[0];
-            if (frame.PixelWidth is < 1 or > MaxDimension || frame.PixelHeight is < 1 or > MaxDimension) return null;
-            stream.Position = 0;
-            var image = new BitmapImage();
-            image.BeginInit();
-            image.CacheOption = BitmapCacheOption.OnLoad;
-            if (frame.PixelWidth >= frame.PixelHeight) image.DecodePixelWidth = Math.Min(frame.PixelWidth, 128);
-            else image.DecodePixelHeight = Math.Min(frame.PixelHeight, 128);
-            image.StreamSource = stream;
-            image.EndInit();
-            image.Freeze();
-            return new([new(image, TimeSpan.Zero)]);
+            return DecodeStill(decoder, stream);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
             NotSupportedException or FormatException or InvalidOperationException or OverflowException or System.Runtime.InteropServices.COMException)
         {
             return null;
         }
+    }
+
+    private static Asset? DecodeStill(BitmapDecoder decoder, Stream stream)
+    {
+        if (decoder.Frames.Count != 1) return null;
+        var frame = decoder.Frames[0];
+        if (frame.PixelWidth is < 1 or > MaxDimension || frame.PixelHeight is < 1 or > MaxDimension) return null;
+        stream.Position = 0;
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        if (frame.PixelWidth >= frame.PixelHeight) image.DecodePixelWidth = Math.Min(frame.PixelWidth, 128);
+        else image.DecodePixelHeight = Math.Min(frame.PixelHeight, 128);
+        image.StreamSource = stream;
+        image.EndInit();
+        image.Freeze();
+        return new([new(image, TimeSpan.Zero)]);
     }
 
     private static Asset? DecodeGif(GifBitmapDecoder decoder, byte[] data)
