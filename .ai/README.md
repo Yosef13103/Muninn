@@ -1,3 +1,3 @@
-# Legacy QuickClip repository references
+# Historical QuickClip references
 
-The current Muninn entry point is F:\Projects\Codes\Muninn\.ai\README.md. Read it and the current milestone, not this legacy task board. Historical TASKS.json, prompts, wave reports and source-specific docs remain available only as targeted technical/behavioral references. They do not assign current work or establish acceptance. PRODUCT.md and QUALITY.md retain compatible product/safety contracts; latest owner-approved Muninn requirements supersede conflicts. Use actual source and current tests. Keep one current checkpoint at workspace .ai/CHECKPOINT.md. No old scheduling or dispatch.
+Use [repository instructions](../AGENTS.md) for current work. PRODUCT.md, QUALITY.md and the remaining research and regression notes preserve historical context. Old task assignments and schedules are retired.

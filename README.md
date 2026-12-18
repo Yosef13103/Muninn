@@ -1,58 +1,58 @@
 <div align="center">
 
-<img src="src/QuickClip/Assets/Brand/app-64.png" alt="Muninn" width="64" height="64">
+<img src="src/QuickClip/Assets/Brand/app-64.png" alt="" width="64" height="64">
 
 # Muninn
 
 **Never lose a memory.**
 
-Instant replay, a clip library, and a video editor for Windows.
+Save the last few moments of a game, find the clip in your library, and cut it down to the part worth sharing.
 
-[Getting started](#getting-started) · [Features](#features) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)
+[Download the installer](https://github.com/Yosef13103/Muninn/releases/download/v0.0.1/Muninn-0.0.1-setup.exe) | [Portable ZIP](https://github.com/Yosef13103/Muninn/releases/download/v0.0.1/Muninn-0.0.1-win-x64.zip) | [0.0.1 release notes](https://github.com/Yosef13103/Muninn/releases/tag/v0.0.1)
 
 </div>
 
-> Development preview. The first Muninn beta has not been published yet.
+## Get Muninn for Windows
 
-Muninn keeps the moments that matter without asking you to record every minute of your session. Save a replay, find it in your library, edit it, and share it from one application.
+Version **0.0.1** requires **64-bit Windows 10 22H2 (build 19045) or newer**. Both downloads contain the same app.
 
-The name comes from one of Odin's ravens, traditionally associated with memory.
+| Choose | How to start |
+| --- | --- |
+| [Installer](https://github.com/Yosef13103/Muninn/releases/download/v0.0.1/Muninn-0.0.1-setup.exe) | Run the setup file to install Muninn for your Windows account. The installer is unsigned. |
+| [Portable ZIP](https://github.com/Yosef13103/Muninn/releases/download/v0.0.1/Muninn-0.0.1-win-x64.zip) | Extract everything to a writable folder. Run `Launch-Muninn-Portable.cmd` to keep settings, cache and recordings alongside the app. |
 
-## Getting started
+Keep the portable folder if you want to keep your clips. Before replacing or deleting it, back up your recordings and settings. See the [release notes](docs/releases/v0.0.1.md) for checksums and test coverage.
 
-For the source preview, follow [Building Muninn](BUILD.md) first. From the checkout root, run `.\scripts\dev.ps1 -NoDevelopmentDiagnostics` to launch `bin\quickclip-personal\dev\Muninn.exe` with its development profile. Starting the executable directly can open your normal profile.
+**Coming from QuickClip Personal?** Keep your existing installation and data. Version 0.0.1 installs separately. Automatic transfer is still in development.
 
-1. Follow Guided Setup to choose recording quality, audio, clip folders and permitted displays.
-2. Enable Instant Replay when you are ready.
-3. Press **Alt+F10** (customizable) to save a moment.
-4. Find your clip, trim it, adjust audio and export or share it.
+## Save your first replay
 
-### Downloads
+1. In **Guided Setup**, choose a clip folder, recording quality and audio sources. Review which games and displays Muninn may capture.
+2. Enable **Instant Replay** and start an allowed game. Check the capture status before the moment you want to save.
+3. After it happens, press **Alt+F10**. That's the default on a new profile. If you've changed it, use your configured save shortcut.
+4. Open **Gallery**, play the clip and check the sound. Trim the lead-in, adjust the mix and export a copy.
 
-Installer and portable download links will appear here after the first approved release. There is no downloadable Muninn beta at this time.
+## From a long session to a short clip
 
-## Features
+- **Find the moment.** Browse by game or date, search the library, or keep a collection of favorites. Use tags to group clips across sessions.
+- **Frame the action.** Trim the timeline and add bookmarks. For letterboxed footage, open **Crop > Auto crop** in Quick Edit or Advanced. Check a later scene before exporting, especially if the game switches aspect ratios.
+- **Balance the sound.** Adjust the recorded game, chat and microphone tracks independently when available. Export mixes the selected audio into one track.
+- **Fit a sharing limit.** Choose an export size target and follow the job's progress. Sharing does not automatically upload your recordings.
 
-- Game-aware instant replay and deliberate desktop capture.
-- Searchable clip library with game and date grouping, collections, tags, favorites and recoverable deletion.
-- Integrated playback and editing, including trim, crop, bookmarks and audio levels.
-- Sharing profiles, size-limited exports, and visible media-job progress.
-- Configurable shortcuts, camera, recording notifications, themes and guided setup.
+## What gets recorded?
 
-## Compatibility
+Recording is opt-in. Automatic game capture tries OBS Game Capture first for authorized games. With fallback allowed, Windows 11 can try the game window. Windows 10 skips that automatic window step. Explicit window capture on Windows 10 shows the system capture border.
 
-Muninn targets Windows 10 22H2 and Windows 11 on x64. Hardware and game compatibility vary. Automatic game capture tries OBS Game Capture first for authorized games. If fallback is permitted, Windows 10 skips Windows Graphics Capture (WGC). Windows 11 can try the game window with WGC. Desktop Duplication (DXGI) requires permission for that individual display and captures other visible content too.
+**Display capture can include anything visible on the permitted screen**, including notifications and other windows. Grant access only to the displays you want recorded. Check your audio routing too. A game audio track can include other apps using the same device.
 
-Explicit game capture methods stay on the selected method. Explicit window WGC on Windows 10 shows the system capture border. A generated-window WGC check covers only that route. Gameplay, OBS and display fallback still need hardware qualification. Isolated application-audio capture is deferred.
+[Privacy](PRIVACY.md) | [Report a security issue](SECURITY.md)
 
-## Privacy
+## Building and contributing
 
-Recording is opt-in. Capture sources and display permissions must be explicit. Whole-display capture can include other visible content. Clips are stored locally; sharing does not automatically upload them. See [Privacy](PRIVACY.md).
+Muninn is a Windows desktop application built with C# and .NET 10 WPF, native C++, FFmpeg, libmpv and SQLite. You'll see `QuickClip` in the solution and source paths because Muninn grew out of QuickClip Personal.
 
-## Development
+Start with the [Windows build guide](BUILD.md) and [contribution guide](CONTRIBUTING.md). For a capture bug, include your Muninn version, Windows build, GPU, capture method and steps to reproduce. Keep private footage and raw diagnostic logs out of reports.
 
-See [Building Muninn](BUILD.md). Contributions and reproducible bug reports are welcome. Please never include personal recordings, credentials or unredacted diagnostic logs.
+## License
 
-## License and credits
-
-GPL-3.0; see [LICENSE](LICENSE) and [third-party notices](THIRD-PARTY-NOTICES.md). Upstream attribution and dependency notices remain part of the source distribution.
+[GPL-3.0](LICENSE) | [Third-party notices and credits](THIRD-PARTY-NOTICES.md)
