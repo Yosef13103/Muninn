@@ -65,9 +65,6 @@ public partial class MainWindow : Window
             UpdateStatus();
             _statusTimer.Start();
             _ = ShowWhatsNewAfterUpdateAsync();
-            if (AppProfile.IsPersonal && !AppSettings.SaveDisabled && !AppSettings.Current.ReplayOnboardingCompleted
-                && (!AppSettings.Current.LoadedFromFile || AppSettings.Current.GuidedSetupStep.HasValue))
-                Dispatcher.BeginInvoke(ShowFirstRunReplayChoice, DispatcherPriority.ApplicationIdle);
         };
         WhatsNew.Closed += () =>
         {

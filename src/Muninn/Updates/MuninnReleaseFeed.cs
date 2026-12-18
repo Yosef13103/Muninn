@@ -7,10 +7,8 @@ using System.Text.Json;
 
 namespace Muninn.Updates;
 
-/// <summary>Muninn's own authenticated release transport. Legacy QuickClip
-/// releases are never candidates. A caller must supply an ephemeral access
-/// token; this component neither discovers credentials nor stores them.
-/// The production provider and installer remain release-gated.</summary>
+/// <summary>Origin-bound public Muninn releases and SHA-256-pinned assets.
+/// Optional ephemeral authentication is supported without storing credentials.</summary>
 internal sealed class MuninnReleaseFeed : IDisposable
 {
     internal const string Repository = "Yosef13103/Muninn";
@@ -110,19 +108,19 @@ internal sealed class MuninnReleaseFeed : IDisposable
         return new("Bearer",token);
     }
 
-    private async Task<HttpResponseMessage> SendApiAsync(string url,string accept,string token,CancellationToken ct)
+    private async Task<HttpResponseMessage> SendApiAsync(string url,string accept,string? token,CancellationToken ct)
     {
         using var request=new HttpRequestMessage(HttpMethod.Get,url);
-        request.Headers.Authorization=Authorization(token);
+        if(token != null)request.Headers.Authorization=Authorization(token);
         request.Headers.Accept.ParseAdd(accept);
         request.Headers.TryAddWithoutValidation("X-GitHub-Api-Version","2022-11-28");
         return await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct);
     }
 
-    internal async Task<string> FetchAsync(string token,CancellationToken ct)
+    internal async Task<string> FetchAsync(string? token,CancellationToken ct)
     {
         using var response=await SendApiAsync(Api+"/releases?per_page=30","application/vnd.github+json",token,ct);
-        if(response.StatusCode!=HttpStatusCode.OK)throw new InvalidOperationException("Muninn release authorization or metadata is unavailable.");
+        if(response.StatusCode!=HttpStatusCode.OK)throw new InvalidOperationException("Muninn release metadata is unavailable.");
         if(response.Content.Headers.ContentLength>MetadataLimit)throw new InvalidDataException("Muninn release metadata is too large.");
         await using var stream=await response.Content.ReadAsStreamAsync(ct);
         using var bytes=new MemoryStream();
@@ -135,21 +133,21 @@ internal sealed class MuninnReleaseFeed : IDisposable
         return new UTF8Encoding(false,true).GetString(bytes.ToArray());
     }
 
-    internal async Task<ReleaseInfo?> CheckAsync(AppVersion current,string token,CancellationToken ct) =>
+    internal async Task<ReleaseInfo?> CheckAsync(AppVersion current,string? token,CancellationToken ct) =>
         Pick(await FetchAsync(token,ct),current);
 
     private static bool AssetRedirect(Uri? uri) => uri is { IsAbsoluteUri:true, IsDefaultPort:true, UserInfo:"", Fragment:"" } &&
         uri.Scheme==Uri.UriSchemeHttps &&
         uri.Host is "release-assets.githubusercontent.com" or "objects.githubusercontent.com" or "github-releases.githubusercontent.com";
 
-    internal async Task<string> StageAsync(ReleaseInfo release,AppVersion current,bool setup,string token,string complete,
+    internal async Task<string> StageAsync(ReleaseInfo release,AppVersion current,bool setup,string? token,string complete,
         IProgress<double> progress,CancellationToken ct)
     {
         if(!(release.Version>current) || !Pinned(release,setup) || Path.GetFileName(complete)!=Name(release.Version,setup))
             throw new InvalidOperationException("No verified Muninn package is available.");
         PersonalInstaller.RequireOrdinaryPath(complete);
         var asset=(setup?release.Setup:release.Portable)!;
-        using var api=await SendApiAsync(asset.ApiUrl!,"application/octet-stream",token,ct);
+        using var api=await SendApiAsync(token == null ? asset.Url : asset.ApiUrl!,"application/octet-stream",token,ct);
         HttpResponseMessage? redirected=null;
         string partial=complete+".part";
         bool created=false;

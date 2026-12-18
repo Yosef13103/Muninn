@@ -20,10 +20,9 @@ internal static class Updater
     public static string Repository => AppProfile.IsPersonal ? MuninnReleaseFeed.Repository : "swiiftex/QuickClip";
     public static string ReleasesPage => $"https://github.com/{Repository}/releases";
     /// <summary>
-    /// Muninn has no verified private release feed or authentication yet, so it never checks or downloads updates,
-    /// in any configuration, and does not fall back to a public feed.
+    /// The public Muninn repository is authoritative; isolated/preview profiles never perform updates.
     /// </summary>
-    public static bool IsEnabled => !AppProfile.IsPersonal;
+    public static bool IsEnabled => !AppProfile.IsPersonal || (AppProfile.UsesDefaultDataRoot && !AppSettings.SaveDisabled);
 
     private static readonly HttpClient Http = CreateClient();
 
@@ -94,7 +93,10 @@ internal static class Updater
     {
         EnsureEnabled();
         if (AppProfile.IsPersonal)
-            throw new InvalidOperationException("The Muninn release authorization provider is not configured.");
+        {
+            using var feed = new MuninnReleaseFeed();
+            return await feed.FetchAsync(null, ct);
+        }
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Repository}/releases?per_page=30");
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
         using var response = await Http.SendAsync(request, ct);
@@ -192,8 +194,8 @@ internal static class Updater
         string? accessToken = null)
     {
         EnsureEnabled();
-        if (!AppProfile.IsPersonal || !(release.Version > AppVersion.Current) || string.IsNullOrWhiteSpace(accessToken))
-            throw new InvalidOperationException("Muninn release authorization is unavailable.");
+        if (!AppProfile.IsPersonal || !(release.Version > AppVersion.Current))
+            throw new InvalidOperationException("No newer Muninn release is available.");
         bool installed = IsPersonalInstalledCopy;
         if (!MuninnReleaseFeed.Pinned(release, installed))
             throw new InvalidOperationException("No verified Muninn package is available.");
