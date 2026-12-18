@@ -73,6 +73,62 @@ public sealed class BeginnerSetupTests : IDisposable
     }
 
     [Fact]
+    public void QuickClip_transfer_lands_on_first_clip_guide_and_setup_keeps_folder_and_keyboard_shortcut()
+    {
+        string directory = Directory.CreateTempSubdirectory("muninn-transfer-setup-").FullName;
+        try
+        {
+            string file = Path.Combine(directory, "settings.json");
+            var transferred = new AppSettings
+            {
+                ClipsFolder = directory, HotkeyKey = 0x78, HotkeyModifiers = 3,
+                RecordingEnabled = true, EnableReplayOnStartup = true, LegacyMigrationReview = true,
+                RecordMic = true, DiscordCaptureEnabled = true,
+            };
+            File.WriteAllText(file, transferred.ToJson());
+            var settings = AppSettings.Load(file);
+            settings.ApplyReplayStartupPreference(windowsStartup: true);
+            Assert.True(settings.CanRunBeginnerSetup);
+            Assert.False(settings.RecordingEnabled);
+            Assert.Equal(directory, settings.ClipsFolder);
+            Assert.Equal(0x78, settings.HotkeyKey);
+            var quality = new RecordingQualityPreferences(1080, 60, RecordingQuality.High, "h264_nvenc");
+            Assert.True(settings.TrySave(beginnerSetup: new(settings.ClipsFolder, ["fixture-display"], quality)));
+            var restarted = AppSettings.Load(file);
+            Assert.False(restarted.CanRunBeginnerSetup);
+            Assert.False(restarted.LegacyMigrationReview);
+            Assert.True(restarted.RecordingEnabled);
+            Assert.False(restarted.DiscordCaptureEnabled);
+            Assert.False(restarted.RecordMic);
+            Assert.Equal(0x78, restarted.HotkeyKey);
+            Assert.Equal(3, restarted.HotkeyModifiers);
+            Assert.Equal(directory, restarted.ClipsFolder);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void Failed_beginner_save_does_not_apply_preferences_or_complete_setup_in_memory()
+    {
+        string directory = Directory.CreateTempSubdirectory("muninn-failed-setup-").FullName;
+        try
+        {
+            string file = Path.Combine(directory, "settings.json");
+            var settings = AppSettings.Load(file);
+            string originalFolder = settings.ClipsFolder;
+            // Another process created the profile after this instance loaded it.
+            File.WriteAllText(file, "{}");
+            var quality = new RecordingQualityPreferences(1080, 60, RecordingQuality.High, "h264_nvenc");
+            Assert.False(settings.TrySave(beginnerSetup: new(directory, ["fixture-display"], quality)));
+            Assert.True(settings.CanRunBeginnerSetup);
+            Assert.False(settings.RecordingEnabled);
+            Assert.Equal(originalFolder, settings.ClipsFolder);
+            Assert.Equal("{}", File.ReadAllText(file));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
     public void Existing_profile_does_not_adopt_beginner_defaults()
     {
         string file = Path.GetTempFileName();

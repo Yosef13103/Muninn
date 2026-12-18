@@ -156,6 +156,29 @@ internal sealed class AppHost : IDisposable
 
     private bool UnregisterShortcut(int id) => _window != null && UnregisterHotKey(_window.Handle, id);
 
+    internal Hotkey SuggestBeginnerShortcut()
+    {
+        var settings = AppSettings.Current;
+        var current = RecordingHotkeys.Read(settings, RecordingCommand.SaveClip);
+        var preferred = new Hotkey(Hotkey.Alt, 0x79); // Alt+F10
+        if (ActiveSaveShortcut is { } active) return active;
+        if (!current.IsEmpty && (!settings.BeginnerSetupPending || current != preferred)) return current;
+
+        const int probeId = 0x7A00;
+        Hotkey[] suggestions = current.IsEmpty ? [preferred, new(Hotkey.Control | Hotkey.Alt, 0x78)] :
+            [new(Hotkey.Control | Hotkey.Alt, 0x78)];
+        foreach (var suggestion in suggestions)
+        {
+            if (!_hotkeys.Keys.Any(command => command != RecordingCommand.SaveClip &&
+                RecordingHotkeys.Read(settings, command) == suggestion) && RegisterShortcut(probeId, suggestion))
+            {
+                UnregisterShortcut(probeId);
+                return suggestion;
+            }
+        }
+        return preferred;
+    }
+
     internal void CaptureShortcut(Action<Hotkey>? capture) => _captureHotkey = RecorderCommandsAllowed ? capture : null;
 
     internal HotkeyRegistration SetHotkey(RecordingCommand command, Hotkey key)

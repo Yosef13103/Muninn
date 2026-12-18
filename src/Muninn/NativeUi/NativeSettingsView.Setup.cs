@@ -16,7 +16,7 @@ internal sealed partial class NativeSettingsView
     private readonly Dictionary<string, RadioButton> guideCategories = new(StringComparer.Ordinal);
 
     internal static bool ShouldOfferSetup(AppSettings settings) =>
-        !settings.BeginnerSetupPending && !settings.ReplayOnboardingCompleted &&
+        !settings.CanRunBeginnerSetup && !settings.BeginnerSetupPending && !settings.ReplayOnboardingCompleted &&
         (!settings.LoadedFromFile || settings.GuidedSetupStep.HasValue);
 
     private readonly Border setupGuideSlot = new();

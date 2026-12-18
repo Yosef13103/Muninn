@@ -1,9 +1,11 @@
 # Save your first clip
 
-1. Select **Set up Muninn**. You can keep the suggested shortcut and clips folder.
-2. Open a supported game and wait for **Ready**.
-3. Press your clip shortcut, **Alt+F10** by default, and wait for the saved notification.
-4. Select **Open clip folder** on the setup screen or find the clip in **Clips**.
+1. On the first launch, select **Set up Muninn**. Your clip shortcut and save folder are already filled in. Change either if you want.
+2. Open a supported game. Muninn keeps the most recent gameplay ready to save.
+3. When Muninn says **Ready**, press the clip shortcut shown in the guide after something happens. Wait for the saved notification.
+4. Select **Open clip folder** to see the video file, or **View clips** to see it in Muninn.
+
+Optional Discord window capture is off unless you turn it on. Microphone and playback devices are separate choices in **More settings**.
 
 ## Troubleshooting
 
@@ -11,7 +13,6 @@
 
 Check the recording indicator inside Muninn. Standby means replay is enabled but no eligible source is recording yet. Open the game, check the executable selected in Sources and review exclusions. A launcher and the actual game may be different programs. Check your shortcut if you changed the default **Alt+F10**.
 
-In 0.0.1 a pinned taskbar icon may stay unchanged. Use the in-app indicator to confirm capture.
 
 ### My clip contains other windows
 

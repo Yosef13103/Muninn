@@ -338,6 +338,8 @@ internal sealed partial class PlaybackController : IDisposable
         switch (request.Action)
         {
             case PlaybackAction.Play:
+                if(_nativeScope is { Length: <= 0 })
+                    throw new BridgeException(BridgeError.Unavailable("This part starts after the last playable frame."));
                 bool atEof=engine.Get("eof-reached")=="yes";
                 MarkNativeBoundary(engine);
                 if(_nativeScope is {} scope&&(_nativeBoundaryReached||atEof||
@@ -502,8 +504,10 @@ internal sealed partial class PlaybackController : IDisposable
             return;
         }
         double duration = EffectiveDuration(engine) ?? 0;
-        MediaRange[] ranges;
-        try { ranges = MediaRanges.Normalize(selection.Ranges, duration); }
+        // The native editor validates edits against the probed source. It sets its decoder
+        // scope independently because mpv can report a shorter timeline than the container.
+        MediaRange[]? ranges;
+        try { ranges = constrainRanges ? MediaRanges.Normalize(selection.Ranges, duration) : null; }
         catch (ExportException) { throw new BridgeException(BridgeError.InvalidParams("Invalid preview ranges.")); }
         var crop = selection.Crop;
         if (crop is { } c && (c.X < 0 || c.Y < 0 || c.W < 2 || c.H < 2 ||
@@ -541,7 +545,7 @@ internal sealed partial class PlaybackController : IDisposable
             _previewCrop = crop;
             ResetViewport();
         }
-        if(constrainRanges)
+        if(ranges != null)
         {
             SetNativeDecoderLoop(engine,null);SetNativeEndLimit(engine,null);_nativeScope=null;_nativeLoop=false;_nativeBoundaryReached=false;
             _previewRanges = ranges.Length==1 && ranges[0].Start==0 && Math.Abs(ranges[0].End-duration)<.001 ? null : ranges;
@@ -551,13 +555,22 @@ internal sealed partial class PlaybackController : IDisposable
         _cached = null;
     }
 
-    internal void SetNativeScope(string id,MediaRange? scope,bool loop)
+    internal void SetNativeScope(string id,MediaRange? scope,bool loop,double? sourceDuration=null)
     {
         RequireActive(id);
         if(_engine is not {} engine||!ViewportReady)return;
-        if(scope is {} r&&MediaRanges.Validate([r],EffectiveDuration(engine)??0)!=null)
-            throw new BridgeException(BridgeError.InvalidParams("Invalid playback scope."));
-        if(_nativeScope==scope&&_nativeLoop==loop&&(_previewRanges!=null)==scope.HasValue)return;
+        if(scope is {} r)
+        {
+            double duration = EffectiveDuration(engine) ?? 0;
+            if(MediaRanges.Validate([r],sourceDuration??duration)!=null)
+                throw new BridgeException(BridgeError.InvalidParams("Invalid playback scope."));
+            // Container and decoder durations can differ when audio extends beyond the video.
+            // Only clamp the decoder limit. The saved edit keeps the original source range.
+            scope=new(Math.Clamp(r.Start,0,duration),Math.Min(duration,r.End));
+        }
+        bool playable=scope is { Length: > 0 };
+        if(!playable)loop=false;
+        if(_nativeScope==scope&&_nativeLoop==loop&&(_previewRanges!=null)==playable)return;
         bool changed=_nativeScope!=scope;
         bool wasPlaying=engine.Get("pause")=="no";
         bool wasStopped=engine.Get("eof-reached")=="yes"||_nativeBoundaryReached;
@@ -570,7 +583,12 @@ internal sealed partial class PlaybackController : IDisposable
         SetNativeEndLimit(engine,null);
         if(changed)_nativeBoundaryReached=false;
         _nativeScope=scope;_nativeLoop=loop;
-        _previewRanges=scope is {} s?[s]:null;
+        _previewRanges=playable?[scope!.Value]:null;
+        if(scope.HasValue&&!playable)
+        {
+            _cached=null;
+            throw new BridgeException(BridgeError.Unavailable("This part starts after the last playable frame."));
+        }
         if(changed&&ReadDouble(engine,"time-pos") is double at)
         {
             if(wasPlaying&&scope is {} current&&(at<current.Start||at>=current.End))
