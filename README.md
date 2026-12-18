@@ -105,13 +105,13 @@ Muninn includes discovery providers for Steam, Epic Games, GOG, Xbox, EA, Riot, 
 | Run setup for your Windows account. Launch **Muninn** from Start. | Extract the entire ZIP to a writable folder. Run **Launch-Muninn-Portable.cmd**. |
 | Installs to `%LOCALAPPDATA%\Programs\Muninn` by default. | Settings, cache and default recordings live under `Data` beside the app. Back it up before replacing the folder. |
 
-The 0.0.1 installer is unsigned. [Check the SHA-256 hashes and known issues](docs/releases/v0.0.1.md) before installing.
+The 0.0.1 installer is unsigned. [Check the SHA-256 hashes and known issues](docs/releases/v0.0.1.md) before installing. Installed copies can check for and install verified updates in **Settings → General → Updates**; portable copies are updated manually.
 
 Already using the previous recorder? Its [final 1.3.3 update](https://github.com/Yosef13103/QuickClip/releases/tag/personal-v1.3.3) automatically installs and opens Muninn, transfers settings and the library, and removes the old application once Muninn starts successfully. Existing videos and shared exports stay in place. A recovery copy of the original profile is preserved.
 
 ## Save your first replay
 
-1. In **Guided Setup**, choose a clip folder, recording quality and audio devices. Review display permissions.
+1. Choose your clip folder, recording quality, audio devices and display permissions in Settings. **Guided Setup** is optional.
 2. Turn on **Instant Replay** and start an allowed game. Confirm the recording indicator is active.
 3. Press <kbd>Alt</kbd> + <kbd>F10</kbd> or your custom save shortcut.
 4. Open **Gallery**, play the clip and check the sound. Trim it and export a copy.
