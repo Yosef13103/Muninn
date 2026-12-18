@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    Downloads the third-party binaries QuickClip needs into ./deps.
+    Downloads the third-party binaries Muninn needs into ./deps.
 
 .DESCRIPTION
     - FFmpeg + FFprobe (pinned FFmpeg-Builds shared GPL build) -> deps/ffmpeg/
     - libmpv (shinchiro build, used for the preview player)          -> deps/libmpv-2.dll
 
-    The build copies everything in ./deps next to QuickClip.exe.
+    The build copies everything in ./deps next to Muninn.exe.
 #>
 param([switch]$Force)
 
@@ -15,7 +15,7 @@ $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is much faster wi
 
 $root = Split-Path -Parent $PSScriptRoot
 $deps = Join-Path $root 'deps'
-$tmp = Join-Path ([IO.Path]::GetTempPath()) ("quickclip-deps-" + [guid]::NewGuid().ToString('N'))
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("muninn-deps-" + [guid]::NewGuid().ToString('N'))
 if ((Test-Path -LiteralPath $deps) -and ((Get-Item -LiteralPath $deps -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
     throw 'The dependency directory must not be a reparse point.'
 }
@@ -25,7 +25,7 @@ function Save-Asset([uri]$url, [string]$sha256) {
     $name = $url.Segments[-1]
     $file = Join-Path $tmp $name
     Write-Host "Downloading $name..."
-    Invoke-WebRequest $url -UseBasicParsing -OutFile $file -Headers @{ 'User-Agent' = 'QuickClip' }
+    Invoke-WebRequest $url -UseBasicParsing -OutFile $file -Headers @{ 'User-Agent' = 'Muninn' }
     if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $sha256) {
         throw "SHA-256 mismatch for $name."
     }
@@ -50,8 +50,8 @@ try {
     $ffDir = Join-Path $deps 'ffmpeg'
     $ffDev = Join-Path $deps 'ffmpeg-dev'
     if ($Force -or -not (Test-Path (Join-Path $ffDir 'ffmpeg.exe')) -or -not (Test-Path (Join-Path $ffDev 'include\libavcodec\avcodec.h'))) {
-        $zip = Save-Asset 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-10-12-39/ffmpeg-n9.0.2-48-gd4070a14ce-win64-gpl-shared-9.0.zip' `
-            '33e50d43c978337588f143f1b8e88d332173827934d664eb960db30a7de8037c'
+        $zip = Save-Asset 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-win64-gpl-shared-9.0.zip' `
+            '1d9823c35c7a7e2f54d1438cf61030d6efabe3278de01c191309d1e828bb74df'
         $out = Join-Path $tmp 'ffmpeg'
         New-Item -ItemType Directory -Force -Path $out | Out-Null
         tar -xf $zip -C $out
