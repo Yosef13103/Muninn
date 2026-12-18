@@ -48,7 +48,7 @@ internal static class ShareCopy
         double fps = v.Fps > MaxFps + 0.01 ? MaxFps : 0;
         bool copy = allowCopy && v.Codec == "h264" && v.Fps > 0 && fps == 0 &&
             (!request.PhoneCompatible || v.PixelFormat == "yuv420p") &&
-            request.Crop == null && request.Start <= 0.0005 && !MultiRangeExportGraph.JoinsRanges(request) &&
+            request.FramedParts == null && request.Crop == null && request.Start <= 0.0005 && !MultiRangeExportGraph.JoinsRanges(request) &&
             request.Media.Size * request.Duration / request.Media.Duration <= limitMB * TargetSizeExport.BytesPerMB;
         request = request with
         {

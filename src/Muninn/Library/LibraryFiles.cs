@@ -29,7 +29,8 @@ internal static partial class LibraryFiles
         if (full == null || full == Path.GetPathRoot(full) || ClipLibrary.IsMomentsPath(full) ||
             ClipLibrary.IsSharedCopyPath(full) || ClipLibrary.IsRetainedReplayPath(full) ||
             HasExcludedRootComponent(full,
-                AppProfile.UsesDefaultDataRoot ? null : CatalogPaths.LocalPath(AppProfile.ClipsDirectory),
+                AppProfile.UsesDefaultDataRoot ? null : NativeUi.NativePreviewGate.AdmittedMediaRoot ??
+                    CatalogPaths.LocalPath(AppProfile.ClipsDirectory),
                 AppProfile.UsesDefaultDataRoot ? null : WorkspaceFixtures.Value) || ManagedLibraryArea.Contains(full) ||
             Path.GetFileName(full).Equals("QuickClip", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Select a specific media directory outside archive, project and cache folders.", nameof(path));
@@ -59,6 +60,8 @@ internal static partial class LibraryFiles
         if (!parts.Any(ExcludedNames.Contains)) return false;
         if (parts.Any(part => ExcludedNames.Contains(part) &&
             !part.Equals(ProjectLibrary.FolderName, StringComparison.OrdinalIgnoreCase))) return true;
+        // A contained preview can also run in a recovered workspace without WORKSPACE.md.
+        // Its admitted, prevalidated media directory replaces the portable clips root.
         // A portable installation can live under an ordinary ancestor named Projects.
         // Admit only its exact default clips root; never relax reserved children or
         // arbitrary paths selected by the user. Other root/identity checks still apply.

@@ -104,12 +104,12 @@ public sealed class NativeExplorerDragOutTests
             Assert.True(done.State==MediaJobState.Completed,$"Drag preparation: {done.State}: {done.Message}");Assert.Null(done.Message);Assert.True(done.CanReveal);Assert.False(done.CanRetry);
             string output=Assert.IsType<string>(done.Output);
             Assert.Equal(".mp4",Path.GetExtension(output));
-            Assert.True(ClipSharing.OwnedSharePath(ClipSharing.Folder,output,Path.GetFileName(Path.GetDirectoryName(output)!)[6..]));
+            Assert.True(ClipSharing.OwnedSharePath(ClipSharing.Folder,output,ClipSharing.ReceiptKey(ClipSharing.Folder,output)!));
             var source=MediaSource.Capture(output);var outputHash=Hash(output);
             var info=await MediaInfo.ProbeAsync(output,localOnly:true);
             Assert.Equal((160,90),(info.Video!.Width,info.Video.Height));Assert.InRange(info.Duration,1.2,1.8);
             string journal=Path.Combine(AppProfile.LocalDirectory,"share-retention");
-            string receipt=Path.Combine(journal,Path.GetFileName(Path.GetDirectoryName(output)!)[6..]+".json");
+            string receipt=Path.Combine(journal,ClipSharing.ReceiptKey(ClipSharing.Folder,output)!+".json");
             string savedReceipt=File.ReadAllText(receipt);
             // No receipt, no FileDrop even though the job still has the file.
             File.Delete(receipt);

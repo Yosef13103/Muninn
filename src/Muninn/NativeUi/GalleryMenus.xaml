@@ -132,6 +132,39 @@
         </Setter>
     </Style>
 
+    <!-- Only headers with children need a popup. Ordinary menu rows use the flat template. -->
+    <ControlTemplate x:Key="GallerySubmenuHeader" TargetType="{x:Type MenuItem}">
+        <Border x:Name="Row" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}" CornerRadius="6">
+            <DockPanel VerticalAlignment="Center">
+                <Path DockPanel.Dock="Right" Data="M 0,0 L 4,4 L 0,8" Margin="14,0,2,0"
+                      VerticalAlignment="Center" Stroke="{DynamicResource Fg2}" StrokeThickness="1.5"/>
+                <ContentPresenter x:Name="IconSlot" DockPanel.Dock="Left" ContentSource="Icon" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                <Popup x:Name="PART_Popup" Placement="Right" AllowsTransparency="True" Focusable="False"
+                       PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}"
+                       IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                    <Border Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Line2}"
+                            BorderThickness="1" Padding="5" CornerRadius="10" MinWidth="236" MaxHeight="480">
+                        <ScrollViewer Style="{StaticResource GalleryMenuScrollViewer}">
+                            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                        </ScrollViewer>
+                    </Border>
+                </Popup>
+                <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
+            </DockPanel>
+        </Border>
+        <ControlTemplate.Triggers>
+            <Trigger Property="Icon" Value="{x:Null}">
+                <Setter TargetName="IconSlot" Property="Visibility" Value="Collapsed"/>
+            </Trigger>
+            <Trigger Property="IsHighlighted" Value="True">
+                <Setter TargetName="Row" Property="Background" Value="{DynamicResource Raised2}"/>
+            </Trigger>
+            <Trigger Property="IsSubmenuOpen" Value="True">
+                <Setter TargetName="Row" Property="Background" Value="{DynamicResource Raised2}"/>
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
+
     <!-- .mi -->
     <Style TargetType="{x:Type MenuItem}">
         <Setter Property="OverridesDefaultStyle" Value="True"/>
@@ -225,6 +258,11 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+        <Style.Triggers>
+            <Trigger Property="HasItems" Value="True">
+                <Setter Property="Template" Value="{StaticResource GallerySubmenuHeader}"/>
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <!-- .msep : menus look up separators by this key, not the implicit Separator style -->

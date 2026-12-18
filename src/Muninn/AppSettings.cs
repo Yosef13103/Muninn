@@ -29,7 +29,9 @@ internal sealed class AppSettings
     // Default ordinary native export behaviour; Share and reversible replacement retain their own contracts.
     public bool NativeExportMixAudio { get; set; } = true;
     internal const string ExportNothing = "Nothing", ExportReveal = "Show in folder", ExportCopy = "Copy to clipboard";
-    private string _nativeAfterExport = ExportNothing;
+    private string _nativeAfterExport = ExportReveal;
+    public string? ShareFolder { get; set => field = Discovery.CatalogPaths.LocalPath(value) is { Length: > 3 } path ? path : null; }
+    internal static string? ConfiguredShareFolder => Settings.IsValueCreated ? Current.ShareFolder : null;
     public string NativeAfterExport
     {
         get => _nativeAfterExport;

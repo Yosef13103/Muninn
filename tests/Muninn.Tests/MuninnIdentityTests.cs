@@ -180,7 +180,7 @@ public class MuninnIdentityTests
         var assembly = typeof(AppProfile).Assembly;
         Assert.Equal("Muninn", assembly.GetCustomAttribute<AssemblyProductAttribute>()?.Product);
         Assert.Equal("Muninn", assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title);
-        Assert.Equal(new Version(0, 0, 1, 0), assembly.GetName().Version);
+        Assert.Equal(new Version(0, 1, 0, 0), assembly.GetName().Version);
         // The Personal assembly is Muninn; the source namespace stays Muninn.
         Assert.Equal("Muninn", assembly.GetName().Name);
         Assert.Equal("Muninn", typeof(AppProfile).Namespace);

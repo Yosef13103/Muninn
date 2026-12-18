@@ -148,14 +148,36 @@ public partial class NativeWindow
 
     private async Task ShowScreenshotsAsync()
     {
-        if(!IsGallery||closed||transition||modalDepth>0||NativePreviewGate.Protected||
-            Application.Current is not App { NativeProduction:true })return;
+        bool preview=NativePreviewGate.Protected;
+        if(!IsGallery||closed||transition||modalDepth>0||
+            (!preview && Application.Current is not App { NativeProduction:true }))return;
         FrameScreenshot? jump=null, send=null;
-        var rows=await Task.Run(()=>FrameScreenshots.List()
-            .Where(r=>SavedRecordingFolders.RootFor(AppSettings.Current,r.Path)!=null).ToArray());
+        FrameScreenshot[] rows=[];
+        if (!preview)
+        {
+            try
+            {
+                rows=await Task.Run(()=>FrameScreenshots.List()
+                    .Where(r=>SavedRecordingFolders.RootFor(AppSettings.Current,r.Path)!=null).ToArray());
+            }
+            catch(Exception ex)
+            {
+                Log.Failure(DiagnosticCategory.Library,"Could not list screenshots",ex);
+                Notify("Screenshots unavailable. Check the screenshot folder.");
+            }
+        }
         if(closed||!IsGallery)return;
-        await ShowInWindowOverlayAsync("Screenshots",1040,overlay=>
-            ScreenshotBrowser(overlay,rows,row=>jump=row,row=>send=row));
+        var root=ClipSharing.Folder;
+        MediaSource[]? shares=null;
+        try
+        {
+            shares=await Task.Run(()=>ClipSharing.ListShares(ClipSharing.ValidateFolder(root,AppSettings.Current),lifetime.Token));
+        }
+        catch(OperationCanceledException){return;}
+        catch(Exception ex) {Log.Failure(DiagnosticCategory.Library,"Could not list prepared shares",ex);}
+        if(closed||!IsGallery||transition||modalDepth>0||!SavedRecordingFolders.Paths.Equals(root,ClipSharing.Folder))return;
+        await ShowInWindowOverlayAsync("Screenshots and shares",1040,overlay=>
+            ScreenshotsAndShares(overlay,rows,root,shares,row=>jump=row,row=>send=row));
         if(jump is {} target&&!closed)
         {
             try

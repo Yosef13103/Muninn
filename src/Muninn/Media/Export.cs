@@ -47,6 +47,7 @@ internal sealed record ExportRequest
 
     // Non-null only for explicitly ordered native parts. Each crop is aligned to
     // its own range, and even uncropped/identical parts are not merged.
+    internal EditorParts? FramedParts { get; init; }
     private readonly IReadOnlyList<EditCrop?>? _orderedPartCrops;
     internal IReadOnlyList<EditCrop?>? OrderedPartCrops
     {
@@ -164,7 +165,7 @@ internal static class ExportBuilder
             var v = media.Video!;
             if (r.VideoMode == VideoMode.Copy && !c.IsGif)
             {
-                if (r.Crop != null || r.MaxShortSide > 0 || r.Fps > 0 || r.Framing!=ShareFraming.Original)
+                if (r.FramedParts != null || r.Crop != null || r.MaxShortSide > 0 || r.Fps > 0 || r.Framing!=ShareFraming.Original)
                     throw new ExportException("Copying the video can't crop it or change its size or frame rate.");
                 if (!c.CanCopyVideo(v.Codec))
                     throw new ExportException($"{CodecName(v.Codec)} video can't be copied into {c.Extension} as it is.");
@@ -298,6 +299,8 @@ internal static class ExportBuilder
         if (c.FastStart) args.AddRange(["-movflags", "+faststart"]);
         if (c.IsGif) args.AddRange(["-loop", "0"]);
         args.Add(r.OutputPath);
+        if (r.FramedParts != null && args.Sum(a => a.Length + 3) > 30_000)
+            throw new ExportException("This zoom plan is too long. Export shorter or separate Parts.");
         return args;
     }
 
@@ -312,6 +315,11 @@ internal static class ExportBuilder
             (w, h) = (crop.W, crop.H);
         }
 
+        if (r.FramedParts is { Parts.Length: 1 } parts)
+        {
+            string zoom = FrameFilters.Zoom(parts.Selected, v.Width, v.Height, (w,h), r.Start);
+            if (zoom.Length != 0) chain.Add(zoom);
+        }
         int maxShort = r.MaxShortSide;
         double fps = r.Fps;
         if (c.IsGif)
@@ -415,6 +423,7 @@ internal static class ExportBuilder
         if (v == null || !(c.HasVideo || c.IsGif)) return null;
         if (c.IsGif) return "it's made into a GIF";
         if (joins) return "several ranges are joined into one clip";
+        if (r.FramedParts != null) return "zoom requires video encoding";
         if (r.Crop != null) return "the video is cropped";
         if (r.MaxShortSide > 0 && Math.Min(v.Width, v.Height) > r.MaxShortSide) return "the resolution changes";
         if (r.Fps > 0 && (v.Fps <= 0 || r.Fps < v.Fps - 0.01)) return "the frame rate changes";
