@@ -277,9 +277,8 @@ internal sealed class AppSettings
     public bool ShowInactiveSaveNotifications { get; set; } = !AppProfile.IsPersonal;
     // First-run prompt is explicit: a new Personal profile never silently starts screen capture.
     public bool ReplayOnboardingCompleted { get; set; }
-    // Persist the migration origin separately from the user's completed guide.
-    // A crash after saving the master switch but before guide completion must
-    // never reinterpret the inherited or interrupted state as recording consent.
+    // Keep inherited recording disarmed until an explicit master command or
+    // guide completion. The master command persists acknowledgement atomically.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool LegacyMigrationReview { get; set; }
     internal bool RequiresLegacyMigrationReview => AppProfile.IsPersonal && LegacyMigrationReview && !ReplayOnboardingCompleted;
