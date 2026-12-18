@@ -172,7 +172,7 @@ public sealed class RecordingHotkeysTests
     public void Personal_hotkeys_respect_first_run_and_block_saves_during_master_shutdown()
     {
         var settings = new AppSettings { RecordingEnabled = false };
-        Assert.False(RecordingHotkeys.CanDispatch(RecordingCommand.ToggleMaster, settings, true, false));
+        Assert.True(RecordingHotkeys.CanDispatch(RecordingCommand.ToggleMaster, settings, true, false));
         Assert.False(RecordingHotkeys.CanDispatch(RecordingCommand.SaveClip, settings, true, true));
         Assert.True(RecordingHotkeys.CanDispatch(RecordingCommand.SaveClip, settings, true, false));
         settings.ReplayOnboardingCompleted = true;

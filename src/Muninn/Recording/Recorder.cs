@@ -497,11 +497,26 @@ internal sealed partial class Recorder
     internal static bool TryChangeMaster(AppSettings settings, bool? enabled, Func<bool, bool> save, Action apply)
     {
         bool requested = enabled ?? !settings.RecordingEnabled;
-        // Only the dedicated explicit guide-completion transaction can arm a
-        // migrated profile until its new review is complete.
-        if (requested && settings.RequiresLegacyMigrationReview) return false;
-        if (requested == settings.RecordingEnabled) return true;
-        if (!save(requested)) return false;
+        // An explicit master command is consent; the guide is optional.
+        // Persist migration acknowledgement and the master state in the same save.
+        bool legacy = settings.LegacyMigrationReview;
+        bool acknowledge = requested && settings.RequiresLegacyMigrationReview;
+        if (!acknowledge && requested == settings.RecordingEnabled) return true;
+        if (acknowledge) settings.LegacyMigrationReview = false;
+        try
+        {
+            if (!save(requested))
+            {
+                settings.LegacyMigrationReview = legacy;
+                Log.Essential(DiagnosticCategory.Settings, "Could not persist instant replay preference");
+                return false;
+            }
+        }
+        catch
+        {
+            settings.LegacyMigrationReview = legacy;
+            throw;
+        }
         apply();
         return true;
     }
