@@ -11,6 +11,7 @@ An open-source game recorder, replay library and clip editor for Windows. Press 
 [![Release](https://img.shields.io/github/v/release/Yosef13103/Muninn?color=8868dc&label=download)](https://github.com/Yosef13103/Muninn/releases/latest)
 ![Windows 10 22H2 and 11 x64](https://img.shields.io/badge/Windows-10%2022H2%20%7C%2011%20x64-247cc9)
 [![License](https://img.shields.io/badge/license-GPL--3.0-526073)](LICENSE)
+[![Support Muninn on Ko-fi](https://img.shields.io/badge/Ko--fi-Support-8868dc?logo=ko-fi&logoColor=white)](https://ko-fi.com/yosef13103)
 
 **[Download installer](https://github.com/Yosef13103/Muninn/releases/download/v0.0.1/Muninn-0.0.1-setup.exe)** &nbsp; / &nbsp; **[Portable ZIP](https://github.com/Yosef13103/Muninn/releases/download/v0.0.1/Muninn-0.0.1-win-x64.zip)** &nbsp; / &nbsp; [Release notes](https://github.com/Yosef13103/Muninn/releases/tag/v0.0.1)
 
@@ -171,12 +172,6 @@ In Norse mythology, Odin sent two ravens out into the world every day. Huginn, m
 That's the idea behind the little raven on your taskbar. You go out, play, laugh with your friends and do something you'll probably never pull off again. Muninn remembers it for you.
 
 **Some moments are worth keeping.**
-
-## Support Muninn
-
-Enjoying Muninn? Tips are optional and help support development.
-
-[![Support Muninn on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Muninn-8868dc?style=flat&logo=ko-fi&logoColor=white)](https://ko-fi.com/yosef13103)
 
 ## Credits and license
 
