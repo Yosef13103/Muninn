@@ -75,6 +75,8 @@ internal sealed class AppHost : IDisposable
     public void Start(bool readOnlyPreview = false)
     {
         _readOnlyPreview = readOnlyPreview;
+        if (AppProfile.IsPersonal && !readOnlyPreview)
+            _recordingIndicator.OpenDesktopDisplayMenu = CreateDesktopDisplayMenu;
         _window = new HwndSource(new HwndSourceParameters("QuickClip host")
         {
             Width = 0,
@@ -1501,6 +1503,29 @@ internal sealed class AppHost : IDisposable
         settings.AllowsManualDesktop(revision) && CaptureSourcePolicy.SupportsManualDesktop(settings.CaptureBackend) &&
         selected?.CaptureIdentity is { } identity &&
         CaptureSourcePolicy.HasExplicitDisplayPermission(settings, identity);
+
+    private ContextMenu? CreateDesktopDisplayMenu(ReadyCapture openedFor)
+    {
+        var recorder = Recorder.Instance;
+        bool StillRecording() => RecorderCommandsAllowed &&
+            recorder.Feedback is { Mode: RecordingMode.ManualDesktop } current && current.Epoch == openedFor.Epoch;
+        if (!StillRecording()) return null;
+        var menu = new ContextMenu();
+        foreach (var monitor in Monitors.List().Where(m => m.CaptureIdentity is { } identity &&
+            CaptureSourcePolicy.HasExplicitDisplayPermission(AppSettings.Current, identity)))
+        {
+            bool current = string.Equals(monitor.DeviceName, openedFor.Device, StringComparison.OrdinalIgnoreCase);
+            var item = new MenuItem { Header = monitor.Label, IsCheckable = true, IsChecked = current, IsEnabled = !current };
+            item.Click += (_, _) =>
+            {
+                if (StillRecording()) SwitchManualDisplay(recorder, monitor);
+            };
+            menu.Items.Add(item);
+        }
+        if (!menu.Items.OfType<MenuItem>().Any(item => item.IsEnabled))
+            menu.Items.Add(new MenuItem { Header = "No other allowed display", IsEnabled = false });
+        return menu;
+    }
 
     private void SwitchManualDisplay(Recorder recorder, MonitorInfo selected)
     {

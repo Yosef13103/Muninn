@@ -61,6 +61,7 @@ internal sealed class RecordingHudView : StackPanel
     internal void SetConfiguredOpacity(double opacity) =>
         Opacity = double.IsFinite(opacity) ? Math.Clamp(opacity, .3, 1) : 1;
 
+    internal FrameworkElement SourcePill => recording;
     internal bool WarningShown => health == CaptureHealthState.MissingFrames;
     internal static FeedbackIcons.Icon SourceIcon(RecordingMode mode) => mode switch
     {
