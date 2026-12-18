@@ -17,12 +17,12 @@ public partial class SettingsView
 
     internal static readonly (string Title, string Hint)[] GuideSteps =
     [
-        ("Welcome to QuickClip", "Play. Press Save Clip. Keep the last few minutes."),
+        ("Welcome to Muninn", "Play. Press Save Clip. Keep the last few minutes."),
         ("Save location", "Choose where new clips go."),
         ("Save shortcut", "Pick a shortcut. You can also save from the app."),
         ("Sources", "Choose what to hear, test your microphone, and set up camera picture-in-picture."),
         ("Recording picture & smoothness", "Choose how smooth and detailed your clips look. Bigger files do not automatically mean smoother footage."),
-        ("Games & Discord", "Set up Discord recording and review the games QuickClip can detect."),
+        ("Games & Discord", "Set up Discord recording and review the games Muninn can detect."),
         ("Display permissions", "Allowed displays can capture everything visible, including messages. Only allow displays you want recorded."),
         ("Clip feedback", "Pick a sound and notification. Try the preview."),
         ("You're ready", "Review your choices, then you're good to go.")
@@ -37,7 +37,7 @@ public partial class SettingsView
         if (!settings.TrySave())
         {
             settings.GuidedSetupStep = previous;
-            ModalDialog.Show(Window.GetWindow(this), "Could not save the setup starting point. Check that QuickClip can save settings and try again.", "Guided setup");
+            ModalDialog.Show(Window.GetWindow(this), "Could not save the setup starting point. Check that Muninn can save settings and try again.", "Guided setup");
             return;
         }
         _guideActive = true;
@@ -257,7 +257,7 @@ public partial class SettingsView
             new("Displays", display),
             new("Hardware", encoder),
             new("Recording", settings.RecordingEnabled ? "On" : "Off"),
-            new("Your first clip", "Play a game that QuickClip can record, then press your save shortcut or use Save Clip in the app."),
+            new("Your first clip", "Play a game that Muninn can record, then press your save shortcut or use Save Clip in the app."),
         ];
     }
 
@@ -408,7 +408,7 @@ public partial class SettingsView
             // accepted the configuration; never persist a successful guide on failure.
             if (!wasEnabled && !await Recorder.Instance.ChangeRecordingEnabledAsync(true))
             {
-                GuideError.Text = "Could not save the recording setting. Check that QuickClip can save settings.";
+                GuideError.Text = "Could not save the recording setting. Check that Muninn can save settings.";
                 return;
             }
             if (wasEnabled) await Recorder.Instance.ApplySettingsAsync();

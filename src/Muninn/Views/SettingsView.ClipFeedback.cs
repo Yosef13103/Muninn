@@ -117,8 +117,8 @@ public partial class SettingsView
         WindowsClipNotificationCheck.Visibility = Visibility.Collapsed;
         ClipNotificationsCheck.IsChecked = settings.ClipNotificationsEnabled;
         SetChoices(ClipNotificationModeCombo,
-            [new("Windows notification", ClipNotificationMode.Windows), new("QuickClip overlay", ClipNotificationMode.Overlay),
-             new("Windows and QuickClip overlay", ClipNotificationMode.Both)],
+            [new("Windows notification", ClipNotificationMode.Windows), new("Muninn overlay", ClipNotificationMode.Overlay),
+             new("Windows and Muninn overlay", ClipNotificationMode.Both)],
             options.Enabled ? settings.ClipWindowsNotification ? ClipNotificationMode.Both : ClipNotificationMode.Overlay : ClipNotificationMode.Windows);
         var events = settings.ClipEvents ?? new();
         ReplayEnabledNotice.IsChecked = events.ReplayEnabled;
@@ -305,11 +305,11 @@ public partial class SettingsView
         ClipOverlayOptions.Visibility = enabled && !_guideActive ? Visibility.Visible : Visibility.Collapsed;
         FeedbackVisualGuide.Visibility = _guideActive && GuideStep == 7 ? Visibility.Visible : Visibility.Collapsed;
         var anchor = (GameIndicatorAnchorCombo.SelectedItem as Choice)?.Label ?? "Bottom-right";
-        var channel = (ClipNotificationModeCombo.SelectedItem as Choice)?.Label ?? "QuickClip overlay";
+        var channel = (ClipNotificationModeCombo.SelectedItem as Choice)?.Label ?? "Muninn overlay";
         bool showStatus = GameIndicatorCheck.IsChecked == true;
         FeedbackRecordingStatusExample.Visibility = showStatus ? Visibility.Visible : Visibility.Collapsed;
         FeedbackVisualGuideHint.Text = showStatus
-            ? "Status icons use the real QuickClip HUD artwork. Saved-clip example is illustrative."
+            ? "Status icons use the real Muninn HUD artwork. Saved-clip example is illustrative."
             : "Saved-clip example is illustrative.";
         if (_feedbackMicExample != null)
             _feedbackMicExample.Visibility = showStatus && MicrophoneIndicatorCheck.IsChecked == true
@@ -388,7 +388,7 @@ public partial class SettingsView
     {
         ClearOverlayImage.IsEnabled = ClipOverlayImage.HasDefault || !string.IsNullOrWhiteSpace(path);
         OverlayImageStatus.Text = string.IsNullOrWhiteSpace(path)
-            ? ClipOverlayImage.HasDefault ? "Default camera animation (included with QuickClip)" : "Default animation unavailable in this build"
+            ? ClipOverlayImage.HasDefault ? "Default camera animation (included with Muninn)" : "Default animation unavailable in this build"
             : Path.GetFileName(path);
     }
 

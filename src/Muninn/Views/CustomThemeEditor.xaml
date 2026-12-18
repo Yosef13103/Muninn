@@ -73,7 +73,7 @@
         <Border x:Name="Preview" Padding="10" CornerRadius="6" BorderThickness="1"
                 BorderBrush="{DynamicResource BorderBrush}" Background="{DynamicResource BackgroundBrush}">
             <StackPanel>
-                <TextBlock Text="QuickClip Personal" Foreground="{DynamicResource PrimaryTextBrush}" FontWeight="SemiBold" />
+                <TextBlock Text="Muninn" Foreground="{DynamicResource PrimaryTextBrush}" FontWeight="SemiBold" />
                 <Grid Margin="0,8,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />

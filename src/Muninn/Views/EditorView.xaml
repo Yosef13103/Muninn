@@ -43,10 +43,10 @@
             </Style>
             <Style x:Key="OptionsTitle" TargetType="TextBlock">
                 <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="FontSize" Value="{DynamicResource QuickClipText14}" />
+                <Setter Property="FontSize" Value="{DynamicResource MuninnText14}" />
             </Style>
             <Style x:Key="OptionsSubtitle" TargetType="TextBlock">
-                <Setter Property="FontSize" Value="{DynamicResource QuickClipText11.5}" />
+                <Setter Property="FontSize" Value="{DynamicResource MuninnText11.5}" />
                 <Setter Property="Foreground" Value="{DynamicResource SubtleText}" />
                 <Setter Property="TextTrimming" Value="CharacterEllipsis" />
             </Style>
@@ -113,9 +113,9 @@
                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                 </Button>
                 <StackPanel Margin="6,0" VerticalAlignment="Center">
-                    <TextBlock x:Name="FileNameText" FontSize="{DynamicResource QuickClipText15}" FontWeight="SemiBold" TextAlignment="Center"
+                    <TextBlock x:Name="FileNameText" FontSize="{DynamicResource MuninnText15}" FontWeight="SemiBold" TextAlignment="Center"
                                TextTrimming="CharacterEllipsis" Text="No file open" />
-                    <TextBlock x:Name="FileInfoText" FontSize="{DynamicResource QuickClipText12}" Foreground="{DynamicResource SubtleText}"
+                    <TextBlock x:Name="FileInfoText" FontSize="{DynamicResource MuninnText12}" Foreground="{DynamicResource SubtleText}"
                                TextAlignment="Center" TextTrimming="CharacterEllipsis" Text="Open a video or audio file, or drop one onto this window." />
                 </StackPanel>
             </DockPanel>
@@ -162,8 +162,8 @@
                 <Button x:Name="PlayButton" Style="{StaticResource IconButton}" Content="&#xE768;" Click="Play_Click" ToolTip="Play / pause (Space)" />
                 <Button Style="{StaticResource IconButton}" Content="&#xE76C;" Click="FrameForward_Click" ToolTip="Next frame (→)" />
                 <Button Style="{StaticResource IconButton}" Content="&#xE893;" Click="GoEnd_Click" ToolTip="Go to end (End)" />
-                <TextBlock x:Name="TimeText" Margin="10,0,0,0" VerticalAlignment="Center" FontFamily="Consolas" FontSize="{DynamicResource QuickClipText15}" Text="0:00.000" />
-                <TextBlock x:Name="DurationText" VerticalAlignment="Center" FontFamily="Consolas" FontSize="{DynamicResource QuickClipText13}" Foreground="{DynamicResource SubtleText}" Text=" / 0:00.000" />
+                <TextBlock x:Name="TimeText" Margin="10,0,0,0" VerticalAlignment="Center" FontFamily="Consolas" FontSize="{DynamicResource MuninnText15}" Text="0:00.000" />
+                <TextBlock x:Name="DurationText" VerticalAlignment="Center" FontFamily="Consolas" FontSize="{DynamicResource MuninnText13}" Foreground="{DynamicResource SubtleText}" Text=" / 0:00.000" />
                 <controls:AppVolumeControl x:Name="Volume" Margin="14,0,0,0" VerticalAlignment="Center" />
                 <Button x:Name="FullscreenButton" Style="{StaticResource IconButton}" Content="&#xE740;" Click="ToggleFullscreen_Click" Margin="8,0,0,0"
                         ToolTip="Fullscreen (F11)" AutomationProperties.Name="Fullscreen" />
@@ -235,13 +235,13 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-                    <TextBlock Text="In" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{DynamicResource SubtleText}" FontSize="{DynamicResource QuickClipText12}" />
+                    <TextBlock Text="In" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{DynamicResource SubtleText}" FontSize="{DynamicResource MuninnText12}" />
                     <TextBox x:Name="InBox" Grid.Column="1" Style="{StaticResource CompactBox}" FontFamily="Consolas" Text="0:00.000"
                              KeyDown="TimeBox_KeyDown" LostKeyboardFocus="InBox_Commit" ToolTip="Clip start (type a time like 1:23.5)" />
-                    <TextBlock Grid.Column="2" Text="Out" VerticalAlignment="Center" Margin="8,0,6,0" Foreground="{DynamicResource SubtleText}" FontSize="{DynamicResource QuickClipText12}" />
+                    <TextBlock Grid.Column="2" Text="Out" VerticalAlignment="Center" Margin="8,0,6,0" Foreground="{DynamicResource SubtleText}" FontSize="{DynamicResource MuninnText12}" />
                     <TextBox x:Name="OutBox" Grid.Column="3" Style="{StaticResource CompactBox}" FontFamily="Consolas" Text="0:00.000"
                              KeyDown="TimeBox_KeyDown" LostKeyboardFocus="OutBox_Commit" ToolTip="Clip end (type a time like 1:23.5)" />
-                    <TextBlock x:Name="SelectionText" Grid.Row="1" Grid.ColumnSpan="4" Margin="0,3,0,0" FontSize="{DynamicResource QuickClipText11.5}"
+                    <TextBlock x:Name="SelectionText" Grid.Row="1" Grid.ColumnSpan="4" Margin="0,3,0,0" FontSize="{DynamicResource MuninnText11.5}"
                                Foreground="{DynamicResource SubtleText}" Text="Clip length 0:00.000" />
                 </Grid>
             </Border>
@@ -253,8 +253,8 @@
                 <Button x:Name="AddSoundButton" Style="{StaticResource TextButton}" Margin="12,0,0,0" Padding="9,3" VerticalAlignment="Center"
                         Click="AddSound_Click" ToolTip="Add a sound or song as another audio track, starting at the playhead. You can also drop audio files onto the editor.">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE710;" FontSize="{DynamicResource QuickClipVisual11}" VerticalAlignment="Center" Margin="0,0,6,0" />
-                        <TextBlock Text="Add sound" FontSize="{DynamicResource QuickClipText12}" />
+                        <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE710;" FontSize="{DynamicResource MuninnVisual11}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBlock Text="Add sound" FontSize="{DynamicResource MuninnText12}" />
                     </StackPanel>
                 </Button>
 
@@ -292,19 +292,19 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <CheckBox Style="{StaticResource EditorTrackCheck}" IsChecked="{Binding Include}" VerticalAlignment="Center" Margin="0,0,6,0" MinWidth="{DynamicResource QuickClipVisual24}" MinHeight="{DynamicResource QuickClipVisual24}" AutomationProperties.Name="Include track in export"
+                                        <CheckBox Style="{StaticResource EditorTrackCheck}" IsChecked="{Binding Include}" VerticalAlignment="Center" Margin="0,0,6,0" MinWidth="{DynamicResource MuninnVisual24}" MinHeight="{DynamicResource MuninnVisual24}" AutomationProperties.Name="Include track in export"
                                                   ToolTip="Include this track in the export" />
                                         <TextBox Grid.Column="1" Style="{StaticResource CompactBox}" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" MinWidth="0"
                                                  ToolTip="{Binding Description}" VerticalAlignment="Center" />
                                         <StackPanel Grid.Column="2" Orientation="Horizontal">
                                             <ToggleButton Style="{StaticResource EditorOptionToggle}" IsChecked="{Binding Solo}" Margin="4,0,0,0" Padding="7,3"
-                                                          Focusable="False" FontSize="{DynamicResource QuickClipText12}" Content="Solo" VerticalAlignment="Center"
+                                                          Focusable="False" FontSize="{DynamicResource MuninnText12}" Content="Solo" VerticalAlignment="Center"
                                                           ToolTip="Preview only this track (doesn't affect the export)" />
                                             <Button Style="{StaticResource IconButton}" Content="&#xE711;" Margin="4,0,0,0"
                                                     VerticalAlignment="Center" Click="RemoveSound_Click" ToolTip="Remove this sound"
                                                     Visibility="{Binding IsSound, Converter={StaticResource ShowIf}}" />
                                         </StackPanel>
-                                        <Grid Grid.Row="1" Grid.ColumnSpan="3" VerticalAlignment="Center" MinHeight="{DynamicResource QuickClipVisual24}" Margin="0,2,0,0">
+                                        <Grid Grid.Row="1" Grid.ColumnSpan="3" VerticalAlignment="Center" MinHeight="{DynamicResource MuninnVisual24}" Margin="0,2,0,0">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" MinWidth="82" />
@@ -312,7 +312,7 @@
                                             <Slider Minimum="0" Maximum="200" Value="{Binding VolumePercent}" SmallChange="1" LargeChange="10"
                                                     Style="{StaticResource ThemedMediaSlider}" AutomationProperties.Name="Track volume" VerticalAlignment="Center" IsMoveToPointEnabled="True"
                                                     MouseDoubleClick="VolumeSlider_DoubleClick" ToolTip="Volume (double-click for 100%)" />
-                                            <TextBlock Grid.Column="1" Text="{Binding VolumeText}" FontSize="{DynamicResource QuickClipText11}" Foreground="{DynamicResource SubtleText}"
+                                            <TextBlock Grid.Column="1" Text="{Binding VolumeText}" FontSize="{DynamicResource MuninnText11}" Foreground="{DynamicResource SubtleText}"
                                                        VerticalAlignment="Center" TextAlignment="Right" />
                                         </Grid>
                                     </Grid>
@@ -328,7 +328,7 @@
             <Grid x:Name="SoundDropHint" Grid.Row="2" Grid.ColumnSpan="3" MinHeight="64" Visibility="Collapsed" IsHitTestVisible="False">
                 <Rectangle Fill="{DynamicResource OverlayBackgroundBrush}" RadiusX="6" RadiusY="6" Stroke="{DynamicResource AccentFillColorDefaultBrush}" StrokeThickness="1.5"
                            StrokeDashArray="4 3" />
-                <TextBlock x:Name="SoundDropText" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="{DynamicResource QuickClipText13}" Text="Drop to add as a sound" />
+                <TextBlock x:Name="SoundDropText" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="{DynamicResource MuninnText13}" Text="Drop to add as a sound" />
             </Grid>
         </Grid>
         <Slider Style="{StaticResource ThemedMediaSlider}" x:Name="ViewSeek" Grid.Row="4" Grid.Column="0" Margin="0,4,0,8"
@@ -342,8 +342,8 @@
         <Border x:Name="Inspector" Grid.Row="0" Grid.RowSpan="5" Grid.Column="2" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="8" Padding="16,6,16,14">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Bottom">
-                    <TextBlock x:Name="SummaryText" FontSize="{DynamicResource QuickClipText12}" Foreground="{DynamicResource SubtleText}" TextWrapping="Wrap" Margin="0,10,0,10" />
-                    <Button VerticalContentAlignment="Center" HorizontalContentAlignment="Center" MinHeight="{DynamicResource QuickClipVisual36}" MinWidth="{DynamicResource QuickClipVisual36}" x:Name="ExportButton" Style="{DynamicResource AccentButtonStyle}" HorizontalAlignment="Stretch" Padding="10,9" Focusable="False"
+                    <TextBlock x:Name="SummaryText" FontSize="{DynamicResource MuninnText12}" Foreground="{DynamicResource SubtleText}" TextWrapping="Wrap" Margin="0,10,0,10" />
+                    <Button VerticalContentAlignment="Center" HorizontalContentAlignment="Center" MinHeight="{DynamicResource MuninnVisual36}" MinWidth="{DynamicResource MuninnVisual36}" x:Name="ExportButton" Style="{DynamicResource AccentButtonStyle}" HorizontalAlignment="Stretch" Padding="10,9" Focusable="False"
                             Click="ExportNew_Click" ToolTip="Export the selection to a new file (Ctrl+E)">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE792;" VerticalAlignment="Center" Margin="0,0,8,0" />
@@ -370,7 +370,7 @@
                     </Button>
                     <DockPanel Margin="0,8,0,0" LastChildFill="True">
                         <Button x:Name="ResetEditsButton" DockPanel.Dock="Right" Content="Reset edits" Click="ResetEdits_Click" Style="{StaticResource TextButton}" Visibility="Collapsed" />
-                        <TextBlock x:Name="DraftStatus" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="{DynamicResource QuickClipText12}" Foreground="{DynamicResource SubtleText}" />
+                        <TextBlock x:Name="DraftStatus" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="{DynamicResource MuninnText12}" Foreground="{DynamicResource SubtleText}" />
                     </DockPanel>
                     <Grid x:Name="ProgressPanel" Margin="0,12,0,0" Visibility="Collapsed">
                         <Grid.ColumnDefinitions>
@@ -392,7 +392,7 @@
                         </Button>
                         <Button x:Name="RevealButton" DockPanel.Dock="Right" Style="{StaticResource TextButton}" Content="Show" Margin="6,0,0,0" Padding="9,3"
                                 Visibility="Collapsed" Click="Reveal_Click" ToolTip="Show the exported file in Explorer" />
-                        <TextBlock x:Name="StatusText" FontSize="{DynamicResource QuickClipText12}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource SubtleText}" />
+                        <TextBlock x:Name="StatusText" FontSize="{DynamicResource MuninnText12}" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource SubtleText}" />
                     </DockPanel>
                 </StackPanel>
 
@@ -411,7 +411,7 @@
                                     <TextBlock Text="Revert to original" />
                                 </StackPanel>
                             </Button>
-                            <TextBlock Text="Options changed" FontSize="{DynamicResource QuickClipText11.5}" VerticalAlignment="Center"
+                            <TextBlock Text="Options changed" FontSize="{DynamicResource MuninnText11.5}" VerticalAlignment="Center"
                                        Foreground="{DynamicResource SubtleText}" />
                         </DockPanel>
                         <!-- Output -->
@@ -433,7 +433,7 @@
                                 <TextBlock Text="Frame rate" Style="{StaticResource FieldLabel}" />
                                 <TextBlock x:Name="FpsHeaderText" Visibility="Collapsed" />
                                 <ComboBox x:Name="FpsCombo" SelectionChanged="ExportOption_Changed" />
-                                <TextBlock x:Name="SmoothFpsHint" FontSize="{DynamicResource QuickClipText11.5}" Foreground="{DynamicResource SubtleText}" TextWrapping="Wrap" Margin="0,4,0,0"
+                                <TextBlock x:Name="SmoothFpsHint" FontSize="{DynamicResource MuninnText11.5}" Foreground="{DynamicResource SubtleText}" TextWrapping="Wrap" Margin="0,4,0,0"
                                            Text="Smooth 60 fps blends the frames in between into motion blur rather than dropping them, so motion looks smoother." />
                             </StackPanel>
                                 <TextBlock Margin="0,10,0,0" TextWrapping="Wrap"
@@ -452,7 +452,7 @@
                             </Expander.Header>
                             <StackPanel x:Name="CropSection" Margin="0,6,0,0">
                                 <CheckBox Style="{StaticResource SwitchCheckBox}" x:Name="CropCheck" Content="Crop video" Checked="Crop_Changed" Unchecked="Crop_Changed" ToolTip="Toggle cropping (C)" />
-                                <TextBlock x:Name="CropHint" FontSize="{DynamicResource QuickClipText11.5}" Foreground="{DynamicResource SubtleText}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                <TextBlock x:Name="CropHint" FontSize="{DynamicResource MuninnText11.5}" Foreground="{DynamicResource SubtleText}" TextWrapping="Wrap" Margin="0,2,0,0"
                                            Text="Drag on the video to draw the area to keep. Drag edges or corners to resize, or inside to move." />
                                 <StackPanel x:Name="CropPanel" IsEnabled="False">
                                     <TextBlock Text="Aspect ratio" Style="{StaticResource FieldLabel}" />
@@ -499,7 +499,7 @@
                                     <ComboBox x:Name="QualityCombo" SelectionChanged="ExportOption_Changed" />
                                     <DockPanel x:Name="TargetSizePanel" Margin="0,6,0,0" Visibility="Collapsed">
                                         <TextBlock DockPanel.Dock="Right" Text="MB" VerticalAlignment="Center" Margin="8,0,0,0" Foreground="{DynamicResource SubtleText}" />
-                                        <TextBlock DockPanel.Dock="Left" Text="Target size" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource SubtleText}" FontSize="{DynamicResource QuickClipText12}" />
+                                        <TextBlock DockPanel.Dock="Left" Text="Target size" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource SubtleText}" FontSize="{DynamicResource MuninnText12}" />
                                         <TextBox x:Name="TargetSizeBox" Style="{StaticResource CompactBox}" TextChanged="TargetSize_Changed"
                                                  ToolTip="Aim for this file size, e.g. 10 for Discord's free upload limit" />
                                     </DockPanel>
@@ -509,7 +509,7 @@
                                                ToolTip="Used when audio has to be re-encoded (volume changed, tracks merged or a different format)" />
                                     <ComboBox x:Name="AudioBitrateCombo" SelectionChanged="ExportOption_Changed" />
                                 </StackPanel>
-                                <TextBlock x:Name="EncodingHint" FontSize="{DynamicResource QuickClipText11.5}" Foreground="{DynamicResource SubtleText}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                                <TextBlock x:Name="EncodingHint" FontSize="{DynamicResource MuninnText11.5}" Foreground="{DynamicResource SubtleText}" TextWrapping="Wrap" Margin="0,8,0,0" />
                             </StackPanel>
                         </Expander>
 
@@ -528,7 +528,7 @@
                     CornerRadius="10" Padding="24" MaxWidth="500" Margin="18"
                     HorizontalAlignment="Center" VerticalAlignment="Center">
                 <StackPanel>
-                    <TextBlock x:Name="MissingSourceOverlayTitle" Text="Recording unavailable" FontWeight="SemiBold" FontSize="{DynamicResource QuickClipText21}" />
+                    <TextBlock x:Name="MissingSourceOverlayTitle" Text="Recording unavailable" FontWeight="SemiBold" FontSize="{DynamicResource MuninnText21}" />
                     <TextBlock x:Name="MissingSourceOverlayMessage" TextWrapping="Wrap" Margin="0,12,0,14"
                                Foreground="{DynamicResource SubtleText}" AutomationProperties.LiveSetting="Polite" />
                     <WrapPanel Margin="0,18,0,0" HorizontalAlignment="Left">

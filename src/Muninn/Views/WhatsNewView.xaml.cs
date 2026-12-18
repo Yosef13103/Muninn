@@ -7,7 +7,7 @@ using Muninn.Updates;
 
 namespace Muninn.Views;
 
-/// <summary>The release notes of the versions QuickClip was just updated through, shown over the window.</summary>
+/// <summary>The release notes of the versions Muninn was just updated through, shown over the window.</summary>
 public partial class WhatsNewView : UserControl
 {
     private string _page = Updater.ReleasesPage;
@@ -19,7 +19,7 @@ public partial class WhatsNewView : UserControl
 
     public void ShowLoading(AppVersion current)
     {
-        TitleText.Text = $"What's new in QuickClip {current.Display}";
+        TitleText.Text = $"What's new in Muninn {current.Display}";
         SubtitleText.Text = "Loading the release notes…";
         Notes.Children.Clear();
         _page = Updater.ReleasesPage;
@@ -28,7 +28,7 @@ public partial class WhatsNewView : UserControl
     /// <param name="after">The version updated from, if known.</param>
     public void Show(AppVersion current, AppVersion? after, IReadOnlyList<ReleaseNote> notes, string? error)
     {
-        TitleText.Text = $"What's new in QuickClip {current.Display}";
+        TitleText.Text = $"What's new in Muninn {current.Display}";
         SubtitleText.Text = error != null ? $"The release notes couldn't be loaded ({error}). They're on the release page."
             : notes.Count == 0 ? "This version has no release notes."
             : after != null ? $"Updated from {after.Display}." + (notes.Count > 1 ? $" Here's everything in the {notes.Count} releases since." : "")

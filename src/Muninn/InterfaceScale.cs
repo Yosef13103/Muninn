@@ -11,7 +11,7 @@ internal sealed record InterfaceScale(int Text = 110, int Controls = 100)
     public InterfaceScale Normalize() => new(Math.Clamp(Text, Minimum, Maximum), Math.Clamp(Controls, Minimum, Maximum));
 
     internal static string Key(double size, bool visual) =>
-        (visual ? "QuickClipVisual" : "QuickClipText") + size.ToString(CultureInfo.InvariantCulture);
+        (visual ? "MuninnVisual" : "MuninnText") + size.ToString(CultureInfo.InvariantCulture);
 
     public void Apply(ResourceDictionary resources)
     {

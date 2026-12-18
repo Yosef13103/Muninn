@@ -54,11 +54,11 @@
                                     <Path x:Name="Logo" Style="{StaticResource StoreLogo}" Fill="{DynamicResource PrimaryTextBrush}"
                                           Opacity=".36" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,3" />
                                     <TextBlock x:Name="StoreName" Grid.Row="1" Text="{Binding TileName}" TextAlignment="Center"
-                                               TextWrapping="Wrap" FontSize="{DynamicResource QuickClipText12}" Foreground="{DynamicResource SubtleTextBrush}"
+                                               TextWrapping="Wrap" FontSize="{DynamicResource MuninnText12}" Foreground="{DynamicResource SubtleTextBrush}"
                                                Margin="0,0,0,3" />
                                     <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center">
                                         <Ellipse x:Name="StateDot" Width="5" Height="5" Fill="{DynamicResource SubtleTextBrush}" Margin="0,0,4,0" VerticalAlignment="Center" />
-                                        <TextBlock x:Name="StateLabel" Text="Disabled" Foreground="{DynamicResource SubtleTextBrush}" FontSize="{DynamicResource QuickClipText11}" />
+                                        <TextBlock x:Name="StateLabel" Text="Disabled" Foreground="{DynamicResource SubtleTextBrush}" FontSize="{DynamicResource MuninnText11}" />
                                     </StackPanel>
                                 </Grid>
                             </Border>
@@ -135,12 +135,12 @@
                 <!-- Keep Apps and discovery settings in the same virtualized scroll surface as games.
                      Only the floating search stays fixed after reaching the top of the catalog. -->
                 <ListBoxItem Focusable="False" HorizontalContentAlignment="Stretch" Padding="0" Background="Transparent">
-                    <TextBlock Text="Sources" FontSize="{DynamicResource QuickClipText24}"
+                    <TextBlock Text="Sources" FontSize="{DynamicResource MuninnText24}"
                                FontWeight="SemiBold" Margin="0,2,0,10" />
                 </ListBoxItem>
                 <ListBoxItem Focusable="False" HorizontalContentAlignment="Stretch" Padding="0" Background="Transparent">
         <StackPanel Margin="0,4,12,10">
-            <TextBlock Text="Apps" FontSize="{DynamicResource QuickClipText24}"
+            <TextBlock Text="Apps" FontSize="{DynamicResource MuninnText24}"
                        FontWeight="SemiBold" Margin="0,0,0,4" />
             <TextBlock Text="Apps are optional recording sources. Discord can capture calls when enabled; an eligible game takes priority while you play."
                        Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,0,0,12" />
@@ -187,9 +187,9 @@
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="8,0,10,0">
                                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
-                                               FontSize="{DynamicResource QuickClipText15}" />
+                                               FontSize="{DynamicResource MuninnText15}" />
                                     <TextBlock Text="{Binding Description}" TextWrapping="Wrap"
-                                               FontSize="{DynamicResource QuickClipText11}"
+                                               FontSize="{DynamicResource MuninnText11}"
                                                Foreground="{DynamicResource SubtleTextBrush}" Margin="0,3,0,0" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="2" VerticalAlignment="Center"
@@ -208,7 +208,7 @@
                                             </Ellipse.Style>
                                         </Ellipse>
                                         <TextBlock Text="{Binding Status}"
-                                                   FontSize="{DynamicResource QuickClipText11}"
+                                                   FontSize="{DynamicResource MuninnText11}"
                                                    Foreground="{DynamicResource SecondaryTextBrush}" />
                                     </StackPanel>
                                     <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE713;"
@@ -221,7 +221,7 @@
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
-                    <TextBlock Text="Games" FontSize="{DynamicResource QuickClipText24}"
+                    <TextBlock Text="Games" FontSize="{DynamicResource MuninnText24}"
                                FontWeight="SemiBold" Margin="0,2,0,4" />
         </StackPanel>
                 </ListBoxItem>
@@ -277,7 +277,7 @@
                        Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,6,0,0" />
             <Expander x:Name="AddedFolders" Header="Game folders and collections" Margin="0,6,0,4">
                 <StackPanel>
-                    <TextBlock Text="Remove a source from QuickClip without deleting any game files." Style="{StaticResource Hint}" TextWrapping="Wrap" />
+                    <TextBlock Text="Remove a source from Muninn without deleting any game files." Style="{StaticResource Hint}" TextWrapping="Wrap" />
                     <ListBox x:Name="Roots" Background="Transparent" BorderThickness="0" ScrollViewer.VerticalScrollBarVisibility="Disabled" AutomationProperties.Name="Game folders">
                         <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="HorizontalContentAlignment" Value="Stretch" /></Style></ListBox.ItemContainerStyle>
                         <ListBox.ItemTemplate><DataTemplate><DockPanel Margin="2">

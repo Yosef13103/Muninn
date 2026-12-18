@@ -133,7 +133,7 @@ public partial class SettingsView
         HotkeyRegistration.Registered => "Registered with Windows.",
         HotkeyRegistration.Invalid => "Invalid key combination.",
         HotkeyRegistration.Reserved => "Windows reserves this key combination.",
-        HotkeyRegistration.Duplicate => "Another QuickClip command uses this shortcut.",
+        HotkeyRegistration.Duplicate => "Another Muninn command uses this shortcut.",
         HotkeyRegistration.Unavailable => "Windows could not register this shortcut. It may be reserved or in use.",
         HotkeyRegistration.SaveFailed => "Could not save the shortcut setting.",
         HotkeyRegistration.CleanupFailed => "Shortcut cleanup could not complete. Restart the application before changing it again.",

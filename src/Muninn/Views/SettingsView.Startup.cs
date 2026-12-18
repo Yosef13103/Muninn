@@ -15,8 +15,8 @@ public partial class SettingsView
             StartupCheck.IsEnabled = Startup.IsAvailable;
             StartupCheck.IsChecked = Startup.IsEnabled;
             StartupHint.Text = StartupCheck.IsEnabled
-                ? "Choose below whether Windows startup opens the window or starts QuickClip in the tray."
-                : "Available in the installed edition of QuickClip Personal.";
+                ? "Choose below whether Windows startup opens the window or starts Muninn in the tray."
+                : "Available in the installed edition of Muninn.";
             ReplayAtStartupCheck.IsChecked = settings.EnableReplayOnStartup ??
                 (settings.RecordingEnabled && settings.PreferGameWindow);
         }

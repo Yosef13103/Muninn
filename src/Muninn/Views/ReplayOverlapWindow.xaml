@@ -8,7 +8,7 @@
         <ResourceDictionary Source="../Themes/Styles.xaml" />
     </Window.Resources>
     <DockPanel Margin="20">
-        <TextBlock DockPanel.Dock="Top" Text="Overlapping clips" FontSize="{DynamicResource QuickClipText24}"
+        <TextBlock DockPanel.Dock="Top" Text="Overlapping clips" FontSize="{DynamicResource MuninnText24}"
                    FontWeight="SemiBold" Margin="0,0,0,12" />
         <TextBlock DockPanel.Dock="Top" Text="Hold Shift to select a range. The source packet limit counts overlapping footage in each original file."
                    TextWrapping="Wrap"
@@ -60,7 +60,7 @@
                             </Border>
                             <StackPanel Grid.Column="1" Margin="8,0,6,0">
                                 <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="{Binding Range}" FontSize="{DynamicResource QuickClipText12}" Margin="0,2,0,4" />
+                                <TextBlock Text="{Binding Range}" FontSize="{DynamicResource MuninnText12}" Margin="0,2,0,4" />
                                 <Grid Height="5" Background="{DynamicResource DividerBrush}">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="{Binding Before}" />

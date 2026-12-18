@@ -651,7 +651,7 @@ public partial class EditorView : UserControl
             attempt.TrySetResult(false);
             Log.Failure(DiagnosticCategory.Editor, "mpv init failed", ex);
             if (!_closed && !_galleryPreviewStaged)
-                ModalDialog.Show(OwnerWindow, "The video preview could not be started:\n\n" + ex.Message, "QuickClip", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ModalDialog.Show(OwnerWindow, "The video preview could not be started:\n\n" + ex.Message, "Muninn", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         AttachSourceEvents();
@@ -685,7 +685,7 @@ public partial class EditorView : UserControl
         if (_deletingMedia || _loading || _exportPreparing || _resettingDraft || _replacingSource) return false;
         if (_exportCts != null)
         {
-            var answer = ModalDialog.Show(OwnerWindow, "An export is still running. Cancel it and close?", "QuickClip",
+            var answer = ModalDialog.Show(OwnerWindow, "An export is still running. Cancel it and close?", "Muninn",
                 MessageBoxButton.YesNo, MessageBoxImage.Warning);
             if (answer != MessageBoxResult.Yes) return false;
             _exportCts.Cancel();
@@ -753,7 +753,7 @@ public partial class EditorView : UserControl
         if (_deletingMedia) return false;
         if (_exportCts == null) return true;
         if (!_galleryPreviewStaged)
-            ModalDialog.Show(OwnerWindow, "Please wait for the export to finish first.", "QuickClip", MessageBoxButton.OK, MessageBoxImage.Information);
+            ModalDialog.Show(OwnerWindow, "Please wait for the export to finish first.", "Muninn", MessageBoxButton.OK, MessageBoxImage.Information);
         return false;
     }
 
@@ -902,7 +902,7 @@ public partial class EditorView : UserControl
                 if (_galleryPreviewStaged)
                     Log.Failure(DiagnosticCategory.Editor, "Could not open the staged source", ex);
                 else
-                    ModalDialog.Show(OwnerWindow, $"Couldn't open \"{Path.GetFileName(path)}\":\n\n{ex.Message}", "QuickClip", MessageBoxButton.OK, MessageBoxImage.Error);
+                    ModalDialog.Show(OwnerWindow, $"Couldn't open \"{Path.GetFileName(path)}\":\n\n{ex.Message}", "Muninn", MessageBoxButton.OK, MessageBoxImage.Error);
                 return;
             }
             finally
@@ -1123,7 +1123,7 @@ public partial class EditorView : UserControl
             }
             catch (Exception ex)
             {
-                ModalDialog.Show(OwnerWindow, $"Couldn't add \"{Path.GetFileName(path)}\":\n\n{ex.Message}", "QuickClip", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ModalDialog.Show(OwnerWindow, $"Couldn't add \"{Path.GetFileName(path)}\":\n\n{ex.Message}", "Muninn", MessageBoxButton.OK, MessageBoxImage.Warning);
                 continue;
             }
             finally
@@ -1133,7 +1133,7 @@ public partial class EditorView : UserControl
             if (_media != media) return; // another file was opened meanwhile
             if (info.Audio.Count == 0 || info.Duration <= 0)
             {
-                ModalDialog.Show(OwnerWindow, $"\"{Path.GetFileName(path)}\" has no sound to add.", "QuickClip", MessageBoxButton.OK, MessageBoxImage.Information);
+                ModalDialog.Show(OwnerWindow, $"\"{Path.GetFileName(path)}\" has no sound to add.", "Muninn", MessageBoxButton.OK, MessageBoxImage.Information);
                 continue;
             }
 
@@ -2258,7 +2258,7 @@ public partial class EditorView : UserControl
 
         if (string.Equals(Path.GetFullPath(dlg.FileName), _media.Path, StringComparison.OrdinalIgnoreCase))
         {
-            ModalDialog.Show(OwnerWindow, "That's the file you're editing. Use \"Save over original\" to replace it.", "QuickClip",
+            ModalDialog.Show(OwnerWindow, "That's the file you're editing. Use \"Save over original\" to replace it.", "Muninn",
                 MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
@@ -2435,7 +2435,7 @@ public partial class EditorView : UserControl
             if (!VerifySource(source)) return;
             Log.Failure(DiagnosticCategory.Editor, "Export failed", ex);
             StatusText.Text = "Export failed.";
-            ModalDialog.Show(OwnerWindow, "The export failed:\n\n" + ex.Message, "QuickClip", MessageBoxButton.OK, MessageBoxImage.Error);
+            ModalDialog.Show(OwnerWindow, "The export failed:\n\n" + ex.Message, "Muninn", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -2576,7 +2576,7 @@ public partial class EditorView : UserControl
                 message += $"\n\nThe original is saved as \"{Path.GetFileName(parked)}\" next to the clip.";
             }
             StatusText.Text = "Undo failed.";
-            ModalDialog.Show(OwnerWindow, message, "QuickClip", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ModalDialog.Show(OwnerWindow, message, "Muninn", MessageBoxButton.OK, MessageBoxImage.Warning);
             if (File.Exists(clip)) await OpenFileAsync(clip);
         }
         finally

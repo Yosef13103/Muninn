@@ -9,7 +9,7 @@
             <DataTemplate x:Key="DriveUsageTemplate">
                 <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="10" Padding="14" Margin="0,10,0,0">
                 <StackPanel>
-                    <TextBlock Text="{Binding Header}" FontWeight="SemiBold" TextWrapping="Wrap" FontSize="{DynamicResource QuickClipText16}" />
+                    <TextBlock Text="{Binding Header}" FontWeight="SemiBold" TextWrapping="Wrap" FontSize="{DynamicResource MuninnText16}" />
                     <Grid Height="14" Margin="0,12,0,10">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="{Binding TrackedWidth}" />
@@ -37,7 +37,7 @@
                 <Setter Property="Margin" Value="0,0,14,14" />
             </Style>
             <Style x:Key="CardTitle" TargetType="TextBlock">
-                <Setter Property="FontSize" Value="{DynamicResource QuickClipText16}" />
+                <Setter Property="FontSize" Value="{DynamicResource MuninnText16}" />
                 <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="Margin" Value="0,10,0,4" />
             </Style>
@@ -57,14 +57,14 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Game and desktop capture" FontWeight="SemiBold" FontSize="{DynamicResource QuickClipText15}"
+                                        <TextBlock Text="Game and desktop capture" FontWeight="SemiBold" FontSize="{DynamicResource MuninnText15}"
                                                    Foreground="{DynamicResource PrimaryTextBrush}" />
                                         <TextBlock Text="Enable instant replay for recognized games"
-                                                   FontSize="{DynamicResource QuickClipText12}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,5,10,0"
+                                                   FontSize="{DynamicResource MuninnText12}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,5,10,0"
                                                    TextWrapping="Wrap" />
                                     </StackPanel>
-                                    <controls:SwitchVisual x:Name="SwitchTrack" Grid.Column="1" Width="{DynamicResource QuickClipVisual44}"
-                                            Height="{DynamicResource QuickClipVisual24}" VerticalAlignment="Center"
+                                    <controls:SwitchVisual x:Name="SwitchTrack" Grid.Column="1" Width="{DynamicResource MuninnVisual44}"
+                                            Height="{DynamicResource MuninnVisual24}" VerticalAlignment="Center"
                                             IsOn="{TemplateBinding IsChecked}" TrackBrush="{DynamicResource SwitchOffBrush}"
                                             OutlineBrush="{DynamicResource SwitchOutlineBrush}" ThumbBrush="{DynamicResource SwitchOffThumbBrush}" />
                                 </Grid>
@@ -236,7 +236,7 @@
                             <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
                             <Setter Property="ToolTip" Value="{Binding Content, RelativeSource={RelativeSource Self}}" />
                             <Setter Property="AutomationProperties.Name" Value="{Binding Content, RelativeSource={RelativeSource Self}}" />
-                            <Setter Property="MinHeight" Value="{DynamicResource QuickClipVisual40}" />
+                            <Setter Property="MinHeight" Value="{DynamicResource MuninnVisual40}" />
                             <Setter Property="MinWidth" Value="0" />
                             <Setter Property="HorizontalAlignment" Value="Stretch" />
                             <Setter Property="Cursor" Value="Hand" />
@@ -255,15 +255,15 @@
                                                         CornerRadius="11" MinWidth="22" Height="22" HorizontalAlignment="Right" VerticalAlignment="Top" Padding="3,0"
                                                         Visibility="{Binding DataContext.Visibility, RelativeSource={RelativeSource TemplatedParent}, FallbackValue=Collapsed}">
                                                     <TextBlock Text="{Binding DataContext.Count, RelativeSource={RelativeSource TemplatedParent}}"
-                                                               Foreground="{DynamicResource OnWarningBrush}" FontSize="{DynamicResource QuickClipText12}" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" />
+                                                               Foreground="{DynamicResource OnWarningBrush}" FontSize="{DynamicResource MuninnText12}" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" />
                                                 </Border>
                                                 <StackPanel x:Name="ItemContent" HorizontalAlignment="Center" VerticalAlignment="Center">
                                                     <TextBlock x:Name="SectionGlyph" Text="{TemplateBinding Tag}"
                                                                FontFamily="{StaticResource IconFont}"
-                                                               FontSize="{DynamicResource QuickClipVisual19}"
+                                                               FontSize="{DynamicResource MuninnVisual19}"
                                                                HorizontalAlignment="Center" Foreground="{DynamicResource SubtleText}" />
                                                     <TextBlock x:Name="SectionLabel" Text="{TemplateBinding Content}"
-                                                               Margin="0,6,0,0" FontSize="{DynamicResource QuickClipText13}"
+                                                               Margin="0,6,0,0" FontSize="{DynamicResource MuninnText13}"
                                                                TextAlignment="Center" HorizontalAlignment="Center"
                                                                TextTrimming="CharacterEllipsis"
                                                                Foreground="{DynamicResource SecondaryTextBrush}" />
@@ -323,11 +323,11 @@
                     <StackPanel>
                         <TextBlock x:Name="GuideProgressLabel" Style="{StaticResource Hint}" />
                         <ProgressBar x:Name="GuideProgress" Minimum="0" Maximum="9" Height="5" Margin="0,4,0,8" />
-                        <TextBlock x:Name="GuideTitle" FontSize="{DynamicResource QuickClipText24}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock x:Name="GuideTitle" FontSize="{DynamicResource MuninnText24}" FontWeight="SemiBold" TextWrapping="Wrap" />
                         <TextBlock x:Name="GuideHint" TextWrapping="Wrap" Margin="0,5,0,8" AutomationProperties.LiveSetting="Polite" />
                         <WrapPanel x:Name="GuideIntroFlow" Visibility="Collapsed" Margin="0,3,0,10">
                             <Border Background="{DynamicResource PanelBrush}" CornerRadius="7" Padding="12,9" Margin="0,0,8,5">
-                                <StackPanel><TextBlock Text="1 · Start a game" FontWeight="SemiBold" /><TextBlock Style="{StaticResource Hint}" Text="QuickClip detects it" /></StackPanel>
+                                <StackPanel><TextBlock Text="1 · Start a game" FontWeight="SemiBold" /><TextBlock Style="{StaticResource Hint}" Text="Muninn detects it" /></StackPanel>
                             </Border>
                             <Border Background="{DynamicResource PanelBrush}" CornerRadius="7" Padding="12,9" Margin="0,0,8,5">
                                 <StackPanel><TextBlock Text="2 · Keep replay ready" FontWeight="SemiBold" /><TextBlock Style="{StaticResource Hint}" Text="Recent moments in memory" /></StackPanel>
@@ -355,7 +355,7 @@
                                 <WrapPanel HorizontalAlignment="Right" FlowDirection="LeftToRight">
                                     <Button x:Name="GuideCancel" Content="Close setup" Style="{StaticResource TextButton}" Click="GuideCancel_Click" Margin="0,0,8,4"
                                             ToolTip="Keep your choices and resume setup later. Does not change recording." />
-                                    <Button VerticalContentAlignment="Center" HorizontalContentAlignment="Center" MinHeight="{DynamicResource QuickClipVisual36}" MinWidth="{DynamicResource QuickClipVisual36}" x:Name="GuideNext" Content="Continue" Click="GuideNext_Click" Margin="0,0,0,4" Style="{DynamicResource AccentButtonStyle}" />
+                                    <Button VerticalContentAlignment="Center" HorizontalContentAlignment="Center" MinHeight="{DynamicResource MuninnVisual36}" MinWidth="{DynamicResource MuninnVisual36}" x:Name="GuideNext" Content="Continue" Click="GuideNext_Click" Margin="0,0,0,4" Style="{DynamicResource AccentButtonStyle}" />
                                 </WrapPanel>
                                 <TextBlock x:Name="GuideCompletionNotice" Text="Finishing setup enables game capture."
                                            Visibility="Collapsed" Style="{StaticResource Hint}" TextWrapping="Wrap" MaxWidth="290" HorizontalAlignment="Right" />
@@ -371,7 +371,7 @@
         <views:GamesSettingsView x:Name="GamesPage" Visibility="Collapsed" />
         <ScrollViewer x:Name="GeneralPage" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled">
         <StackPanel x:Name="SettingsContent" MaxWidth="1340" Margin="28,22,14,28" HorizontalAlignment="Center">
-            <TextBlock x:Name="SectionTitle" Text="Settings" FontSize="{DynamicResource QuickClipText24}" FontWeight="SemiBold" Margin="0,0,0,16" />
+            <TextBlock x:Name="SectionTitle" Text="Settings" FontSize="{DynamicResource MuninnText24}" FontWeight="SemiBold" Margin="0,0,0,16" />
 
             <TextBlock x:Name="PersonalProfileHint" Style="{StaticResource Hint}" Visibility="Collapsed"
                        TextWrapping="Wrap" Margin="0,0,0,14" />
@@ -402,7 +402,7 @@
                     </DockPanel>
                     <TextBlock x:Name="UpdateStatusText" Margin="0,12,0,0" TextWrapping="Wrap" />
                     <StackPanel x:Name="UpdateActions" Orientation="Horizontal" Margin="0,10,0,0" Visibility="Collapsed">
-                        <Button VerticalContentAlignment="Center" HorizontalContentAlignment="Center" MinHeight="{DynamicResource QuickClipVisual36}" MinWidth="{DynamicResource QuickClipVisual36}" x:Name="InstallUpdateButton" Style="{DynamicResource AccentButtonStyle}" Padding="12,5" Focusable="False" Click="InstallUpdate_Click">
+                        <Button VerticalContentAlignment="Center" HorizontalContentAlignment="Center" MinHeight="{DynamicResource MuninnVisual36}" MinWidth="{DynamicResource MuninnVisual36}" x:Name="InstallUpdateButton" Style="{DynamicResource AccentButtonStyle}" Padding="12,5" Focusable="False" Click="InstallUpdate_Click">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE896;" VerticalAlignment="Center" Margin="0,0,7,0"  TextWrapping="Wrap" />
                                 <TextBlock x:Name="InstallUpdateLabel" Text="Install and restart" />
@@ -420,7 +420,7 @@
                         <ComboBox x:Name="ChannelCombo" Grid.Column="1" SelectionChanged="Channel_Changed" />
                     </Grid>
                     <TextBlock x:Name="ChannelHint" Style="{StaticResource Hint}" Margin="160,4,0,0" TextWrapping="Wrap" />
-                    <CheckBox Style="{StaticResource SwitchCheckBox}" x:Name="AutoUpdateCheck" Content="Check for updates automatically when QuickClip starts" Margin="0,12,0,0"
+                    <CheckBox Style="{StaticResource SwitchCheckBox}" x:Name="AutoUpdateCheck" Content="Check for updates automatically when Muninn starts" Margin="0,12,0,0"
                               Checked="AutoUpdate_Changed" Unchecked="AutoUpdate_Changed" />
                 </StackPanel>
             </Border>
@@ -430,7 +430,7 @@
                 <StackPanel>
                     <TextBlock Text="Instant replay" Style="{StaticResource CardTitle}" />
                     <TextBlock Style="{StaticResource Hint}"
-                               Text="QuickClip keeps the last few minutes of your screen in memory; press the hotkey to save them as a clip. Nothing is written to disk until you do." />
+                               Text="Muninn keeps the last few minutes of your screen in memory; press the hotkey to save them as a clip. Nothing is written to disk until you do." />
                     <CheckBox x:Name="RecordingCheck" Style="{StaticResource ReplayMasterControl}" Margin="0,14,0,2" Checked="Changed" Unchecked="Changed" />
 
                     <TextBlock x:Name="RecordingSourceLabel" Text="Recording source" Margin="0,12,0,4" />
@@ -463,9 +463,9 @@
                                             Style="{StaticResource TextButton}" Click="RefreshDisplays_Click"
                                             ToolTip="Find connected displays again" Margin="8,0,0,0" />
                                     <TextBlock Text="Where recording is allowed" FontWeight="SemiBold" VerticalAlignment="Center"
-                                               FontSize="{DynamicResource QuickClipText16}" />
+                                               FontSize="{DynamicResource MuninnText16}" />
                                 </DockPanel>
-                                <TextBlock Text="Allow the screens QuickClip may record. Both enabled does not mean both record at once."
+                                <TextBlock Text="Allow the screens Muninn may record. Both enabled does not mean both record at once."
                                            Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,0,0,9" />
 
                                 <WrapPanel x:Name="DisplayCardsPanel" KeyboardNavigation.TabNavigation="Continue" />
@@ -663,7 +663,7 @@
                     <TextBlock x:Name="RamText" Margin="160,4,0,0" Style="{StaticResource Hint}" />
                     <Border x:Name="ResourceSummary" Background="{DynamicResource CardBrush}" CornerRadius="12" Padding="16" Margin="0,10,0,0">
                         <StackPanel>
-                            <TextBlock Text="Recording summary" FontWeight="SemiBold" FontSize="{DynamicResource QuickClipText16}" Margin="0,0,0,6" />
+                            <TextBlock Text="Recording summary" FontWeight="SemiBold" FontSize="{DynamicResource MuninnText16}" Margin="0,0,0,6" />
                             <TextBlock x:Name="ResourceVideo" Style="{StaticResource Hint}" Margin="0,4,0,0" />
                             <TextBlock x:Name="ResourceSize" Style="{StaticResource Hint}" Margin="0,4,0,0" />
                             <ContentControl x:Name="RecordingDriveUsage" ContentTemplate="{StaticResource DriveUsageTemplate}" />
@@ -975,21 +975,21 @@
                     </DockPanel>
                     <TextBlock Text="Used when opening a saved clip outside Muninn. Windows file associations stay unchanged."
                                Style="{StaticResource Hint}" />
-                    <CheckBox Style="{StaticResource SwitchCheckBox}" x:Name="StartupCheck" Content="Start QuickClip with Windows" Margin="0,10,0,0"
+                    <CheckBox Style="{StaticResource SwitchCheckBox}" x:Name="StartupCheck" Content="Start Muninn with Windows" Margin="0,10,0,0"
                               Checked="Startup_Changed" Unchecked="Startup_Changed" />
                     <TextBlock x:Name="StartupHint" Style="{StaticResource Hint}" Margin="0,4,0,0" Visibility="Collapsed" />
-                    <CheckBox Style="{StaticResource SwitchCheckBox}" x:Name="ReplayAtStartupCheck" Content="Enable Instant Replay when QuickClip starts"
+                    <CheckBox Style="{StaticResource SwitchCheckBox}" x:Name="ReplayAtStartupCheck" Content="Enable Instant Replay when Muninn starts"
                               Margin="0,8,0,0" Visibility="Collapsed" Checked="ReplayStartup_Changed" Unchecked="ReplayStartup_Changed" />
                     <TextBlock x:Name="ReplayAtStartupHint" Style="{StaticResource Hint}" Margin="0,4,0,0" Visibility="Collapsed"
-                               Text="Applies next launch. QuickClip waits for an eligible game and uses your existing display permissions." />
-                    <CheckBox Style="{StaticResource SwitchCheckBox}" x:Name="StartTrayCheck" Content="Start in the tray when Windows starts QuickClip" Margin="0,8,0,0" Checked="Changed" Unchecked="Changed" />
+                               Text="Applies next launch. Muninn waits for an eligible game and uses your existing display permissions." />
+                    <CheckBox Style="{StaticResource SwitchCheckBox}" x:Name="StartTrayCheck" Content="Start in the tray when Windows starts Muninn" Margin="0,8,0,0" Checked="Changed" Unchecked="Changed" />
                     <CheckBox Style="{StaticResource SwitchCheckBox}" x:Name="CloseTrayCheck" Margin="0,8,0,0" Checked="Changed" Unchecked="Changed">
-                        <TextBlock Text="Closing the window keeps QuickClip running in the tray" TextWrapping="Wrap" />
+                        <TextBlock Text="Closing the window keeps Muninn running in the tray" TextWrapping="Wrap" />
                     </CheckBox>
                     <CheckBox Style="{StaticResource SwitchCheckBox}" x:Name="ConfirmDeleteCheck" Content="Confirm before sending clips to the Recycle Bin" Margin="0,8,0,0" Checked="Changed" Unchecked="Changed" />
                     <CheckBox Style="{StaticResource SwitchCheckBox}" x:Name="ConfirmSaveOverCheck" Content="Confirm before replacing the original clip" Margin="0,8,0,0" Checked="Changed" Unchecked="Changed" />
                     <CheckBox Style="{StaticResource SwitchCheckBox}" x:Name="ShellCheck" Margin="0,8,0,0" Checked="ShellCheck_Changed" Unchecked="ShellCheck_Changed">
-                        <TextBlock Text="Add &quot;Edit with QuickClip&quot; to the right-click menu of video and audio files" TextWrapping="Wrap" />
+                        <TextBlock Text="Add &quot;Edit with Muninn&quot; to the right-click menu of video and audio files" TextWrapping="Wrap" />
                     </CheckBox>
                     </StackPanel>
                 </StackPanel>
@@ -1001,10 +1001,10 @@
                     <CheckBox x:Name="DiscordEnableCheck" Content="Capture Discord"
                               Style="{StaticResource SwitchCheckBox}" Margin="0,10,0,6"
                               Click="DiscordOption_Click" Checked="DiscordEnable_Changed" Unchecked="DiscordEnable_Changed"
-                              ToolTip="Allow QuickClip to record Discord's windows without recording the desktop" />
+                              ToolTip="Allow Muninn to record Discord's windows without recording the desktop" />
                     <TextBlock Text="When to capture" Margin="0,8,0,5" FontWeight="SemiBold" />
                     <ComboBox x:Name="DiscordModeCombo" SelectionChanged="DiscordMode_Changed"
-                              AutomationProperties.Name="When to capture Discord" ToolTip="Discord recording starts only when QuickClip recording is enabled">
+                              AutomationProperties.Name="When to capture Discord" ToolTip="Discord recording starts only when Muninn recording is enabled">
                         <ComboBoxItem Content="During voice and video calls" Tag="DuringCalls"/>
                         <ComboBoxItem Content="While Discord is open" Tag="WhileOpen"/>
                         <ComboBoxItem Content="Only when I start it" Tag="Manual"/>
@@ -1133,7 +1133,7 @@
                                Text="Experimental on Windows 10: mirrors each authorized Discord window through a cloaked host, then uses the normal Discord multi-window layout. No visible capture outline was observed on the tested system; driver compatibility and GPU cost remain unverified. Aspect ratios are preserved when resizing." />
                     <TextBlock x:Name="DiscordBorderNotice" Visibility="Collapsed" Style="{StaticResource Hint}"
                                Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap" Margin="0,7,0,5"
-                               Text="Windows 10 adds a yellow capture outline around each Discord window. Windows 10 does not provide an approved way for QuickClip to hide it with this capture method." />
+                               Text="Windows 10 adds a yellow capture outline around each Discord window. Windows 10 does not provide an approved way for Muninn to hide it with this capture method." />
                     <TextBlock Text="Your selected playback and microphone tracks are used once, regardless of how many windows Discord opens."
                                Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,8,0,0" />
                 </StackPanel>
@@ -1183,7 +1183,7 @@
                         <Border x:Name="FeedbackVisualGuide" Visibility="Collapsed" Background="{DynamicResource ElevatedSurfaceBrush}"
                                 BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,12,0,10">
                             <StackPanel>
-                                <TextBlock Text="This is what you'll see" FontSize="{DynamicResource QuickClipText16}" FontWeight="SemiBold" Margin="0,0,0,9" />
+                                <TextBlock Text="This is what you'll see" FontSize="{DynamicResource MuninnText16}" FontWeight="SemiBold" Margin="0,0,0,9" />
                                 <WrapPanel>
                                     <Border x:Name="FeedbackRecordingStatusExample" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource DividerBrush}"
                                             BorderThickness="1" CornerRadius="7" Padding="11,8" MinWidth="192" Margin="0,0,10,8">
@@ -1208,7 +1208,7 @@
                                         </StackPanel>
                                     </Border>
                                 </WrapPanel>
-                                <TextBlock x:Name="FeedbackVisualGuideHint" Text="Status icons use the real QuickClip HUD artwork. Saved-clip example is illustrative."
+                                <TextBlock x:Name="FeedbackVisualGuideHint" Text="Status icons use the real Muninn HUD artwork. Saved-clip example is illustrative."
                                            Style="{StaticResource Hint}" TextWrapping="Wrap" />
                                 <TextBlock x:Name="FeedbackStateSummary" Style="{StaticResource Hint}" FontWeight="SemiBold"
                                            TextWrapping="Wrap" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite" />
@@ -1218,7 +1218,7 @@
                         <ComboBox x:Name="GameIndicatorAnchorCombo" AutomationProperties.Name="Recording status position" SelectionChanged="ClipFeedback_Changed" Margin="0,4,0,0" />
                         <WrapPanel Margin="0,6,0,0">
                             <Button Content="Preview recording icons" Margin="0,0,6,4"
-                                    ToolTip="Shows QuickClip status icons for four seconds without recording." Click="PreviewRecordingIndicator_Click" />
+                                    ToolTip="Shows Muninn status icons for four seconds without recording." Click="PreviewRecordingIndicator_Click" />
                             <Button Content="Preview missed-frame warning" Margin="0,0,0,4"
                                     ToolTip="Shows how the recording icon slowly pulses red when frames are missing. Does not record or change settings." Click="PreviewCaptureHealthWarning_Click" />
                         </WrapPanel>
@@ -1241,7 +1241,7 @@
                         <StackPanel x:Name="ClipOverlayOptions" Margin="0,8,0,0" Visibility="Collapsed">
                             <Border Background="{DynamicResource ElevatedSurfaceBrush}" CornerRadius="10" Padding="14" Margin="0,6,0,10">
                                 <StackPanel>
-                                    <TextBlock Text="Clip saved" FontWeight="SemiBold" FontSize="{DynamicResource QuickClipText16}" />
+                                    <TextBlock Text="Clip saved" FontWeight="SemiBold" FontSize="{DynamicResource MuninnText16}" />
                                     <TextBlock Style="{StaticResource Hint}" Text="Image and text notifications are independent. Turn off the clip-saved text notification above to keep only the image, sound, or both." Margin="0,4,0,8" />
                                     <CheckBox x:Name="ImageOnlyCheck" Style="{StaticResource SwitchCheckBox}" Content="Show an image or animation when a clip is saved" Click="ClipFeedback_Changed" />
                                     <CheckBox x:Name="ShowSavedBannerInCaptureCheck" Style="{StaticResource SwitchCheckBox}" Margin="0,6,0,0" Click="ClipFeedback_Changed">
@@ -1250,7 +1250,7 @@
                                     <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0"
                                                Text="Capture exclusion was retired after it left black patches. Previously excluded banners stay off until you enable them here. Windows notifications, images and sound have separate controls." />
                                     <TextBlock x:Name="OverlayOverlapWarning" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap"
-                                               FontSize="{DynamicResource QuickClipText12}" Margin="0,6,0,0" Visibility="Collapsed"
+                                               FontSize="{DynamicResource MuninnText12}" Margin="0,6,0,0" Visibility="Collapsed"
                                                Text="Both notifications use the same display and position. The image may cover part of the banner." />
                                     <StackPanel x:Name="ImageAppearancePanel" Visibility="Collapsed">
                             <WrapPanel Margin="0,8,0,0">
@@ -1262,7 +1262,7 @@
                             <ComboBox x:Name="OverlayImageFitCombo" SelectionChanged="ClipFeedback_Changed"
                                       AutomationProperties.Name="Image fit or cropped fill" />
                             <TextBlock x:Name="OverlayImageError" Foreground="{DynamicResource DangerBrush}"
-                                       FontWeight="SemiBold" FontSize="{DynamicResource QuickClipText14}" TextWrapping="Wrap"
+                                       FontWeight="SemiBold" FontSize="{DynamicResource MuninnText14}" TextWrapping="Wrap"
                                        Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive" />
                             <Grid Margin="0,8,0,0">
                                 <Grid.ColumnDefinitions>
@@ -1314,7 +1314,7 @@
                             </Border>
                             <Border x:Name="BannerAppearancePanel" Background="{DynamicResource ElevatedSurfaceBrush}" CornerRadius="10" Padding="14" Margin="0,0,0,10">
                                 <StackPanel>
-                                    <TextBlock Text="On-screen banners" FontWeight="SemiBold" FontSize="{DynamicResource QuickClipText16}" />
+                                    <TextBlock Text="On-screen banners" FontWeight="SemiBold" FontSize="{DynamicResource MuninnText16}" />
                                     <TextBlock Style="{StaticResource Hint}" Text="Short status messages, no custom images. These settings are independent of the clip image." Margin="0,4,0,0" />
                             <Grid Margin="0,8,0,0">
                                 <Grid.ColumnDefinitions>

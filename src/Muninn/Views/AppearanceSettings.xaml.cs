@@ -34,7 +34,7 @@ public partial class AppearanceSettings : UserControl
         {
             var options = new List<Option>
             {
-                new(ThemeChoice.Dark, "QuickClip Dark"), new(ThemeChoice.Amoled, "AMOLED"),
+                new(ThemeChoice.Dark, "Muninn Dark"), new(ThemeChoice.Amoled, "AMOLED"),
                 new(ThemeChoice.Slate, "Slate"), new(ThemeChoice.Light, "Light"),
             };
             foreach (var json in SavedThemes.Normalize(settings.SavedCustomThemes, settings.CustomThemeJson))

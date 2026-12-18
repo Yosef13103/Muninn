@@ -140,8 +140,8 @@ public partial class GalleryView
                 Button Swatch(string? hex, Action<string?> change, string label, bool draft = false)
                 {
                     var circle = new System.Windows.Shapes.Ellipse { Fill = ColorBrush(hex), StrokeThickness = 0 };
-                    circle.SetResourceReference(FrameworkElement.WidthProperty, "QuickClipVisual19");
-                    circle.SetResourceReference(FrameworkElement.HeightProperty, "QuickClipVisual19");
+                    circle.SetResourceReference(FrameworkElement.WidthProperty, "MuninnVisual19");
+                    circle.SetResourceReference(FrameworkElement.HeightProperty, "MuninnVisual19");
                     var button = new Button { Content = circle, ToolTip = "Change color: " + label, Margin = new Thickness(0,0,6,0) };
                     button.Style = (Style)FindResource("ColorSwatchButton");
                     AutomationProperties.SetName(button, "Change color: " + label);
@@ -154,8 +154,8 @@ public partial class GalleryView
                     foreach (var choice in TagPalette.Choices)
                     {
                         var dot = new System.Windows.Shapes.Ellipse { Fill = ColorBrush(choice.Hex), StrokeThickness = choice.Hex == hex ? 2 : 0 };
-                        dot.SetResourceReference(FrameworkElement.WidthProperty, "QuickClipVisual19");
-                        dot.SetResourceReference(FrameworkElement.HeightProperty, "QuickClipVisual19");
+                        dot.SetResourceReference(FrameworkElement.WidthProperty, "MuninnVisual19");
+                        dot.SetResourceReference(FrameworkElement.HeightProperty, "MuninnVisual19");
                         dot.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "PrimaryTextBrush");
                         var pick = new Button { Content = dot, ToolTip = choice.Label, Margin = new Thickness(1) };
                         pick.Style = (Style)FindResource("ColorSwatchButton");

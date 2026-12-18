@@ -101,7 +101,7 @@ public partial class SettingsView : UserControl
         GeneralSection.DataContext = new SectionAttentionBadge(available ? 1 : 0,
             available ? Visibility.Visible : Visibility.Collapsed);
         System.Windows.Automation.AutomationProperties.SetHelpText(GeneralSection,
-            available ? "QuickClip update available. Open General to install." : "");
+            available ? "Muninn update available. Open General to install." : "");
     }
 
     /// <summary>Navigate directly to General's Updates card, including from another Settings section.</summary>
@@ -192,7 +192,7 @@ public partial class SettingsView : UserControl
         if (_installing) return;
         UpdateStatusText.Text =
             Updater.IsChecking ? "Checking for updates…"
-            : release != null ? $"QuickClip {release.Version.Display} is available." +
+            : release != null ? $"Muninn {release.Version.Display} is available." +
                                 ((AppProfile.IsPersonal ? Updater.CanDownloadPersonal(release) : Updater.CanInstall(release)) ? "" : " Download it from the release page to install it.")
             : Updater.LastError != null ? $"Couldn't check for updates: {Updater.LastError}."
             : Updater.LastChecked != null ? "You're on the latest version."
@@ -237,14 +237,14 @@ public partial class SettingsView : UserControl
         UpdateActions.Visibility = Visibility.Collapsed;
         UpdateProgress.Visibility = Visibility.Visible;
         CheckUpdatesButton.IsEnabled = false;
-        UpdateStatusText.Text = $"Downloading QuickClip {release.Version.Display}…";
+        UpdateStatusText.Text = $"Downloading Muninn {release.Version.Display}…";
         try
         {
             var progress = new Progress<double>(p =>
             {
                 activity.Report("Downloading update", p);
                 UpdateProgress.Value = p;
-                UpdateStatusText.Text = $"Downloading QuickClip {release.Version.Display}… {p:P0}";
+                UpdateStatusText.Text = $"Downloading Muninn {release.Version.Display}… {p:P0}";
             });
             if (AppProfile.IsPersonal)
             {
@@ -262,7 +262,7 @@ public partial class SettingsView : UserControl
             var startSwap = await Updater.PrepareInstallAsync(release, restartInTray: windowHidden, progress, CancellationToken.None);
             UpdateStatusText.Text = "Restarting to finish the update…";
             if (!await ((App)Application.Current).QuitAsync(startSwap))
-                throw new InvalidOperationException("QuickClip has to close to install the update.");
+                throw new InvalidOperationException("Muninn has to close to install the update.");
         }
         catch (Exception ex)
         {
@@ -323,7 +323,7 @@ public partial class SettingsView : UserControl
             Select(NvencPresetCombo, s.NvencPreset);
             DiagnosticsCheck.IsChecked = s.RecordingDiagnostics;
             CursorCheck.IsChecked = s.CaptureCursor;
-            if (!AppProfile.IsPersonal) RecordingCheck.Content = "Enable QuickClip recording";
+            if (!AppProfile.IsPersonal) RecordingCheck.Content = "Enable Muninn recording";
             RecordingSourceLabel.Visibility = SourceCombo.Visibility = AppProfile.IsPersonal ? Visibility.Collapsed : Visibility.Visible;
             if (AppProfile.IsPersonal)
             {
@@ -635,7 +635,7 @@ public partial class SettingsView : UserControl
     private async void DefaultDisplayPermissions_Click(object sender, RoutedEventArgs e)
     {
         if (!ModalDialog.ConfirmAction(Window.GetWindow(this),
-            "Allow connected and newly connected displays by default? QuickClip records everything visible on an allowed display when a game triggers recording. Explicitly blocked displays remain blocked. You can turn off any display with the switch.",
+            "Allow connected and newly connected displays by default? Muninn records everything visible on an allowed display when a game triggers recording. Explicitly blocked displays remain blocked. You can turn off any display with the switch.",
             "Display permissions", "Use defaults", "Cancel", destructive: false)) return;
         await ApplyDisplayPermissionAsync(settings => settings.AllowRecordingDisplaysByDefault = true);
     }
@@ -890,7 +890,7 @@ public partial class SettingsView : UserControl
         if (s.TrySave()) return;
         s.MediaJobConcurrency = old;
         ParallelMediaJobs.IsChecked = old == 2;
-        ModalDialog.Show(Window.GetWindow(this), "Could not save the media job setting.", "QuickClip");
+        ModalDialog.Show(Window.GetWindow(this), "Could not save the media job setting.", "Muninn");
     }
 
     /// <summary>Bitrate, memory and clip size for the current choices.</summary>
@@ -980,7 +980,7 @@ public partial class SettingsView : UserControl
         }
         catch (Exception ex)
         {
-            ModalDialog.Show(Window.GetWindow(this), "Couldn't update the Explorer menu:\n\n" + ex.Message, "QuickClip",
+            ModalDialog.Show(Window.GetWindow(this), "Couldn't update the Explorer menu:\n\n" + ex.Message, "Muninn",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }

@@ -487,7 +487,7 @@ public partial class SettingsView
         if (plan == null) return;
         int missing = _endpointsLoaded ? plan.Count(track => EndpointAudio.FindEndpoint(track, _endpoints) == null) : 0;
         var notices = new List<string>();
-        if (missing > 0) notices.Add($"{missing} enabled device(s) missing. QuickClip keeps those selections and retries the same devices without substituting a default.");
+        if (missing > 0) notices.Add($"{missing} enabled device(s) missing. Muninn keeps those selections and retries the same devices without substituting a default.");
         if (_endpointsLoaded && _endpoints.Count == 0 && missing == 0) notices.Add("No active devices found.");
         EndpointNotice.Text = string.Join(" ", notices);
     }

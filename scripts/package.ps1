@@ -24,8 +24,8 @@ if ($hostUserPath.Length -ge 8192 -or $hostUserPath -match '(?i)(?:QuickClip|Mun
 
 $ErrorActionPreference = 'Stop'
 if ($PortableOnly -and !$Personal) { throw 'PortableOnly requires the Personal profile.' }
-if ($Upstream -eq $Personal) {
-    throw 'Select exactly one packaging profile with -Upstream or -Personal.'
+if ($Upstream -or !$Personal) {
+    throw 'Use -Personal to package Muninn.'
 }
 $root = (Get-Item -LiteralPath (Split-Path -Parent $PSScriptRoot)).FullName
 . (Join-Path $PSScriptRoot 'package-payload.ps1')
@@ -145,7 +145,7 @@ if (!$PortableOnly -and (-not (Test-Path $iscc) -or -not (Test-Path (Join-Path $
 
 $profile = if ($Personal) { 'Personal' } else { 'Upstream' }
 $name = if ($Personal) { 'Muninn' } else { 'QuickClip' }
-$installer = if ($Personal) { 'Muninn.Personal.iss' } else { 'Muninn.iss' }
+$installer = 'Muninn.Personal.iss'
 $out = if ($LocalPortableRun) { $localOutput } elseif ($Personal) { Join-Path $root 'publish-personal' } else { Join-Path $root 'publish' }
 if (!$LocalPortableRun -and (Test-Path -LiteralPath $out)) {
     throw "Packaging output already exists: $out. Move it before rebuilding."

@@ -3,9 +3,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         xmlns:views="clr-namespace:Muninn.Views"
-        Title="QuickClip"
+        Title="Muninn"
         Width="1360" Height="900" MinWidth="980" MinHeight="640"
-        FontSize="{DynamicResource QuickClipText14}" UseLayoutRounding="True"
+        FontSize="{DynamicResource MuninnText14}" UseLayoutRounding="True"
         WindowStartupLocation="CenterScreen"
         Icon="Assets/Muninn.ico" Background="{DynamicResource BackgroundBrush}">
 
@@ -17,8 +17,8 @@
             <Style x:Key="SaveClipAction" TargetType="Button">
                 <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
                 <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
-                <Setter Property="MinHeight" Value="{DynamicResource QuickClipVisual36}" />
-                <Setter Property="MinWidth" Value="{DynamicResource QuickClipVisual116}" />
+                <Setter Property="MinHeight" Value="{DynamicResource MuninnVisual36}" />
+                <Setter Property="MinWidth" Value="{DynamicResource MuninnVisual116}" />
                 <Setter Property="Padding" Value="14,6" />
                 <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="Template">
@@ -55,7 +55,7 @@
                 <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
                 <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
                 <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="MinHeight" Value="{DynamicResource QuickClipVisual36}" />
+                <Setter Property="MinHeight" Value="{DynamicResource MuninnVisual36}" />
                 <Setter Property="Padding" Value="9,5" />
                 <Setter Property="Template">
                     <Setter.Value>
@@ -166,7 +166,7 @@
                 </Button>
                 <Button x:Name="UpdateButton" DockPanel.Dock="Right" Style="{StaticResource UpdateAvailableAction}"
                         Margin="0,0,8,0" Visibility="Collapsed" Click="UpdateButton_Click"
-                        ToolTip="Open Settings → General → Updates" AutomationProperties.Name="View available QuickClip update">
+                        ToolTip="Open Settings → General → Updates" AutomationProperties.Name="View available Muninn update">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Border Width="22" Height="22" CornerRadius="6" Background="{DynamicResource AccentBrush}" Margin="0,0,8,0">
                             <TextBlock FontFamily="{StaticResource IconFont}" Text="&#xE896;" FontSize="12"
@@ -186,12 +186,12 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="RecStatus" VerticalAlignment="Center" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" FontSize="{DynamicResource QuickClipText12.5}" TextTrimming="CharacterEllipsis" Text="Starting…" />
+                    <TextBlock x:Name="RecStatus" VerticalAlignment="Center" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" FontSize="{DynamicResource MuninnText12.5}" TextTrimming="CharacterEllipsis" Text="Starting…" />
                     <Button x:Name="ActivityButton" Grid.Column="1" Visibility="Collapsed" Style="{StaticResource TextButton}"
                             Margin="8,0,0,0" Padding="8,3" MaxWidth="310" Click="ActivityButton_Click"
                             AutomationProperties.Name="Background activity">
                         <StackPanel>
-                            <TextBlock x:Name="ActivityText" FontSize="{DynamicResource QuickClipText12.5}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="ActivityText" FontSize="{DynamicResource MuninnText12.5}" TextTrimming="CharacterEllipsis" />
                             <ProgressBar x:Name="ActivityProgress" Height="3" Margin="0,4,0,0" Minimum="0" Maximum="1"
                                          Foreground="{DynamicResource AccentBrush}" />
                         </StackPanel>

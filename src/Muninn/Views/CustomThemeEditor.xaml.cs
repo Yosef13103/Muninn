@@ -350,12 +350,12 @@ public partial class CustomThemeEditor : UserControl
         operation?.Complete();
         Saved?.Invoke();
         if (imported) LoadDraft(theme);
-        Feedback.Text = "Theme stored in your QuickClip library.";
+        Feedback.Text = "Theme stored in your Muninn library.";
     }
 
     private void Import_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Filter = "QuickClip theme (*.json)|*.json", CheckFileExists = true };
+        var dialog = new OpenFileDialog { Filter = "Muninn theme (*.json)|*.json", CheckFileExists = true };
         if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
         ImportTheme(dialog.FileName);
     }
@@ -377,7 +377,7 @@ public partial class CustomThemeEditor : UserControl
 
     private void Export_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new SaveFileDialog { Filter = "QuickClip theme (*.json)|*.json", DefaultExt = ".json", OverwritePrompt = true };
+        var dialog = new SaveFileDialog { Filter = "Muninn theme (*.json)|*.json", DefaultExt = ".json", OverwritePrompt = true };
         if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
         ExportTheme(dialog.FileName);
     }

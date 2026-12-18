@@ -2,7 +2,7 @@
 
 Muninn targets Windows x64 with .NET 10, WPF, native C++, D3D11, FFmpeg, libmpv and SQLite. Install the Visual Studio C++ Build Tools with the Windows SDK. The dependency script uses `tar` for archives. For libmpv's `.7z` file, use a compatible Windows 11 tar or install 7-Zip at `%ProgramFiles%\7-Zip\7z.exe`.
 
-## Standalone source preview
+## Windows build
 
 Extract the x64 .NET 10 SDK into `.quickclip-local\dotnet` in the checkout. This is the first SDK location checked by `scripts\dev.ps1`. Use a fresh PowerShell session at the checkout root. Inspect the dependency script before downloading its pinned assets. Keep these variables process-local.
 
@@ -38,4 +38,4 @@ To launch, run `.\scripts\dev.ps1 -NoDevelopmentDiagnostics` in the same session
 
 Use the workspace root's `Workspace.ps1` and the registered checkout's local CI wrapper. Follow [local workspace isolation and locking](scripts/local-workspace.md). The workspace supplies its own SDK, shared dependencies, output directories and exclusive build lock. Keep standalone dependency downloads out of a shared checkout.
 
-The solution and build parameters retain historical QuickClip names. Before distribution, review native dependencies, package contents, notices, signatures, update endpoints, migration and real hardware acceptance.
+Before distribution, review native dependencies, package contents, notices, signatures, update endpoints, migration and real hardware acceptance.

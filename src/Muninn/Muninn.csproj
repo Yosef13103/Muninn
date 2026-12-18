@@ -14,7 +14,7 @@
     <RootNamespace>Muninn</RootNamespace>
     <!-- The Personal profile ships as Muninn, with its own version line. Namespace, native ABI and clip format are unchanged. -->
     <ApplicationIcon Condition="'$(MuninnProfile)' == 'Personal'">Assets\Muninn.ico</ApplicationIcon>
-    <ApplicationIcon Condition="'$(MuninnProfile)' != 'Personal'">Assets\QuickClip.ico</ApplicationIcon>
+    <ApplicationIcon Condition="'$(MuninnProfile)' != 'Personal'">Assets\Muninn.ico</ApplicationIcon>
     <Version Condition="'$(MuninnProfile)' == 'Personal'">0.0.1</Version>
     <Version Condition="'$(MuninnProfile)' != 'Personal'">1.3.2</Version>
     <Product Condition="'$(MuninnProfile)' == 'Personal'">Muninn</Product>
@@ -33,8 +33,7 @@
   </Target>
 
   <ItemGroup>
-    <Resource Include="Assets\QuickClip.ico" />
-    <Resource Include="Assets\Muninn.ico" Condition="'$(MuninnProfile)' == 'Personal'" />
+    <Resource Include="Assets\Muninn.ico" />
     <EmbeddedResource Include="Assets\Brand\*.png" LogicalName="Muninn.Brand.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets\Brand\*.ico" LogicalName="Muninn.Brand.%(Filename)%(Extension)" Condition="'$(MuninnProfile)' == 'Personal'" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />

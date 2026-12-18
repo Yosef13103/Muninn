@@ -1270,7 +1270,7 @@ public partial class GalleryView : UserControl
         if (paths.All(path => !SharedReplayManifest.IsManifest(path)))
             data.SetData(DataFormats.FileDrop, paths.ToArray());
         else
-            ShowStatus("Shared recordings can be dragged into QuickClip projects. For other apps, use Share or Copy to folder to get a playable video.");
+            ShowStatus("Shared recordings can be dragged into Muninn projects. For other apps, use Share or Copy to folder to get a playable video.");
         DragDrop.DoDragDrop((DependencyObject)sender, data, DragDropEffects.Copy);
     }
 
@@ -1540,7 +1540,7 @@ public partial class GalleryView : UserControl
         catch (Exception ex)
         {
             Log.Failure(DiagnosticCategory.Library, "Adding clips to a project failed", ex);
-            ModalDialog.Show(Window.GetWindow(this), "Couldn't add the clips to the project:\n\n" + ex.Message, "QuickClip",
+            ModalDialog.Show(Window.GetWindow(this), "Couldn't add the clips to the project:\n\n" + ex.Message, "Muninn",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
@@ -1565,7 +1565,7 @@ public partial class GalleryView : UserControl
         catch (Exception ex)
         {
             Log.Failure(DiagnosticCategory.Library, "Copying clips failed", ex);
-            ModalDialog.Show(Window.GetWindow(this), "Couldn't copy the clips:\n\n" + ex.Message, "QuickClip", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ModalDialog.Show(Window.GetWindow(this), "Couldn't copy the clips:\n\n" + ex.Message, "Muninn", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -1653,7 +1653,7 @@ public partial class GalleryView : UserControl
         catch (Exception ex)
         {
             Log.Failure(DiagnosticCategory.Library, "Creating a project failed", ex);
-            ModalDialog.Show(Window.GetWindow(this), "Couldn't create the project:\n\n" + ex.Message, "QuickClip", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ModalDialog.Show(Window.GetWindow(this), "Couldn't create the project:\n\n" + ex.Message, "Muninn", MessageBoxButton.OK, MessageBoxImage.Warning);
             return null;
         }
     }
@@ -1688,7 +1688,7 @@ public partial class GalleryView : UserControl
             }
             catch (Exception ex)
             {
-                ModalDialog.Show(Window.GetWindow(this), "Couldn't rename the project:\n\n" + ex.Message, "QuickClip", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ModalDialog.Show(Window.GetWindow(this), "Couldn't rename the project:\n\n" + ex.Message, "Muninn", MessageBoxButton.OK, MessageBoxImage.Warning);
                 break;
             }
         }
@@ -1707,14 +1707,14 @@ public partial class GalleryView : UserControl
         if (ProjectOf(sender) is not { } p) return;
         var answer = ModalDialog.Show(Window.GetWindow(this),
             $"Move the project \"{p.Name}\" to the Recycle Bin?\n\nThe clips stay in the gallery; its montages, music and order go with it.",
-            "QuickClip", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            "Muninn", MessageBoxButton.YesNo, MessageBoxImage.Question);
         if (answer != MessageBoxResult.Yes) return;
         if (string.Equals(p.Folder, _openProject, StringComparison.OrdinalIgnoreCase)) CloseProject();
         bool deleted = false;
         for (int attempt = 0; attempt < 20 && !(deleted = ProjectLibrary.Delete(ProjectLibrary.Load(p.Folder))); attempt++)
             await Task.Delay(100);
         if (!deleted)
-            ModalDialog.Show(Window.GetWindow(this), $"Couldn't move \"{p.Name}\" to the Recycle Bin.", "QuickClip", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ModalDialog.Show(Window.GetWindow(this), $"Couldn't move \"{p.Name}\" to the Recycle Bin.", "Muninn", MessageBoxButton.OK, MessageBoxImage.Warning);
         await ReloadAsync();
     }
 

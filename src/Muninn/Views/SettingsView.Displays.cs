@@ -92,7 +92,7 @@ public partial class SettingsView
                 var target = new RadioButton
                 {
                     Content = new TextBlock { Text = "Default for manual capture", TextWrapping = TextWrapping.Wrap },
-                    GroupName = "QuickClipManualDisplay",
+                    GroupName = "MuninnManualDisplay",
                     Tag = monitor.CaptureIdentity, IsChecked = isTarget,
                     IsEnabled = allowed && !_refreshingDisplays,
                     Margin = new Thickness(0, 5, 0, 0),

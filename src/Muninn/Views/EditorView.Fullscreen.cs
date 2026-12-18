@@ -46,8 +46,8 @@ public partial class EditorView
             var play = FullscreenAction("Play / pause (Space)", PlayGlyph, TogglePlay);
             play.Padding = new Thickness(16, 6, 16, 6);
             left.Children.Add(play);
-            var time = Clock("0:00", "QuickClipText14", new Thickness(10, 0, 0, 0));
-            var duration = Clock(" / 0:00", "QuickClipText13", new Thickness(0));
+            var time = Clock("0:00", "MuninnText14", new Thickness(10, 0, 0, 0));
+            var duration = Clock(" / 0:00", "MuninnText13", new Thickness(0));
             duration.SetResourceReference(TextBlock.ForegroundProperty, "SubtleText");
             left.Children.Add(time);
             left.Children.Add(duration);
