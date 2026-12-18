@@ -57,13 +57,7 @@ A 2560 &times; 1440 game centered on a 3440 &times; 1440 recording leaves **440 
 
 Keep the full 21:9 view for the match, make a 16:9 highlight or frame a 9:16 cut around the action. Check the transition out of a cutscene before exporting if the bars disappear mid-clip.
 
-## Give the clip its own soundtrack.
-
-Sometimes the play deserves a soundtrack. Sometimes it deserves the most obnoxious sound effect you own.
-
-Add up to **eight extra audio layers** on top of the original clip. Drop in a song, line up the beat with the shot, add a sound effect and control where each sound starts, stops and how loud it is. Trim and mix them right in the editor.
-
-![An example audio timeline with a combined game and chat output, a separate microphone, added music and a sound effect. All feed the export mix.](docs/assets/audio.svg)
+## Balance the audio you recorded.
 
 Muninn can also record multiple audio tracks from Windows audio devices, including a separate microphone. Some headsets expose individual Game and Chat playback devices, and virtual audio routing can provide separate outputs too. With those routes set up, you can adjust those tracks individually after recording.
 
@@ -81,7 +75,7 @@ Save your usual upload limits as presets, pick a one-off file size or keep the o
 | --- | --- |
 | **Sources** | Discover installed games, add an executable manually, exclude titles and choose a capture method per game. |
 | **Replay** | Set duration, resolution, frame rate and bitrate. Use hardware encoding on supported systems. Start a manual desktop session on a display you allow. |
-| **Audio** | Record selected playback and microphone devices as tracks, check mic levels, and layer up to eight extra sounds in the editor. |
+| **Audio** | Record selected playback and microphone devices as tracks, check mic levels, and adjust recorded track levels in the editor. |
 | **Gallery** | Preview clips on hover, search by game, browse by date, tag favorites, organize collections and select multiple clips at once. |
 | **Editing** | Mark in and out points, keep multiple ranges, step through frames, add bookmarks, crop and adjust levels. |
 | **Sharing** | Save named size limits, choose a one-off target or keep original quality. Track exports in Media Jobs and cancel queued work. |
