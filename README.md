@@ -172,6 +172,12 @@ That's the idea behind the little raven on your taskbar. You go out, play, laugh
 
 **Some moments are worth keeping.**
 
+## Support Muninn
+
+Enjoying Muninn? Tips are optional and help support development.
+
+[![Support Muninn on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Muninn-8868dc?style=flat&logo=ko-fi&logoColor=white)](https://ko-fi.com/yosef13103)
+
 ## Credits and license
 
 Muninn is free and open source under the [GNU General Public License v3.0](LICENSE).
