@@ -161,9 +161,9 @@ public sealed class UpdaterTests
           {"tag_name":"v9.0.0","draft":false,"prerelease":false,"assets":[]},
           {"tag_name":"personal-v9.0.0","draft":true,"assets":[]},
           {"tag_name":"personal-v1.2.0","draft":false,"prerelease":false,"assets":[
-            {"name":"QuickClip-Personal-1.2.0-setup.exe","browser_download_url":"https://github.com/Yosef13103/Muninn/releases/download/personal-v1.2.0/QuickClip-Personal-1.2.0-setup.exe","size":123,"digest":"sha256:{{digest}}"},
-            {"name":"QuickClip-Personal-1.2.0-win-x64.zip","browser_download_url":"https://github.com/other/Muninn/releases/download/personal-v1.2.0/QuickClip-Personal-1.2.0-win-x64.zip","size":123,"digest":"sha256:{{digest}}"},
-            {"name":"QuickClip-Personal-1.2.0-win-x64.zip","browser_download_url":"https://github.com/Yosef13103/Muninn/releases/download/personal-v1.2.0/QuickClip-Personal-1.2.0-win-x64.zip","size":123}
+            {"name":"QuickClip-Personal-1.2.0-setup.exe","browser_download_url":"https://github.com/Yosef13103/QuickClip/releases/download/personal-v1.2.0/QuickClip-Personal-1.2.0-setup.exe","size":123,"digest":"sha256:{{digest}}"},
+            {"name":"QuickClip-Personal-1.2.0-win-x64.zip","browser_download_url":"https://github.com/other/QuickClip/releases/download/personal-v1.2.0/QuickClip-Personal-1.2.0-win-x64.zip","size":123,"digest":"sha256:{{digest}}"},
+            {"name":"QuickClip-Personal-1.2.0-win-x64.zip","browser_download_url":"https://github.com/Yosef13103/QuickClip/releases/download/personal-v1.2.0/QuickClip-Personal-1.2.0-win-x64.zip","size":123}
           ]}
         ]
         """;
@@ -172,7 +172,7 @@ public sealed class UpdaterTests
         Assert.Equal(V("1.2.0"), update.Version);
         Assert.Equal(digest, update.Setup!.Sha256);
         Assert.Null(update.Portable);
-        Assert.Equal("https://github.com/Yosef13103/Muninn/releases/tag/personal-v1.2.0", update.PageUrl);
+        Assert.Equal("https://github.com/Yosef13103/QuickClip/releases/tag/personal-v1.2.0", update.PageUrl);
         Assert.Null(Updater.PickPersonalUpdate(json, V("1.2.0")));
     }
 
@@ -183,10 +183,10 @@ public sealed class UpdaterTests
         string json = $$"""
         [
           {"tag_name":"personal-v1.3.0","draft":false,"prerelease":false,"assets":[
-            {"name":"QuickClip-Personal-1.3.0-setup.exe","browser_download_url":"https://github.com/Yosef13103/Muninn/releases/download/personal-v1.3.0/QuickClip-Personal-1.3.0-setup.exe","size":100,"digest":"sha256:{{digest}}"}
+            {"name":"QuickClip-Personal-1.3.0-setup.exe","browser_download_url":"https://github.com/Yosef13103/QuickClip/releases/download/personal-v1.3.0/QuickClip-Personal-1.3.0-setup.exe","size":100,"digest":"sha256:{{digest}}"}
           ]},
           {"tag_name":"personal-v1.3.1","draft":false,"prerelease":false,"assets":[
-            {"name":"QuickClip-Personal-1.3.1-setup.exe","browser_download_url":"https://github.com/Yosef13103/Muninn/releases/download/personal-v1.3.1/QuickClip-Personal-1.3.1-setup.exe","size":101,"digest":"sha256:{{digest}}"}
+            {"name":"QuickClip-Personal-1.3.1-setup.exe","browser_download_url":"https://github.com/Yosef13103/QuickClip/releases/download/personal-v1.3.1/QuickClip-Personal-1.3.1-setup.exe","size":101,"digest":"sha256:{{digest}}"}
           ]}
         ]
         """;
