@@ -6,7 +6,7 @@
 
 **Clip the play. Keep the aftermath.**
 
-Press <kbd>Alt</kbd> + <kbd>F10</kbd> to save what just happened. Combine overlapping saves, cut your own replays and remix the audio right on your PC. Free and open source for Windows.
+An open-source game recorder, replay library and clip editor for Windows. Press <kbd>Alt</kbd> + <kbd>F10</kbd> to save what just happened. Combine overlapping saves, cut your own replays and remix the audio right on your PC.
 
 [![Release](https://img.shields.io/github/v/release/Yosef13103/Muninn?color=8868dc&label=download)](https://github.com/Yosef13103/Muninn/releases/latest)
 ![Windows 10 22H2 and 11 x64](https://img.shields.io/badge/Windows-10%2022H2%20%7C%2011%20x64-247cc9)
@@ -14,7 +14,7 @@ Press <kbd>Alt</kbd> + <kbd>F10</kbd> to save what just happened. Combine overla
 
 **[Download installer](https://github.com/Yosef13103/Muninn/releases/download/v0.0.1/Muninn-0.0.1-setup.exe)** &nbsp; / &nbsp; **[Portable ZIP](https://github.com/Yosef13103/Muninn/releases/download/v0.0.1/Muninn-0.0.1-win-x64.zip)** &nbsp; / &nbsp; [Release notes](https://github.com/Yosef13103/Muninn/releases/tag/v0.0.1)
 
-[Features](#features) &nbsp; / &nbsp; [Installation](#installation) &nbsp; / &nbsp; [First replay](#save-your-first-replay) &nbsp; / &nbsp; [Compatibility](#compatibility) &nbsp; / &nbsp; [Build](#build-from-source)
+[Features](#features) &nbsp; / &nbsp; [Installation](#installation) &nbsp; / &nbsp; [First replay](#save-your-first-replay) &nbsp; / &nbsp; [Compatibility](#compatibility) &nbsp; / &nbsp; [Under the hood](#make-muninn-yours) &nbsp; / &nbsp; [Why Muninn?](#why-muninn)
 
 </div>
 
@@ -36,13 +36,9 @@ Prefer a prompt? Set **Saved clips > Overlapping saves** to **After session**. S
 
 Your friend swears he flashed the enemy. The footage suggests otherwise.
 
-With **Parts**, you can tell the whole story from one recording.
+With **Parts**, you can turn a single clip into a little highlight reel. Keep the push, rewind two seconds to let everyone appreciate the grenade bouncing off the doorframe, then jump straight to the dead silence after "Who threw that?"
 
-| Part | What goes in the edit | Framing |
-| :---: | --- | --- |
-| **01** | The push, right up to the instant your entire team goes blind. | Full frame |
-| **02** | The same two seconds again. Watch the grenade bounce off the doorframe. | Tight crop on the door |
-| **03** | Skip straight to the dead silence after "Who threw that?" | Back to full frame |
+![One 30-second recording, edited into a 19-second cut with an intentional replay and a different crop.](docs/assets/parts.svg)
 
 Add up to **10 color-coded Parts** in Quick Edit or Advanced. Set the edges with <kbd>I</kbd> and <kbd>O</kbd>, snap them together or type exact times. Move the punchline to the front. Give each Part its own crop or copy one across the edit.
 
@@ -52,17 +48,27 @@ Add up to **10 color-coded Parts** in Quick Edit or Advanced. Set the edges with
 
 A 2560 &times; 1440 game centered on a 3440 &times; 1440 recording leaves **440 pixels of black on each side**. Nobody needs those in the group chat.
 
+![Automatic crop removes the 440-pixel side bars from a 3440 by 1440 recording, keeping the 2560 by 1440 image.](docs/assets/ultrawide.svg)
+
 - **Just watching?** Auto-fit hides the bars during playback. Toggle it with <kbd>Shift</kbd> + <kbd>C</kbd>.
 - **Sending the clip?** Choose **Crop > Auto crop**. Muninn watches for stable black bars as the video plays. Check the result, adjust it or undo it. Enable **Auto crop new recordings** under **Settings > General > Opening clips** to do this every time.
 - **Got a voice overlay in the margins?** Turn on **Preserve overlays during auto-fit and auto crop** to help keep it in frame.
 
 Keep the full 21:9 view for the match, make a 16:9 highlight or frame a 9:16 cut around the action. Check the transition out of a cutscene before exporting if the bars disappear mid-clip.
 
-## Your friend screamed over the footsteps. Solo the game audio.
+## Give the clip its own soundtrack.
 
-Record game, chat and mic on separate devices and you can still change the mix **after the match**. Solo the game to settle the "there were no footsteps" argument. Mute your mic for the public cut. Keep everyone laughing in the version you send your friends.
+Sometimes the play deserves a soundtrack. Sometimes it deserves the most obnoxious sound effect you own.
 
-A regular player gets the full mix. Muninn gives you the individual tracks. Layer in up to eight extra sounds, trim them, place them and adjust their volume. Export a mixed copy and keep the original tracks for the next edit.
+Add up to **eight extra audio layers** on top of the original clip. Drop in a song, line up the beat with the shot, add a sound effect and control where each sound starts, stops and how loud it is. Trim and mix them right in the editor.
+
+![An example audio timeline with a combined game and chat output, a separate microphone, added music and a sound effect. All feed the export mix.](docs/assets/audio.svg)
+
+Muninn can also record multiple audio tracks from Windows audio devices, including a separate microphone. Some headsets expose individual Game and Chat playback devices, and virtual audio routing can provide separate outputs too. With those routes set up, you can adjust those tracks individually after recording.
+
+**If game and voice chat use the same playback device, they are recorded together.** Independent per-app audio capture is something we want to add in a future version.
+
+Play the full mix in a regular media player, or open the individual recorded tracks in Muninn. Export a new mix as a copy while keeping your original recording.
 
 ## Make it fit the group chat
 
@@ -74,7 +80,7 @@ Save your usual upload limits as presets, pick a one-off file size or keep the o
 | --- | --- |
 | **Sources** | Discover installed games, add an executable manually, exclude titles and choose a capture method per game. |
 | **Replay** | Set duration, resolution, frame rate and bitrate. Use hardware encoding on supported systems. Start a manual desktop session on a display you allow. |
-| **Audio** | Choose playback and microphone endpoints, check microphone levels and mix separate recorded tracks. |
+| **Audio** | Record selected playback and microphone devices as tracks, check mic levels, and layer up to eight extra sounds in the editor. |
 | **Gallery** | Preview clips on hover, search by game, browse by date, tag favorites, organize collections and select multiple clips at once. |
 | **Editing** | Mark in and out points, keep multiple ranges, step through frames, add bookmarks, crop and adjust levels. |
 | **Sharing** | Save named size limits, choose a one-off target or keep original quality. Track exports in Media Jobs and cancel queued work. |
@@ -121,7 +127,26 @@ The 0.0.1 installer is unsigned. [Check the SHA-256 hashes and known issues](doc
 
 Audio follows the selected devices. Apps sharing one output can end up on the same track. Hardware encoding depends on your GPU and driver. Windows 11 behavior still needs independent verification for 0.0.1.
 
-## Build from source
+## Make Muninn yours
+
+Ever wanted to see what happens between pressing Save and getting a video file? Or build the exact recorder you've always wanted? The whole thing is here, from the native capture engine down to the timeline controls. Fork it, explore it, make something ridiculous with it.
+
+![Muninn's high-level architecture. Native capture, C# recording and library logic, and WPF, libmpv and FFmpeg playback and editing.](docs/assets/under-the-hood.svg)
+
+| Interested in... | Start here |
+| --- | --- |
+| Capturing games, GPU frames, audio and replays | [Native capture (C++)](src/Muninn.Capture) &middot; [OBS host](src/Muninn.ObsHost) |
+| Recording rules, game detection and audio routing | [Recording (C#)](src/Muninn/Recording) |
+| Automatic cropping, Parts, sound layers and export | [Media](src/Muninn/Media) &middot; [Playback](src/Muninn/Mpv) |
+| The gallery, clip metadata and local storage | [Gallery](src/Muninn/Gallery) &middot; [Library](src/Muninn/Library) |
+| UI, themes and interaction | [Native UI (WPF)](src/Muninn/NativeUi) &middot; [Themes](src/Muninn/Themes) |
+| Reproducing bugs and adding regression coverage | [Tests](tests) |
+
+Want to help shape what comes next? Per-app audio capture is on the wishlist. Imagine recording game audio and voice chat independently even with a single headset output. That is a future goal, and contributions and ideas are welcome.
+
+**[Fork Muninn](https://github.com/Yosef13103/Muninn/fork)** &nbsp; / &nbsp; [Open an issue](https://github.com/Yosef13103/Muninn/issues/new) &nbsp; / &nbsp; [Contribution guide](CONTRIBUTING.md)
+
+### Build from source
 
 Use Windows x64, the .NET 10 SDK, Visual Studio C++ Build Tools and the Windows SDK. On Windows 10, install 7-Zip for dependency extraction.
 
@@ -138,6 +163,14 @@ Follow the [SDK setup and dependency checks](BUILD.md) in the same PowerShell se
 ```
 
 [Report a bug](https://github.com/Yosef13103/Muninn/issues/new) &nbsp; / &nbsp; [Contribute](CONTRIBUTING.md) &nbsp; / &nbsp; [Security](SECURITY.md)
+
+## Why Muninn?
+
+In Norse mythology, Odin sent two ravens out into the world every day. Huginn, meaning thought, and [Muninn, meaning memory](https://myndir.uvic.ca/Nks1867-094r.html). They returned to tell him what they had seen.
+
+That's the idea behind the little raven on your taskbar. You go out, play, laugh with your friends and do something you'll probably never pull off again. Muninn remembers it for you.
+
+**Some moments are worth keeping.**
 
 ## Credits and license
 
