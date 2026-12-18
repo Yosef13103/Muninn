@@ -162,7 +162,8 @@ internal static class ClipLibrary
 
     public static bool IsMomentsPath(string path) => ContainsMomentsDirectory(Path.GetFullPath(path));
     public static bool IsSharedCopyPath(string path) =>
-        IsWithin(Path.GetFullPath(path), Path.TrimEndingDirectorySeparator(AppProfile.SharedDirectory));
+        IsWithin(Path.GetFullPath(path), Path.TrimEndingDirectorySeparator(AppProfile.SharedDirectory)) ||
+        AppSettings.ConfiguredShareFolder is { Length: > 0 } root && IsWithin(Path.GetFullPath(path),root);
 
     private static bool ContainsMomentsDirectory(string path) => path.Split('\\', '/')
         .Any(part => part.TrimEnd(' ', '.').Equals(MomentsArchive, StringComparison.OrdinalIgnoreCase));

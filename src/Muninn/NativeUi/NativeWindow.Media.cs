@@ -492,14 +492,20 @@ public partial class NativeWindow
         return $"{profile} · mixed audio";
     }
     private void ShareMenu(FrameworkElement target)=>OpenMenu(target,"Share "+activeClip?.Title,BuildShareMenuItems(AppSettings.Current),360);
-    internal List<object> BuildShareMenuItems(AppSettings settings)
+    private static SharingProfile ClipboardProfile(AppSettings settings) =>
+        new(Guid.NewGuid(), "Clipboard", SharingProfiles.Default(settings).LimitMB, ShareDestination.Clipboard);
+
+    internal List<object> BuildShareMenuItems(AppSettings settings, ClipDto? galleryClip=null, Func<bool>? claim=null)
     {
+        Task Submit(SharingProfile profile) => galleryClip == null
+            ? ShareFromAnyModeAsync(profile) : ShareSavedOriginalAsync(galleryClip,profile);
+        Task Share(SharingProfile profile) => claim?.Invoke()==false ? Task.CompletedTask : Submit(profile);
         var profiles=SharingProfiles.GetPriorityOrder(settings);
         var defaultId=SharingProfiles.SelectedDefaultId(settings);
         // A missing custom default uses the legacy local fallback, not the first menu item.
         var fallbackId = settings.ShareProfiles is not { Length: > 0 } ? SharingProfiles.Default(settings).Id : (Guid?)null;
         MenuItem Entry(SharingProfile profile)=>MenuEntry(profile.Name,profile.Id==defaultId?"check":"share",
-            async()=>await ShareFromAnyModeAsync(profile),
+            async()=>await Share(profile),
             $"{profile.Description} · mixed audio",
             id:profile.Id==defaultId||profile.Id==fallbackId?"SharePrepare":"ShareProfile"+profile.Id.ToString("N"));
         var items=profiles.Take(5).Select(p=>(object)Entry(p)).ToList();
@@ -511,6 +517,9 @@ public partial class NativeWindow
             items.Add(more);
         }
         items.Add(new Separator());
+        if (galleryClip == null)
+            items.Add(MenuEntry("Copy share to clipboard","copy",async()=>await Share(ClipboardProfile(settings)),
+                "Prepare a video file for pasting",id:"ShareClipboard"));
         var destinations = new MenuItem { Header = "Send to…" };
         Auto(destinations, "ShareSendTo", "Send to");
         double defaultLimit = SharingProfiles.Default(settings).LimitMB;
@@ -525,31 +534,37 @@ public partial class NativeWindow
                 _ => "Open browser and attach manually"
             };
             destinations.Items.Add(MenuEntry(label, target == ShareDestination.Clipboard ? "copy" : "share",
-                async () => await ShareFromAnyModeAsync(preset), $"{ShareDestinations.Limit(preset):0.##} MB · {action}",
+                async () => await Share(preset), $"{ShareDestinations.Limit(preset):0.##} MB · {action}",
                 id: "ShareSendTo:" + target));
         }
         items.Add(destinations);
-        if(!NativePreviewGate.Protected && Application.Current is App {NativeProduction:true} && standaloneMedia==null && activeClip!=null)items.Add(MenuEntry("Send saved clip to phone","share",async()=>await SendToPhoneAsync([activeClip.Id]),"Local network transfer",id:"SendClipToPhone"));
-        items.Add(MenuEntry("Custom size...","share",async()=>await ShareCustomSizeAsync(),
+        if(galleryClip==null && !NativePreviewGate.Protected && Application.Current is App {NativeProduction:true} && standaloneMedia==null && activeClip!=null)items.Add(MenuEntry("Send saved clip to phone","share",async()=>await SendToPhoneAsync([activeClip.Id]),"Local network transfer",id:"SendClipToPhone"));
+        items.Add(MenuEntry("Custom size...","share",async()=> {
+            if (claim?.Invoke()!=false) await ShareCustomSizeAsync(Submit,galleryClip);
+        },
             "One-time size limit; saved profiles stay unchanged",id:"ShareCustomSize"));
-        if(mode!="Watch")items.Add(MenuEntry("Share saved original","share",async()=>await ShareSavedOriginalAsync(),
+        if(galleryClip==null && mode!="Watch")items.Add(MenuEntry("Share saved original","share",async()=>await ShareSavedOriginalAsync(),
             "Full saved recording with the selected default or local fallback; ignores draft edits",id:"ShareSavedOriginal"));
         return items;
     }
-    private async Task ShareCustomSizeAsync()
+    private async Task ShareCustomSizeAsync(Func<SharingProfile,Task> share,ClipDto? galleryClip)
     {
-        if(activeClip==null||transition||modalDepth>0)return;
+        if((galleryClip??activeClip)==null||transition||modalDepth>0)return;
         string? value=await PromptTextOverlayAsync("Custom share size (MB)",SharingProfiles.Default(AppSettings.Current).LimitMB.ToString("R",System.Globalization.CultureInfo.CurrentCulture),"Prepare share",24);
         if(value==null)return;
         if(!SharingProfiles.TryLimit(value,out double mb)){Notify("Enter a positive size up to 4000 MB.");return;}
-        await ShareFromAnyModeAsync(new SharingProfile(Guid.NewGuid(),"Custom",mb));
+        await share(new SharingProfile(Guid.NewGuid(),"Custom",mb));
     }
-    private async Task ShareSavedOriginalAsync()
+    private async Task ShareSavedOriginalAsync(ClipDto? galleryClip=null, SharingProfile? requested=null)
     {
-        if(activeClip is not {} clip||mediaLife==null||transition||modalDepth>0)return;
-        var ct=mediaLife.Token;
-        var profile=await PickDestinationFramingAsync(SharingProfiles.Default(AppSettings.Current));
-        if(profile==null||!CurrentMedia(ct)||closingPending||transition)return;
+        if ((galleryClip ?? activeClip) is not {} clip || (galleryClip==null && mediaLife==null)) return;
+        var ct=galleryClip==null ? mediaLife!.Token : lifetime.Token;
+        bool Current()=>!closed && !closingPending && !transition && modalDepth==0 &&
+            (galleryClip==null ? CurrentMedia(ct) && activeClip?.Id==clip.Id :
+             IsGallery && !libraryMutation && !session.MutationActive && !loading && clips.Any(c=>c.Id==clip.Id));
+        if(!Current())return;
+        var profile=await PickDestinationFramingAsync(requested ?? SharingProfiles.Default(AppSettings.Current));
+        if(profile==null||!Current())return;
         if (profile.Destination == ShareDestination.Phone)
         {
             await SendToPhoneAsync([clip.Id], profile: profile);
@@ -559,7 +574,8 @@ public partial class NativeWindow
         transition=true;
         try
         {
-            var job=await MediaEditor.SubmitSavedShareAsync(clip.Id,profile,ct);
+            var editor=galleryClip==null ? MediaEditor : session.Editor;
+            var job=await editor.SubmitSavedShareAsync(clip.Id,profile,ct);
             _=CompleteDestinationAsync([Guid.ParseExact(job.Id,"N")],profile,copyRequest);
             Notify("Original share copy queued. Open Jobs for actual status.");
         }

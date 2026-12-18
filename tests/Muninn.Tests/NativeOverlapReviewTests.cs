@@ -736,7 +736,9 @@ public sealed class NativeOverlapReviewTests
             ((HashSet<string>)Field(window, "selection")!).UnionWith(clips.Select(c => c.Id));
             Call(window, "UpdateGallerySelection");
             NativeOverlaySession? Overlay() => (NativeOverlaySession?)Field(window, "activeOverlay");
-            bool Idle() => Overlay() == null && !(bool)Field(window, "libraryMutation")!;
+            // The mutation flag drops before the background refresh replaces the old MKV rows.
+            bool Idle() => Overlay() == null && Field(window, "recoveryIdle") == null &&
+                !(bool)Field(window, "libraryMutation")! && !(bool)Field(window, "loading")!;
             Click(toolbar, "RemuxClips");
             await Wait(() => Overlay() != null, "remux confirmation opened");
             Arrange(root, 1440, 900);

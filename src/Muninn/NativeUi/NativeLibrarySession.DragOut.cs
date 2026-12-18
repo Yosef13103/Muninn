@@ -39,12 +39,12 @@ internal sealed partial class NativeLibrarySession
         bool Allowed()=>!NativePreviewGate.Protected&&Library.CanEditPath(source.Path)&&Library.CanUseSharedSources(sources);
         if(!sources.Contains(source)||!Allowed())throw new ExportException("The selected recording changed.");
         using var held=MediaSource.HoldVerifiedReads(sources,ct);
-        string folder=Path.Combine(ClipSharing.Folder,"share-"+Guid.NewGuid().ToString("N"));
-        string destination=Path.Combine(folder,Path.GetFileNameWithoutExtension(source.Path)+".mp4");
+        string folder=ClipSharing.Folder;
+        string destination=ClipSharing.NewOutput(folder,Path.GetFileNameWithoutExtension(source.Path));
         void Check()
         {
             if(!Allowed()||!NativePreviewGate.PermitsPath(folder,true,allowMissing:true)||
-                !ClipSharing.OwnedSharePath(ClipSharing.Folder,destination,Path.GetFileName(folder)[6..]))
+                !SavedRecordingFolders.Paths.Equals(folder,ClipSharing.Folder))
                 throw new ExportException("The selected recording or prepared copy destination is unavailable.");
             SharedReplaySourceProtection.RequireMutableDirectory(folder);
         }
@@ -52,23 +52,16 @@ internal sealed partial class NativeLibrarySession
         return (jobs??MediaJobs.Current).Submit(new MediaJobRequest("Drag video · "+Path.GetFileNameWithoutExtension(source.Path),
             true,sources,destination,async(job,token)=>{
                 Check();ClipSharing.ReserveShareFolder(folder);
-                try
-                {
-                    using var directory=LibraryFiles.OpenSafeDirectory(folder);
-                    string stable=LibraryFiles.StablePath(directory);
-                    if(!stable.StartsWith(@"\\?\Volume{",StringComparison.OrdinalIgnoreCase))
-                        throw new ExportException("Prepared video requires local share storage.");
-                    string output=await CopySharedAsync(source,sources,destination,stable,job,token,Check);
-                    if(!ClipSharing.RecordRetention(output,publishedByJob:true,expected:job.CommittedOutput))
-                        job.WarnAfterPublication("Video saved, but its drag-out retention receipt could not be verified. Reveal the saved file instead.");
-                    return output;
-                }
-                finally
-                {
-                    // Empty reservation only. Never recursively delete a prepared
-                    // output or another occupant, including on cancel/failure.
-                    try{Directory.Delete(folder);}catch(Exception ex)when(LibraryFiles.IsAccessError(ex)){}
-                }
+                // Empty reservation only. Never recursively delete a prepared
+                // output or another occupant, including on cancel/failure.
+                using var directory=LibraryFiles.OpenSafeDirectory(folder);
+                string stable=LibraryFiles.StablePath(directory);
+                if(!stable.StartsWith(@"\\?\Volume{",StringComparison.OrdinalIgnoreCase))
+                    throw new ExportException("Prepared video requires local share storage.");
+                string output=await CopySharedAsync(source,sources,destination,stable,job,token,Check);
+                if(!ClipSharing.RecordRetention(output,publishedByJob:true,expected:job.CommittedOutput))
+                    job.WarnAfterPublication("Video saved, but its drag-out retention receipt could not be verified. Reveal the saved file instead.");
+                return output;
             }){ActivityName="Preparing drag video",AllowRetry=false}).Id;
     }
 

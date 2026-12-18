@@ -651,7 +651,7 @@ public sealed class WebEditorExportTests(MediaFixture media)
             Assert.NotNull(terminal.Output);
             Assert.InRange(new FileInfo(terminal.Output).Length,1,2_000_000);
             Assert.True(ClipSharing.OwnedSharePath(ClipSharing.Folder, terminal.Output,
-                Path.GetFileName(Path.GetDirectoryName(terminal.Output)!)[6..]));
+                ClipSharing.ReceiptKey(ClipSharing.Folder,terminal.Output)!));
             var actual = await MediaInfo.ProbeAsync(terminal.Output, localOnly: true);
             Assert.InRange(actual.Duration, 1.9, 2.2);
             Assert.Single(actual.Audio);

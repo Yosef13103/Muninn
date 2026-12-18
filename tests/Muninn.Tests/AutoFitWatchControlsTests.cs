@@ -161,7 +161,7 @@ public sealed class AutoFitWatchControlsTests(MediaFixture media, ITestOutputHel
                 }
                 var quick = FindButton(view.QuickFooter,"QuickAspect");
                 Assert.True(quick.IsVisible);
-                Assert.Equal(AppSettings.ExportNothing, settings.NativeAfterExport);
+                Assert.Equal(AppSettings.ExportReveal, settings.NativeAfterExport);
                 var existing = MediaJobs.Current.Snapshot().Select(job => job.Id).ToHashSet();
                 MediaJobView[] NewJobs() => MediaJobs.Current.Snapshot().Where(job => !existing.Contains(job.Id)).ToArray();
                 var samples = Player().AutoFitCost.Samples;

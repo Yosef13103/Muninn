@@ -443,7 +443,7 @@ public sealed partial class NativeSettingsPresentationTests
             ["audio"] = ["AudioRoutingMode", "AudioRouteChoice:Simple", "AudioRouteChoice:Exact", "AudioRefreshDevices", "AudioApplyRouting", "AudioDraftSummary"],
             ["hotkeys"] = ["HotkeyAssign:SaveClip", "HotkeyClear:ToggleMaster", "HotkeyReset:ToggleCameraVisibility", "OpenKeysWorkspace"],
             ["storage"] = ["MeasureStorage", "ClipStorageLimitGB", "ClipStorageWarningPercent", "StorageUsageCards", "StorageUsageResult", "Trashretention", "TrashretentionChoice:30"],
-            ["sharing"] = ["ShareProfileName", "ShareProfileLimit", "ShareProfileNew", "ShareProfileOrder", "ShareProfileEdit", "ShareProfileDestination", "Motionblurwhensharing"],
+            ["sharing"] = ["ShareProfileName", "ShareProfileLimit", "ShareProfileNew", "ShareProfileOrder", "ShareProfileEdit", "ShareProfileDestination", "ChooseShareFolder", "ResetShareFolder", "Motionblurwhensharing"],
             ["appearance"] = ["ImportThemeJson", "ExportThemeJson", "NewThemeJson", "CopyThemePrompt", "Theme:Onyx", "ThemeAdvancedJson",
                 "SavedCustomThemes", "ThemeColorHex", "SaveCustomTheme", "Denselayout", "Interfacescale:1"],
             ["general"] = ["Startintray", "Openmode:Watch", "Defaulteditormode", "DefaulteditormodeChoice:Advanced",
@@ -772,7 +772,8 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.False(Find<Button>(view,"ShareProfileDelete").IsEnabled);
             menu=window.BuildShareMenuItems(settings).OfType<MenuItem>().ToArray();
             Assert.DoesNotContain(menu,m=>AutomationProperties.GetAutomationId(m)=="ShareMoreProfiles");
-            Assert.Equal(3, menu.Length); // One real profile, Send to and custom size.
+            Assert.Equal(4, menu.Length); // One real profile, Send to and custom size. Also direct clipboard sharing.
+            Assert.Single(menu,m=>AutomationProperties.GetAutomationId(m)=="ShareClipboard");
             var send = menu.Single(m => AutomationProperties.GetAutomationId(m) == "ShareSendTo");
             Assert.Equal(new[] { "Clipboard", "X / Twitter", "TikTok", "Instagram", "YouTube", "YouTube Shorts", "Phone" },
                 send.Items.OfType<MenuItem>().Select(AutomationProperties.GetName));

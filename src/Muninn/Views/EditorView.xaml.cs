@@ -827,9 +827,10 @@ public partial class EditorView : UserControl
         }
         _loading = true;
         bool enabled = IsEnabled;
-        IsEnabled = false;
         try
         {
+            // HwndHost may throw while disabling its native child. Always clear the loading guard.
+            IsEnabled = false;
             if ((flushCurrent || !string.Equals(CurrentFile, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)) &&
                 !await TryLeaveClipAsync()) return;
             if (_pendingFile != null && !_replacingSource) return;

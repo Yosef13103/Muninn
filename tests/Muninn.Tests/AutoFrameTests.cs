@@ -13,9 +13,14 @@ using Muninn.Mpv;
 
 namespace Muninn.Tests;
 
-[Collection("media")]
-public sealed class AutoFrameTests(MediaFixture media)
+// The native window and share jobs use process-wide settings. Do not race another
+// editor fixture changing the active library or share destination.
+[Collection("Exclusive profile settings")]
+public sealed class AutoFrameTests : IDisposable
 {
+    private readonly DirectoryInfo media=Directory.CreateTempSubdirectory("muninn-framing-");
+    public void Dispose() => media.Delete(recursive:true);
+
     [Fact]
     public void Repeated_sources_keep_independent_manual_endpoints_and_crops()
     {
@@ -86,7 +91,7 @@ public sealed class AutoFrameTests(MediaFixture media)
     public async Task Selected_range_and_baked_zoom_survive_actual_editor_export()
     {
         var evidence = Environment.GetEnvironmentVariable("MUNINN_AUTO_FRAME_EVIDENCE");
-        if (string.IsNullOrEmpty(evidence)) await Exercise(media.Dir,640,360,480,272,false);
+        if (string.IsNullOrEmpty(evidence)) await Exercise(media.FullName,640,360,480,272,false);
         else
         {
             Assert.True(Path.IsPathFullyQualified(evidence) && !Directory.EnumerateFileSystemEntries(evidence).Any(),
@@ -214,7 +219,7 @@ public sealed class AutoFrameTests(MediaFixture media)
     [Fact]
     public async Task Native_quick_edit_exports_the_selected_dynamic_plan_after_switching_to_advanced()
     {
-        string folder=Path.Combine(media.Dir,"auto-frame-ui");
+        string folder=Path.Combine(media.FullName,"auto-frame-ui");
         Directory.CreateDirectory(folder);
         string path=Path.Combine(folder,"scenes.mp4");
         await MediaFixture.Run(["-f","lavfi","-i","testsrc2=s=640x360:r=24:d=5","-vf",
@@ -228,7 +233,7 @@ public sealed class AutoFrameTests(MediaFixture media)
             Assert.True(AppSettings.SaveDisabled);
             Assert.False(NativeWindow.LiveRecorderAllowed);
             var settings=AppSettings.Current;
-            var saved=(settings.ClipsFolder,settings.AdditionalClipSources,settings.LibraryExclusions,settings.EnableLibraryIndex,settings.GalleryEditorAutoplay,settings.NativeAfterExport);
+            var saved=(settings.ClipsFolder,settings.AdditionalClipSources,settings.LibraryExclusions,settings.EnableLibraryIndex,settings.GalleryEditorAutoplay,settings.NativeAfterExport,settings.ShareFolder);
             NativeWindow? window=null;
             const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
             object? Field(string name)=>typeof(NativeWindow).GetField(name,hidden)!.GetValue(window);
@@ -240,6 +245,7 @@ public sealed class AutoFrameTests(MediaFixture media)
             }
             try
             {
+                settings.ShareFolder=Path.Combine(media.FullName,"prepared-shares");
                 settings.ClipsFolder=folder;settings.AdditionalClipSources=[];settings.LibraryExclusions=[];
                 settings.EnableLibraryIndex=true;settings.GalleryEditorAutoplay=false;settings.NativeAfterExport=AppSettings.ExportNothing;
                 window=new NativeWindow
@@ -253,6 +259,41 @@ public sealed class AutoFrameTests(MediaFixture media)
                 var clips=(await session.Library.PageAsync(new(0,100,"",true,false),0,default)).Items;
                 typeof(NativeWindow).GetField("clips",hidden)!.SetValue(window,clips);
                 typeof(NativeWindow).GetField("libraryReady",hidden)!.SetValue(window,true);
+                async Task<string> Prepare(MenuItem action)
+                {
+                    var prior=MediaJobs.Current.Snapshot().Select(j=>j.Id).ToHashSet();
+                    action.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    MediaJobView? Share()=>MediaJobs.Current.Snapshot().SingleOrDefault(j=>!prior.Contains(j.Id)&&j.Share);
+                    await Until(()=>Share() is {Active:false},"share completed");
+                    Assert.True(Share()!.State==MediaJobState.Completed,Share()!.Message);
+                    var file=Share()!.Output!;
+                    Assert.Equal(settings.ShareFolder,Path.GetDirectoryName(file));
+                    bool verified=false;
+                    Assert.False(await ClipSharing.CopyVerifiedShareAsync(file,()=>{verified=true;return false;}));
+                    Assert.True(verified,"verified the receipt before declining the clipboard write");
+                    return file;
+                }
+                await Until(()=>Field("loading") is false,"library ready");
+                var card=window.PrepareCardMenu(window,clips.Single(),false,_=>{});
+                var general=card.Items.OfType<MenuItem>().Single(i=>AutomationProperties.GetAutomationId(i)=="GalleryShare");
+                var send=general.Items.OfType<MenuItem>().Single(i=>AutomationProperties.GetAutomationId(i)=="ShareSendTo");
+                // Only request native popups on the isolated Windows test desktop.
+                bool popups=Environment.GetEnvironmentVariable("MUNINN_TEST_SHARE_POPUPS")=="1";
+                if(popups){card.IsOpen=true;await Until(()=>general.IsVisible,"Share menu visible");}
+                foreach(var parent in new[]{general,send})
+                {
+                    if(!popups)parent.Style=(Style)window.FindResource(typeof(MenuItem));
+                    parent.ApplyTemplate();
+                    var popup=Assert.IsType<System.Windows.Controls.Primitives.Popup>(parent.Template.FindName("PART_Popup",parent));
+                    if(popups)
+                    {
+                        parent.IsSubmenuOpen=true;
+                        await Until(()=>popup.IsOpen && parent.Items.OfType<MenuItem>().First().IsVisible,"submenu content visible");
+                    }
+                }
+                await Prepare(general.Items.OfType<MenuItem>().First());
+                card=window.PrepareCardMenu(window,clips.Single(),false,_=>{});
+                var savedShare=await Prepare(card.Items.OfType<MenuItem>().Single(i=>AutomationProperties.GetAutomationId(i)=="GalleryShareClipboard"));
                 await window.OpenClipAsync(clips.Single(),"Quick Edit");
                 var view=Assert.IsType<NativeEditView>(Field("edit"));
                 var player=Assert.IsType<PlaybackController>(Field("player"));
@@ -277,6 +318,33 @@ public sealed class AutoFrameTests(MediaFixture media)
                 Assert.True(check.Command("loadfile",output));
                 await Until(()=>check.GetDouble("time-pos")!=null,"reopen MP4");
                 await CheckMarkers(check,360);
+                var bakedShare=await Prepare(window.BuildShareMenuItems(settings).OfType<MenuItem>()
+                    .Single(i=>AutomationProperties.GetAutomationId(i)=="ShareClipboard"));
+                Assert.NotEqual(savedShare,bakedShare);
+                var shares=ClipSharing.ListShares(settings.ShareFolder!,default);
+                Assert.Equal(3,shares.Length);
+                var overlay=new NativeOverlaySession();
+                var browser=Assert.IsType<Grid>(window.ScreenshotsAndShares(overlay,[],settings.ShareFolder!,shares,_=>{},_=>{}));
+                var list=Assert.IsType<ListBox>(overlay.InitialFocus);
+                Assert.Equal(3,list.Items.Count);
+                var tabs=Assert.IsType<StackPanel>(overlay.FixedHeader);
+                tabs.Children.OfType<Button>().Single(b=>AutomationProperties.GetAutomationId(b)=="BrowseScreenshots")
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(Visibility.Visible,browser.Children[0].Visibility);
+                Assert.Equal(Visibility.Collapsed,browser.Children[1].Visibility);
+                using var shared=SharedReplayPlaybackSafetyTests.Headless();
+                Assert.True(shared.Command("loadfile",bakedShare));
+                await Until(()=>shared.GetDouble("time-pos")!=null,"reopen share");
+                await CheckMarkers(shared,360);
+                await (Task)typeof(NativeWindow).GetMethod("ChangeModeAsync",hidden)!.Invoke(window,["Watch"])!;
+                Assert.Equal("Watch",Field("mode"));
+                var watchShare=await Prepare(window.BuildShareMenuItems(settings).OfType<MenuItem>()
+                    .Single(i=>AutomationProperties.GetAutomationId(i)=="ShareClipboard"));
+                Assert.NotEqual(bakedShare,watchShare);
+                using var playbackShare=SharedReplayPlaybackSafetyTests.Headless();
+                Assert.True(playbackShare.Command("loadfile",watchShare));
+                await Until(()=>playbackShare.GetDouble("time-pos")!=null,"reopen Watch share");
+                await CheckMarkers(playbackShare,360);
                 original.Verify();
             }
             finally
@@ -287,7 +355,7 @@ public sealed class AutoFrameTests(MediaFixture media)
                     typeof(NativeWindow).GetMethod("DisposeWindow",hidden)!.Invoke(window,null);
                     window.Close();
                 }
-                (settings.ClipsFolder,settings.AdditionalClipSources,settings.LibraryExclusions,settings.EnableLibraryIndex,settings.GalleryEditorAutoplay,settings.NativeAfterExport)=saved;
+                (settings.ClipsFolder,settings.AdditionalClipSources,settings.LibraryExclusions,settings.EnableLibraryIndex,settings.GalleryEditorAutoplay,settings.NativeAfterExport,settings.ShareFolder)=saved;
             }
         });
     }

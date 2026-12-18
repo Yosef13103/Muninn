@@ -294,10 +294,6 @@ public partial class NativeWindow : Window
         return new Point(Math.Clamp(anchor.X,0,Math.Max(0,viewport.Width-menu.Width)),
             Math.Clamp(anchor.Y,0,Math.Max(0,viewport.Height-menu.Height)));
     }
-    private void Menu(FrameworkElement target,IEnumerable<(string,Action)> actions,bool atPointer,Action<bool> active)
-    {
-        PrepareGalleryMenu(target,actions,atPointer,active).IsOpen=true;
-    }
     // Creation is separate from popup presentation so the same lifecycle can be qualified
     // in a headless WPF tree without opening a native popup on an owner desktop.
     internal ContextMenu PrepareGalleryMenu(FrameworkElement target,IEnumerable<(string,Action)> actions,bool atPointer,Action<bool> active,bool aboveTarget=false)
@@ -943,7 +939,7 @@ public partial class NativeWindow : Window
     }
     // Gallery chrome is persistent. Refreshes, empty results and viewport changes update state,
     // not controls. Keep pagination/cancel slots mounted even when they are hidden.
-    private Button? galleryDrawer, galleryImport, galleryOpen, galleryOverlap, galleryFavorite, gallerySort, gallerySelect, galleryNext;
+    private Button? galleryDrawer, galleryImport, galleryOpen, galleryOverlap, galleryScreenshots, galleryFavorite, gallerySort, gallerySelect, galleryNext;
     private TextBlock? galleryTitle, galleryCount;
     private readonly Dictionary<string,Button> gallerySizes=new(StringComparer.Ordinal);
     private Border? gallerySizeSelector;
@@ -990,7 +986,9 @@ public partial class NativeWindow : Window
             seg.Child=h;gallerySizeSelector=seg;Append(GalleryActions,seg,5);
             gallerySelect=Btn("Select",()=>{selectMode=!selectMode;if(!selectMode)selection.Clear();UpdateGallerySelection();},"select","SmallTextActionButton",26,"SelectMode");Append(GalleryActions,gallerySelect,7);
             galleryNext=Btn("Retry loading",async()=>await LoadMoreGalleryAsync(),null,"SmallTextActionButton",26,"LoadMoreGallery");Append(GalleryActions,galleryNext,4);
-            Append(GalleryActions,CreateGalleryTagFilterButton(),4);Append(GalleryActions,Btn("Screenshots",async()=>await ShowScreenshotsAsync(),null,"StandardButton",28,"ScreenshotsView"),4);
+            Append(GalleryActions,CreateGalleryTagFilterButton(),4);
+            galleryScreenshots=Btn("Screenshots and shares",async()=>await ShowScreenshotsAsync(),"share","StandardButton",28,"ScreenshotsView");
+            Append(GalleryActions,galleryScreenshots,4);
             AddRecoveryCancelAction();
             galleryHeadingChildren=Heading.Children.Cast<UIElement>().ToArray();
             galleryActionChildren=GalleryActions.Children.Cast<UIElement>().ToArray();
@@ -1066,6 +1064,7 @@ public partial class NativeWindow : Window
         Label(markAllSeenButton!,"Mark all as seen",expanded);
         UpdateMarkAllSeenAction(); // Preserve the global-scope help text after label folding.
         Label(galleryOverlap!,"Find overlapping clips",expanded);
+        Label(galleryScreenshots!,"Screenshots and shares",available>=900);
         Label(galleryFavorite!,"Favorites",expanded);
         Label(gallerySort!,newest?"Newest":"Oldest",expanded);
         Label(gallerySelect!,selectMode?"Done":"Select",expanded||selectMode);
@@ -1542,7 +1541,10 @@ public partial class NativeWindow : Window
         catch(OperationCanceledException){}
         catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Native rename overlay failed",ex);Notify("Rename unavailable.");}
     }
-    private void CardMenu(FrameworkElement target,ClipDto c,bool atPointer,Action<bool> active)
+    private void CardMenu(FrameworkElement target,ClipDto c,bool atPointer,Action<bool> active) =>
+        PrepareCardMenu(target,c,atPointer,active).IsOpen=true;
+
+    internal ContextMenu PrepareCardMenu(FrameworkElement target,ClipDto c,bool atPointer,Action<bool> active)
     {
         var actions=new List<(string,Action)>{("Watch",async()=>await OpenGalleryClipAsync(c,"Watch")),("Quick edit",async()=>await OpenGalleryClipAsync(c,"Quick Edit")),("Advanced",async()=>await OpenGalleryClipAsync(c,"Advanced")),(c.Favorite?"Remove favorite":"Favorite",async()=>await ChangeFavoriteAsync(c)),("Rename",()=>Rename(c,target is Control{Focusable:true}?target:Descendants<Button>(target).FirstOrDefault())),("Edit details",async()=>await EditAnnotationsAsync(c)),("Assign game folder",async()=>await ManageCollectionsAsync(c.Id)),("Manage tags",async()=>await BulkTagsAsync(c.Id)),("Cross-game collections",async()=>await ManageReferenceCollectionsAsync(c.Id))};
         if(Muninn.Library.PersonalLibrary.Enabled&&c.IndexId.HasValue)actions.Add(("Physical folder tag…",async()=>await PhysicalFolderTagAsync(c.Id)));
@@ -1557,7 +1559,24 @@ public partial class NativeWindow : Window
             if(info is {CleanupSupported:true,CleanupComplete:false})actions.Add(("Delete retained originals",async()=>await DeleteCombinedOriginalsAsync(combinedId)));
         }
         actions.Add(("Move to deleted",async()=>await TrashClipsAsync([c.Id])));
-        Menu(target,actions,atPointer,active);
+        var menu=PrepareGalleryMenu(target,actions,atPointer,active);
+        bool Claim()
+        {
+            if (!ReferenceEquals(activeGalleryMenu,menu)) return false;
+            CloseGalleryMenu();
+            return true;
+        }
+        var share=new MenuItem { Header="Share", Icon=Glyph("share",16) };
+        Auto(share,"GalleryShare","Share");
+        foreach(var item in BuildShareMenuItems(AppSettings.Current,c,Claim))share.Items.Add(item);
+        var copy=MenuEntry("Copy share to clipboard","copy",async()=>{
+            if (Claim()) await ShareSavedOriginalAsync(c,ClipboardProfile(AppSettings.Current));
+        },id:"GalleryShareClipboard");
+        int position=menu.Items.IndexOf(menu.Items.OfType<Separator>().First());
+        menu.Items.Insert(position++,new Separator());
+        menu.Items.Insert(position++,share);
+        menu.Items.Insert(position,copy);
+        return menu;
     }
     private async Task RevealGalleryClipAsync(ClipDto clip)
     {

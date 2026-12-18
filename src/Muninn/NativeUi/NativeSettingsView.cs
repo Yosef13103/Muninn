@@ -733,6 +733,7 @@ internal sealed partial class NativeSettingsView : UserControl
         BuildShareOrder(order,settings);
 
         var export=Group(section,"Sharing and export");
+        BuildShareFolder(export,settings);
         BoolRow(export,"Motion blur when sharing","Blend frames when supported high-frame-rate footage is reduced to 60 fps (for example, 120 fps to 60 fps). Turn off for sharper individual frames. The original is unchanged.",()=>settings.ShareMotionBlur,value=>settings.ShareMotionBlur=value);
         BoolRow(export,"Mix enabled tracks into one audio stream","For new exports. Most players play only one track. Turn off to keep separate tracks in supported formats. Share always mixes; replacing a clip preserves editable stems.",()=>settings.NativeExportMixAudio,value=>settings.NativeExportMixAudio=value);
         const string afterHelp="After all new export files are successfully saved and verified. Copy puts the video files on the clipboard, not a link. Share and replacement are unchanged.";
