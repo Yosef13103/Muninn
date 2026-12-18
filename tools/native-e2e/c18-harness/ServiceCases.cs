@@ -1,11 +1,11 @@
 using System.IO;
 using System.Runtime.InteropServices;
-using QuickClip;
-using QuickClip.Gallery;
-using QuickClip.Library;
-using QuickClip.Media;
-using QuickClip.Recording;
-using QuickClip.Web;
+using Muninn;
+using Muninn.Gallery;
+using Muninn.Library;
+using Muninn.Media;
+using Muninn.Recording;
+using Muninn.Web;
 
 internal static partial class Program
 {
@@ -77,7 +77,7 @@ internal static partial class Program
         Persist(Path.Combine(dir,"result.json"),new{phase="montage",passed=true,pid=Environment.ProcessId,root,project=reopened.Folder,order,music,originals,members,badItem,output,outputHash=Hash(output),database=Path.Combine(dir,"library.sqlite3"),cancelled=cancelled.State.ToString(),failed=failed.State.ToString()});
     }
 
-    [DllImport("QuickClipCapture.dll",CharSet=CharSet.Unicode)]
+    [DllImport("MuninnCapture.dll",CharSet=CharSet.Unicode)]
     private static extern int qc_test_write_replay_slice(string master,string path,string proof,long fromUs,long toUs,long epoch,out long startUs,out long endUs,[Out]char[] error,int errorLength);
 
     private static async Task OverlapCase(string dir)

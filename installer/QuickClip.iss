@@ -1,6 +1,6 @@
 ; QuickClip installer (Inno Setup 6). Build it with scripts\package.ps1, which passes:
 ;   /DAppVersion=0.3.0-beta /DNumericVersion=0.3.0.0 /DDisplayVersion="0.3 beta" /DSourceDir=<app files> /DOutputDir=<folder>
-; Installs per user (no admin prompt) into %LOCALAPPDATA%\Programs\QuickClip.
+; Installs per user (no admin prompt) into %LOCALAPPDATA%\Programs\Muninn.
 
 #ifndef AppVersion
   #error Build the installer with scripts\package.ps1
@@ -13,8 +13,8 @@ AppVersion={#AppVersion}
 AppVerName=QuickClip {#DisplayVersion}
 AppPublisher=swiiftex
 AppPublisherURL=https://github.com/swiiftex/QuickClip
-AppSupportURL=https://github.com/swiiftex/QuickClip/issues
-AppUpdatesURL=https://github.com/swiiftex/QuickClip/releases
+AppSupportURL=https://github.com/swiiftex/Muninn/issues
+AppUpdatesURL=https://github.com/swiiftex/Muninn/releases
 VersionInfoVersion={#NumericVersion}
 VersionInfoProductTextVersion={#AppVersion}
 DefaultDirName={autopf}\QuickClip
@@ -23,7 +23,7 @@ DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
 OutputDir={#OutputDir}
 OutputBaseFilename=QuickClip-{#AppVersion}-setup
-SetupIconFile=..\src\QuickClip\Assets\QuickClip.ico
+SetupIconFile=..\src\Muninn\Assets\QuickClip.ico
 UninstallDisplayIcon={app}\QuickClip.exe
 UninstallDisplayName=QuickClip
 WizardStyle=modern
@@ -65,7 +65,7 @@ Filename: "{app}\QuickClip.exe"; Parameters: "{code:RelaunchParameters}"; Flags:
 [UninstallRun]
 Filename: "{app}\QuickClip.exe"; Parameters: "--quit"; Flags: runhidden waituntilterminated; RunOnceId: "QuitQuickClip"
 Filename: "{app}\QuickClip.exe"; Parameters: "--unregister"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveMenuEntry"
-Filename: "powershell.exe"; Parameters: "-NoProfile -Command ""Get-AppxPackage QuickClip.ContextMenu | Remove-AppxPackage"""; \
+Filename: "powershell.exe"; Parameters: "-NoProfile -Command ""Get-AppxPackage Muninn.ContextMenu | Remove-AppxPackage"""; \
     Flags: runhidden waituntilterminated; RunOnceId: "RemoveMenuPackage"
 
 [UninstallDelete]

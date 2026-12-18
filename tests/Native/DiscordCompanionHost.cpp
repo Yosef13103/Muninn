@@ -1,5 +1,5 @@
 // Synthetic-only HWND identity fixture. It never starts capture or shows a window.
-#include "../../src/QuickClip.Capture/DiscordSource.h"
+#include "../../src/Muninn.Capture/DiscordSource.h"
 #include <array>
 #include <cstdlib>
 #include <iostream>

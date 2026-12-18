@@ -1,4 +1,4 @@
-#include "../../src/QuickClip.Capture/ObsConsumerPacing.h"
+#include "../../src/Muninn.Capture/ObsConsumerPacing.h"
 #include <cassert>
 #include <iostream>
 

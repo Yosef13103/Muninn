@@ -2,8 +2,8 @@
 .SYNOPSIS
     Builds an installer and portable zip for the explicitly selected profile: QuickClip into .\publish
     (-Upstream) or Muninn into .\publish-personal (-Personal). The profile's version comes from
-    src\QuickClip\QuickClip.csproj. The Muninn installer step is currently blocked in
-    installer\QuickClip.Personal.iss, so local -Personal requires -PortableOnly until the identity gate is resolved.
+    src\Muninn\Muninn.csproj. The Muninn installer step is currently blocked in
+    installer\Muninn.Personal.iss, so local -Personal requires -PortableOnly until the identity gate is resolved.
 
 .DESCRIPTION
     The app is published self-contained, so neither needs .NET installed. Needs the tools from
@@ -121,7 +121,7 @@ if ($local) {
         }
     }
 }
-$csproj = Join-Path $root 'src\QuickClip\QuickClip.csproj'
+$csproj = Join-Path $root 'src\Muninn\Muninn.csproj'
 $iscc = Join-Path $root 'deps\innosetup\ISCC.exe'
 
 $versionMatch = if ($Personal) { "== 'Personal'" } else { "!= 'Personal'" }
@@ -132,7 +132,7 @@ if ($FixtureVersion) {
     }
     $version = $FixtureVersion
 }
-if ($version -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$') { throw "Unexpected version '$version' in QuickClip.csproj" }
+if ($version -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$') { throw "Unexpected version '$version' in Muninn.csproj" }
 $numeric = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0"
 $display = "$($Matches[1]).$($Matches[2])" + $(if ([int]$Matches[3] -gt 0) { ".$($Matches[3])" } else { '' }) +
     $(if ($Matches[4]) { ' ' + $Matches[4].Replace('.', ' ') } else { '' })
@@ -145,7 +145,7 @@ if (!$PortableOnly -and (-not (Test-Path $iscc) -or -not (Test-Path (Join-Path $
 
 $profile = if ($Personal) { 'Personal' } else { 'Upstream' }
 $name = if ($Personal) { 'Muninn' } else { 'QuickClip' }
-$installer = if ($Personal) { 'QuickClip.Personal.iss' } else { 'QuickClip.iss' }
+$installer = if ($Personal) { 'Muninn.Personal.iss' } else { 'Muninn.iss' }
 $out = if ($LocalPortableRun) { $localOutput } elseif ($Personal) { Join-Path $root 'publish-personal' } else { Join-Path $root 'publish' }
 if (!$LocalPortableRun -and (Test-Path -LiteralPath $out)) {
     throw "Packaging output already exists: $out. Move it before rebuilding."
@@ -162,20 +162,25 @@ if ($Personal) {
 Write-Host "Building $name $version ($display)..."
 $restore = @()
 if ($local) {
-    & $dotnet restore $csproj -r win-x64 --source $env:NUGET_PACKAGES "-p:QuickClipProfile=$profile" "-p:Version=$version" -p:SelfContained=true
+    & $dotnet restore $csproj -r win-x64 --source $env:NUGET_PACKAGES "-p:MuninnProfile=$profile" "-p:Version=$version" -p:SelfContained=true
     if ($LASTEXITCODE -ne 0) { throw 'Pinned offline app restore failed.' }
     $restore = @('--no-restore')
 }
-& $dotnet publish $csproj -c Release -r win-x64 --self-contained true -o $app @restore "-p:QuickClipProfile=$profile" "-p:Version=$version" -p:RequireCaptureEngine=true -p:DebugType=none -nologo -v q
+& $dotnet publish $csproj -c Release -r win-x64 --self-contained true -o $app @restore "-p:MuninnProfile=$profile" "-p:Version=$version" -p:RequireCaptureEngine=true -p:DebugType=none -nologo -v q
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
-foreach ($required in ($name + '.exe'), 'QuickClipCapture.dll', 'libmpv-2.dll', 'ffmpeg\ffmpeg.exe') {
+foreach ($required in ($name + '.exe'), 'MuninnCapture.dll', 'libmpv-2.dll', 'ffmpeg\ffmpeg.exe') {
     if (-not (Test-Path (Join-Path $app $required))) { throw "The build is missing $required." }
 }
 
 if ($Personal) {
+    # Omit SDK reference docs and linker inputs before creating the install manifest.
+    foreach ($extra in 'onnxruntime.lib','onnxruntime_providers_shared.lib','Microsoft.Web.WebView2.Core.xml','Microsoft.Web.WebView2.WinForms.xml','Microsoft.Web.WebView2.Wpf.xml') {
+        $path = Join-Path $app $extra
+        if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -ErrorAction Stop }
+    }
     $obs = Join-Path $app 'obs-trial'
     & (Join-Path $PSScriptRoot 'stage-obs-runtime.ps1') -Source $ObsRuntimeSource -Destination (Join-Path $obs 'runtime')
-    $obsProject = Join-Path $root 'src\QuickClip.ObsHost\QuickClip.ObsHost.csproj'
+    $obsProject = Join-Path $root 'src\Muninn.ObsHost\Muninn.ObsHost.csproj'
     $obsHost = Join-Path $obs 'host'
     if ($local) {
         & $dotnet restore $obsProject -r win-x64 --source $env:NUGET_PACKAGES -p:SelfContained=true
@@ -186,7 +191,7 @@ if ($Personal) {
     & (Join-Path $obsHost 'Muninn.ObsHost.exe') --bundled-obs-preflight
     if ($LASTEXITCODE -ne 0) { throw 'Bundled OBS host rejected the staged payload.' }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'obs-runtime-33.0.3.json') -Destination $obs
-    Copy-Item -LiteralPath (Join-Path $root 'docs\obs-bundled-runtime.md') -Destination $obs
+    Copy-Item -LiteralPath (Join-Path $root 'licenses\obs-bundled-runtime.md') -Destination $obs
     Copy-Item -LiteralPath (Join-Path $root 'licenses\OBS-33.0.3-COPYING.txt') -Destination $obs
 }
 
@@ -201,10 +206,10 @@ if ($Personal -and $PortableOnly) {
         '"%~dp0Muninn.exe" --native-ui'
     ) | Set-Content -LiteralPath (Join-Path $app 'Launch-Muninn-Portable.cmd') -Encoding ASCII
     @(
-        'Muninn portable test package',
+        'Muninn portable edition',
         'Extract the entire archive into a writable folder, then run Launch-Muninn-Portable.cmd.',
         'The launcher keeps settings, cache and recordings in the Data folder beside the application.',
-        'Do not launch Muninn.exe directly for an isolated portable test.',
+        'Do not launch Muninn.exe directly to use portable storage.',
         'No installer or automatic migration is included. Do not overwrite an installed copy.'
     ) | Set-Content -LiteralPath (Join-Path $app 'PORTABLE-README.txt') -Encoding UTF8
 }

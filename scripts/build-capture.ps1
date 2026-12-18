@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Builds the native recording engine (QuickClipCapture.dll) into src\QuickClip.Capture\bin.
+    Builds the native recording engine (MuninnCapture.dll) into src\Muninn.Capture\bin.
 
 .DESCRIPTION
     Needs Visual Studio's C++ tools and the FFmpeg headers from scripts\get-deps.ps1 (deps\ffmpeg-dev).
@@ -9,13 +9,13 @@
 param([switch]$ReplayStopFixture)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$src = Join-Path $root 'src\QuickClip.Capture'
+$src = Join-Path $root 'src\Muninn.Capture'
 $out = Join-Path $src 'bin'
-$binary = 'QuickClipCapture'
+$binary = 'MuninnCapture'
 $fixtureFlags = ''
 if ($ReplayStopFixture) {
     # Never place fixture objects, exports or DLLs in the application build or native cache.
-    $out = Join-Path $root 'tests\QuickClip.Tests\obj\ReplayStopFixture'
+    $out = Join-Path $root 'tests\Muninn.Tests\obj\ReplayStopFixture'
     $binary = 'ReplayStopFixture'
     $fixtureFlags = '/DQC_REPLAY_STOP_FIXTURE '
 }

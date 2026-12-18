@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Muninn/Muninn.csproj" />
+    <Project Path="src/Muninn.ObsHost/Muninn.ObsHost.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Muninn.Tests/Muninn.Tests.csproj" />
+  </Folder>
+</Solution>

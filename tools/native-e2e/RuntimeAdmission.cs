@@ -220,7 +220,7 @@ internal sealed class RuntimeAdmission : IDisposable
         using var doc=JsonDocument.Parse(File.ReadAllText(manifest));
         var m=doc.RootElement;
         Check.That(m.GetProperty("head").GetString()==r.Head,"Peer source drift");
-        foreach(var name in new[]{"Muninn.exe","Muninn.dll","QuickClipCapture.dll"})Check.That(m.GetProperty("files").EnumerateArray()
+        foreach(var name in new[]{"Muninn.exe","Muninn.dll","MuninnCapture.dll"})Check.That(m.GetProperty("files").EnumerateArray()
             .Single(x=>x.GetProperty("path").GetString()==name).GetProperty("sha256").GetString()==Core10.Sha(CandidatePin.Contained(Path.Combine(package,"bin",name),package)),
             "Peer source/executable drift");
         Core10.VerifyProfile(r.Profile);

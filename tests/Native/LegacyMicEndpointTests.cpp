@@ -1,4 +1,4 @@
-#include "../../src/QuickClip.Capture/Audio.h"
+#include "../../src/Muninn.Capture/Audio.h"
 #include <cassert>
 #include <future>
 #include <iostream>

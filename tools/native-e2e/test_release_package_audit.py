@@ -163,7 +163,7 @@ class ObsDeliveryInventoryTests(unittest.TestCase):
         checkout = Path(__file__).resolve().parents[2]
         manifest = json.loads((checkout / "scripts/obs-runtime-33.0.3.json").read_text(encoding="utf-8-sig"))
         import re
-        source = (checkout / "src/QuickClip.ObsHost/ObsTrialPins.cs").read_text(encoding="utf-8-sig")
+        source = (checkout / "src/Muninn.ObsHost/ObsTrialPins.cs").read_text(encoding="utf-8-sig")
         compiled = re.findall(r'\("([^"]+)", "([A-F0-9]{64})"\)', source)
         actual = [(entry["path"], entry["sha256"]) for entry in manifest["files"]]
         self.assertEqual(manifest["version"], "33.0.3")

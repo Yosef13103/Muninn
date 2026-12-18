@@ -156,7 +156,7 @@ def audit(checkout,log,head):
     data=log.read_bytes()
     raw=data.decode("utf-16" if data.startswith((bytes([255,254]),bytes([254,255]))) else "utf-8-sig",errors="strict")
     # Read immutable Git objects, never the live checkout of another writer.
-    paths=git("ls-tree","-r","--name-only",head,"tests/QuickClip.Tests").splitlines()
+    paths=git("ls-tree","-r","--name-only",head,"tests/Muninn.Tests").splitlines()
     sources=[(Path(p),git("show",head+":"+p)) for p in paths if p.endswith(".cs") and not set(Path(p).parts)&{"obj","bin"}]
     return dict(sourceHead=head,logSha256=pin.sha(log),**classify(raw,sources))
 

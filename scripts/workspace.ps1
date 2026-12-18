@@ -81,7 +81,7 @@ function Prepare-Dependencies {
     Write-Host "Shared pinned dependencies: $link"
 }
 function Native-Key {
-    $native = Join-Path $work 'src\QuickClip.Capture'
+    $native = Join-Path $work 'src\Muninn.Capture'
     $build = Join-Path $work 'scripts\build-capture.ps1'
     $entries = [Collections.Generic.List[string]]::new()
     $entries.Add('quickclip-local-native-cache-v1;x64')
@@ -128,9 +128,9 @@ function Prepare-Native {
     $store = Join-Path $shared 'NativeCache'
     New-Item -ItemType Directory -Path $store -Force | Out-Null
     $entry = Join-Path $store $key
-    $dll = Join-Path $entry 'QuickClipCapture.dll'
+    $dll = Join-Path $entry 'MuninnCapture.dll'
     $hash = Join-Path $entry 'sha256.txt'
-    $output = Join-Path $work 'src\QuickClip.Capture\bin\QuickClipCapture.dll'
+    $output = Join-Path $work 'src\Muninn.Capture\bin\MuninnCapture.dll'
     $lock = [IO.File]::Open((Join-Path $store ($key+'.lock')), 'OpenOrCreate', 'ReadWrite', 'None')
     try {
         if (!$CleanNative -and (Test-Path -LiteralPath $dll) -and (Test-Path -LiteralPath $hash) -and (Hash-File $dll) -ceq (Get-Content -LiteralPath $hash -Raw).Trim()) {
@@ -228,12 +228,12 @@ try {
             else { & (Join-Path $work 'scripts\dev.ps1') }
             return
         }
-        & $sdk restore QuickClip.slnx --source $env:NUGET_PACKAGES
+        & $sdk restore Muninn.slnx --source $env:NUGET_PACKAGES
         if ($LASTEXITCODE -ne 0) { throw 'Restore failed; inspect missing pinned packages.' }
-        & $sdk build QuickClip.slnx -c Release --no-restore "-p:QuickClipProfile=$Profile" -p:RequireCaptureEngine=true
+        & $sdk build Muninn.slnx -c Release --no-restore "-p:MuninnProfile=$Profile" -p:RequireCaptureEngine=true
         if ($LASTEXITCODE -ne 0) { throw 'Strict build failed.' }
         if ($Action -eq 'Test') {
-            $args = @('test','QuickClip.slnx','-c','Release','--no-build','--no-restore',"-p:QuickClipProfile=$Profile",'--blame-hang-timeout','3m')
+            $args = @('test','Muninn.slnx','-c','Release','--no-build','--no-restore',"-p:MuninnProfile=$Profile",'--blame-hang-timeout','3m')
             if (!$Filter -and $Profile -eq 'Upstream') {
                 $Filter = 'FullyQualifiedName~ProfileTests|FullyQualifiedName~RecordingDefaultsTests|FullyQualifiedName~MenuPackageTests|FullyQualifiedName~CaptureEngineTests|FullyQualifiedName~NativeAudioTimelineTests|FullyQualifiedName~UpdaterTests'
             }

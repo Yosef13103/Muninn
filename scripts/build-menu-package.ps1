@@ -3,11 +3,11 @@
     Builds the Windows 11 context menu handler (QuickClipShell.dll) and the sparse package (QuickClip-menu.msix).
 
 .DESCRIPTION
-    Needs Visual Studio's C++ tools and the Windows SDK. Output goes to src\QuickClip.ShellExt\bin.
+    Needs Visual Studio's C++ tools and the Windows SDK. Output goes to src\Muninn.ShellExt\bin.
 #>
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$src = Join-Path $root 'src\QuickClip.ShellExt'
+$src = Join-Path $root 'src\Muninn.ShellExt'
 $out = Join-Path $src 'bin'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 

@@ -5,7 +5,7 @@
 .DESCRIPTION
     Presets: fast | full | qualification | package. Builds on the canonical Workspace.ps1 wrapper (its per-checkout
     lease, pinned SDK/dependencies, isolated profile). Writes report.json + summary.md + per-stage logs to
-    <OutRoot>\<RunId>. Documentation: docs/local-ci.md.
+    <OutRoot>\<RunId>. Documentation: scripts/local-ci.md.
 
     Exit codes: 0 PASS | 1 FAIL | 2 invalid environment/arguments | 3 inputs changed during run (stale)
                 4 INCOMPLETE (a required stage is blocked or lacks evidence) | 75 lock busy | 130 interrupted
@@ -88,7 +88,7 @@ function Get-SourceFingerprint {
     $sorted = [object[]]@($dict.Values)
     $text = ($sorted | ForEach-Object { "$($_.path):$($_.sha256)`n" }) -join ''
     # The campaign overlay fingerprint excludes the CI tooling itself, so it stays comparable with pre-CI baselines.
-    $ci = @('scripts/local-ci.ps1', 'scripts/local-ci-known-baseline.json', 'scripts/test-local-ci.ps1', 'docs/local-ci.md', 'scripts/local-ci-pydeps.ps1', 'scripts/local-ci-python-deps.json', 'scripts/get-python-e2e-deps.ps1', 'scripts/python-e2e-requirements.txt')
+    $ci = @('scripts/local-ci.ps1', 'scripts/local-ci-known-baseline.json', 'scripts/test-local-ci.ps1', 'scripts/local-ci.md', 'scripts/local-ci-pydeps.ps1', 'scripts/local-ci-python-deps.json', 'scripts/get-python-e2e-deps.ps1', 'scripts/python-e2e-requirements.txt')
     $base = ($sorted | Where-Object { $_.path -notin $ci } | ForEach-Object { "$($_.path):$($_.sha256)`n" }) -join ''
     [pscustomobject]@{ head = $head; dirtyCount = $sorted.Count; overlaySha256 = (Hash-Text $text).ToLowerInvariant(); paths = $sorted
         overlaySha256ExcludingCiTooling = (Hash-Text $base).ToLowerInvariant(); dirtyCountExcludingCiTooling = @($sorted | Where-Object { $_.path -notin $ci }).Count }
@@ -318,7 +318,7 @@ switch ($Preset) {
             if (!$lease) { return New-Result 'LOCK_BUSY' 'per-checkout lease busy' }
             try {
                 New-Item -ItemType Directory -Force "$fx\muninn-scratch-ci", "$fx\kill-state" | Out-Null
-                $dll = Join-Path $work 'tests\QuickClip.Tests\bin\Release\net10.0-windows\QuickClip.Tests.dll'
+                $dll = Join-Path $work 'tests\Muninn.Tests\bin\Release\net10.0-windows\Muninn.Tests.dll'
                 $run = Invoke-Logged 'contained-physical-archive' $sdk @('test', $dll, '--no-build', '--filter', 'FullyQualifiedName~Physical_saves_reach_the_gallery_only_after_exact_placement', '--logger', 'console;verbosity=normal') 1500 @{
                     DOTNET_ROOT = Split-Path -Parent $sdk; DOTNET_CLI_HOME = "$fx\cli"; TEMP = "$fx\tmp"; TMP = "$fx\tmp"; NUGET_PACKAGES = Join-Path $root '4. Shared\NuGet'
                     DOTNET_CLI_TELEMETRY_OPTOUT = '1'; MSBUILDDISABLENODEREUSE = '1'; DOTNET_CLI_USE_MSBUILD_SERVER = '0'; QUICKCLIP_PERSONAL_DATA_DIR = "$fx\profile"; MUNINN_DATA_DIR = ''
@@ -367,9 +367,9 @@ try {
     $envD = Get-EnvDigest   # inherited environment, taken before this script sets per-run DOTNET_* values below
     $fp = Get-SourceFingerprint
     $dllPins = { [ordered]@{
-        'Muninn.dll' = Try-Hash (Join-Path $work 'src\QuickClip\bin\Release\net10.0-windows\Muninn.dll')
-        'QuickClip.Tests.dll' = Try-Hash (Join-Path $work 'tests\QuickClip.Tests\bin\Release\net10.0-windows\QuickClip.Tests.dll')
-        'QuickClipCapture.dll' = Try-Hash (Join-Path $work 'src\QuickClip.Capture\bin\QuickClipCapture.dll') } }
+        'Muninn.dll' = Try-Hash (Join-Path $work 'src\Muninn\bin\Release\net10.0-windows\Muninn.dll')
+        'Muninn.Tests.dll' = Try-Hash (Join-Path $work 'tests\Muninn.Tests\bin\Release\net10.0-windows\Muninn.Tests.dll')
+        'MuninnCapture.dll' = Try-Hash (Join-Path $work 'src\Muninn.Capture\bin\MuninnCapture.dll') } }
     $report.fingerprint = [ordered]@{ head = $fp.head; dirtyCount = $fp.dirtyCount; overlaySha256 = $fp.overlaySha256; dirtyCountExcludingCiTooling = $fp.dirtyCountExcludingCiTooling; overlaySha256ExcludingCiTooling = $fp.overlaySha256ExcludingCiTooling; paths = $(if ($fp.dirtyCount -le 200) { $fp.paths } else { 'omitted (>200)' }) }
     $sdkVer = (& { $env:DOTNET_ROOT = Split-Path -Parent $sdk; $env:DOTNET_CLI_HOME = "$fx\cli"; $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'; & $sdk --version 2>&1 | Select-Object -First 1 })
     $tools = [ordered]@{ sdk = "$sdkVer"; 'local-ci.ps1' = Hash-File $PSCommandPath; 'workspace.ps1(root)' = Hash-File $wrapper

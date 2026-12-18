@@ -1,6 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
-#include "../../src/QuickClip.Capture/ObsContentSampler.h"
+#include "../../src/Muninn.Capture/ObsContentSampler.h"
 #include <cassert>
 #include <iostream>
 #include <array>

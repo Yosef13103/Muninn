@@ -461,14 +461,14 @@ def verify_owned_window_journey(directory, candidate, strict_log, expected_head)
     # that the raw engine diagnostic is the normal Recorder.SaveClip.
     def git(*args):return subprocess.check_output(["git","-C",str(Path(__file__).resolve().parents[2]),*args],text=True).strip()
     need(git("merge-base",expected_head,hw["head"])==expected_head and
-         git("diff","--name-only",expected_head,hw["head"])=="tests/QuickClip.Tests/CaptureEngineTests.cs",
+         git("diff","--name-only",expected_head,hw["head"])=="tests/Muninn.Tests/CaptureEngineTests.cs",
          "Hardware diagnostic donor differs")
     need(git("merge-base",expected_head,ui["runnerHead"])==expected_head and
          set(git("diff","--name-only",expected_head,ui["runnerHead"]).splitlines())==
          {"tools/native-e2e/AcceptanceScenarios.cs","tools/native-e2e/CapturedClipProbe.cs","tools/native-e2e/SettingsAcceptance.cs"},
          "Editor test-only donor differs")
-    native=next(r for r in manifest["files"] if r["path"]=="QuickClipCapture.dll")
-    need(native["sha256"]==hw["nativeSha256"]==backend.sha(pin.contained(package/"bin/QuickClipCapture.dll",package)),
+    native=next(r for r in manifest["files"] if r["path"]=="MuninnCapture.dll")
+    need(native["sha256"]==hw["nativeSha256"]==backend.sha(pin.contained(package/"bin/MuninnCapture.dll",package)),
          "Native capture binary pin differs")
     source=pin.contained(Path(hw["media"]["file"]),directory/"owned-window-hardware/owned-window-media")
     need(source.name=="owned-window.mp4" and source.stat().st_size==hw["media"]["bytes"],"Hardware original differs")

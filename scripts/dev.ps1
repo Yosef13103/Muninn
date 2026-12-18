@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Build, check and launch an isolated QuickClip Personal development copy.
+    Build, check and launch an isolated Muninn development copy.
 .DESCRIPTION
     Output and the default persistent profile live under the checkout's ignored bin folder.
     -Portable produces a framework-dependent package that requires the .NET 10 Desktop Runtime.
@@ -58,7 +58,7 @@ foreach ($relative in @('deps\libmpv-2.dll', 'deps\ffmpeg\ffmpeg.exe', 'deps\ffm
 }
 
 $devRoot = Join-Path $root 'bin\quickclip-personal'
-$project = Join-Path $root 'src\QuickClip\QuickClip.csproj'
+$project = Join-Path $root 'src\Muninn\Muninn.csproj'
 
 function Get-RunningBuild([string]$directory) {
     $exe = Join-Path $directory 'Muninn.exe'
@@ -67,19 +67,19 @@ function Get-RunningBuild([string]$directory) {
 
 function Build-PersonalOutput([string]$directory) {
     if (Get-RunningBuild $directory) {
-        throw 'Quit this QuickClip Personal build from its tray menu before rebuilding it.'
+        throw 'Quit this Muninn build from its tray menu before rebuilding it.'
     }
-    $buildArgs = @($project, '-c', $Configuration, '-o', $directory, '-p:QuickClipProfile=Personal', '-p:RequireCaptureEngine=true')
+    $buildArgs = @($project, '-c', $Configuration, '-o', $directory, '-p:MuninnProfile=Personal', '-p:RequireCaptureEngine=true')
     if ($Portable) { & $dotnet publish @buildArgs --no-self-contained "-p:BaseOutputPath=$(Join-Path $devRoot 'publish-build')/" }
     else { & $dotnet build @buildArgs }
-    if ($LASTEXITCODE -ne 0) { throw "QuickClip Personal build failed with exit code $LASTEXITCODE." }
+    if ($LASTEXITCODE -ne 0) { throw "Muninn build failed with exit code $LASTEXITCODE." }
 
     foreach ($tool in 'ffmpeg', 'ffprobe') {
         & (Join-Path $directory "ffmpeg\$tool.exe") -version | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Bundled $tool failed to load." }
     }
     & $dotnet (Join-Path $directory 'Muninn.dll') --check-personal-runtime
-    if ($LASTEXITCODE -ne 0) { throw "QuickClip Personal runtime check failed with exit code $LASTEXITCODE." }
+    if ($LASTEXITCODE -ne 0) { throw "Muninn runtime check failed with exit code $LASTEXITCODE." }
     Write-Host "Muninn is ready at $(Join-Path $directory 'Muninn.exe')"
 }
 
@@ -89,7 +89,7 @@ function Build-Personal([string]$directory) {
         $buildLock = [IO.File]::Open((Join-Path $devRoot 'build.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     }
     catch [IO.IOException] {
-        throw 'Another QuickClip launcher is building, or the build lock cannot be opened.'
+        throw 'Another Muninn launcher is building, or the build lock cannot be opened.'
     }
     try { Build-PersonalOutput $directory }
     finally { $buildLock.Dispose() }
@@ -123,14 +123,14 @@ function Watch-Personal {
         $lock = [IO.File]::Open((Join-Path $devRoot 'watch.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     }
     catch [IO.IOException] {
-        throw 'Another QuickClip Auto-Rebuild watcher is already running, or its lock cannot be opened.'
+        throw 'Another Muninn Auto-Rebuild watcher is already running, or its lock cannot be opened.'
     }
 
     try {
         foreach ($slot in $slots) {
             if (Get-RunningBuild $slot) { throw 'Quit the previous Auto-Rebuild app from its tray menu before starting another watcher.' }
         }
-        Write-Host 'Watching QuickClip source files. Ctrl+C stops watching and leaves the app open.'
+        Write-Host 'Watching Muninn source files. Ctrl+C stops watching and leaves the app open.'
         Write-Host 'Restarting the app clears any replay held in memory.'
         $seen = $null
         $current = -1
@@ -162,11 +162,11 @@ function Watch-Personal {
             }
             if ($running -and $running.HasExited) {
                 if (($running.ExitTime.ToUniversalTime() - $launched).TotalSeconds -lt 2) {
-                    Write-Warning 'QuickClip exited during startup. Automatic restart is paused until the next source change.'
+                    Write-Warning 'Muninn exited during startup. Automatic restart is paused until the next source change.'
                     $running = $null
                 }
                 else {
-                    Write-Host 'QuickClip exited. Restarting the last successful build.'
+                    Write-Host 'Muninn exited. Restarting the last successful build.'
                     $running = Start-Personal $slots[$current]
                     $launched = [DateTime]::UtcNow
                 }

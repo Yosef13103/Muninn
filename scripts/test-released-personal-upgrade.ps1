@@ -90,7 +90,7 @@ try {
         '1.3.2' { @{ Size=134988074; Sha256='8bf7aacdbee876d4627297a8dff5fd096654f37e0880201371868c312a980de6' } }
         default { throw 'Unpinned released baseline.' }
     }
-    $releasedUrl = "https://github.com/Yosef13103/QuickClip/releases/download/personal-v$ReleasedVersion/QuickClip-Personal-$ReleasedVersion-setup.exe"
+    $releasedUrl = "https://github.com/Yosef13103/Muninn/releases/download/personal-v$ReleasedVersion/QuickClip-Personal-$ReleasedVersion-setup.exe"
     Invoke-WebRequest -Uri $releasedUrl -OutFile $oldSetup -TimeoutSec 180
     if ((Get-Item -LiteralPath $oldSetup).Length -ne $releasedPin.Size -or
         (Get-FileHash -LiteralPath $oldSetup -Algorithm SHA256).Hash -ine $releasedPin.Sha256) {
@@ -113,7 +113,7 @@ var md = pe.GetMetadataReader();
 foreach (var h in md.ManifestResources)
 {
     var r = md.GetManifestResource(h);
-    if (md.GetString(r.Name) != "QuickClip.PersonalInstall.ps1" || !r.Implementation.IsNil) continue;
+    if (md.GetString(r.Name) != "Muninn.PersonalInstall.ps1" || !r.Implementation.IsNil) continue;
     var section = pe.GetSectionData(pe.PEHeaders.CorHeader!.ResourcesDirectory.RelativeVirtualAddress);
     int offset = checked((int)r.Offset);
     var reader = section.GetReader(offset, section.Length-offset);
@@ -129,7 +129,7 @@ throw new InvalidDataException("Released worker resource missing.");
     $script = Join-Path $stage 'install.ps1'
     $helperProject = Join-Path $scratch 'ExtractWorker.csproj'
     [IO.File]::WriteAllText($helperProject, '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup><Compile Include="ExtractWorker.cs" /></ItemGroup></Project>')
-    dotnet run --project $helperProject -- (Join-Path $destination 'QuickClip.dll') $script
+    dotnet run --project $helperProject -- (Join-Path $destination 'Muninn.dll') $script
     if ($LASTEXITCODE -or !(Test-Path -LiteralPath $script -PathType Leaf)) { throw 'Released worker extraction failed.' }
     Write-Host "Exact released worker SHA256: $((Get-FileHash -LiteralPath $script).Hash)"
     $package = Join-Path $stage ([IO.Path]::GetFileName($CandidateSetup))

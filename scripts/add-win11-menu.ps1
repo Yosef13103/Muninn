@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Optional: puts "Edit with QuickClip" on Windows 11's main right-click menu (instead of only under
-    "Show more options") for an installed QuickClip.
+    "Show more options") for an installed Muninn.
 
 .DESCRIPTION
     Windows 11 only shows app-package entries on its main menu, so this builds a tiny package (a manifest plus
@@ -20,7 +20,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $Upstream) { throw 'Explorer registration is only available for the stock app. Specify -Upstream explicitly.' }
 $root = Split-Path -Parent $PSScriptRoot
-$packageName = 'QuickClip.ContextMenu'
+$packageName = 'Muninn.ContextMenu'
 $publisher = 'CN=QuickClip Local' # must match packaging\AppxManifest.xml
 $exe = Join-Path $InstallDir 'QuickClip.exe'
 if (-not (Test-Path $exe)) { throw "QuickClip isn't installed in $InstallDir (install it with the setup first, or pass -InstallDir)." }
@@ -40,7 +40,7 @@ if ($Remove) {
 }
 
 & (Join-Path $PSScriptRoot 'build-menu-package.ps1')
-$bin = Join-Path $root 'src\QuickClip.ShellExt\bin'
+$bin = Join-Path $root 'src\Muninn.ShellExt\bin'
 $msix = Join-Path $bin 'QuickClip-menu.msix'
 
 # Unregister first so Explorer releases the old handler DLL.

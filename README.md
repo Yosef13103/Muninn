@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="src/QuickClip/Assets/Brand/app-64.png" alt="" width="64" height="64">
+<img src="src/Muninn/Assets/Brand/app-64.png" alt="" width="64" height="64">
 
 # Muninn
 

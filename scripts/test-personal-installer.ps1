@@ -24,7 +24,7 @@ try {
         if (Test-Path $log) { Get-Content $log -Tail 60 }
         throw "Installer failed ($($setup.ExitCode))."
     }
-    foreach ($name in 'Muninn.exe','QuickClipCapture.dll','libmpv-2.dll','ffmpeg\ffmpeg.exe','unins000.exe') {
+    foreach ($name in 'Muninn.exe','MuninnCapture.dll','libmpv-2.dll','ffmpeg\ffmpeg.exe','unins000.exe') {
         if (!(Test-Path -LiteralPath (Join-Path $destination $name) -PathType Leaf)) { throw "Missing $name" }
     }
     $registered = (Get-ItemProperty 'HKCU:\Software\Muninn\Install').Executable

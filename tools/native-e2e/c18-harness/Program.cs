@@ -1,11 +1,11 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
-using QuickClip;
-using QuickClip.Gallery;
-using QuickClip.Library;
-using QuickClip.Media;
-using QuickClip.Recording;
+using Muninn;
+using Muninn.Gallery;
+using Muninn.Library;
+using Muninn.Media;
+using Muninn.Recording;
 
 internal static partial class Program
 {
@@ -105,14 +105,14 @@ internal static partial class Program
         await index.SaveEditDraftAsync(source.Path,source.Stamp,null,old);
         var file=new FileInfo(source.Path);var created=new DateTimeOffset(file.CreationTimeUtc);
         var clip=new ClipItem(file,new ClipDetails(created,"Fixture","Legacy 64"),new ClipHeader(null,created));
-        var library=new QuickClip.Web.LibraryPageService(_=>Task.FromResult(new QuickClip.Web.LibrarySnapshot([clip],1)),()=>1,
-            c=>MediaSource.Capture(c.Path),new QuickClip.Web.SessionMediaRegistry(),()=>[Path.GetDirectoryName(source.Path)!]);
+        var library=new Muninn.Web.LibraryPageService(_=>Task.FromResult(new Muninn.Web.LibrarySnapshot([clip],1)),()=>1,
+            c=>MediaSource.Capture(c.Path),new Muninn.Web.SessionMediaRegistry(),()=>[Path.GetDirectoryName(source.Path)!]);
         string id=(await library.PageAsync(new(0,10,"",true,false),1,default)).Items.Single().Id;
         var jobs=new MediaJobs(new MediaOwnership(),()=>1);
         try
         {
-            var editor=new QuickClip.Web.WebEditorService(library,jobs);
-            var service=new QuickClip.Web.WebEditDraftService(library,editor,
+            var editor=new Muninn.Web.WebEditorService(library,jobs);
+            var service=new Muninn.Web.WebEditDraftService(library,editor,
                 s=>index.ReadEditDraftAsync(s.Path,s.Stamp),(s,p,d,ct)=>index.SaveEditDraftAsync(s.Path,s.Stamp,p,d,ct));
             var opened=await service.ReadAsync(id,default,native:true);var parts=opened.Selection!.NativeParts!;
             Need(parts.Parts.Length==64&&parts.Ranges.SequenceEqual(ranges),"Legacy load truncated parts");
@@ -122,7 +122,7 @@ internal static partial class Program
             var thread=new Thread(()=>{
                 try
                 {
-                    using var view=new QuickClip.NativeUi.NativeEditView(info,initial,null!,id,default);
+                    using var view=new Muninn.NativeUi.NativeEditView(info,initial,null!,id,default);
                     var quick=view.QuickFooter;var advanced=view.AdvancedTimeline;
                     void Arrange(System.Windows.FrameworkElement element){element.Measure(new System.Windows.Size(1200,350));element.Arrange(new System.Windows.Rect(0,0,1200,350));element.UpdateLayout();}
                     Arrange(quick);Arrange(advanced);

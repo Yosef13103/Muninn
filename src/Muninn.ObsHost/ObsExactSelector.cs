@@ -1,0 +1,74 @@
+using System.Runtime.InteropServices;
+using System.Diagnostics;
+using System.Text;
+using Muninn.Recording.Obs;
+
+namespace Muninn.ObsHost;
+
+// Stock game_capture accepts a string selector, not a HWND. Never pass a loose
+// class/executable fallback. Reject colliding window titles, unrepresentable
+// selectors and identity changes instead of permitting a retarget.
+internal sealed class ObsExactSelector
+{
+    private readonly ObsGameTarget _target;
+    private readonly string _title, _class, _exe;
+    private ObsExactSelector(ObsGameTarget target, string title, string cls, string exe)
+        => (_target, _title, _class, _exe) = (target, title, cls, exe);
+
+    internal string Value => EncodeSelector(_title, _class, _exe)!;
+
+    // OBS 32.2.2 window-helpers.c: encode '#' first, then ':'. Identity and
+    // collision checks still use the original, unescaped window title.
+    internal static string? EncodeSelector(string title, string cls, string exe)
+    {
+        string[] parts = [title, cls, exe];
+        if (parts.Any(s => string.IsNullOrEmpty(s) || s.IndexOfAny(['\r', '\n', '\0']) >= 0)) return null;
+        return string.Join(":", parts.Select(s => s.Replace("#", "#22", StringComparison.Ordinal)
+            .Replace(":", "#3A", StringComparison.Ordinal)));
+    }
+
+    internal static ObsExactSelector? TryCreate(ObsGameTarget target)
+    {
+        string title = Title((IntPtr)target.Hwnd);
+        var cls = new StringBuilder(256);
+        if (title.Length == 0 || GetClassNameW((IntPtr)target.Hwnd,cls,cls.Capacity) <= 0) return null;
+        string exe;
+        try { using var p = Process.GetProcessById((int)target.Pid); exe = Path.GetFileName(p.MainModule?.FileName) ?? ""; }
+        catch { return null; }
+        if (EncodeSelector(title, cls.ToString(), exe) is null) return null;
+        var result = new ObsExactSelector(target,title,cls.ToString(),exe);
+        return result.IsCurrent() ? result : null;
+    }
+
+    internal bool IsCurrent()
+    {
+        if (ObsTargetAdmission.Evaluate(_target,Win32TargetProbe.Instance,(uint)Environment.ProcessId) != TargetVerdict.Admitted) return false;
+        if (!string.Equals(Title((IntPtr)_target.Hwnd),_title,StringComparison.OrdinalIgnoreCase)) return false;
+        var cls = new StringBuilder(256);
+        if (GetClassNameW((IntPtr)_target.Hwnd,cls,cls.Capacity)<=0 ||
+            !string.Equals(cls.ToString(),_class,StringComparison.OrdinalIgnoreCase)) return false;
+        bool collision=false, found=false;
+        bool enumerated=EnumWindows((hwnd, _) =>
+        {
+            if (hwnd==(IntPtr)_target.Hwnd) found=true;
+            else if (string.Equals(Title(hwnd),_title,StringComparison.OrdinalIgnoreCase)) collision=true;
+            return !collision;
+        },IntPtr.Zero);
+        return enumerated && found && !collision &&
+            ObsTargetAdmission.Evaluate(_target,Win32TargetProbe.Instance,(uint)Environment.ProcessId)==TargetVerdict.Admitted;
+    }
+
+    private static string Title(IntPtr hwnd)
+    {
+        int n=GetWindowTextLengthW(hwnd);
+        if(n<=0||n>2048)return "";
+        var s=new StringBuilder(n+1);
+        return GetWindowTextW(hwnd,s,s.Capacity)>0?s.ToString():"";
+    }
+    private delegate bool EnumProc(IntPtr hwnd,IntPtr data);
+    [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumWindows(EnumProc proc,IntPtr data);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowTextLengthW(IntPtr hwnd);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowTextW(IntPtr hwnd,StringBuilder text,int max);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassNameW(IntPtr hwnd,StringBuilder text,int max);
+}

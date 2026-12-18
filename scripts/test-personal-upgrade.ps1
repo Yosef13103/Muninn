@@ -65,7 +65,7 @@ public static class PackageFixture {
     $owned = if ($Version -eq '1.0.0') { 'old.dll' } else { 'new.dll' }
     Set-Content -LiteralPath (Join-Path $payload $owned) -Value $Version
     Set-Content -LiteralPath (Join-Path $payload 'quickclip-install-files.txt') -Value @('Muninn.exe', $owned)
-    & (Join-Path $repo 'deps\innosetup\ISCC.exe') /Q /DMuninnInstallerAccepted "/DAppVersion=$Version" "/DNumericVersion=$Version.0" "/DDisplayVersion=$Version" "/DSourceDir=$payload" "/DOutputDir=$Out" (Join-Path $repo 'installer\QuickClip.Personal.iss')
+    & (Join-Path $repo 'deps\innosetup\ISCC.exe') /Q /DMuninnInstallerAccepted "/DAppVersion=$Version" "/DNumericVersion=$Version.0" "/DDisplayVersion=$Version" "/DSourceDir=$payload" "/DOutputDir=$Out" (Join-Path $repo 'installer\Muninn.Personal.iss')
     if ($LASTEXITCODE) { throw 'Compiling the disposable setup failed.' }
 }
 
@@ -98,7 +98,7 @@ try {
     $parent = Start-Process -FilePath $exe -PassThru
     Wait-ForFile $env:QC_UPGRADE_STARTED $parent
     $workerScript = Join-Path $work 'install.ps1'
-    Copy-Item -LiteralPath (Join-Path $repo 'src\QuickClip\Updates\PersonalInstall.ps1') -Destination $workerScript
+    Copy-Item -LiteralPath (Join-Path $repo 'src\Muninn\Updates\PersonalInstall.ps1') -Destination $workerScript
     $plan = @{
         Executable = $exe; Package = [IO.Path]::GetFileName($package); Size = (Get-Item -LiteralPath $package).Length
         Sha256 = (Get-FileHash -LiteralPath $package).Hash; CurrentVersion = '1.0.0'; Version = '1.0.1'

@@ -22,7 +22,7 @@ New-Item -ItemType Directory $e|Out-Null
 $locks=Join-Path $root '4. Shared\Locks'
 $admit=$null;$runtime=$null;$checkout=$null
 function Assert-NoCompetingWork {
-    $busy=@(Get-Process -Name Muninn,QuickClip,QuickClip.ObsHost,Muninn.ObsHost,testhost,ffmpeg,dotnet,MSBuild,VBCSCompiler,cl,link,ninja,cmake -ErrorAction SilentlyContinue)
+    $busy=@(Get-Process -Name Muninn,QuickClip,Muninn.ObsHost,Muninn.ObsHost,testhost,ffmpeg,dotnet,MSBuild,VBCSCompiler,cl,link,ninja,cmake -ErrorAction SilentlyContinue)
     if($busy.Count){$busy|Select-Object Id,ProcessName|ConvertTo-Json|Set-Content "$e\busy.json" -Encoding UTF8;throw 'Competing application/build/test/media process; no capture admitted'}
 }
 try {
@@ -42,8 +42,8 @@ try {
     & powershell.exe -NoProfile -NonInteractive -File (Join-Path $w 'scripts\workspace.ps1') -Action Build -Checkout (Split-Path $w -Leaf) -WorkspaceRoot $root -Profile Personal *> "$e\build.log"
     $code=$LASTEXITCODE;$ErrorActionPreference='Stop';$code|Set-Content "$e\build-exit.txt"
     if($code){throw 'Build failed'}
-    $test=Join-Path $w 'tests\QuickClip.Tests\bin\Release\net10.0-windows\QuickClip.Tests.dll'
-    $native=Join-Path (Split-Path $test) 'QuickClipCapture.dll'
+    $test=Join-Path $w 'tests\Muninn.Tests\bin\Release\net10.0-windows\Muninn.Tests.dll'
+    $native=Join-Path (Split-Path $test) 'MuninnCapture.dll'
     $ff=Join-Path (Split-Path $test) 'ffmpeg\ffmpeg.exe';$probe=Join-Path (Split-Path $test) 'ffmpeg\ffprobe.exe'
     $hash=(Get-FileHash $native).Hash
     if($hash -ne $ExpectedNativeSha256){throw 'Native artifact differs from approved baseline'}
@@ -60,7 +60,7 @@ try {
     # Another cooperating job winning this gap causes a fail-closed test failure.
     $runtime.Dispose();$runtime=$null
     $ErrorActionPreference='Continue'
-    & $sdk test $test --filter 'FullyQualifiedName=QuickClip.Tests.OwnedCapturePerformanceTests.Owned_wgc_hevc_nvenc_bounded_resource_and_pacing' --logger 'console;verbosity=detailed' --logger 'trx;LogFileName=capture-perf.trx' --results-directory $e --blame-hang-timeout 4m *> "$e\capture-test.log"
+    & $sdk test $test --filter 'FullyQualifiedName=Muninn.Tests.OwnedCapturePerformanceTests.Owned_wgc_hevc_nvenc_bounded_resource_and_pacing' --logger 'console;verbosity=detailed' --logger 'trx;LogFileName=capture-perf.trx' --results-directory $e --blame-hang-timeout 4m *> "$e\capture-test.log"
     $code=$LASTEXITCODE;$ErrorActionPreference='Stop';$code|Set-Content "$e\capture-exit.txt"
     if($code){throw 'Capture test failed; preserve evidence'}
     if(!(Test-Path "$data\capture-resources.jsonl") -or !(Test-Path "$data\capture-ffprobe.json")){throw 'Missing measurement; test did not execute'}

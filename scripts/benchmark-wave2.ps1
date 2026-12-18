@@ -1,4 +1,4 @@
-# PowerShell 7. See docs/wave2-performance-protocol.md.
+# PowerShell 7. See scripts/benchmark-protocol.md.
 param(
  [Parameter(Mandatory)][ValidateSet('Prepare','Run','Report')][string]$Mode,
  [Parameter(Mandatory)][ValidatePattern('^[\w-]{1,32}$')][string]$Study,
@@ -52,8 +52,8 @@ if ($Mode -eq 'Prepare') {
         Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
     if (!$sdk -or !(& $sdk --list-sdks | Where-Object { $_ -match '^10\.' })) { throw 'Install or provision the x64 .NET 10 SDK.' }
     $packages=@(
-        @{Name='Original'; Sha='e9bccdc6ee38f1b7c29b7ee7ea8b260babcc2a3f'; Hash='ab9e8ed8d0a055490b22c8ba2883989c616900362b940e6c8b5303ef6e58e701'; Url='https://github.com/swiiftex/QuickClip/releases/download/v0.7.1/QuickClip-0.7.1-win-x64.zip'},
-        @{Name='Personal'; Sha='6de4ad684f4268b685c630d639977c439bf557ed'; Hash='af5b3dad346fee74e02490756536e016aaf9b27f20f072da3acb628993b08cf5'; Url='https://github.com/Yosef13103/QuickClip/releases/download/personal-v1.1.0/QuickClip-Personal-1.1.0-win-x64.zip'}
+        @{Name='Original'; Sha='e9bccdc6ee38f1b7c29b7ee7ea8b260babcc2a3f'; Hash='ab9e8ed8d0a055490b22c8ba2883989c616900362b940e6c8b5303ef6e58e701'; Url='https://github.com/swiiftex/Muninn/releases/download/v0.7.1/QuickClip-0.7.1-win-x64.zip'},
+        @{Name='Personal'; Sha='6de4ad684f4268b685c630d639977c439bf557ed'; Hash='af5b3dad346fee74e02490756536e016aaf9b27f20f072da3acb628993b08cf5'; Url='https://github.com/Yosef13103/Muninn/releases/download/personal-v1.1.0/QuickClip-Personal-1.1.0-win-x64.zip'}
     )
     foreach ($package in $packages) {
         $zip=Join-Path $root "$($package.Name).zip"
@@ -72,8 +72,8 @@ if ($Mode -eq 'Prepare') {
     if ((git -C $source rev-parse HEAD) -ne $Candidate -or (git -C $source status --porcelain)) { throw 'Benchmark checkout is not at the clean pin.' }
     $output=Join-Path $root "publish-$([guid]::NewGuid().ToString('N'))"
     & (Join-Path $source 'scripts/get-deps.ps1')
-    & $sdk publish (Join-Path $source 'src/QuickClip/QuickClip.csproj') -c Release -r win-x64 --self-contained true -o $output -p:QuickClipProfile=Personal -p:RequireCaptureEngine=true
-    if ($LASTEXITCODE -or !(Test-Path -LiteralPath (Join-Path $output 'QuickClipCapture.dll'))) { throw 'Strict candidate packaging failed.' }
+    & $sdk publish (Join-Path $source 'src/Muninn/Muninn.csproj') -c Release -r win-x64 --self-contained true -o $output -p:MuninnProfile=Personal -p:RequireCaptureEngine=true
+    if ($LASTEXITCODE -or !(Test-Path -LiteralPath (Join-Path $output 'MuninnCapture.dll'))) { throw 'Strict candidate packaging failed.' }
     $zip=Join-Path $root 'Candidate.zip'
     Compress-Archive -Path (Join-Path $output '*') -DestinationPath $zip -Force
     $packages+=@{Name='Candidate';Sha=$Candidate;Hash=(Hash $zip)}

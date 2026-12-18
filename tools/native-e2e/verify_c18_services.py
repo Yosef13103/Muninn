@@ -289,7 +289,7 @@ def verify(run,restart_only=False):
     require(not any(e.get("kind") in ("failure","c18_primary_failure") for e in events) and r["physicalInput"] is False and r["capture"] is False,"Service run failed or unsafe")
     files=inventory(package,manifest);runtime=out/"bin"
     require(all(pin.sha(pin.contained(runtime/rel,runtime))==digest for rel,digest in files.items()),"Service package copy drift")
-    require(s["appSha256"]==r["appSha256"]==files[Path("Muninn.dll")] and s["harnessSha256"]==r["harnessSha256"]==pin.sha(runtime/"QuickClip.Tests.dll"),"Service binary identity differs")
+    require(s["appSha256"]==r["appSha256"]==files[Path("Muninn.dll")] and s["harnessSha256"]==r["harnessSha256"]==pin.sha(runtime/"Muninn.Tests.dll"),"Service binary identity differs")
     require(set(s["harnessSources"])=={"Program.cs","ServiceCases.cs","C18.csproj"} and s["build"]==load(out/"build.exit.json") and s["build"]["exit"]==s["build"]["expectedExit"]==0 and pin.sha(out/"build.log")==s["build"]["logSha256"],"Service build evidence differs")
     for name,digest in s["harnessSources"].items():
         require(digest==runner["sourceFiles"]["c18-harness/"+name]==pin.sha(pin.contained(out/"build"/name,out/"build")),"Harness source identity differs")

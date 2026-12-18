@@ -1,8 +1,8 @@
 # Third-party notices
 
-Muninn is licensed under GPL-3.0 (see LICENSE). It incorporates work from [swiiftex/QuickClip](https://github.com/swiiftex/QuickClip) and the independently maintained QuickClip Personal development history. Original copyright, license and attribution notices remain applicable. Components below retain their own licenses. See [store logo notices](docs/store-logo-notices.md). FFmpeg, libmpv, Inno Setup, and other dependencies have separate terms; binary redistribution and corresponding-source obligations require the release audit. Source-only development publication does not approve redistribution of the dependency binaries or voice models.
+Muninn is licensed under GPL-3.0 (see LICENSE). It incorporates work from [swiiftex/QuickClip](https://github.com/swiiftex/QuickClip) and the independently maintained QuickClip Personal development history. Original copyright, license and attribution notices remain applicable. Components below retain their own licenses. See [store logo notices](licenses/store-logo-notices.md). FFmpeg, libmpv, Inno Setup, and other dependencies have separate terms; binary redistribution and corresponding-source obligations require the release audit. Source-only development publication does not approve redistribution of the dependency binaries or voice models.
 
-## Offline voice clipping (`src/QuickClip/Recording/Voice/`)
+## Offline voice clipping (`src/Muninn/Recording/Voice/`)
 
 - **Kairos 1.1.2** (commit `2df7237c`), GPL-2.0-or-later. Phrase matching, segmentation, resampling,
   enrollment and trigger code is copied or adapted from `src/Kairos/Engine/Voice/` and used here under
@@ -22,11 +22,11 @@ Muninn is licensed under GPL-3.0 (see LICENSE). It incorporates work from [swiif
 
 The model files are not part of this repository or of any published package. They are accepted only with
 the exact sizes and SHA-256 hashes pinned in `SpeechModels.cs`. A local build may copy them from an existing
-local folder (`-p:QuickClipVoiceModelsDir`, hash-checked) into `models\voice\` together with
+local folder (`-p:MuninnVoiceModelsDir`, hash-checked) into `models\voice\` together with
 `licenses\Apache-2.0.txt` and `licenses\Silero-VAD-LICENSE.txt`; publishing such a build is refused until the
 openWakeWord license question is settled.
 
-`tests/QuickClip.Tests/VoiceFixtureTests.cs` is adapted from Kairos 1.1.2's voice tests (GPL-2.0-or-later,
+`tests/Muninn.Tests/VoiceFixtureTests.cs` is adapted from Kairos 1.1.2's voice tests (GPL-2.0-or-later,
 used under GPL-3.0). Its opt-in fixtures, Kairos's synthetic Windows text-to-speech WAVs, are not in this
 repository; they are read from a local folder and accepted only with the sizes and SHA-256 hashes pinned there.
 

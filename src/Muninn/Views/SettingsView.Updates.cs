@@ -1,0 +1,45 @@
+using System.Diagnostics;
+using System.Windows;
+using Muninn.Updates;
+
+namespace Muninn.Views;
+
+public partial class SettingsView
+{
+    private async Task<string?> DownloadAndApplyPersonalAsync(ReleaseInfo release, IProgress<double> progress)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+        string package = await Updater.DownloadPersonalAsync(release, progress, timeout.Token);
+        Log.Event(DiagnosticCategory.Updater, "Personal package downloaded and verified");
+        bool setup = Path.GetExtension(package).Equals(".exe", StringComparison.OrdinalIgnoreCase);
+        string? installBlock = PersonalInstaller.AutomaticInstallBlock;
+        string? manualReason = PersonalInstaller.ManualFallbackReason(setup, installBlock,
+            setup && installBlock == null && PersonalInstaller.SupportsHandoff(package, release.Version));
+        if (manualReason != null)
+        {
+            string instructions = setup
+                ? $"Verified installer ready. Quit {AppProfile.Name} before running setup."
+                : $"Verified portable ZIP ready. Quit {AppProfile.Name} and extract it to a new folder.";
+            try { Process.Start(PersonalInstaller.CreatePackageRevealStartInfo(package))?.Dispose(); }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                Log.Essential(DiagnosticCategory.Updater, "Could not reveal verified update package", ex);
+                instructions += " Explorer could not open the package; use the path below.";
+            }
+            return $"{manualReason}\n{instructions}\n{package}";
+        }
+
+        var app = (App)Application.Current;
+        if (app.UpdateShutdownBlock is { } block) return block;
+        if (!ModalDialog.AskConfirmation(Window.GetWindow(this),
+                $"{AppProfile.Name} {release.Version.Display} is verified and ready. Installing will close {AppProfile.Name}, stop any recording, and discard the current unsaved replay buffer. Save any replay you want to keep first.\n\n{AppProfile.Name} will reopen after setup finishes.",
+                $"Install {AppProfile.Name} update", "Install and restart"))
+            return "Installation canceled.";
+
+        UpdateStatusText.Text = "Preparing verified setup…";
+        UpdateProgress.IsIndeterminate = true;
+        using var handoff = await PersonalInstaller.PrepareAsync(release, package, timeout.Token);
+        Log.Event(DiagnosticCategory.Updater, "Verified installer handoff prepared");
+        return await app.QuitForPersonalUpdateAsync(handoff) ? null : $"Installation canceled. {AppProfile.Name} is still open.";
+    }
+}

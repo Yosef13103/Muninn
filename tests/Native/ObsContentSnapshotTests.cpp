@@ -1,4 +1,4 @@
-#include "../../src/QuickClip.Capture/ObsContentSnapshot.h"
+#include "../../src/Muninn.Capture/ObsContentSnapshot.h"
 #include <cassert>
 #include <iostream>
 int main()

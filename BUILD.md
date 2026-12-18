@@ -22,7 +22,7 @@ $sdk = Join-Path $env:DOTNET_ROOT 'dotnet.exe'
 try {
     & .\scripts\get-deps.ps1
     & .\scripts\dev.ps1 -BuildOnly
-    & $sdk test QuickClip.slnx -c Release -p:QuickClipProfile=Personal -p:RequireCaptureEngine=true
+    & $sdk test Muninn.slnx -c Release -p:MuninnProfile=Personal -p:RequireCaptureEngine=true
     if ($LASTEXITCODE) { throw 'Personal tests failed.' }
 }
 finally {
@@ -36,6 +36,6 @@ To launch, run `.\scripts\dev.ps1 -NoDevelopmentDiagnostics` in the same session
 
 ## Managed workspace
 
-Use the workspace root's `Workspace.ps1` and the registered checkout's local CI wrapper. Follow [local workspace isolation and locking](docs/local-workspace.md). The workspace supplies its own SDK, shared dependencies, output directories and exclusive build lock. Keep standalone dependency downloads out of a shared checkout.
+Use the workspace root's `Workspace.ps1` and the registered checkout's local CI wrapper. Follow [local workspace isolation and locking](scripts/local-workspace.md). The workspace supplies its own SDK, shared dependencies, output directories and exclusive build lock. Keep standalone dependency downloads out of a shared checkout.
 
 The solution and build parameters retain historical QuickClip names. Before distribution, review native dependencies, package contents, notices, signatures, update endpoints, migration and real hardware acceptance.

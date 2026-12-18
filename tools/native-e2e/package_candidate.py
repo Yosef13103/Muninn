@@ -27,10 +27,10 @@ def main():
     require(sha(OLD/"manifest.json")=="100285C0D2821AA6DA63C5C81903454C30D4241F8962D54EBC2CA9C74EA2C114","Historical fixture manifest mismatch")
     require(sha(LAUNCHER)=="0FE163E078E374BEC5429837605F53BD3AE2CC887709C54DC1667B10F5569212","Launcher template mismatch")
     old=json.loads((OLD/"manifest.json").read_text(encoding="utf-8-sig"))
-    src=w/"src/QuickClip/bin/Release/net10.0-windows"
+    src=w/"src/Muninn/bin/Release/net10.0-windows"
     bins=inventory(src); seeds=inventory(OLD/"fixtures")
     require(len(bins)==74 and len(seeds)==8,"Unexpected package counts; review changed dependencies")
-    require(bins["Muninn.dll"]["sha256"]==a.app_sha and bins["QuickClipCapture.dll"]["sha256"]==a.capture_sha,"Build output drift")
+    require(bins["Muninn.dll"]["sha256"]==a.app_sha and bins["MuninnCapture.dll"]["sha256"]==a.capture_sha,"Build output drift")
     require({str(Path(x["path"])):x["sha256"] for x in old["fixtures"]}=={k:v["sha256"] for k,v in seeds.items()},"Seed drift")
     out.mkdir(exist_ok=False)
     shutil.copytree(src,out/"bin")

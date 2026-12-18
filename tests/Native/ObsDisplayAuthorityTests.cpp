@@ -1,7 +1,7 @@
 // Standalone, source-free test for the OBS consumer display authority.
 // No display, window or GPU is touched: a scripted probe stands in for
 // MonitorFromWindow / GetMonitorInfoW / EnumDisplayDevicesW and counts calls.
-#include "../../src/QuickClip.Capture/ObsDisplayAuthority.h"
+#include "../../src/Muninn.Capture/ObsDisplayAuthority.h"
 #include <cstdlib>
 #include <iostream>
 #include <map>

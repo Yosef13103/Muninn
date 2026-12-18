@@ -9,7 +9,7 @@ KIND="overlay-qualification"
 SNAPSHOT=ROOT/"5. Data/Snapshots/Retired-Root-Fixtures-20261129"
 SEEDS=(".quickclip-sources/shared-fixture.mkv","Practice Arena/Ultrawide sweep.mp4","Practice-2026-11-27.mp4",
        "Training Lab/Color calibration.mp4","Training Lab/Portrait framing.mp4","Vertical-2026-11-26.mp4","fixture-a.mp4","fixture-b.mp4")
-RELEASE="src/QuickClip/bin/Release/net10.0-windows"
+RELEASE="src/Muninn/bin/Release/net10.0-windows"
 LAUNCHER=r"""param([switch]$VerifyOnly,[switch]$PrepareOnly,[switch]$Qualification)
 $ErrorActionPreference='Stop'
 if(!$VerifyOnly -and !$PrepareOnly){throw 'Use the owned QA runner.'}
@@ -125,9 +125,9 @@ def main():
     release=work/RELEASE
     bins={k:v for k,v in inventory(release).items() if Path(k).parts[0]!="win-x64"}
     excluded=sum(1 for p in (release/"win-x64").rglob("*") if p.is_file()) if (release/"win-x64").exists() else 0
-    require(bins["Muninn.dll"]["sha256"]==sha(work/"src/QuickClip/obj/Release/net10.0-windows/Muninn.dll"),"Release payload is not the latest compiled app")
+    require(bins["Muninn.dll"]["sha256"]==sha(work/"src/Muninn/obj/Release/net10.0-windows/Muninn.dll"),"Release payload is not the latest compiled app")
     native=ROOT/"4. Shared/NativeCache"/key.group(1)
-    require(bins["QuickClipCapture.dll"]["sha256"]==sha(native/"QuickClipCapture.dll")==(native/"sha256.txt").read_text().strip()==sha(work/"src/QuickClip.Capture/bin/QuickClipCapture.dll"),"Native payload differs from the build's cache entry")
+    require(bins["MuninnCapture.dll"]["sha256"]==sha(native/"MuninnCapture.dll")==(native/"sha256.txt").read_text().strip()==sha(work/"src/Muninn.Capture/bin/MuninnCapture.dll"),"Native payload differs from the build's cache entry")
     for need in ("Muninn.exe","ffmpeg\\ffmpeg.exe","ffmpeg\\ffprobe.exe","libmpv-2.dll"):require(need in bins,"Missing payload "+need)
     signature,consensus,snapshot_sha=seed_rows()
     out.mkdir(parents=False)

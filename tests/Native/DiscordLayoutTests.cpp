@@ -1,4 +1,4 @@
-#include "../../src/QuickClip.Capture/DiscordLayout.h"
+#include "../../src/Muninn.Capture/DiscordLayout.h"
 #include <cassert>
 #include <cmath>
 #include <iostream>

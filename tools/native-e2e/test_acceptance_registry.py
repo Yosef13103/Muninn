@@ -9,8 +9,8 @@ import owner_coverage as coverage
 import reconcile_acceptance as reconcile
 
 HERE=Path(__file__).resolve().parent
-TESTS=HERE.parents[1]/"tests/QuickClip.Tests"
-PARTS=HERE.parents[1]/"src/QuickClip/Media/EditorParts.cs"
+TESTS=HERE.parents[1]/"tests/Muninn.Tests"
+PARTS=HERE.parents[1]/"src/Muninn/Media/EditorParts.cs"
 
 def read(path):return path.read_text(encoding="utf-8-sig")
 def test_sources():
@@ -110,7 +110,7 @@ class Skips(unittest.TestCase):
         self.assertTrue(all(v.strip() for v in skips.CONDITIONAL_PASSES.values()))
         self.assertTrue(all(r["disposition"]=="not-evidence" for r in rows))
     def log(self,rows,count=None):
-        lines=["  Skipped QuickClip.Tests."+r["test"]+" [1 ms]" for r in rows]
+        lines=["  Skipped Muninn.Tests."+r["test"]+" [1 ms]" for r in rows]
         n=len(rows) if count is None else count
         return "\n".join(lines+[f"Passed!  - Failed: 0, Passed: 1, Skipped: {n}, Total: {n+1}"])
     def test_every_skip_pending_and_unskipped_gates_stay_visible(self):
@@ -132,14 +132,14 @@ class Parser(unittest.TestCase):
         src=self.source('    [OptInFact("QUICKCLIP_TEST_CAPTURE")]\n    public void A() { }\n\n    [NewGateFact]\n    public void B() { }')
         self.assertEqual(["XTests.A"],[d["test"] for d in skips.gated(src)])
         with self.assertRaisesRegex(ValueError,"Cannot identify skip source"):
-            skips.classify("  Skipped QuickClip.Tests.XTests.B [1 ms]\nPassed! - Failed: 0, Passed: 0, Skipped: 1, Total: 1",src)
+            skips.classify("  Skipped Muninn.Tests.XTests.B [1 ms]\nPassed! - Failed: 0, Passed: 0, Skipped: 1, Total: 1",src)
     def test_nested_helper_does_not_own_the_test(self):
         src=self.source("    private sealed class Rig\n    {\n    }\n\n    [CaptureTheory]\n    [InlineData(1)]\n    public async Task T(int n)\n    {\n    }")
         self.assertEqual([("XTests.T","QUICKCLIP_TEST_CAPTURE")],[(d["test"],d["gate"]) for d in skips.gated(src)])
     def test_unknown_and_static_skips_are_refused(self):
         for attr in ('[OptInFact("QUICKCLIP_TEST_INVENTED")]','[Fact(Skip = "later")]'):
             with self.subTest(attr=attr),self.assertRaisesRegex(ValueError,"Unknown declared skip gates"):
-                skips.classify("  Skipped QuickClip.Tests.XTests.T [1 ms]\nPassed! - Failed: 0, Passed: 0, Skipped: 1, Total: 1",
+                skips.classify("  Skipped Muninn.Tests.XTests.T [1 ms]\nPassed! - Failed: 0, Passed: 0, Skipped: 1, Total: 1",
                                self.source("    "+attr+"\n    public void T() { }"))
     def test_unobserved_unknown_gate_and_inconsistent_summary_fail_closed(self):
         with self.assertRaises(ValueError):
@@ -151,7 +151,7 @@ class Parser(unittest.TestCase):
             with self.subTest(raw=raw),self.assertRaises(ValueError):skips.classify(raw,[])
     def test_duplicate_skip_display_is_not_coverage(self):
         src=self.source('    [OptInFact("QUICKCLIP_TEST_CAPTURE")]\n    public void T() { }')
-        raw="  Skipped QuickClip.Tests.XTests.T [1 ms]\n"*2+"Passed! - Failed: 0, Passed: 0, Skipped: 2, Total: 2"
+        raw="  Skipped Muninn.Tests.XTests.T [1 ms]\n"*2+"Passed! - Failed: 0, Passed: 0, Skipped: 2, Total: 2"
         with self.assertRaises(ValueError):skips.classify(raw,src)
     def test_silent_return_reported_but_helper_is_not(self):
         guard='    {\n        if (Environment.GetEnvironmentVariable("X") != "1") return;\n    }\n'
@@ -195,7 +195,7 @@ class SourceInventory(unittest.TestCase):
         p=Path("NativeEditView.cs")
         self.assertEqual(["QuickAspect"],reconcile.source_ids(p,'Auto(a,"QuickAspect","Aspect");Auto(b,"QuickAspect:"+a.Key,"Item");'))
     def test_real_clip_details_helper_ids(self):
-        p=HERE.parents[1]/"src/QuickClip/NativeUi/NativeWindow.ClipDetails.cs"
+        p=HERE.parents[1]/"src/Muninn/NativeUi/NativeWindow.ClipDetails.cs"
         ids={i for line in read(p).splitlines() for i in reconcile.source_ids(p,line)}
         self.assertLessEqual({"AnnotationTitle","AnnotationGame","AnnotationTags","AnnotationFavorite","RemoveBookmark","AddBookmark","SaveAnnotations","CancelAnnotations"},ids)
         self.assertNotIn("Annotation",ids)

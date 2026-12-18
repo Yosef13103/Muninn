@@ -3,8 +3,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
-using QuickClip;
-using QuickClip.Recording;
+using Muninn;
+using Muninn.Recording;
 
 namespace MuninnE2E;
 

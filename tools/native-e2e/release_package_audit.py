@@ -46,7 +46,7 @@ REQUIRED_COMPONENTS = {
 }
 REQUIRED_FILES = {
     "Muninn.exe": "muninn", "Muninn.dll": "muninn",
-    "QuickClipCapture.dll": "muninn", "libmpv-2.dll": "libmpv",
+    "MuninnCapture.dll": "muninn", "libmpv-2.dll": "libmpv",
     "ffmpeg/ffmpeg.exe": "ffmpeg", "ffmpeg/ffprobe.exe": "ffmpeg",
     "LICENSE": "muninn", "THIRD-PARTY-NOTICES.md": "muninn",
     "quickclip-install-files.txt": "muninn",

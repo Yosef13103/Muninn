@@ -1,7 +1,7 @@
 // Fixture-only concurrent WGC motion control. Never a desktop source.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
-#include "../../src/QuickClip.Capture/ObsContentSampler.h"
+#include "../../src/Muninn.Capture/ObsContentSampler.h"
 #include <dwmapi.h>
 #include <windows.graphics.capture.interop.h>
 #include <windows.graphics.directx.direct3d11.interop.h>

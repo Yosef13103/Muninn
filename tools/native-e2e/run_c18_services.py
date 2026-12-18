@@ -73,7 +73,7 @@ def run(out):
     env.update(DOTNET_ROOT=str(SDK),DOTNET_CLI_HOME=str(temp/"cli"),NUGET_PACKAGES=str(temp/"packages"),TEMP=str(temp),TMP=str(temp),DOTNET_GENERATE_ASPNET_CERTIFICATE="false",DOTNET_CLI_TELEMETRY_OPTOUT="1",DOTNET_SKIP_FIRST_TIME_EXPERIENCE="1",MSBUILDDISABLENODEREUSE="1",QUICKCLIP_DEV_DIAGNOSTICS="0")
     sdk=SDK/"dotnet.exe"
     build_result=launch([sdk,"build",build/"C18.csproj","-c","Release","-warnaserror","-nodeReuse:false",f"-p:PackageBin={runtime}",f"-p:RestoreSources={pin.ROOT/'4. Shared/NuGet'}"],build,env,out/"build.log",0,120)
-    harness=build/"bin/Release/net10.0-windows/QuickClip.Tests.dll"
+    harness=build/"bin/Release/net10.0-windows/Muninn.Tests.dll"
     target=runtime/harness.name;require(not target.exists(),"Harness collides with package")
     shutil.copyfile(harness,target);harness_sha=pin.sha(target)
     app_sha=files[Path("Muninn.dll")]
