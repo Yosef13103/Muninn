@@ -106,7 +106,7 @@ Muninn includes discovery providers for Steam, Epic Games, GOG, Xbox, EA, Riot, 
 
 The 0.0.1 installer is unsigned. [Check the SHA-256 hashes and known issues](docs/releases/v0.0.1.md) before installing.
 
-[Transfer your existing library](https://github.com/Yosef13103/QuickClip/releases/tag/personal-v1.3.3) through the previous recorder's 1.3.3 update. It creates a separate portable profile and keeps your media in place. Keep the original files.
+Already using the previous recorder? Its [final 1.3.3 update](https://github.com/Yosef13103/QuickClip/releases/tag/personal-v1.3.3) automatically installs and opens Muninn, transfers settings and the library, and removes the old application once Muninn starts successfully. Existing videos and shared exports stay in place. A recovery copy of the original profile is preserved.
 
 ## Save your first replay
 
