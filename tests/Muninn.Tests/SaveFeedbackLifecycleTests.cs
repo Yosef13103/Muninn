@@ -824,6 +824,6 @@ public sealed class SaveFeedbackLifecycleTests(MediaFixture media, ITestOutputHe
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "Muninn.slnx"))) dir = dir.Parent;
         Assert.NotNull(dir);
-        return File.ReadAllText(Path.Combine([dir.FullName, "src", "QuickClip", .. parts])).Replace("\r\n", "\n");
+        return File.ReadAllText(Path.Combine([dir.FullName, "src", "Muninn", .. parts])).Replace("\r\n", "\n");
     }
 }

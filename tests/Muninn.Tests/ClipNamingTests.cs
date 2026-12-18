@@ -41,7 +41,7 @@ public sealed class ClipNamingTests
         finally { Directory.Delete(dir, true); }
 
         var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root != null && !Directory.Exists(Path.Combine(root.FullName, "src", "QuickClip"))) root = root.Parent;
+        while (root != null && !Directory.Exists(Path.Combine(root.FullName, "src", "Muninn"))) root = root.Parent;
         string recorder = File.ReadAllText(Path.Combine(root!.FullName, "src", "Muninn", "Recording", "Recorder.cs"));
         Assert.Contains("SaveStem(s.ClipFilenameTemplate, folder, requestedAt)", recorder);
         Assert.DoesNotContain("ClipNaming.Stem(s.ClipFilenameTemplate, folder, capture", recorder);
