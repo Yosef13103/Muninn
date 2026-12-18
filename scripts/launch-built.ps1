@@ -18,7 +18,7 @@ foreach ($name in $vars) { $previous[$name] = [Environment]::GetEnvironmentVaria
 try {
     if (!(Test-Path -LiteralPath $exe -PathType Leaf))
     {
-        throw 'No compiled Development app found. Use the regular QuickClip - Development shortcut once to build it.'
+        throw 'No compiled Development app found. Build an isolated Muninn development copy first.'
     }
     $env:QUICKCLIP_PERSONAL_DATA_DIR = $dataDirectory
     # An inherited MUNINN_DATA_DIR outranks the variable above and would escape the Development profile.
@@ -30,7 +30,7 @@ try {
 }
 catch {
     Add-Type -AssemblyName PresentationFramework
-    [System.Windows.MessageBox]::Show($_.Exception.Message, 'QuickClip Development - Fast Launch',
+    [System.Windows.MessageBox]::Show($_.Exception.Message, 'Muninn Development',
         [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Error) | Out-Null
     exit 1
 }

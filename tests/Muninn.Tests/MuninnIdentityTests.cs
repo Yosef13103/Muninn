@@ -10,10 +10,10 @@ namespace Muninn.Tests;
 public class MuninnIdentityTests
 {
     [Fact]
-    public void AssemblyNameFollowsTheProfileAndNamespaceIsUnchanged()
+    public void AssemblyNameFollowsTheProfileAndUsesMuninnNamespace()
     {
         Assert.Equal(AppProfile.Name, typeof(AppProfile).Assembly.GetName().Name);
-        Assert.Equal("QuickClip", typeof(AppProfile).Namespace);
+        Assert.Equal("Muninn", typeof(AppProfile).Namespace);
     }
 
     [Fact]
@@ -74,6 +74,8 @@ public class MuninnIdentityTests
         Assert.Contains("#ifndef MuninnInstallerAccepted", installer);
         Assert.Contains("AppId={{6E0B7C3A-52D8-4B1F-9A64-C3F18D2E75B9}", installer);
         Assert.Contains("AppName=Muninn", installer);
+        Assert.Contains(@"Name: ""{userdesktop}\Muninn""; Filename: ""{app}\Muninn.exe""; Tasks: desktopicon", installer);
+        Assert.Contains(@"Name: ""desktopicon"";", installer);
         Assert.Contains(@"DefaultDirName={localappdata}\Programs\Muninn", installer);
         Assert.Contains("OutputBaseFilename=Muninn-{#AppVersion}-setup", installer);
         Assert.Contains(@"SetupMutex=Local\Muninn.Setup", installer);
@@ -110,7 +112,7 @@ public class MuninnIdentityTests
     {
         string script = RepositoryText("scripts", "package.ps1");
 
-        Assert.Contains("$name = if ($Personal) { 'Muninn' } else { 'QuickClip' }", script);
+        Assert.Contains("$name = 'Muninn'", script);
         // The project declares one Version per profile, so an unfiltered //Version query would return both.
         Assert.Contains("//Version[contains(@Condition,", script);
         Assert.DoesNotContain("MuninnInstallerAccepted", script);
@@ -181,6 +183,6 @@ public class MuninnIdentityTests
         Assert.Equal(new Version(0, 0, 1, 0), assembly.GetName().Version);
         // The Personal assembly is Muninn; the source namespace stays Muninn.
         Assert.Equal("Muninn", assembly.GetName().Name);
-        Assert.Equal("QuickClip", typeof(AppProfile).Namespace);
+        Assert.Equal("Muninn", typeof(AppProfile).Namespace);
     }
 }

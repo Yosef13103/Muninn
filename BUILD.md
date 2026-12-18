@@ -33,9 +33,3 @@ finally {
 The default startup test uses an in-memory store. The Windows adapter test writes a disposable HKCU key and requires explicit opt-in with `QUICKCLIP_TEST_STARTUP_REGISTRY=1` in an isolated environment authorized for registry changes. Hardware and interactive checks require separate qualification.
 
 To launch, run `.\scripts\dev.ps1 -NoDevelopmentDiagnostics` in the same session. It builds and starts `bin\quickclip-personal\dev\Muninn.exe` with a persistent development profile under `bin\quickclip-personal\profile\Muninn`. Launching the executable directly without the profile variables selects the normal user profile. Close that development instance before rebuilding.
-
-## Managed workspace
-
-Use the workspace root's `Workspace.ps1` and the registered checkout's local CI wrapper. Follow [local workspace isolation and locking](scripts/local-workspace.md). The workspace supplies its own SDK, shared dependencies, output directories and exclusive build lock. Keep standalone dependency downloads out of a shared checkout.
-
-Before distribution, review native dependencies, package contents, notices, signatures, update endpoints, migration and real hardware acceptance.

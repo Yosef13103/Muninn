@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-    Builds an installer and portable zip for the explicitly selected profile: QuickClip into .\publish
-    (-Upstream) or Muninn into .\publish-personal (-Personal). The profile's version comes from
+    Builds Muninn packages with -Personal.
+    The version comes from
     src\Muninn\Muninn.csproj. The Muninn installer step is currently blocked in
     installer\Muninn.Personal.iss, so local -Personal requires -PortableOnly until the identity gate is resolved.
 
@@ -144,7 +144,7 @@ if (!$PortableOnly -and (-not (Test-Path $iscc) -or -not (Test-Path (Join-Path $
 }
 
 $profile = if ($Personal) { 'Personal' } else { 'Upstream' }
-$name = if ($Personal) { 'Muninn' } else { 'QuickClip' }
+$name = 'Muninn'
 $installer = 'Muninn.Personal.iss'
 $out = if ($LocalPortableRun) { $localOutput } elseif ($Personal) { Join-Path $root 'publish-personal' } else { Join-Path $root 'publish' }
 if (!$LocalPortableRun -and (Test-Path -LiteralPath $out)) {
