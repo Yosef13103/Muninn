@@ -348,6 +348,41 @@ public sealed class PersonalUpdaterTests : IDisposable
     }
 
     [Fact]
+    public async Task Legacy_payload_requires_exact_path_and_digest_and_retires_only_after_success()
+    {
+        if (!AppProfile.IsPersonal) return;
+        await RunWorkerFixtureAsync("""
+            $root = Join-Path $Scratch 'install'
+            $backup = Join-Path $Scratch 'backup'
+            $pending = Join-Path $Scratch 'pending'
+            $null = [IO.Directory]::CreateDirectory($root)
+            [IO.File]::Copy($Application, (Join-Path $root 'Muninn.exe'))
+            [IO.File]::WriteAllText((Join-Path $root 'unins000.exe'), 'fixture')
+            [IO.File]::WriteAllLines((Join-Path $root 'quickclip-install-files.txt'), @('Muninn.exe'))
+            $legacy = Join-Path $root 'QuickClipCapture.dll'
+            [IO.File]::WriteAllText($legacy, 'modified')
+            try {
+                $null = Read-OwnedFiles $root
+                throw 'Modified legacy file accepted'
+            } catch {
+                if ($_.Exception.Message -notlike '*outside the installer inventory*') { throw }
+            }
+
+            # Simulate the archived DLL digest without bundling the retired binary.
+            function Get-OwnedFileDigest([string]$Path) {
+                return '331F05FDC197C91F6B16A58AF05E443913FE0037BC615BE441FB4EF74E19624F'
+            }
+            if (Test-LegacyPayload 'other.dll' $legacy) { throw 'Wrong filename accepted' }
+            Invoke-InstallTransaction $root $backup $pending 'test' $Version $Version {
+                if (![IO.File]::Exists($legacy)) { throw 'Removed before setup' }
+            } {}
+            if ([IO.File]::Exists($legacy) -or ![IO.File]::Exists((Join-Path $backup 'QuickClipCapture.dll'))) {
+                throw 'Expected obsolete file only in the rollback backup'
+            }
+            """);
+    }
+
+    [Fact]
     public async Task Worker_rejects_inventory_with_missing_owned_file()
     {
         await RunWorkerFixtureAsync("""
