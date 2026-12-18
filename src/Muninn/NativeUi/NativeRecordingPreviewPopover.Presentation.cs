@@ -192,7 +192,7 @@ internal sealed class ReplayPopoverBody
         if(changing||current is not {} snapshot||!snapshot.ActionEnabled||command==null)return;
         if(snapshot.Action==ReplayPopoverAction.Close){close();return;}
         changing=true;primary.IsEnabled=false;
-        try{if(!await command(snapshot.Action))description.Text="Recording request was not accepted. Review settings and try again.";}
+        try{if(!await command(snapshot.Action))description.Text="Could not change instant replay. Check that settings can be saved, or try again when the recorder is idle.";}
         catch(Exception ex){Log.Failure(DiagnosticCategory.Capture,"Recording popover command rejected",ex);description.Text="Recording request failed. Review settings.";}
         finally{changing=false;primary.IsEnabled=current?.ActionEnabled==true;}
     }

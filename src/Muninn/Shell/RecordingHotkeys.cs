@@ -38,9 +38,6 @@ internal static class RecordingHotkeys
         if (command == RecordingCommand.ToggleCameraVisibility)
             return personal && settings.Camera.ToggleAllowed;
         if (!personal) return true;
-        if (command == RecordingCommand.ToggleMaster && (settings.RequiresLegacyMigrationReview ||
-            !settings.LoadedFromFile && !settings.ReplayOnboardingCompleted))
-            return false;
         // Preserve expected idle feedback while blocking saves from a session still shutting down.
         return command != RecordingCommand.SaveClip || settings.RecordingEnabled || !isRecording;
     }

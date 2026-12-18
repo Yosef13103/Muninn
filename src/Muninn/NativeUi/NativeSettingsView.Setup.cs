@@ -145,7 +145,7 @@ internal sealed partial class NativeSettingsView
         {
             if (offeredOnEntry || !CanAct()) return;
             offeredOnEntry = true;
-            if (ShouldOfferSetup(settings)) Move(Step);
+            // The card is available on entry; only an explicit Start/Resume activates the guide.
         }
 
         internal void Refresh()
@@ -368,7 +368,7 @@ internal sealed partial class NativeSettingsView
             hint.Text = completedNow ? "Never lose a memory. Muninn is the name of Odin's raven, traditionally interpreted as memory." :
                 active ? GuideWords(step).Hint :
                 settings.ReplayOnboardingCompleted ? "Resume reviewing your preferences. Recording remains unchanged." :
-                "Configure recording sources, permissions and feedback before enabling replay.";
+                "Optional: review recording sources, permissions and feedback at your own pace.";
             where.Text = completedNow ? (RecordingHotkeys.Read(settings, RecordingCommand.SaveClip) is { IsEmpty: false } shortcut
                 ? $"Save a moment with {shortcut}. Recording permissions still apply."
                 : "Set a Save clip shortcut in Hotkeys. Recording permissions still apply.") : active ? step switch

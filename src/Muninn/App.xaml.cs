@@ -74,7 +74,7 @@ public partial class App : Application
         bool webPreview = args.Contains(Web.WebPreview.Argument, StringComparer.Ordinal);
         bool nativePreview=args.Contains("--native-preview",StringComparer.Ordinal);
         if(nativePreview){if(webPreview || !NativeUi.NativePreviewGate.Admit()){Shutdown(2);return;} AppSettings.SaveDisabled=true;AppSettings.Current.RecordingEnabled=false;_nativePreview=true;_nativeTest=args.Contains("--native-preview-test");}
-        if(args.Contains("--native-ui",StringComparer.Ordinal)&&!nativePreview&&!webPreview&&!renderTest&&AppProfile.IsPersonal) _nativeProduction=true;
+        if(!nativePreview&&!webPreview&&!renderTest&&AppProfile.IsPersonal) _nativeProduction=true;
         if (webPreview)
         {
             if (!Web.WebPreview.Allowed)
@@ -86,10 +86,6 @@ public partial class App : Application
             AppSettings.Current.RecordingEnabled = false;
             _webPreview = true;
         }
-        // A migrated profile opens the existing native guide on its first
-        // real launch, even when the old installation used tray startup.
-        if (!nativePreview && !webPreview && !renderTest && AppSettings.Current.RequiresLegacyMigrationReview)
-            _nativeProduction = true;
         (AppProfile.IsPersonal ? AppSettings.Current.InterfaceScale ?? new() : new InterfaceScale(100, 100)).Apply(Resources);
         Themes.Attach(this);
         Themes.Apply(this, AppSettings.Current);
@@ -180,7 +176,7 @@ public partial class App : Application
         Host.UpdateRequested += () =>
         {
             ShowMain();
-            _main?.ShowUpdateSettings();
+            if(_nativeProduction)_native?.OpenUpdateSettings();else _main?.ShowUpdateSettings();
         };
         Host.RecordingSettingsRequested += () =>
         {
@@ -261,7 +257,7 @@ public partial class App : Application
     private bool _nativePreview,_nativeTest,_nativeProduction;
     internal bool NativeProduction => !_quitting && _nativeProduction && !_nativePreview && !_webPreview && !AppSettings.SaveDisabled;
     private NativeUi.NativeWindow? _native;
-    private void ShowNativePreview(){if(_quitting)return;if(_native is {} live){live.Show();if(live.WindowState==WindowState.Minimized)live.WindowState=WindowState.Normal;if(!_nativeTest)live.Activate();return;} var window=new NativeUi.NativeWindow();_native=window;if(_nativeProduction){MainWindow=window;if(NativeUi.NativeSettingsView.ShouldOfferSetup(AppSettings.Current))window.Loaded+=(_,_)=>Dispatcher.BeginInvoke(new Action(()=>{if(!_quitting&&window.IsVisible)window.OpenRecordingSettings();}),DispatcherPriority.ApplicationIdle);}window.Closed+=(_,_)=>{if(_native!=window)return;_native=null;if(_nativeProduction){MainWindow=null;if(!_quitting&&!AppSettings.Current.CloseToTray)Quit();}};if(_nativeTest){window.ShowActivated=false;window.ShowInTaskbar=false;window.WindowStartupLocation=WindowStartupLocation.Manual;window.Left=-32000;window.Top=0;window.Loaded+=async(_,_)=>{await window.QualifyAsync();await QuitAsync();};}window.Show();}
+    private void ShowNativePreview(){if(_quitting)return;if(_native is {} live){live.Show();if(live.WindowState==WindowState.Minimized)live.WindowState=WindowState.Normal;if(!_nativeTest)live.Activate();return;} var window=new NativeUi.NativeWindow();_native=window;if(_nativeProduction){MainWindow=window;}window.Closed+=(_,_)=>{if(_native!=window)return;_native=null;if(_nativeProduction){MainWindow=null;if(!_quitting&&!AppSettings.Current.CloseToTray)Quit();}};if(_nativeTest){window.ShowActivated=false;window.ShowInTaskbar=false;window.WindowStartupLocation=WindowStartupLocation.Manual;window.Left=-32000;window.Top=0;window.Loaded+=async(_,_)=>{await window.QualifyAsync();await QuitAsync();};}window.Show();}
     private Web.WebHostWindow? _web;
 
     /// <summary>

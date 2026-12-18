@@ -107,7 +107,7 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.True(settings.CheckForUpdates);
             admitted = true;
             Refresh();
-            Assert.Contains("no verified private release feed", status.Text);
+            Assert.Contains("isolated profile", status.Text);
             Assert.False(manual.IsEnabled);
             Click(panel, "CheckForUpdatesNow");
             Assert.Equal(0, checks);
