@@ -12,7 +12,7 @@ using Muninn.Recording;
 namespace Muninn.Shell;
 
 /// <summary>One reusable no-activate overlay. It is hidden between save events.</summary>
-internal sealed class ClipNotificationOverlay : IDisposable
+internal sealed partial class ClipNotificationOverlay : IDisposable
 {
     internal const string RecordingGlyphGeometry = "M2,3 H14 V12 H2 Z M5,14 H11 M8,12 V14 M9.5,7.5 A1.5,1.5 0 1 1 6.5,7.5 A1.5,1.5 0 1 1 9.5,7.5";
     internal const string CameraGlyphGeometry = "M8,2 A4,4 0 1 1 8,10 A4,4 0 1 1 8,2 M9,6 A1,1 0 1 1 7,6 A1,1 0 1 1 9,6 M6,10 V13 H10 V10 M4,14 H12";
@@ -350,6 +350,7 @@ internal sealed class ClipNotificationOverlay : IDisposable
 
     internal void Hide()
     {
+        ClearDesktopDisplayPicker();
         _indicatorZOrderTimer?.Stop();
         _indicatorPlacement = null;
         _hud = null;
@@ -378,6 +379,8 @@ internal sealed class ClipNotificationOverlay : IDisposable
 
     private void CloseWindow()
     {
+        _desktopPickerWindow?.Close();
+        _desktopPickerWindow = null;
         _window?.Close();
         _window = null;
     }
@@ -392,7 +395,8 @@ internal sealed class ClipNotificationOverlay : IDisposable
     // Separate status surface: no animation, theme lookup or fallback to another monitor.
     internal void ShowRecordingIndicator(string device, OverlayAnchor anchor, MicrophoneIndicatorState microphone,
         CaptureHealthState recordingHealth = CaptureHealthState.Healthy, string? sourceLabel = null,
-        CameraStatus webcam = CameraStatus.Off, RecordingMode mode = RecordingMode.GameTriggered, double opacity = 1)
+        CameraStatus webcam = CameraStatus.Off, RecordingMode mode = RecordingMode.GameTriggered, double opacity = 1,
+        Func<ContextMenu?>? desktopDisplayMenu = null)
     {
         if (_disposed) return;
         var display = DisplaySource().FirstOrDefault(d => string.Equals(d.Device, device, StringComparison.OrdinalIgnoreCase));
@@ -408,6 +412,7 @@ internal sealed class ClipNotificationOverlay : IDisposable
         var placement = (display.Device, anchor, display.Bounds, workArea, monitorDpi, hasMicrophone, sourceLabel, mode);
         if (IsVisible && _indicatorPlacement == placement)
         {
+            SetDesktopDisplayPicker(mode == RecordingMode.ManualDesktop ? desktopDisplayMenu : null);
             _hud?.SetConfiguredOpacity(opacity);
             UpdateRecordingIndicatorMicrophone(microphone);
             UpdateRecordingIndicatorHealth(recordingHealth);
@@ -460,6 +465,7 @@ internal sealed class ClipNotificationOverlay : IDisposable
             }
             IndicatorFailure = null;
             _indicatorPlacement = placement;
+            SetDesktopDisplayPicker(mode == RecordingMode.ManualDesktop ? desktopDisplayMenu : null);
             // Explorer can raise its taskbar above other topmost windows when clicked.
             // Keep the intended physical corner; do not activate or move the HUD.
             if (_indicatorZOrderTimer == null)

@@ -25,6 +25,8 @@ internal sealed class RecordingIndicator : IDisposable
     internal static bool IsEnabled(AppSettings settings) =>
         settings.ShowGameRecordingIndicator && settings.AllowRecordingIconsInCapture;
 
+    internal Func<ReadyCapture, System.Windows.Controls.ContextMenu?>? OpenDesktopDisplayMenu { get; set; }
+
     internal string Status => _overlay.IndicatorFailure ?? (_overlay.IsVisible
         ? "Visible on the display. The HUD may appear in whole-display footage. " + _healthSignal.Detail
         : "Icons appear during replay recording after you enable them.");
@@ -68,7 +70,9 @@ internal sealed class RecordingIndicator : IDisposable
         }
         var microphone = settings.ShowRecordingMicrophoneIndicator ? _signal.State : MicrophoneIndicatorState.Hidden;
         _overlay.ShowRecordingIndicator(state.Device, settings.GameRecordingIndicatorAnchor, microphone, _healthSignal.State, state.SourceLabel,
-            ReadWebcamStatus(), state.Mode, settings.GameRecordingIndicatorOpacity);
+            ReadWebcamStatus(), state.Mode, settings.GameRecordingIndicatorOpacity,
+            state.Mode == RecordingMode.ManualDesktop && OpenDesktopDisplayMenu != null
+                ? () => OpenDesktopDisplayMenu(state) : null);
         if (_overlay.IndicatorFailure is { } failure && failure != _failureReported)
         {
             _failureReported = failure;
