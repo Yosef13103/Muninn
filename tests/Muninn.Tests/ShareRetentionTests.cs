@@ -28,6 +28,51 @@ public sealed class ShareRetentionTests
         Assert.False(ClipSharing.OwnedSharePath(root, Path.ChangeExtension(owned, ".txt"), id));
     }
     [Fact]
+    public void Flat_shares_are_unique_and_cleanup_never_removes_the_folder_or_adopts_other_files()
+    {
+        var temp = Directory.CreateTempSubdirectory("muninn-shares-");
+        try
+        {
+            string folder = temp.CreateSubdirectory("prepared").FullName;
+            string journal = temp.CreateSubdirectory("receipts").FullName;
+            string library = temp.CreateSubdirectory("library").FullName;
+            var settings = new AppSettings { ClipsFolder=library, AdditionalClipSources=[] };
+            Assert.Equal(folder,ClipSharing.ValidateFolder(folder,settings));
+            Assert.Throws<ExportException>(()=>ClipSharing.ValidateFolder(library,settings));
+            Assert.Throws<ExportException>(()=>ClipSharing.ValidateFolder(temp.FullName,settings));
+            string first = ClipSharing.NewOutput(folder,"Scene");
+            string second = ClipSharing.NewOutput(folder,"Scene");
+            Assert.NotEqual(first,second);
+            Assert.Equal(folder,Path.GetDirectoryName(first));
+            File.WriteAllText(first,"tracked");
+            File.WriteAllText(second,"user");
+            File.WriteAllText(Path.Combine(folder,".quickclip-tmp-123.mp4"),"unfinished");
+            var legacy = Directory.CreateDirectory(Path.Combine(folder,"share-"+Guid.NewGuid().ToString("N")));
+            File.WriteAllText(Path.Combine(legacy.FullName,"old.mp4"),"old");
+            var unrelated = Directory.CreateDirectory(Path.Combine(folder,"other"));
+            File.WriteAllText(Path.Combine(unrelated.FullName,"ignored.mp4"),"ignored");
+            var rows = ClipSharing.ListShares(folder,default);
+            Assert.Equal(3,rows.Length);
+            Assert.Contains(rows,row=>row.Path==first);
+            Assert.Contains(rows,row=>row.Path==second);
+            Assert.Contains(rows,row=>Path.GetFileName(row.Path)=="old.mp4");
+            string key = Assert.IsType<string>(ClipSharing.ReceiptKey(folder,first));
+            Assert.False(ClipSharing.OwnedSharePath(folder,second,key));
+            Assert.Null(ClipSharing.ReceiptKey(library,first));
+            var now = DateTimeOffset.UtcNow;
+            File.WriteAllText(Path.Combine(journal,key+".json"),JsonSerializer.Serialize(new
+                { Path=first,Stamp=MediaSource.Capture(first).Stamp,UsedAt=now.AddDays(-2) }));
+            ClipSharing.SweepExpired(library,journal,[],()=>true,now);
+            Assert.True(File.Exists(first));
+            ClipSharing.SweepExpired(folder,journal,[],()=>true,now);
+            Assert.False(File.Exists(first));
+            Assert.True(Directory.Exists(folder));
+            Assert.Equal("user",File.ReadAllText(second));
+        }
+        finally { temp.Delete(recursive:true); }
+    }
+
+    [Fact]
     public void Sweep_removes_only_expired_unchanged_unprotected_owned_files()
     {
         var temp = Directory.CreateTempSubdirectory("quickclip-share-retention-");

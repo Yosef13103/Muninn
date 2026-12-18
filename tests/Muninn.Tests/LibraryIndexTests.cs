@@ -425,8 +425,8 @@ public sealed class LibraryIndexTests : IDisposable
         string link = Path.Combine(Media, "Game", "second-link.mp4");
         ProjectLibrary.LinkOrCopy(finished, link);
         var importedRoot = await index.RegisterRootAsync(Media);
-        var originalRoot = await index.RegisterRootAsync(Path.Combine(Media, "Muninn", "Originals"), MediaCategory.QuickClipOriginal);
-        var exportRoot = await index.RegisterRootAsync(Path.Combine(Media, "Muninn", "Exports"), MediaCategory.Export);
+        var originalRoot = await index.RegisterRootAsync(Path.Combine(Media, "QuickClip", "Originals"), MediaCategory.QuickClipOriginal);
+        var exportRoot = await index.RegisterRootAsync(Path.Combine(Media, "QuickClip", "Exports"), MediaCategory.Export);
         foreach (Guid root in new[] { importedRoot, originalRoot, exportRoot }) await index.ReconcileAsync(root);
 
         var inventory = await index.GetStorageInventoryAsync();

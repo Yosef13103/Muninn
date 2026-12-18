@@ -60,6 +60,9 @@ public sealed class NativeTrashJournalTests
             Assert.False(Assert.Single(journal.Inventory(Allowed,default)).CanRestore);
             await Assert.ThrowsAsync<ExportException>(()=>journal.RestoreAsync(receipt.Id,Allowed,index.RebindTrashRestoreAsync,default));
             Assert.Equal("foreign",File.ReadAllText(path));Assert.Equal("original bytes",File.ReadAllText(receipt.Retained));
+            // NTFS can tunnel the deleted occupant's creation time onto the restored
+            // file. Make both possible timestamps distinct from the source stamp.
+            File.SetCreationTimeUtc(path,new DateTime(source.Stamp.Created,DateTimeKind.Utc).AddMinutes(-20));
             File.Delete(path);
             File.SetCreationTimeUtc(receipt.Retained,new DateTime(source.Stamp.Created,DateTimeKind.Utc).AddMinutes(-10));
             if(interrupted)

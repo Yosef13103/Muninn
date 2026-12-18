@@ -33,6 +33,13 @@ public sealed class NativeRecorderSettingsWave2Tests
     {
         var settings=AppSettings.Parse("{}");
         Assert.True(settings.NativeExportMixAudio);
+        Assert.Equal(AppSettings.ExportReveal,settings.NativeAfterExport);
+        settings.NativeAfterExport=AppSettings.ExportNothing;
+        Assert.Equal(AppSettings.ExportNothing,AppSettings.Parse(settings.ToJson()).NativeAfterExport);
+        settings.ShareFolder=@"D:\Prepared videos";
+        Assert.Equal(settings.ShareFolder,AppSettings.Parse(settings.ToJson()).ShareFolder);
+        settings.ShareFolder=@"C:\";
+        Assert.Null(settings.ShareFolder);
         settings.NativeExportMixAudio=false;
         settings.NativeAfterExport=AppSettings.ExportCopy;
         settings.MergeAudio=true;
