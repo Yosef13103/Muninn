@@ -16,7 +16,7 @@ public partial class NativeWindow
 
     internal void OpenBeginnerSetup()
     {
-        if (LiveRecorderAllowed && AppSettings.Current.CanRunBeginnerSetup && CanNavigateWorkspace("Setup"))
+        if (LiveRecorderAllowed && CanNavigateWorkspace("Setup"))
             _ = ChangeNativeWorkspaceAsync("Setup");
     }
 
@@ -28,7 +28,7 @@ public partial class NativeWindow
     {
         var settings = AppSettings.Current;
         var host = App.Host!;
-        Hotkey shortcut = RecordingHotkeys.Read(settings, RecordingCommand.SaveClip);
+        Hotkey shortcut = host.SuggestBeginnerShortcut();
         bool listening = false;
         CancellationTokenSource? checking = null;
         var panel = new StackPanel { MaxWidth = 600 };
@@ -36,7 +36,7 @@ public partial class NativeWindow
         {
             Child = panel, Padding = new Thickness(24), Margin = new Thickness(16),
             CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1),
-            MaxWidth = 650, HorizontalAlignment = HorizontalAlignment.Stretch,
+            MaxWidth = 650, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top,
         };
         Res(card, Border.BackgroundProperty, "Raised");
         Res(card, Border.BorderBrushProperty, "Line");
@@ -64,10 +64,10 @@ public partial class NativeWindow
             return button;
         }
 
-        var heading = Words("Set up Muninn", 24, "Fg1");
+        var heading = Words("Save your first clip", 24, "Fg1");
         AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level1);
         panel.Children.Add(heading);
-        var intro = Words("Save the last moments of a game with one shortcut.");
+        var intro = Words("Muninn keeps the most recent gameplay ready to save. Press your clip shortcut after something happens. The video goes into the folder you choose.");
         intro.Margin = new Thickness(0, 6, 0, 18);
         panel.Children.Add(intro);
 
@@ -109,23 +109,48 @@ public partial class NativeWindow
         Res(discord, FocusVisualStyleProperty, "SetupFocusRing");
         Auto(discord, "BeginnerSetupDiscord", "Discord clips");
         AutomationProperties.SetHelpText(discord, discordHelp);
-        fields.Children.Add(discord);
         var discordNote = Words(discordHelp, 12);
-        discordNote.Margin = new Thickness(0, 0, 0, 14);
-        fields.Children.Add(discordNote);
+        var discordContent = new StackPanel { Margin = new Thickness(12, 0, 0, 6) };
+        discordContent.Children.Add(discord);
+        discordContent.Children.Add(discordNote);
+        discordContent.Visibility = Visibility.Collapsed;
+        if (settings.RequiresLegacyMigrationReview)
+        {
+            var migrated = Words("Your QuickClip library is here. Setup uses safe recording defaults. Review audio and other capture options in Settings when you need them.");
+            migrated.Margin = new Thickness(0, 2, 0, 10);
+            fields.Children.Add(migrated);
+        }
+        var oneClick = Words("Keep these choices and select Set up Muninn to start with recommended settings.");
+        oneClick.Margin = new Thickness(0, 2, 0, 0);
+        fields.Children.Add(oneClick);
+        fields.Children.Add(Words("To record sound, choose audio devices in More settings.", 12));
 
         var footer = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
         var start = Action("BeginnerSetupSubmit", "Set up Muninn", "Check this PC and turn on replay with the selected settings.", "PrimaryButton");
-        var more = Action("BeginnerSetupMore", "More settings", "Open Settings.", "GhostButton");
+        var more = Action("BeginnerSetupMore", "More settings", "Open Settings to choose audio devices and change recording options.", "GhostButton");
+        var discordOptions = Action("BeginnerSetupDiscordOptions", "Show Discord options", "Change whether the optional Discord window capture choice is shown.", "GhostButton");
+        discordOptions.HorizontalAlignment = HorizontalAlignment.Left;
+        discordOptions.Click += (_, _) =>
+        {
+            bool show = discordContent.Visibility != Visibility.Visible;
+            discordContent.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            string label = show ? "Hide Discord options" : "Show Discord options";
+            discordOptions.Content = label;
+            AutomationProperties.SetName(discordOptions, label);
+        };
+        var optional = new StackPanel();
+        optional.Children.Add(discordOptions);
+        optional.Children.Add(discordContent);
         var cancel = Action("BeginnerSetupCancel", "Cancel", "Cancel the setup check.");
         var recover = Action("BeginnerSetupRecovery", "", "");
         var openFolder = Action("BeginnerSetupOpenFolder", "Open clip folder", "Open the folder where Muninn saves clips.", "PrimaryButton");
+        var openClips = Action("BeginnerSetupOpenClips", "View clips", "Open your clip library.");
         KeyboardNavigation.SetTabIndex(start, 4);
         KeyboardNavigation.SetTabIndex(discord, 3);
         KeyboardNavigation.SetTabIndex(change, 0);
         KeyboardNavigation.SetTabIndex(more, 10);
         start.IsDefault = true;
-        var statusLine = new DockPanel();
+        var statusLine = new DockPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 10, 0, 0) };
         var statusMark = new ContentControl { Margin = new Thickness(0, 1, 8, 0), VerticalAlignment = VerticalAlignment.Top };
         var status = Words("");
         Auto(status, "BeginnerSetupStatus", "Setup status");
@@ -134,7 +159,8 @@ public partial class NativeWindow
         statusLine.Children.Add(status);
         panel.Children.Add(statusLine);
         panel.Children.Add(footer);
-        foreach (var button in new[] { start, cancel, recover, openFolder, more }) footer.Children.Add(button);
+        foreach (var button in new[] { start, cancel, recover, openFolder, openClips, more }) footer.Children.Add(button);
+        panel.Children.Add(optional);
 
         BeginnerSetupResult? outcome = null;
         Action? recoverAction = null;
@@ -142,6 +168,7 @@ public partial class NativeWindow
         {
             if (status.Text == message) return;
             status.Text = message;
+            statusLine.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             AutomationProperties.SetName(status, message);
             statusMark.Content = glyph == null ? null : Glyph(glyph, 14, error ? "Err" : "Fg2");
             statusMark.Visibility = glyph == null ? Visibility.Collapsed : Visibility.Visible;
@@ -165,7 +192,7 @@ public partial class NativeWindow
         void Refresh()
         {
             bool busy = checking != null;
-            bool complete = settings.ReplayOnboardingCompleted;
+            bool complete = !settings.CanRunBeginnerSetup;
             fields.Visibility = complete ? Visibility.Collapsed : Visibility.Visible;
             fields.IsEnabled = !busy;
             start.Visibility = !complete && !busy ? Visibility.Visible : Visibility.Collapsed;
@@ -174,6 +201,9 @@ public partial class NativeWindow
             recover.Visibility = Visibility.Collapsed;
             more.IsEnabled = !busy;
             openFolder.Visibility = Visibility.Collapsed;
+            openClips.Visibility = complete ? Visibility.Visible : Visibility.Collapsed;
+            optional.Visibility = complete ? Visibility.Collapsed : Visibility.Visible;
+            optional.IsEnabled = !busy;
             if (busy)
             {
                 Status("Checking your PC. This usually takes a few seconds.", "clock");
@@ -221,7 +251,8 @@ public partial class NativeWindow
             }
             else
             {
-                string waiting = state.Running ? "Filling the replay buffer." :
+                string waiting = !settings.RecordingEnabled ? "Replay is off. Turn it on in Settings to save clips." :
+                    state.Running ? "Filling the replay buffer." :
                     settings.DiscordCaptureEnabled ? "Open a supported game or join a Discord call to start recording." :
                     "Open a supported game to start recording.";
                 Status(outcome?.Message is { } detail ? $"{waiting} {detail}" : waiting, "clock");
@@ -247,7 +278,7 @@ public partial class NativeWindow
                 {
                     Refresh();
                     if (outcome is { Accepted: false }) recover.Focus();
-                    else if (!settings.ReplayOnboardingCompleted) start.Focus();
+                    else if (settings.CanRunBeginnerSetup) start.Focus();
                 }
             }
         }
@@ -283,6 +314,7 @@ public partial class NativeWindow
         cancel.Click += (_, _) => checking?.Cancel();
         recover.Click += (_, _) => recoverAction?.Invoke();
         more.Click += (_, _) => Navigate("Settings");
+        openClips.Click += (_, _) => Navigate("Clips");
         openFolder.Click += (_, _) =>
         {
             try
@@ -296,7 +328,7 @@ public partial class NativeWindow
         };
 
         var updates = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-        updates.Tick += (_, _) => { if (settings.ReplayOnboardingCompleted) Refresh(); };
+        updates.Tick += (_, _) => { if (!settings.CanRunBeginnerSetup) Refresh(); };
         scroll.Loaded += (_, _) =>
         {
             Refresh();

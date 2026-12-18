@@ -344,7 +344,7 @@ internal sealed partial class NativeSettingsView : UserControl
         RecordingSummary(section, settings);
 
         var saved = Group(section, "Saved clips");
-        const string overlapHelp = "Keep each save separate or combine verified overlaps after its recording session ends. Originals remain available for recovery.";
+        const string overlapHelp = "Keep each save separate or combine verified overlaps after recording ends. Discord clips can combine sooner, once a new save can no longer overlap them. Originals remain available for recovery.";
         var modes = (model.OverlapModes ?? Array.Empty<string>())
             .Distinct(StringComparer.Ordinal)
             .Select(mode => (mode, mode=="CombineAfterRecording"?"After session":Humanize(mode), true))
@@ -811,21 +811,18 @@ internal sealed partial class NativeSettingsView : UserControl
         if (setupGuide != null)
         {
             var group = Group(section, "Help and troubleshooting");
-            if (settings.CanRunBeginnerSetup)
+            var quick = ActionButton("Open first-clip guide", "OpenBeginnerSetup");
+            quick.Click += (_, _) =>
             {
-                var quick = ActionButton("Set up Muninn", "OpenBeginnerSetup");
-                quick.Click += (_, _) =>
-                {
-                    if (Window.GetWindow(this) is NativeWindow owner) owner.OpenBeginnerSetup();
-                };
-                Row(group, "First clip", "Choose your shortcut and clips folder.", quick);
-            }
-            var review = ActionButton("Review guided setup", "ReviewNativeGuidedSetup");
+                if (Window.GetWindow(this) is NativeWindow owner) owner.OpenBeginnerSetup();
+            };
+            Row(group, "First clip", "See how to save a clip and find it again.", quick);
+            var review = ActionButton("Review recording settings", "ReviewNativeGuidedSetup");
             var status = RecordingStatus("NativeSetupReviewStatus");
             var actions = new StackPanel();
             actions.Children.Add(review);
             actions.Children.Add(status);
-            Row(group, "Guided setup", "Revisit your recording preferences.", actions);
+            Row(group, "Recording preferences", "Review capture, audio, and other recording options.", actions);
             canShowSetupReview = () => settings.ReplayOnboardingCompleted && !setupGuide.Active && !setupGuide.ShowingCompletion;
             setupReviewRow = group.Rows[^1].Root;
             review.Click += async (_, _) =>

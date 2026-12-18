@@ -35,6 +35,7 @@ internal sealed record BeginnerSetupPreferences(string Folder, string[] Displays
         Quality.Write(settings);
         settings.GuidedSetupStep = null;
         settings.BeginnerSetupPending = false;
+        settings.LegacyMigrationReview = false;
         settings.ReplayOnboardingCompleted = true;
         settings.RecordingEnabled = true;
     }

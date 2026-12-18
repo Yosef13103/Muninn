@@ -119,6 +119,7 @@ public partial class NativeWindow : Window
     private int favoriteSummaryGeneration;
     private bool gallerySkeletonVisible=true;
     private bool? compactTitleActions;
+    private FrameworkElement? titleActivityStrip;
     private readonly DispatcherTimer toastTimer=new(){Interval=TimeSpan.FromSeconds(4)};
     private readonly Dictionary<(string,int),BitmapImage> images=new();
     private readonly LinkedList<(string,int)> imageLru=new();
@@ -401,7 +402,8 @@ public partial class NativeWindow : Window
         if(captureSave==null)
         {
             var state=new NativeCaptureStatus{CornerRadius=new CornerRadius(15)};Res(state,Border.BackgroundProperty,"Raised");state.Height=30;state.VerticalAlignment=VerticalAlignment.Center;state.Padding=new Thickness(10,0,10,0);state.BorderThickness=new Thickness(1);Res(state,Border.BorderBrushProperty,"Line");var p=H();
-            TitleActions.Children.Add(BuildTitleActivityStrip());
+            titleActivityStrip = BuildTitleActivityStrip();
+            TitleActions.Children.Add(titleActivityStrip);
             capturePill=state;state.ToolTipOpening+=(_,e)=>{if(recordingPreview?.IsOpen==true||activityPopup?.IsOpen==true)e.Handled=true;};captureMark=new Grid{Width=14,Height=14,VerticalAlignment=VerticalAlignment.Center};p.Children.Add(captureMark);
             captureLabel=T("",12,"Fg2");captureLabel.Width=155;Append(p,captureLabel,8);
             captureFill=new ProgressBar{Width=40,Height=4,Maximum=1,Visibility=Visibility.Hidden,Focusable=false,IsHitTestVisible=false,VerticalAlignment=VerticalAlignment.Center};
@@ -417,7 +419,10 @@ public partial class NativeWindow : Window
             UpdateCaptureChrome();
         }
         LayoutActivitySlot(availableWidth??width);
-        if(liveResourceLabel!=null)liveResourceLabel.Visibility=(availableWidth??width)>=1500&&LiveRecorderAllowed?Visibility.Visible:Visibility.Collapsed;
+        bool showTitleTools = page != "Setup";
+        titleActivityStrip!.Visibility = capturePill!.Visibility = captureSave.Visibility =
+            showTitleTools ? Visibility.Visible : Visibility.Collapsed;
+        if(liveResourceLabel!=null)liveResourceLabel.Visibility=showTitleTools&&(availableWidth??width)>=1500&&LiveRecorderAllowed?Visibility.Visible:Visibility.Collapsed;
         if(compactTitleActions==compact)return;
         compactTitleActions=compact;
         captureLabel!.Visibility=saveClipLabel!.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
@@ -590,7 +595,9 @@ public partial class NativeWindow : Window
         var priorViewport=appliedViewport;
         appliedViewport=next;viewportApplications++;
         Log.Event(DiagnosticCategory.Library,"Native viewport apply");width=nextWidth;height=nextHeight;
-        RailColumn.Width=new GridLength(fullscreen!=null?0:width<=950?56:68);
+        Rail.Visibility = page == "Setup" ? Visibility.Collapsed : Visibility.Visible;
+        RailColumn.Width=new GridLength(fullscreen!=null||page=="Setup"?0:width<=950?56:68);
+        BuildTitleActions(width);
         bool sidebarWasVisible=Sidebar.Visibility==Visibility.Visible;
         bool sidebarHadFocus=Sidebar.IsKeyboardFocusWithin;
         SidebarColumn.Width=new GridLength(page=="Clips"&&(width>1100||drawer)?(dense?228:248):0);

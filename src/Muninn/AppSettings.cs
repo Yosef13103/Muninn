@@ -283,7 +283,7 @@ internal sealed class AppSettings
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool BeginnerSetupPending { get; set; }
     internal bool CanRunBeginnerSetup => AppProfile.IsPersonal && !LoadFailed && !ReplayOnboardingCompleted &&
-        BeginnerSetupPending && !RecordingEnabled;
+        (BeginnerSetupPending || LegacyMigrationReview) && !RecordingEnabled;
     // Keep inherited recording disarmed until an explicit master command or
     // guide completion. The master command persists acknowledgement atomically.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -558,7 +558,7 @@ internal sealed class AppSettings
             lock (JsonOptions)
             {
                 staged = filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                var snapshot = recordingEnabled.HasValue || camera != null || audioRouting != null || encoder != null || recordingDiagnostics.HasValue || startup != null || desktopCaptureEnabled.HasValue || recommendedQuality != null || automaticObsFallback.HasValue || persistentDesktopDisplay != null ? (AppSettings)MemberwiseClone() : this;
+                var snapshot = recordingEnabled.HasValue || camera != null || audioRouting != null || encoder != null || recordingDiagnostics.HasValue || startup != null || desktopCaptureEnabled.HasValue || recommendedQuality != null || automaticObsFallback.HasValue || persistentDesktopDisplay != null || beginnerSetup != null ? (AppSettings)MemberwiseClone() : this;
                 if (recordingEnabled is { } enabled) snapshot.RecordingEnabled = enabled;
                 if (desktopCaptureEnabled is { } desktop) snapshot.DesktopCaptureEnabled = desktop;
                 if (persistentDesktopDisplay != null) snapshot.PersistentDesktopDisplay = persistentDesktopDisplay;
