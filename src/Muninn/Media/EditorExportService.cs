@@ -17,6 +17,7 @@ internal sealed record EditSelection(MediaRange[] Ranges, EditCrop? Crop, EditTr
     // Native output preference, not a saved draft or a browser-supplied encoder.
     internal string? NativeEncoder { get; init; }
     internal EditorParts? NativeParts { get; init; }
+    internal (int W,int H)? PreviewCanvas { get; init; }
     internal EditorSound? Sound { get; init; } // v4 singleton
     internal EditorSound[]? Sounds { get; init; } // v5 collection
     internal IReadOnlyList<EditorSound> ExternalSounds=>Sounds??(Sound is {} s?[s]:[]);
@@ -180,10 +181,18 @@ internal static partial class EditorExportService
             throw new ExportException("Choose a valid target size (0.5 to 4000 MB).");
         if(sizeChoice is {Valid:false})throw new ExportException("Choose a positive one-time size up to 4000 MB.");
         var cap=sizeChoice==null?selection.SizeMB:sizeChoice.LimitMB;
+        EditorParts? framed = null;
+        if (!container.IsAudioOnly && parts != null && parts.Parts.Any(p => p.Framing != null))
+        {
+            var canvas = parts.Canvas(source.Width,source.Height);
+            if (parts.Parts.Any(p => FrameFilters.Zoom(p,source.Width,source.Height,canvas,0).Length > 0))
+                framed = parts;
+        }
         var request = new ExportRequest
         {
             Media = media, OutputPath = destination, Container = container,
             Start = ranges.Min(r=>r.Start), End = ranges.Max(r=>r.End), Ranges = ranges.Length > 1 ? ranges : null,
+            FramedParts = framed,
             OrderedPartCrops = parts!=null&&ranges.Length>1?parts.Parts.Select(p=>p.Crop).ToArray():null,
             Crop = parts!=null&&ranges.Length>1?null:crop, Tracks = tracks.ToArray(), MergeAudio = tracks.Count > 1 && (mixAudio || container.SingleAudioTrack), VideoMode = VideoMode.Encode,
             EncoderId = encoder, Quality = selection.Quality == "size" ? "high" : selection.Quality,

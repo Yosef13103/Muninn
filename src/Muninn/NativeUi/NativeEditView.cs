@@ -18,7 +18,7 @@ internal enum EditorTier { Wide, Medium, Compact }
 /// Surfaces: the Quick footer, the Advanced timeline card (original QuickClip ruler, In/Out editor and
 /// stem rows with aligned waveform lanes) and the Advanced inspector.
 /// </summary>
-internal sealed class NativeEditView : IDisposable
+internal sealed partial class NativeEditView : IDisposable
 {
     internal const double HeaderWidth=224,CompactHeaderWidth=168,StemRow=54,MinStemRow=34;
     private readonly EditSourceInfo source;
@@ -53,7 +53,7 @@ internal sealed class NativeEditView : IDisposable
     private readonly string[] stemIcons;
     private readonly string[] stemShort;
     internal int WaveCount=>loadedWaves.Count(w=>w.Length>0);
-    internal event Action? Changed,HistoryChanged,ResetRequested,EditDetails,RangeSelectionChanged,EditVideoCrop,AutoCropRequested,ChooseSoundRequested;
+    internal event Action? Changed,HistoryChanged,ResetRequested,EditDetails,RangeSelectionChanged,EditVideoCrop,ChooseSoundRequested;
     /// <summary>Interactive seek from the ruler, stem lanes or In/Out commits: (seconds, final).</summary>
     internal event Action<double,bool>? Scrub;
     internal event Action<double>? AddBookmarkRequested;
@@ -62,7 +62,9 @@ internal sealed class NativeEditView : IDisposable
     internal event Action<string>? Report;
     internal EditSelection Selection=>selection;
     internal EditorParts Parts=>selection.NativeParts!;
-    internal EditSelection PreviewSelection
+    internal EditSelection PreviewSelection => SinglePreview with {
+        PreviewCanvas = !SeparateOutputs && Parts.Parts.Length > 1 ? Parts.Canvas(source.Width,source.Height) : null };
+    private EditSelection SinglePreview
     {
         get
         {
@@ -353,12 +355,12 @@ internal sealed class NativeEditView : IDisposable
         var aspect=new Button{MinWidth=0,VerticalAlignment=VerticalAlignment.Center};aspect.SetResourceReference(FrameworkElement.StyleProperty,"EdSmallButton");
         var caret=Ink(new VIcon("chevd",12));caret.Opacity=.75;caret.Margin=new Thickness(0,0,-4,0);
         var aspectContent=Row(Ink(new VIcon("crop",16)),aspectLabel,caret);aspectLabel.Margin=new Thickness(5,0,5,0);aspectLabel.VerticalAlignment=VerticalAlignment.Center;
-        aspect.Content=aspectContent;AutomationProperties.SetAutomationId(aspect,"QuickAspect");AutomationProperties.SetName(aspect,"Selected part crop");aspect.ToolTip="Crop the selected part only";aspect.Click+=(_,_)=>AspectMenu(aspect);
+        aspect.Content=aspectContent;AutomationProperties.SetAutomationId(aspect,"QuickAspect");AutomationProperties.SetName(aspect,"Auto Frame and crop");aspect.ToolTip="Auto Frame and crop for this Part";aspect.Click+=(_,_)=>AspectMenu(aspect);
         DockPanel.SetDock(aspect,Dock.Left);row2.Children.Add(aspect);
         var add=AddPartButton(addQuick,"Add part");add.Margin=new Thickness(10,0,0,0);DockPanel.SetDock(add,Dock.Left);row2.Children.Add(add);
         var parts=PartNavigator("Quick",withRemove:true);parts.Margin=new Thickness(8,0,0,0);DockPanel.SetDock(parts,Dock.Left);row2.Children.Add(parts);
         multiNote.Margin=new Thickness(10,0,0,0);multiNote.FontSize=12;multiNote.SetResourceReference(TextBlock.ForegroundProperty,"Fg3");DockPanel.SetDock(multiNote,Dock.Left);row2.Children.Add(multiNote);
-        quickPreviewToggle.Content="Preview edits";quickPreviewToggle.ToolTip="Hear edited stems and see the selected part crop. Playback scope is independent.";
+        quickPreviewToggle.Content="Preview edits";quickPreviewToggle.ToolTip="Hear edited stems and see the selected Part’s framing. Playback scope is independent.";
         quickPreviewToggle.SetResourceReference(FrameworkElement.StyleProperty,"EdSmallToggle");AutomationProperties.SetAutomationId(quickPreviewToggle,"QuickPreviewEdits");AutomationProperties.SetName(quickPreviewToggle,"Preview edits");
         quickPreviewToggle.Checked+=(_,_)=>{if(!syncing)SetPreview(true);};quickPreviewToggle.Unchecked+=(_,_)=>{if(!syncing)SetPreview(false);};
         DockPanel.SetDock(quickPreviewToggle,Dock.Right);row2.Children.Add(quickPreviewToggle);
@@ -528,13 +530,13 @@ internal sealed class NativeEditView : IDisposable
     internal void SetCropSampling(bool active)
     {
         cropSampling=active;
+        Update();
         if(automaticCrop?.Content is StackPanel panel)
         {
-            var label=active?"Cancel auto crop":"Auto crop";
+            var label=active?"Cancel analysis":"Auto Frame";
             panel.Children.OfType<TextBlock>().Last().Text=label;
             AutomationProperties.SetName(automaticCrop,label);
         }
-        SyncAll();
     }
     private void AspectMenu(FrameworkElement target)
     {
@@ -555,10 +557,11 @@ internal sealed class NativeEditView : IDisposable
         }
         menu.Items.Add(new Separator());
         var custom=new MenuItem{Header=TallHeader("Edit crop on video…","Drag handles on the actual recording"),Icon=Icon("crop",16,"Fg2")};AutomationProperties.SetAutomationId(custom,"QuickVideoCrop");custom.Click+=(_,_)=>EditVideoCrop?.Invoke();menu.Items.Add(custom);
-        var automatic=new MenuItem{Header=cropSampling?"Cancel auto crop":"Auto crop",Icon=Icon("crop",16,"Fg2")};
-        AutomationProperties.SetAutomationId(automatic,"QuickAutoCrop");
-        automatic.Click+=(_,_)=>AutoCropRequested?.Invoke();
-        menu.Items.Add(automatic);
+        var automatic=new MenuItem{Header=cropSampling?"Cancel analysis":"Auto Frame",Icon=Icon("crop",16,"Fg2")};
+        AutomationProperties.SetAutomationId(automatic,"QuickAutoFrame");
+        if(cropSampling)automatic.Click+=(_,_)=>AutoFrameRequested?.Invoke(false);
+        else AddFrameChoices(automatic.Items);
+        menu.Items.Insert(1,automatic);
         if(Parts.Parts.Length>1)menu.Items.Add(BuildCopyCropMenu());
         return menu;
     }
@@ -603,7 +606,7 @@ internal sealed class NativeEditView : IDisposable
         snapToggle.Margin=new Thickness(6,0,0,0);DockPanel.SetDock(snapToggle,Dock.Right);header.Children.Add(snapToggle);
         previewToggle.SetResourceReference(FrameworkElement.StyleProperty,"EdSmallToggle");previewToggle.MinWidth=0;
         var previewLabel=new TextBlock{Text="Preview edits",Margin=new Thickness(5,0,0,0),VerticalAlignment=VerticalAlignment.Center};
-        previewToggle.Content=Row(Ink(new VIcon("play",12)),previewLabel);previewToggle.ToolTip="Apply selected part crop and stem levels; playback scope is independent.";
+        previewToggle.Content=Row(Ink(new VIcon("play",12)),previewLabel);previewToggle.ToolTip="Apply selected Part framing and stem levels; playback scope is independent.";
         AutomationProperties.SetAutomationId(previewToggle,"PreviewEdits");AutomationProperties.SetName(previewToggle,"Preview edits");
         previewToggle.Checked+=(_,_)=>{if(!syncing)SetPreview(true);};previewToggle.Unchecked+=(_,_)=>{if(!syncing)SetPreview(false);};
         previewToggle.Margin=new Thickness(6,0,0,0);DockPanel.SetDock(previewToggle,Dock.Right);header.Children.Add(previewToggle);
@@ -1083,7 +1086,7 @@ internal sealed class NativeEditView : IDisposable
         syncControls.Add(()=>{scope.Text=$"Selected part {SelectedPart+1} only";copy.IsEnabled=Parts.Parts.Length>1&&selection.Crop!=null;});
         var note=Label("Crop applies to the selected part only. Copy explicitly to other parts if needed. The recording itself is never cropped.",12,"Fg3");note.TextWrapping=TextWrapping.Wrap;note.TextTrimming=TextTrimming.None;
         var live=Action("crop","Edit crop on video…",()=>EditVideoCrop?.Invoke(),"AdvancedVideoCrop","EdSmallButton");
-        var automatic=automaticCrop=Action("crop","Auto crop",()=>AutoCropRequested?.Invoke(),"AdvancedAutoCrop","EdSmallButton");
+        var automatic=automaticCrop=Action("crop","Auto Frame",ShowFrameChoices,"AdvancedAutoCrop","EdSmallButton");
         return Stack(12,scope,automatic,GroupTitle("Aspect ratio"),grid,position,custom,live,clear,copy,note);
     }
     internal MenuItem BuildCopyCropMenu()
@@ -1117,7 +1120,7 @@ internal sealed class NativeEditView : IDisposable
         var sourceId=Parts.SelectedId;
         if(!EditorParts.ValidCrop(crop,source.Width,source.Height)||targets.Count==0||
             targets.Distinct().Count()!=targets.Count||targets.Any(id=>id==sourceId||!Parts.Parts.Any(p=>p.Id==id)))return false;
-        var next=Parts with{Parts=Parts.Parts.Select(p=>targets.Contains(p.Id)?p with{Crop=crop}:p).ToArray()};
+        var next=Parts with{Parts=Parts.Parts.Select(p=>targets.Contains(p.Id)?p.WithCrop(crop):p).ToArray()};
         Commit(next.Project(selection));
         return targets.All(id=>Parts.Parts.Single(p=>p.Id==id).Crop==crop);
     }
@@ -1133,7 +1136,8 @@ internal sealed class NativeEditView : IDisposable
         separate.Content="Separate files";separate.GroupName=combined.GroupName="Scope"+GetHashCode();combined.Content="One file, repeat overlaps";
         foreach(var r in new[]{separate,combined})r.SetResourceReference(FrameworkElement.StyleProperty,"EdSegButton");
         AutomationProperties.SetAutomationId(separate,"ExportPartsScope");AutomationProperties.SetName(separate,"Export parts as separate files");AutomationProperties.SetAutomationId(combined,"ExportPartsCombined");
-        separate.IsChecked=true;separate.Checked+=(_,_)=>SyncAll();combined.Checked+=(_,_)=>SyncAll();
+        separate.IsChecked=true;separate.Checked+=(_,_)=>OutputChanged();combined.Checked+=(_,_)=>OutputChanged();
+        void OutputChanged(){SyncAll();if(previewEdits)Preview?.Invoke(true);}
         scopeHost=FullSegment(separate,combined);
         qualityHigh.Content=OptionContent("Standard quality","Selected format and codec at the source size and frame rate where applicable.");
         qualitySize.Content=OptionContent("Fit an upload limit","For chat apps. Re-encodes to stay under the chosen size.");
@@ -1266,7 +1270,8 @@ internal sealed class NativeEditView : IDisposable
             qualityHigh.IsChecked=selection.Quality!="size";qualitySize.IsChecked=selection.Quality=="size";
             foreach(var (k,r) in capChoices)r.IsChecked=selection.Quality=="size"&&selection.SizeMB is double mb&&Math.Abs(mb-double.Parse(k,CultureInfo.InvariantCulture))<.001;
             sizeCaps.Visibility=selection.Quality=="size"?Visibility.Visible:Visibility.Collapsed;
-            aspectLabel.Text=cropSampling?"Detecting…":$"Part {SelectedPart+1}: "+(aspect=="orig"?"Original · "+AspectName(source.Width,source.Height):aspect=="custom"?$"Custom · {selection.Crop!.W} × {selection.Crop.H}":Aspects.First(a=>a.Key==aspect).Tile);
+            string frame = Parts.Selected.Framing switch { null=>"Auto Frame", { Dynamic:null }=>"Manual Zoom", _=>"Dynamic Zoom" };
+            aspectLabel.Text=cropSampling?"Cancel analysis":$"{frame} · "+(aspect=="orig"?AspectName(source.Width,source.Height):aspect=="custom"?$"{selection.Crop!.W} × {selection.Crop.H}":Aspects.First(a=>a.Key==aspect).Tile);
         }finally{syncing=false;}
         RefreshParts(force:true);RefreshEstimate();
     }
@@ -1406,7 +1411,7 @@ internal sealed class NativeEditView : IDisposable
     }
     private EditTrack[] OriginalTracks()=>source.Tracks.Select(t=>new EditTrack(t.Index,1)).ToArray();
     internal bool CanResetEdits=>Parts.Parts.Length!=1||SelectedRange!=new MediaRange(0,source.Duration)||
-        selection.HasSounds||selection.Crop!=null||!selection.Tracks.SequenceEqual(OriginalTracks())||selection.DisabledTrackGains.Count!=0||AnySolo;
+        selection.HasSounds||selection.Crop!=null||Parts.Selected.Framing!=null||!selection.Tracks.SequenceEqual(OriginalTracks())||selection.DisabledTrackGains.Count!=0||AnySolo;
     /// <summary>Restore the whole source as one undoable edit; never change timeline magnification,
     /// playback-scope choice, export preferences or the source file. The window owns confirmation.</summary>
     internal void ResetEdits()
@@ -1415,7 +1420,7 @@ internal sealed class NativeEditView : IDisposable
         if(!CanResetEdits)return;
         bool hadSolo=AnySolo;
         soloTracks.Clear();soloSounds.Clear();
-        var first=Parts.Parts[0] with{Range=new MediaRange(0,source.Duration),Crop=null};
+        var first=Parts.Parts[0] with{Range=new MediaRange(0,source.Duration),Crop=null,Framing=null};
         var original=new EditorParts([first],first.Id);
         Commit(original.Project(selection with{Tracks=OriginalTracks(),DisabledTrackGains=new Dictionary<int,double>(),Sound=null,Sounds=null}));
         // Solo is transient preview state, not part of an undoable/persisted edit.
@@ -1443,7 +1448,7 @@ internal sealed class NativeEditView : IDisposable
     public void Dispose()
     {
         if(disposed)return;disposed=true;
-        Changed=HistoryChanged=ResetRequested=EditDetails=RangeSelectionChanged=EditVideoCrop=AutoCropRequested=ChooseSoundRequested=null;
+        Changed=HistoryChanged=ResetRequested=EditDetails=RangeSelectionChanged=EditVideoCrop=ChooseSoundRequested=null;AutoFrameRequested=null;FramingChanged=null;
         Scrub=null;AddBookmarkRequested=null;SoundsDropped=null;Preview=null;Report=null;
         soundWaveCancellation?.Cancel();soundWaveCancellation=null;soundWaves.Clear();visibleSoundWaves.Clear();requestedSoundWaves=[];
         life.Cancel();life.Dispose();CancelGestures();
