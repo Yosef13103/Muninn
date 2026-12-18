@@ -114,7 +114,7 @@ public sealed class RecordingSettingsViewTests
                         Assert.NotEmpty(AutomationProperties.GetName(button));
                     });
                 }
-                Assert.Contains("QuickClip", SettingsView.HotkeyMessage(HotkeyRegistration.Duplicate));
+                Assert.Contains("Muninn", SettingsView.HotkeyMessage(HotkeyRegistration.Duplicate));
                 Assert.Contains("Windows", SettingsView.HotkeyMessage(HotkeyRegistration.Unavailable));
                 completed.SetResult();
             }

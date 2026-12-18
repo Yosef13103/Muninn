@@ -57,7 +57,7 @@ public sealed class WebEditorExportTests(MediaFixture media)
             var editor = new WebEditorService(library, jobs);
             var info = await editor.InspectAsync(id, default);
             var manual = new EditCrop(80, 40, 160, 160);
-            var parts = EditorParts.FromLegacy([new(.5, 2), new(1, 2.5)], null).Select(1).WithCrop(manual);
+            var parts = EditorParts.FromLegacy([new(.5, 2), new(1, 2.5)], null).Select(1).WithCrop(manual).Select(0);
             var draft = parts.Project(new EditSelection(parts.Ranges, null, [new(info.Tracks.Single().Index, 1)], "mp4", "high", null));
             List<double> values = [];
             var progress = new CropProgress(values.Add);
@@ -72,9 +72,9 @@ public sealed class WebEditorExportTests(MediaFixture media)
             Assert.Equal(manual, plan.Selection.NativeParts!.Parts[1].Crop);
             Assert.Equal(parts.Ranges, plan.Selection.Ranges);
             Assert.Equal((320, 164), plan.Canvas);
-            Assert.Equal(2, plan.Previews.Count);
+            Assert.Single(plan.Previews);
             Assert.True(plan.Previews[0].Pixels[2 + 3 * (plan.Previews[0].Width * 20 + 20)] > 180);
-            Assert.True(plan.Previews[1].Pixels[2 + 3 * (plan.Previews[1].Width * 20 + 20)] < 20);
+            Assert.Equal(parts.Parts[1], plan.Selection.NativeParts.Parts[1]);
             await Assert.ThrowsAsync<ExportException>(() => editor.SubmitAsync(id, plan.Selection, default,
                 previewSource: plan.Source with { Path = original + ".different" }));
             Assert.Empty(jobs.Snapshot());
@@ -651,7 +651,7 @@ public sealed class WebEditorExportTests(MediaFixture media)
             Assert.NotNull(terminal.Output);
             Assert.InRange(new FileInfo(terminal.Output).Length,1,2_000_000);
             Assert.True(ClipSharing.OwnedSharePath(ClipSharing.Folder, terminal.Output,
-                Path.GetFileName(Path.GetDirectoryName(terminal.Output)!)[6..]));
+                ClipSharing.ReceiptKey(ClipSharing.Folder,terminal.Output)!));
             var actual = await MediaInfo.ProbeAsync(terminal.Output, localOnly: true);
             Assert.InRange(actual.Duration, 1.9, 2.2);
             Assert.Single(actual.Audio);

@@ -25,7 +25,7 @@ public sealed partial class GalleryWatchFocusTests
         await WithGallery(async (window, clip) =>
         {
             var settings = AppSettings.Current;
-            Assert.Equal(AppSettings.ExportNothing, settings.NativeAfterExport);
+            Assert.Equal(AppSettings.ExportReveal, settings.NativeAfterExport);
             Assert.Equal(AppSettings.NewClipExport, settings.NativeDefaultExportAction);
             Assert.True(settings.NativeExportMixAudio);
             await OpenCard(window, clip);

@@ -218,6 +218,7 @@ internal sealed partial class PlaybackController : IDisposable
     private MediaRange? _nativeDecoderLoop;
     internal double? NativeStoppedScopeEnd=>_nativeBoundaryReached&&!_nativeLoop?_nativeScope?.End:null;
     private EditCrop? _previewCrop;
+    private string _previewFilters = "";
     private int? _nativeSoundId;
     private string? _nativeSoundPath;
     internal string? NativeSoundPath=>_nativeSoundPath;
@@ -489,7 +490,8 @@ internal sealed partial class PlaybackController : IDisposable
         if (selection == null)
         {
             if(constrainRanges){SetNativeDecoderLoop(engine,null);SetNativeEndLimit(engine,null);_previewPlaying=false;_previewRanges=null;_nativeScope=null;_nativeLoop=false;_nativeBoundaryReached=false;}
-            bool cropChanged=_previewCrop!=null;
+            bool cropChanged=_previewFilters.Length!=0;
+            _previewFilters="";
             _previewCrop = null;
             if (!engine.Set("vf","") || !_audio.Configure(engine, preservePosition: true))
                 throw new BridgeException(BridgeError.Unavailable("Unable to restore original preview."));
@@ -512,15 +514,30 @@ internal sealed partial class PlaybackController : IDisposable
             _audio.Configure(engine, preservePosition: true);
             throw new BridgeException(BridgeError.Unavailable("The native player rejected the audio preview."));
         }
-        if (crop != _previewCrop)
+        string filters = crop == null ? "" : $"crop={crop.W}:{crop.H}:{crop.X}:{crop.Y}";
+        if (selection.PreviewCanvas is {} combined)
         {
-            if (!engine.Set("vf",crop == null ? "" : $"lavfi=[crop={crop.W}:{crop.H}:{crop.X}:{crop.Y}]"))
+            var video = new VideoStreamInfo { Width=_audio.Width, Height=_audio.Height };
+            filters = MultiRangeExportGraph.PartFilters(video,crop,combined).TrimStart(',');
+            crop = new(0,0,combined.W,combined.H);
+        }
+        if (selection.NativeParts?.Selected is { Framing: not null } part)
+        {
+            var canvas = selection.PreviewCanvas ?? (crop?.W ?? _audio.Width,crop?.H ?? _audio.Height);
+            string zoom = FrameFilters.Zoom(part,_audio.Width,_audio.Height,canvas,0);
+            if (zoom.Length != 0) filters = filters.Length == 0 ? zoom : filters + "," + zoom;
+        }
+        if (filters != _previewFilters)
+        {
+            if (!engine.Set("vf",filters.Length == 0 ? "" : $"lavfi=[{filters}]"))
             {
                 _audio.Configure(engine, preservePosition: true);
                 engine.Set("vf","");
+                _previewFilters = "";
                 _previewCrop = null;
                 throw new BridgeException(BridgeError.Unavailable("The native player rejected the crop preview."));
             }
+            _previewFilters = filters;
             _previewCrop = crop;
             ResetViewport();
         }
@@ -1037,7 +1054,7 @@ internal sealed partial class PlaybackController : IDisposable
         }
         _nativeEndLimit=null;_nativeDecoderLoop=null;
         AutoFitReset();
-        _previewPlaying=false;_previewRanges=null;_nativeScope=null;_nativeLoop=false;_nativeBoundaryReached=false;_previewCrop=null;_zoom=default;_pan=null;
+        _previewPlaying=false;_previewRanges=null;_nativeScope=null;_nativeLoop=false;_nativeBoundaryReached=false;_previewCrop=null;_previewFilters="";_zoom=default;_pan=null;
         _status = PlaybackStateDto.Loading;
         _error = null;
         _cached = null;

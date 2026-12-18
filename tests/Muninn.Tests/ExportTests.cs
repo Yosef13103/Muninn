@@ -73,11 +73,11 @@ public sealed class ExportTests(MediaFixture media)
         string dir = media.Out("metadata-gallery");
         Directory.CreateDirectory(Path.Combine(dir, "Game"));
         Directory.CreateDirectory(Path.Combine(dir, "Ignored"));
-        Directory.CreateDirectory(Path.Combine(dir, "Muninn", "Originals"));
+        Directory.CreateDirectory(Path.Combine(dir, "QuickClip", "Originals"));
         string original = Path.Combine(dir, "Game", "legacy.mp4");
         File.Copy(media.TwoTracks, original);
         File.Copy(original, Path.Combine(dir, "Ignored", "ignored.mp4"));
-        File.Copy(original, Path.Combine(dir, "Muninn", "Originals", "original.mp4"));
+        File.Copy(original, Path.Combine(dir, "QuickClip", "Originals", "original.mp4"));
         var (_, exported) = await Export("export-details.mp4", Containers.Mp4, s => s.Audio.Select(a => Track(a, 1)).ToList(),
             r => r with { CaptureTime = capture, ClipTitle = "Final round" }, source: original);
         string finished = Path.Combine(dir, "Game", "finished.mp4");

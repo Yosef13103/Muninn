@@ -4,7 +4,12 @@ namespace Muninn.Media;
 
 /// <summary>Native-only part identity, creation order, stable colour slot, and source crop.
 /// Legacy MediaRanges remains chronological and non-overlapping.</summary>
-internal sealed record EditorPart(Guid Id,int Color,MediaRange Range,EditCrop? Crop);
+internal sealed record EditorPart(Guid Id,int Color,MediaRange Range,EditCrop? Crop,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PartFraming? Framing = null)
+{
+    internal EditorPart WithCrop(EditCrop? crop) => this with {
+        Crop = crop, Framing = crop != Crop && Framing?.Dynamic != null ? null : Framing };
+}
 
 internal sealed record EditorParts(EditorPart[] Parts,Guid SelectedId)
 {
@@ -30,6 +35,8 @@ internal sealed record EditorParts(EditorPart[] Parts,Guid SelectedId)
             !Parts.Any(p=>p.Id==SelectedId))
             return "Invalid part identity, colour, or count.";
         if(ValidateRanges(Ranges,duration) is {} error)return error;
+        if(Parts.Any(p=>p.Framing is {} f && !f.Valid(p.Crop?.W??width,p.Crop?.H??height)))
+            return "Invalid Part framing.";
         return Parts.Any(p=>!ValidCrop(p.Crop,width,height))?"Invalid part crop.":null;
     }
 
@@ -50,7 +57,7 @@ internal sealed record EditorParts(EditorPart[] Parts,Guid SelectedId)
         if(ranges.Count!=Parts.Length)throw new ArgumentException("Part count changed without identities.");
         return this with{Parts=Parts.Select((p,i)=>p with{Range=ranges[i]}).ToArray()};
     }
-    internal EditorParts WithCrop(EditCrop? crop)=>this with{Parts=Parts.Select(p=>p.Id==SelectedId?p with{Crop=crop}:p).ToArray()};
+    internal EditorParts WithCrop(EditCrop? crop)=>this with{Parts=Parts.Select(p=>p.Id==SelectedId?p.WithCrop(crop):p).ToArray()};
     internal EditorParts Move(Guid id,int destination)
     {
         int source=Array.FindIndex(Parts,p=>p.Id==id);
@@ -87,5 +94,5 @@ internal sealed record EditorParts(EditorPart[] Parts,Guid SelectedId)
 
     internal EditSelection Project(EditSelection selection)=>selection with{NativeParts=this,Ranges=Ranges,Crop=Selected.Crop};
     internal EditSelection Single(EditSelection selection,int index)=>selection with{
-        NativeParts=!selection.HasSounds?null:new EditorParts([Parts[index]],Parts[index].Id),Ranges=[Parts[index].Range],Crop=Parts[index].Crop};
+        NativeParts=!selection.HasSounds&&Parts[index].Framing==null?null:new EditorParts([Parts[index]],Parts[index].Id),Ranges=[Parts[index].Range],Crop=Parts[index].Crop};
 }

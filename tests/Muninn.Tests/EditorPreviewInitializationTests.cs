@@ -123,6 +123,7 @@ public sealed class EditorPreviewInitializationTests
                 var editor = new EditorView { PreviewPlayerFactory = (_, _) => new MpvPlayer(IntPtr.Zero, HeadlessOptions) };
                 var window = CreateWindow(editor);
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                bool closed = false;
                 try
                 {
                     editor.BeginGalleryPreview();
@@ -140,9 +141,10 @@ public sealed class EditorPreviewInitializationTests
                 }
                 finally
                 {
-                    try { Assert.True(await editor.CloseAsync()); }
+                    try { closed = await editor.CloseAsync(); }
                     finally { window.Close(); }
                 }
+                Assert.True(closed, "Shared preview editor failed to close.");
             });
             File.Move(path, path + ".moved");
         }

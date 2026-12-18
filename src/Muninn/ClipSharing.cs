@@ -10,14 +10,14 @@ using Muninn.Views;
 
 namespace Muninn;
 
-internal static class ClipSharing
+internal static partial class ClipSharing
 {
     private static readonly ClipboardRequests ClipboardOwner = new(GetClipboardSequenceNumber);
     private static uint _lastCopySequence;
     private const string CopiedMessage = "Video copied to clipboard. Paste it into another app.";
     private const string PreparedMessage = "Video prepared. In Media jobs, choose Copy again or Reveal for manual attachment.";
 
-    internal static string Folder => AppProfile.SharedDirectory;
+    internal static string Folder => AppSettings.Current.ShareFolder ?? AppProfile.SharedDirectory;
     internal static string? LastCopied { get; private set; }
     internal static bool IsLastCopyCurrent => LastCopied != null && GetClipboardSequenceNumber() == _lastCopySequence;
     internal static void IgnorePendingClipboardCopies() => ClipboardOwner.Invalidate();
@@ -63,8 +63,8 @@ internal static class ClipSharing
             }
             var sources=physicalSources.Concat(expectedSounds??[]).Distinct().ToArray();
             string name = Path.GetFileNameWithoutExtension(clip);
-            string dir = Path.Combine(Folder, "share-" + Guid.NewGuid().ToString("N"));
-            string output = Path.Combine(dir, name + ".mp4");
+            string dir = Folder;
+            string output = NewOutput(dir, name);
             return jobs.Submit(new($"{name} · {profile.Name}", true, sources, output,
                 async (job, ct) =>
                 {
@@ -74,7 +74,7 @@ internal static class ClipSharing
                     if(soundPin!=null&&edits!.Tracks.Any(t=>t.SoundPath!=null&&!soundPin.Value.Paths.Contains(t.SoundPath,StringComparer.OrdinalIgnoreCase)))
                         throw new ExportException("The selected sound changed.");
                     ReserveShareFolder(dir);
-                    try
+                    using (LibraryFiles.OpenSafeDirectory(dir))
                     {
                         // A logical clip is not a video file. Flatten its verified
                         // sources only for this explicit share; all source leases
@@ -83,6 +83,7 @@ internal static class ClipSharing
                             ? await Recording.SharedReplayMaterializer.PrepareAsync(clip, job, ct, sources)
                             : null;
                         string encoder = ShareCopy.Encoder(await VideoEncoders.GetAvailableAsync().WaitAsync(ct));
+                        MediaSource? preparedOutput = null;
                         string published = await MediaProcessing.PublishAsync(output, ".mp4", null, async staging =>
                         {
                             var physical = prepared != null || edits == null
@@ -110,15 +111,12 @@ internal static class ClipSharing
                                 new ProgressCallback<(int Attempt, double Progress)>(p => job.Progress(p.Attempt, p.Progress)),
                                 job.Validating, ct, job);
                             if (browser) ShareDestinations.Verify(await MediaInfo.ProbeAsync(staging,ct,localOnly:true),profile);
+                            preparedOutput = new MediaSource(output, MediaSource.Capture(staging).Stamp);
                         }, ct);
-                        RecordRetention(published, publishedByJob: true);
+                        job.Published(preparedOutput!);
+                        if (!RecordRetention(published, publishedByJob: true, expected: preparedOutput, root: dir))
+                            job.WarnAfterPublication("Share saved. Its identity could not be verified for clipboard copying or cleanup.");
                         return published;
-                    }
-                    finally
-                    {
-                        try { Directory.Delete(dir); }
-                        catch (IOException) { }
-                        catch (UnauthorizedAccessException) { }
                     }
                 }));
     }
@@ -156,9 +154,8 @@ internal static class ClipSharing
     {
         try
         {
-            string dir = Path.GetFileName(Path.GetDirectoryName(path)) ?? "";
-            if (!dir.StartsWith("share-", StringComparison.Ordinal) || !OwnedSharePath(Folder, path, dir[6..])) return false;
-            string receipt = Path.Combine(RetentionJournal, dir[6..] + ".json");
+            if (ReceiptKey(Folder,path) is not {} key) return false;
+            string receipt = Path.Combine(RetentionJournal, key + ".json");
             if (LibraryFiles.InspectPath(receipt, directory: false) != ClipAvailability.Available ||
                 new FileInfo(receipt).Length > 16_384) return false;
             var previous = JsonSerializer.Deserialize<ShareReceipt>(File.ReadAllText(receipt));
@@ -234,20 +231,16 @@ internal static class ClipSharing
 
     internal static bool OwnedSharePath(string root, string path, string key)
     {
-        if (!Guid.TryParseExact(key, "N", out _) || !Path.IsPathFullyQualified(path) ||
-            !string.Equals(Path.GetExtension(path), ".mp4", StringComparison.OrdinalIgnoreCase)) return false;
-        return string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)),
-            Path.Combine(Path.GetFullPath(root), "share-" + key), StringComparison.OrdinalIgnoreCase);
+        return ReceiptKey(root,path) is {} expected && expected.Equals(key,StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static bool RecordRetention(string path, bool publishedByJob = false, MediaSource? expected = null)
+    internal static bool RecordRetention(string path, bool publishedByJob = false, MediaSource? expected = null, string? root = null)
     {
         lock (ShareStorage)
         {
             try
             {
-                string dir = Path.GetFileName(Path.GetDirectoryName(path)) ?? "";
-                if (!dir.StartsWith("share-", StringComparison.Ordinal) || !OwnedSharePath(Folder, path, dir[6..])) return false;
+                if (ReceiptKey(root ?? Folder,path) is not {} key) return false;
                 var source=MediaSource.Capture(path);
                 var stamp=source.Stamp;
                 if (stamp.Identity == null || expected!=null &&
@@ -255,7 +248,7 @@ internal static class ClipSharing
                 using var read=source.OpenVerified();
                 MediaProcessing.RequireSafeDirectory(RetentionJournal);
                 Directory.CreateDirectory(RetentionJournal);
-                string receipt = Path.Combine(RetentionJournal, dir[6..] + ".json");
+                string receipt = Path.Combine(RetentionJournal, key + ".json");
                 // Recopy extends an existing receipt, but never adopts changed or untracked files.
                 if (File.Exists(receipt))
                 {
@@ -346,8 +339,11 @@ internal static class ClipSharing
                         if(!LibraryFiles.TryDeleteVerified(entry.Path,entry.Stamp,requireSingleLink:true))continue;
                         LibraryFiles.TryDeleteVerified(receipt,receiptSource.Stamp,requireSingleLink:true);
                         // Never recursively delete: preserve anything else a user put in the directory.
-                        try { Directory.Delete(Path.GetDirectoryName(entry.Path)!); }
-                        catch (IOException) { }
+                        if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(receipt),"N",out _))
+                        {
+                            try { Directory.Delete(Path.GetDirectoryName(entry.Path)!); }
+                            catch (IOException) { }
+                        }
                     }
                     catch (Exception ex) when (LibraryFiles.IsAccessError(ex) || ex is JsonException or ArgumentException or ExportException)
                     { Log.Failure(DiagnosticCategory.General, "Could not expire a shared copy", ex); }
@@ -362,11 +358,16 @@ internal static class ClipSharing
     {
         lock (ShareStorage)
         {
-            MediaProcessing.RequireSafeDirectory(Folder);
-            if (Directory.Exists(Folder) && Directory.EnumerateDirectories(Folder, "share-*").Take(128).Count() >= 128)
+            ValidateFolder(directory,AppSettings.Current);
+            MediaProcessing.RequireSafeDirectory(RetentionJournal);
+            int legacy = Directory.Exists(directory) ? Directory.EnumerateDirectories(directory,"share-*")
+                .Where(path=>Guid.TryParseExact(Path.GetFileName(path)[6..],"N",out _)).Take(128).Count() : 0;
+            int flat = Directory.Exists(RetentionJournal) ? Directory.EnumerateFiles(RetentionJournal,
+                JournalPrefix(directory)+"*.json").Take(128).Count() : 0;
+            if (legacy + flat >= 128)
                 throw new ExportException("Shared copies are retained for pasting. Free space in the shared copies folder before preparing more.");
-            if(Path.Exists(directory))throw new ExportException("The prepared copy folder already exists.");
             Directory.CreateDirectory(directory);
+            MediaProcessing.RequireSafeDirectory(directory);
         }
     }
 
