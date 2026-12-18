@@ -4,6 +4,7 @@
 #include "CameraOverlay.h"
 #include "ObsContentSampler.h"
 
+#include <appmodel.h>
 #include <d3d11_4.h>
 #include <d3dcompiler.h>
 #include <dwmapi.h>
@@ -12,6 +13,8 @@
 #include <windows.graphics.capture.interop.h>
 #include <windows.graphics.directx.direct3d11.interop.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Metadata.h>
+#include <winrt/Windows.Security.Authorization.AppCapabilityAccess.h>
 #include <winrt/Windows.Graphics.Capture.h>
 #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
 extern "C" {
@@ -35,6 +38,60 @@ using winrt::check_hresult;
 
 namespace qc {
 namespace {
+// Windows SDK 19041 does not project these documented interfaces.
+struct __declspec(uuid("f2cdd966-22ae-5ea1-9596-3a289344c3be")) CaptureSessionBorder : IInspectable
+{
+    virtual HRESULT STDMETHODCALLTYPE get_IsBorderRequired(boolean*) noexcept = 0;
+    virtual HRESULT STDMETHODCALLTYPE put_IsBorderRequired(boolean) noexcept = 0;
+};
+
+struct __declspec(uuid("743ed370-06ec-5040-a58a-901f0f757095")) CaptureAccess : IInspectable
+{
+    virtual HRESULT STDMETHODCALLTYPE RequestAccessAsync(int32_t kind, void** operation) noexcept = 0;
+};
+
+enum BorderAccess { Unsupported, PackageRequired, ConsentRequired, Denied, Granted, SystemDenied };
+namespace capabilities = winrt::Windows::Security::Authorization::AppCapabilityAccess;
+
+BorderAccess BorderPermission(bool request)
+{
+    using winrt::Windows::Foundation::Metadata::ApiInformation;
+    if (!ApiInformation::IsPropertyPresent(L"Windows.Graphics.Capture.GraphicsCaptureSession", L"IsBorderRequired") ||
+        !ApiInformation::IsTypePresent(L"Windows.Graphics.Capture.GraphicsCaptureAccess"))
+        return Unsupported;
+    UINT32 size = 0;
+    if (GetCurrentPackageFullName(&size, nullptr) != ERROR_INSUFFICIENT_BUFFER) return PackageRequired;
+
+    auto status = capabilities::AppCapability::Create(L"graphicsCaptureWithoutBorder").CheckAccess();
+    using Status = capabilities::AppCapabilityAccessStatus;
+    if (request && (status == Status::UserPromptRequired || status == Status::DeniedByUser)) {
+        const winrt::hstring name{L"Windows.Graphics.Capture.GraphicsCaptureAccess"};
+        winrt::com_ptr<CaptureAccess> access;
+        check_hresult(RoGetActivationFactory(static_cast<HSTRING>(winrt::get_abi(name)), __uuidof(CaptureAccess), access.put_void()));
+        winrt::Windows::Foundation::IAsyncOperation<Status> operation{nullptr};
+        constexpr int32_t Borderless = 0;
+        check_hresult(access->RequestAccessAsync(Borderless, winrt::put_abi(operation)));
+        status = operation.get();
+    }
+    switch (status) {
+    case Status::Allowed: return Granted;
+    case Status::UserPromptRequired: return ConsentRequired;
+    case Status::DeniedByUser: return Denied;
+    default: return SystemDenied;
+    }
+}
+
+void ApplyDiscordBorderPreference(const wc::GraphicsCaptureSession& session) noexcept
+{
+    try {
+        if (BorderPermission(false) != Granted) return;
+        if (auto border = session.try_as<CaptureSessionBorder>())
+            (void)border->put_IsBorderRequired(false);
+    } catch (...) {
+        // Keep recording with Windows' border if the capability or property is unavailable.
+    }
+}
+
 constexpr int MaxOutputSurfaces = 16;
 constexpr int SourcePoolBuffers = 2;
 constexpr int64_t CaptureRetryDelay = 10000000; // 1 second.
@@ -165,7 +222,7 @@ struct GroupCapture::Impl {
     winrt::com_ptr<IGraphicsCaptureItemInterop> interop;
     AVBufferRef* frames = nullptr;
     int width = 0, height = 0;
-    bool cloakedSources = false, allowWide = false;
+    bool cloakedSources = false, allowWide = false, hideCaptureBorder = false;
     int mainWidth = DiscordMainWidthDefault, mainSlot = -1;
     uint64_t lastSlotId = 0;
     int placeholderWidth = 0, placeholderHeight = 0;
@@ -347,6 +404,7 @@ float4 PS(V v):SV_Target { return float4(img.Sample(linearSampler,v.uv).rgb,1); 
             wg::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized, SourcePoolBuffers, s.size);
         s.session = s.pool.CreateCaptureSession(s.item);
         s.session.IsCursorCaptureEnabled(false);
+        if (hideCaptureBorder) ApplyDiscordBorderPreference(s.session);
         Verify(s.Valid() && DiscordWindowDrawable(s.identity.handle), "Discord source changed before WGC startup");
         Verify(!startupGrant || DiscordGrantCurrent(startupGrant), "Discord startup authorization expired");
         s.frame.Invalidate(Qpc100ns());
@@ -676,12 +734,21 @@ bool ProbeWindowMotion(HWND window, DWORD processId, DWORD threadId, uint64_t pr
     }
 }
 
+int DiscordBorderAccess(bool request) noexcept
+{
+    const HRESULT apartment = RoInitialize(RO_INIT_MULTITHREADED);
+    if (FAILED(apartment) && apartment != RPC_E_CHANGED_MODE) return Unsupported;
+    struct Apartment { bool initialized; ~Apartment() { if (initialized) RoUninitialize(); } } cleanup{SUCCEEDED(apartment)};
+    try { return BorderPermission(request); }
+    catch (...) { return SystemDenied; }
+}
+
 GroupCapture::GroupCapture(): impl_(std::make_unique<Impl>()) {}
 GroupCapture::~GroupCapture() = default;
 void GroupCapture::Close() { impl_.reset(); }
 bool GroupCapture::Open(AVBufferRef* device,int w,int h,const DiscordOptions& options,std::string& error,bool cloakedSources)
 {
-    try { impl_->Open(device,w,h,options);impl_->cloakedSources=cloakedSources;return true; }
+    try { impl_->Open(device,w,h,options);impl_->cloakedSources=cloakedSources;impl_->hideCaptureBorder=options.hideCaptureBorder;return true; }
     catch(const winrt::hresult_error&) { error="Companion GPU or Windows capture initialization failed"; }
     catch(const std::exception& ex) { error=ex.what(); }
     return false;

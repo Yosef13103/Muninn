@@ -162,7 +162,13 @@ public partial class NativeWindow : Window
         GalleryList.IsVisibleChanged+=(_,_)=>{if(!GalleryList.IsVisible){CloseGalleryMenu();ObserveNewBadges();gameStatisticsCancellation?.Cancel();StopGalleryHover();StopGalleryZoom(false);StopGalleryScroll(false);}};
         PreviewKeyDown+=OnKey;
         session.Published+=OnPublished;Muninn.Recording.ReplayAutoConsolidation.Current.Combined+=OnAutomaticCombination;
-        Loaded+=async(_,_)=>{ApplyViewport();await InitializeLibraryAsync();};
+        Loaded += async (_, _) =>
+        {
+            ApplyViewport();
+            if (LiveRecorderAllowed && AppSettings.Current.CanRunBeginnerSetup && IsGallery)
+                await ChangeNativeWorkspaceAsync("Setup");
+            await InitializeLibraryAsync();
+        };
         Closing+=OnClosing;
         ageTimer.Tick+=async(_,_)=>{if(IsGallery&&!closed)RefreshVisibleGalleryAges();await TickNewBadgesAsync();};
         Loaded+=(_,_)=>{ageTimer.Start();StartRecorderView();};

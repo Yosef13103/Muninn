@@ -98,20 +98,15 @@ public sealed class BetaRecordingPolicyTests
         var settings = new AppSettings { RecordingEnabled = false, RecordResolution = 2160, RecordFps = 60,
             RecordQuality = RecordingQuality.Ultra, RecordEncoder = "", CaptureCursor = false };
         var before = RecordingQualityPreferences.Read(settings);
-        var encoder = RecordingEncoderPreferences.Read(settings);
-        Assert.Null(RecordingQualityPreferences.Recommend(RecordingEncoderCapabilities.Create(encoder, null, null)));
-        Assert.Null(RecordingQualityPreferences.Recommend(RecordingEncoderCapabilities.Create(encoder, new HashSet<string>(), null)));
-        var caps = RecordingEncoderCapabilities.Create(encoder, new HashSet<string> { "h264_nvenc" }, null);
-        var recommended = Assert.IsType<RecordingQualityPreferences>(RecordingQualityPreferences.Recommend(caps));
-        Assert.Equal(new RecordingQualityPreferences(1080, 30, RecordingQuality.Medium, "h264_nvenc"), recommended);
-        Assert.Equal(720, RecordingQualityPreferences.Recommend(RecordingEncoderCapabilities.Create(encoder, new HashSet<string> { "h264_mf" }, null))!.Resolution);
+        var recommended = new RecordingQualityPreferences(1080, 60, RecordingQuality.High, "h264_nvenc");
+        var check = new RecordingQualityCheck(recommended, "Verified");
         bool Persist(RecordingQualityPreferences value) { value.Write(settings); return true; }
-        Assert.False(Recorder.ChangeRecommendedQuality(settings, before, recommended, caps, true, Persist).Accepted);
-        Assert.False(Recorder.ChangeRecommendedQuality(settings, before, recommended with { Fps = 60 }, caps, false, Persist).Accepted);
-        Assert.False(Recorder.ChangeRecommendedQuality(settings, before, recommended, caps, false, _ => false).Accepted);
+        Assert.False(Recorder.ChangeRecommendedQuality(settings, before, recommended, check, true, Persist).Accepted);
+        Assert.False(Recorder.ChangeRecommendedQuality(settings, before, recommended with { Fps = 30 }, check, false, Persist).Accepted);
+        Assert.False(Recorder.ChangeRecommendedQuality(settings, before, recommended, check, false, _ => false).Accepted);
         Assert.Equal(before, RecordingQualityPreferences.Read(settings));
         settings.RecordingEnabled = true; // armed but not capturing
-        Assert.True(Recorder.ChangeRecommendedQuality(settings, before, recommended, caps, false, Persist).Accepted);
+        Assert.True(Recorder.ChangeRecommendedQuality(settings, before, recommended, check, false, Persist).Accepted);
         Assert.Equal(recommended, RecordingQualityPreferences.Read(AppSettings.Parse(settings.ToJson())));
         Assert.False(settings.CaptureCursor);
     }

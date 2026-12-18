@@ -1199,7 +1199,7 @@ internal sealed partial class Recorder
                     Preset = videoOptions.NvencPreset, Diagnostics = diagnostics ? 1 : 0 },
                 displayIdentity, gameOwner, companion, discordComposition,
                 companion == null ? 0 : _discordEvidence.GrantUntil, _discordDisplays.Monitor, pendingObs,
-                obsDisplays: obsDisplays);
+                obsDisplays: obsDisplays, showDiscordBorder: s.DiscordShowCaptureBorder);
             Error = result.Error;
             if (Error != null)
             {

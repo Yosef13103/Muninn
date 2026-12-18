@@ -309,24 +309,27 @@ internal sealed class AppHost : IDisposable
         });
     }
 
-    // This host outlives the native window. The sidecar is durable before
-    // ReplaySaved, so serialize repair with an in-flight index scan even
-    // when the user recorded from the tray. Notification remains immediate.
+    // Final media and its metadata are durable before ReplaySaved. Index the file
+    // even when no window is open or the watcher has not attached to a new folder.
     private async Task IngestNativeRecordedPublicationAsync(string path)
     {
+        bool indexed = false;
         try
         {
-            await Library.PersonalLibrary.Current.RepairRecordedCollectionAsync(path, CancellationToken.None);
+            indexed = await Library.PersonalLibrary.Current.IndexPublishedRecordingAsync(path, CancellationToken.None);
         }
         catch (Exception ex)
         {
-            Log.Failure(DiagnosticCategory.Library, "Could not recover saved recording metadata", ex);
+            Log.Failure(DiagnosticCategory.Library, "Could not index saved recording", ex);
         }
         try
         {
             if (_window != null && Application.Current is App { NativeProduction: true } &&
                 Application.Current.MainWindow is NativeUi.NativeWindow native)
-                native.QueueRecordedLibraryPublication(path);
+            {
+                if (indexed) native.RefreshRecordedLibraryPublication();
+                else native.QueueRecordedLibraryPublication(path);
+            }
         }
         catch (Exception ex)
         {
@@ -1176,6 +1179,44 @@ internal sealed class AppHost : IDisposable
         return Recorder.Instance.ReadSettingsCamera(token, pixels, info);
     }
 
+    internal async Task<RecordingQualityCheck> CheckRecordingQualityAsync(bool refresh)
+    {
+        RecordingQualityCheck? result = null;
+        await QueueRecorderSetting(async () =>
+        {
+            result = await RecordingQualityCheck.ReadAsync(refresh);
+            return RecorderCommandsAllowed;
+        });
+        return result ?? new(null, "Recording settings are unavailable.");
+    }
+
+    internal async Task<BeginnerSetupResult> RequestBeginnerSetupAsync(string folder, Hotkey shortcut,
+        bool discord, CancellationToken token)
+    {
+        if (!RecorderCommandsAllowed || !AppSettings.Current.CanRunBeginnerSetup)
+            return BeginnerSetupResult.SettingsUnavailable;
+        if (RecordingHotkeys.Validate(shortcut) != HotkeyRegistration.Registered)
+            return new(BeginnerSetupRecovery.Shortcut, "Choose another clip shortcut.");
+        var registration = SetHotkey(RecordingCommand.SaveClip, shortcut);
+        if (registration is HotkeyRegistration.SaveFailed or HotkeyRegistration.CleanupFailed)
+            return BeginnerSetupResult.SettingsUnavailable;
+        if (registration != HotkeyRegistration.Registered)
+            return new(BeginnerSetupRecovery.Shortcut, "That shortcut is unavailable. Choose another shortcut.");
+        BeginnerSetupResult result = BeginnerSetupResult.SettingsUnavailable;
+        await QueueRecorderSetting(async () =>
+        {
+            try { result = await Recorder.Instance.BeginnerSetupAsync(folder, discord, token); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return false; }
+            return result.Accepted;
+        });
+        if (RecorderCommandsAllowed)
+        {
+            RefreshRecordingIndicator();
+            if (result.Accepted) RefreshRequested?.Invoke();
+        }
+        return result;
+    }
+
     internal async Task<RecordingPreferenceResult> RequestRecommendedQualityAsync(RecordingQualityPreferences expected, RecordingQualityPreferences requested)
     {
         RecordingPreferenceResult? result = null;
@@ -1251,6 +1292,15 @@ internal sealed class AppHost : IDisposable
         QueueRecorderSetting(() => Recorder.Instance.SetAutomaticObsFallbackAsync(fallback));
 
     internal bool RecorderCommandsAllowed=>!_recorderCommandsClosing&&!_readOnlyPreview&&!AppSettings.SaveDisabled&&!App.IsQuittingForUpdate;
+    internal async Task<CaptureEngine.DiscordBorderPermission> RequestDiscordBorderPermissionAsync(bool request)
+    {
+        if (!RecorderCommandsAllowed) return CaptureEngine.DiscordBorderPermission.Unsupported;
+        var access = await Task.Run(() => CaptureEngine.ReadDiscordBorderPermission(request));
+        if (request && access == CaptureEngine.DiscordBorderPermission.Granted && RecorderCommandsAllowed)
+            await QueueRecorderSetting(() => Recorder.Instance.RefreshDiscordCaptureBorderAsync());
+        return access;
+    }
+
     internal Task<bool> RequestManualDiscordAsync(bool requested) => QueueRecorderSetting(async () =>
     {
         await Recorder.Instance.SetManualDiscordAsync(requested);

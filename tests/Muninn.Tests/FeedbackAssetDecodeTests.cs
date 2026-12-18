@@ -78,13 +78,19 @@ public sealed class FeedbackAssetDecodeTests : IDisposable
     }
 
     [Fact]
-    public async Task Single_frame_webp_decodes_through_the_installed_windows_codec_and_animated_webp_is_refused()
+    public async Task Single_frame_webp_decodes_and_animated_webp_is_refused()
     {
         await Generate("still.webp", "-f", "lavfi", "-i", "color=c=red:size=64x64", "-frames:v", "1", "-c:v", "libwebp");
         var webp = await ClipOverlayImage.LoadAssetAsync(PathOf("still.webp"));
         Assert.NotNull(webp);
         Assert.Single(webp!.Frames);
         Assert.Equal(64, webp.First.PixelWidth);
+        SaveStill(new PngBitmapEncoder(), PathOf("webp-alpha.png"), 256, 128);
+        await Generate("alpha.webp", "-i", PathOf("webp-alpha.png"), "-frames:v", "1", "-c:v", "libwebp", "-lossless", "1");
+        var decoded = Assert.IsType<ClipOverlayImage.Asset>(await ClipOverlayImage.LoadAssetAsync(PathOf("alpha.webp")));
+        Assert.Equal((128, 64), (decoded.First.PixelWidth, decoded.First.PixelHeight));
+        Assert.Equal(0, Alpha(decoded.First, 8, 16));
+        Assert.Equal(255, Alpha(decoded.First, 110, 16));
         await Generate("anim.webp", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=5", "-frames:v", "4", "-c:v", "libwebp_anim", "-loop", "0");
         Assert.Null(await ClipOverlayImage.LoadAssetAsync(PathOf("anim.webp")));
     }

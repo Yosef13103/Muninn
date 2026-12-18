@@ -357,7 +357,7 @@ internal sealed partial class NativeSettingsView : UserControl
                 return settings.OverlapMode.ToString();
             }));
 
-        var companion = Group(section, "Discord companion");
+        var companion = Group(section, "Discord clips");
         BuildDiscordPolicy(companion, settings);
         BuildUtilityRules(Group(section, "Utility priority"), settings);
     }
@@ -810,7 +810,16 @@ internal sealed partial class NativeSettingsView : UserControl
 
         if (setupGuide != null)
         {
-            var group = Group(section, "Recording setup");
+            var group = Group(section, "Help and troubleshooting");
+            if (settings.CanRunBeginnerSetup)
+            {
+                var quick = ActionButton("Set up Muninn", "OpenBeginnerSetup");
+                quick.Click += (_, _) =>
+                {
+                    if (Window.GetWindow(this) is NativeWindow owner) owner.OpenBeginnerSetup();
+                };
+                Row(group, "First clip", "Choose your shortcut and clips folder.", quick);
+            }
             var review = ActionButton("Review guided setup", "ReviewNativeGuidedSetup");
             var status = RecordingStatus("NativeSetupReviewStatus");
             var actions = new StackPanel();

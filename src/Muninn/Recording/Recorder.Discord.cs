@@ -89,7 +89,7 @@ internal sealed partial class Recorder
                     DiscordGroupStatus.Waiting when _discordEvidence.Activity == ActivityState.Joining => "Joining a call...",
                     DiscordGroupStatus.Waiting when _discordEvidence.Activity == ActivityState.Leaving => "Checking disconnection...",
                     DiscordGroupStatus.Waiting when AppSettings.Current.DiscordCaptureMode == DiscordCaptureMode.DuringCalls =>
-                        "Waiting for verified Discord call activity",
+                        "Waiting for a verified call. If you are in a call, check Discord’s audio devices.",
                     _ => "Waiting for Discord"
                 };
             }
