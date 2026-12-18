@@ -75,6 +75,7 @@ public partial class NativeWindow
         BeginScrub();resumeAfterSettle=playing;EndScrub(Math.Clamp(at,0,duration));
     }
     private (Rect Bounds,WindowState State,ResizeMode Resize)? fullscreen;
+    private UIElement? fullscreenReturnFocus;
     private DeviceRect? lastRect;
     private bool timersWired;
     private void WireMediaTimers()
@@ -83,8 +84,13 @@ public partial class NativeWindow
         poll.Tick+=(_,_)=>UpdatePlayback();
         saveTimer.Tick+=async(_,_)=>{saveTimer.Stop();await SaveDraftAsync();};
     }
-    internal Task OpenClipAsync(ClipDto clip,string target)=>OpenClipAsync(clip,target,null);
-    private async Task OpenClipAsync(ClipDto clip,string target,EditorReturn? resume,NativeLibrarySession.StandaloneMedia? standalone=null)
+    internal Task OpenClipAsync(ClipDto clip,string target)=>
+        OpenMediaAsync(clip,target,null,null,activeClip!=null?galleryLaunchCard:null);
+    private Task OpenGalleryClipAsync(ClipDto clip,string target)=>
+        OpenMediaAsync(clip,target,null,null,new GalleryAction(clip.Id,clip.IndexId,"Clip"));
+    private Task OpenClipAsync(ClipDto clip,string target,EditorReturn? resume,NativeLibrarySession.StandaloneMedia? standalone=null)=>
+        OpenMediaAsync(clip,target,resume,standalone,null);
+    private async Task OpenMediaAsync(ClipDto clip,string target,EditorReturn? resume,NativeLibrarySession.StandaloneMedia? standalone,GalleryAction? launchCard)
     {
         if(closed||closingPending||transition||libraryMutation||session.MutationActive||modalDepth>0)return;
         if(activeClip?.Id==clip.Id){await ChangeModeAsync(target);return;}
@@ -101,6 +107,7 @@ public partial class NativeWindow
             WireMediaTimers();queryGeneration++;queryLifetime?.Cancel();
             PauseGalleryChanges();
             standaloneMedia=standalone??resume?.Standalone;
+            galleryLaunchCard=launchCard;
             activeClip=clip;mode=target;page=mode=="Watch"?"Player":"Editor";info=null;playback=null;
             editorReturn=null;lastEditorMode=target=="Watch"?null:target;lastEditorPreview=resume?.Preview??true;
             PrepareInitialPlayback(target,resume);
@@ -133,7 +140,7 @@ public partial class NativeWindow
             }
             watch.SetDetails(WatchFacts(clip));
             BuildWatchQueue(clip);
-            GalleryList.ItemsSource=null;GalleryList.Visibility=Visibility.Collapsed;SelectionBar.Visibility=Visibility.Collapsed;
+            GalleryList.Visibility=Visibility.Collapsed;SelectionBar.Visibility=Visibility.Collapsed;
             if(!keepWatch)
             {
                 OtherWorkspace.Content=watch;OtherWorkspace.Visibility=Visibility.Visible;ShowMediaHeader(true);SetRail(true);ApplyViewport();
@@ -177,7 +184,8 @@ public partial class NativeWindow
     private async Task<bool> InspectMediaAsync(ClipDto clip,CancellationToken ct)
     {
         if(info!=null)return true;
-        try{info=await ReadMediaAsync(token=>MediaEditor.InspectAsync(clip.Id,token),ct);}
+        var editor=MediaEditor;
+        try{info=await ReadMediaAsync(token=>Task.Run(()=>editor.InspectAsync(clip.Id,token),token),ct);}
         catch(Exception ex)when(CurrentMedia(ct))
         {
             if(!closingPending)Log.Failure(DiagnosticCategory.Editor,"Native media metadata unavailable",ex);
@@ -207,7 +215,9 @@ public partial class NativeWindow
                 ResetZoom=()=>{if(activeClip is {} a){player?.ResetViewport(a.Id);UpdatePlayback();}}
             };
             surface=openedSurface;
-            var openedPlayer=new PlaybackController(()=>PlaybackEngineFactory(openedSurface.Handle),MediaLibrary.OpenPlaybackAsync,surfaceState,new NativeGeometry(this),a=>Dispatcher.BeginInvoke(a));
+            var library=MediaLibrary;
+            var openedPlayer=new PlaybackController(()=>PlaybackEngineFactory(openedSurface.Handle),
+                (id,token)=>Task.Run(()=>library.OpenPlaybackAsync(id,token),token),surfaceState,new NativeGeometry(this),a=>Dispatcher.BeginInvoke(a));
             player=openedPlayer;
             bool Current()=>CurrentMedia(ct)&&ReferenceEquals(player,openedPlayer)&&playback?.Status!=PlaybackStateDto.Failed;
             openedPlayer.NativeReady+=()=>{if(!Current())return;openedSurface.RefreshInput();UpdatePlayback();if(edit!=null)ApplyEditPreview();RestoreInitialCursor();_=MarkViewedClipAsync(clip);};
@@ -215,6 +225,7 @@ public partial class NativeWindow
             openedPlayer.NativePositionChanged+=at=>{if(Current())OnNativePosition(at);};
             openedPlayer.NativeVideoGeometryChanged+=()=>{if(Current())RefreshVideoCropGeometry();};
             openedPlayer.NativeSeekRestarted+=()=>{if(Current())OnSeekRestarted();};
+            openedPlayer.AutoFitChanged+=()=>{if(Current())UpdatePlayback();};
             playbackLoadUntil=Environment.TickCount64+(long)MediaLoadTimeout.TotalMilliseconds;
             await ReadMediaAsync(token=>openedPlayer.OpenAsync(clip.Id,token),ct);
             if(Current())UpdatePlayback();
@@ -297,6 +308,7 @@ public partial class NativeWindow
     private Exception? qualificationFailure;
     private Button? undoButton;
     private NativeMediaActionStrip? mediaActionStrip;
+    private Button? automaticCropButton;
     private ToggleButton? mediaFavorite;
     private Button? mediaMore,mediaExport,mediaShare;
     private sealed record MediaIdentityControls(Button Back,TextBlock BackLabel,Button Title,TextBlock TitleLabel,TextBlock Subtitle,TextBlock DraftLifetime);
@@ -418,18 +430,23 @@ public partial class NativeWindow
             mediaExport=HeaderButton("save","Export as new","PrimaryButton","ExportClip","Export as new");
             mediaExport.Template=SplitTemplate(new CornerRadius(8,0,0,8));
             mediaExport.Click+=async(_,_)=>{if(ReplaceByDefault)await RequestReplaceWithSoundGuardAsync();else await QueueExportAsync(false);};
+            automaticCropButton=HeaderButton("crop","Auto crop","StandardButton","EditorAutomaticCrop","Auto crop");
+            automaticCropButton.ToolTip="Detect black bars and apply a crop to the editor preview. Manual crops take priority.";
+            automaticCropButton.Margin=new Thickness(0,0,8,0);
+            automaticCropButton.Click+=async(_,_)=>await ApplyAutomaticCropAsync();
             split.Children.Add(mediaExport);
             var chevron=HeaderButton("chevd","","PrimaryButton","ExportMenu","More export options");
-            chevron.Width=30;chevron.Margin=new Thickness(1,0,0,0);chevron.Template=SplitTemplate(new CornerRadius(0,8,8,0));
+            chevron.ToolTip="Export options";chevron.Width=30;chevron.Margin=new Thickness(1,0,0,0);chevron.Template=SplitTemplate(new CornerRadius(0,8,8,0));
             var glyph=(VIcon)((StackPanel)chevron.Content).Children[0];glyph.Width=glyph.Height=12;
             chevron.Click+=(_,_)=>SaveMenu(chevron);split.Children.Add(chevron);
             mediaActionStrip=new NativeMediaActionStrip(share,split);
-            frameCapture=HeaderButton("save","","GhostButton","CaptureFrame","Capture original frame as PNG");frameCapture.Click+=async(_,_)=>await CaptureFrameAsync();MediaActions.Children.Add(frameCapture);MediaActions.Children.Add(mediaFavorite);MediaActions.Children.Add(mediaMore);MediaActions.Children.Add(undoButton);MediaActions.Children.Add(mediaActionStrip);
+            frameCapture=HeaderButton("save","","GhostButton","CaptureFrame","Capture original frame as PNG");frameCapture.Click+=async(_,_)=>await CaptureFrameAsync();MediaActions.Children.Add(frameCapture);MediaActions.Children.Add(mediaFavorite);MediaActions.Children.Add(mediaMore);MediaActions.Children.Add(undoButton);MediaActions.Children.Add(automaticCropButton);MediaActions.Children.Add(mediaActionStrip);
             animate=false;
         }
         mediaFavorite!.Visibility=editor||standaloneMedia!=null?Visibility.Collapsed:Visibility.Visible;
         mediaMore!.Visibility=Visibility.Visible;frameCapture!.Visibility=standaloneMedia==null&&clip.IndexId!=null?Visibility.Visible:Visibility.Collapsed;
         undoButton!.Visibility=editor?Visibility.Visible:Visibility.Collapsed;
+        automaticCropButton!.Visibility=editor?Visibility.Visible:Visibility.Collapsed;
         mediaFavorite.IsChecked=clip.Favorite;
         mediaFavorite.Content=InkGlyph(clip.Favorite?"starf":"star");
         mediaFavorite.ToolTip=clip.Favorite?"Remove favorite (F)":"Favorite (F)";
@@ -441,6 +458,8 @@ public partial class NativeWindow
             content.Children.Add(InkGlyph(replace?"replace":"save"));
             if(tier!=EditorTier.Compact)content.Children.Add(new TextBlock{Text=label,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(6,0,0,0)});
             mediaExport!.Content=content;
+            if(automaticCropButton!.Content is StackPanel cropContent && cropContent.Children.Count>1)
+                cropContent.Children[1].Visibility=tier==EditorTier.Compact?Visibility.Collapsed:Visibility.Visible;
             if(tier==EditorTier.Compact){mediaExport.Width=32;mediaExport.Padding=new Thickness(0);}
             else{mediaExport.ClearValue(WidthProperty);mediaExport.ClearValue(PaddingProperty);}
             mediaExport.ToolTip=replace?"Replace original (Ctrl+S): confirmation required; verified original retained for Undo":"Export as new clip (Ctrl+E): keeps the original untouched";
@@ -468,6 +487,7 @@ public partial class NativeWindow
             items.Add(MenuEntry("Quick edit","scissors",async()=>await ChangeModeAsync("Quick Edit"),keys:"E",id:"MenuQuickEdit"));
             items.Add(MenuEntry("Open in Advanced editor","sliders",async()=>await ChangeModeAsync("Advanced"),id:"MenuAdvanced"));
         }
+        if(mode!="Watch")items.Add(MenuEntry("Auto crop","crop",async()=>await ApplyAutomaticCropAsync(),id:"MenuAutomaticCrop"));
         if(standaloneMedia!=null)return items;
         items.Add(MenuEntry("Edit details…","edit",async()=>await EditAnnotationsAsync(clip),keys:"F2",id:"MenuEditDetails"));
         items.Add(MenuEntry(clip.Favorite?"Remove from favorites":"Add to favorites","star",async()=>await ChangeFavoriteAsync(clip),id:"MenuFavorite"));
@@ -478,9 +498,9 @@ public partial class NativeWindow
     private static string SharingDetail()
     {
         var profile=SharingProfiles.Default(AppSettings.Current);
-        return $"Fits {profile.Name} · {profile.LimitMB.ToString("0.##",System.Globalization.CultureInfo.InvariantCulture)} MB · stems mixed to one";
+        return $"{profile} · mixed audio";
     }
-    private void ShareMenu(FrameworkElement target)=>OpenMenu(target,"Share "+activeClip?.Title,BuildShareMenuItems(AppSettings.Current),300);
+    private void ShareMenu(FrameworkElement target)=>OpenMenu(target,"Share "+activeClip?.Title,BuildShareMenuItems(AppSettings.Current),360);
     internal List<object> BuildShareMenuItems(AppSettings settings)
     {
         var profiles=SharingProfiles.GetPriorityOrder(settings);
@@ -489,7 +509,7 @@ public partial class NativeWindow
         var fallbackId = settings.ShareProfiles is not { Length: > 0 } ? SharingProfiles.Default(settings).Id : (Guid?)null;
         MenuItem Entry(SharingProfile profile)=>MenuEntry(profile.Name,profile.Id==defaultId?"check":"share",
             async()=>await ShareFromAnyModeAsync(profile),
-            $"{profile.LimitMB:0.##} MB · stems mixed to one · runs in Jobs",
+            $"{profile.Description} · mixed audio",
             id:profile.Id==defaultId||profile.Id==fallbackId?"SharePrepare":"ShareProfile"+profile.Id.ToString("N"));
         var items=profiles.Take(5).Select(p=>(object)Entry(p)).ToList();
         if(profiles.Length>5)
@@ -500,6 +520,24 @@ public partial class NativeWindow
             items.Add(more);
         }
         items.Add(new Separator());
+        var destinations = new MenuItem { Header = "Send to…" };
+        Auto(destinations, "ShareSendTo", "Send to");
+        double defaultLimit = SharingProfiles.Default(settings).LimitMB;
+        foreach (var target in Enum.GetValues<ShareDestination>().Where(x => x != ShareDestination.Local))
+        {
+            string label = ShareDestinations.Label(target);
+            var preset = new SharingProfile(Guid.NewGuid(), label, defaultLimit, target);
+            string action = target switch
+            {
+                ShareDestination.Clipboard => "Copy file for Discord or other apps",
+                ShareDestination.Phone => "Transfer over your local network",
+                _ => "Open browser and attach manually"
+            };
+            destinations.Items.Add(MenuEntry(label, target == ShareDestination.Clipboard ? "copy" : "share",
+                async () => await ShareFromAnyModeAsync(preset), $"{ShareDestinations.Limit(preset):0.##} MB · {action}",
+                id: "ShareSendTo:" + target));
+        }
+        items.Add(destinations);
         if(!NativePreviewGate.Protected && Application.Current is App {NativeProduction:true} && standaloneMedia==null && activeClip!=null)items.Add(MenuEntry("Send saved clip to phone","share",async()=>await SendToPhoneAsync([activeClip.Id]),"Local network transfer",id:"SendClipToPhone"));
         items.Add(MenuEntry("Custom size...","share",async()=>await ShareCustomSizeAsync(),
             "One-time size limit; saved profiles stay unchanged",id:"ShareCustomSize"));
@@ -521,11 +559,17 @@ public partial class NativeWindow
         var ct=mediaLife.Token;
         var profile=await PickDestinationFramingAsync(SharingProfiles.Default(AppSettings.Current));
         if(profile==null||!CurrentMedia(ct)||closingPending||transition)return;
+        if (profile.Destination == ShareDestination.Phone)
+        {
+            await SendToPhoneAsync([clip.Id], profile: profile);
+            return;
+        }
+        var copyRequest = profile.Destination == ShareDestination.Clipboard ? ClipSharing.BeginClipboardCopy() : null;
         transition=true;
         try
         {
             var job=await MediaEditor.SubmitSavedShareAsync(clip.Id,profile,ct);
-            if(ShareDestinations.Get(profile.Destination) is {} target)_=CompleteDestinationAsync([Guid.ParseExact(job.Id,"N")],target);
+            _=CompleteDestinationAsync([Guid.ParseExact(job.Id,"N")],profile,copyRequest);
             Notify("Original share copy queued. Open Jobs for actual status.");
         }
         catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Saved share submission failed",ex);Notify("Share was not queued.");}
@@ -684,7 +728,8 @@ public partial class NativeWindow
         }
         try
         {
-            var saved=await ReadMediaAsync(token=>MediaDrafts.ReadAsync(clip.Id,token,native:true),ct);
+            var drafts=MediaDrafts;
+            var saved=await ReadMediaAsync(token=>Task.Run(()=>drafts.ReadAsync(clip.Id,token,native:true),token),ct);
             edit=CreateEditor(InitialEditorSelection(info!,saved),ct);
             draftRevision=saved.Revision;draftDirty=false;
             ResolveInitialDraftCursor(saved.Position);
@@ -810,7 +855,8 @@ public partial class NativeWindow
                 if(!CurrentMedia(ct)||!ReferenceEquals(edit,old))return;
                 if(!pending.IsCompleted){NotifyPendingDraft();return;}
             }
-            var saved=await ReadMediaAsync(token=>MediaDrafts.ReadAsync(clip.Id,token,native:true),ct);
+            var drafts=MediaDrafts;
+            var saved=await ReadMediaAsync(token=>Task.Run(()=>drafts.ReadAsync(clip.Id,token,native:true),token),ct);
             if(!ReferenceEquals(edit,old)||!ReferenceEquals(before,old.Selection))return;
             var selection=InitialEditorSelection(info,saved);
             var next=CreateEditor(selection,ct);
@@ -916,6 +962,7 @@ public partial class NativeWindow
             if(profile==null||closed||transition||activeClip?.Id!=idBefore||!ReferenceEquals(edit,viewBefore))return;
         }
          if(share&&edit.Selection.Ranges.Length>1&&!await ConfirmOperationOverlayAsync("Share one combined clip?","The share copy joins every part in order and repeats overlapping footage.","Prepare share copy",confirmId:"ConfirmCombinedShare"))return;
+        var copyRequest = profile?.Destination == ShareDestination.Clipboard ? ClipSharing.BeginClipboardCopy() : null;
         transition=true;edit.FlushGesture();edit.IsEnabled=false;
         int queued=0;
         var afterExport=share?AppSettings.ExportNothing:AppSettings.Current.NativeAfterExport;
@@ -925,6 +972,11 @@ public partial class NativeWindow
             if(!await SaveDraftAsync())return;
             var selection=edit.Selection;var id=activeClip.Id;var token=mediaLife!.Token;
             bool mixAudio=AppSettings.Current.NativeExportMixAudio;
+            if (share && profile?.Destination == ShareDestination.Phone)
+            {
+                await SendToPhoneAsync([id], profile: profile, selection: selection);
+                return;
+            }
             if(!share&&exportDestination==null&&edit.SeparateOutputs)
             {
                 for(int i=0;i<selection.Ranges.Length;i++)
@@ -935,7 +987,7 @@ public partial class NativeWindow
                 }
             }
             else{var job=await MediaEditor.SubmitAsync(id,selection,token,share,shareProfile:profile,exportDestination:exportDestination,sizeChoice:sizeChoice,mixAudio:mixAudio);exportedJobs.Add(Guid.ParseExact(job.Id,"N"));queued++;}
-            if(share&&ShareDestinations.Get((profile??SharingProfiles.Default(AppSettings.Current)).Destination) is {} target)_=CompleteDestinationAsync(exportedJobs.ToArray(),target);
+            if(share && profile != null) _=CompleteDestinationAsync(exportedJobs.ToArray(),profile,copyRequest);
             if(afterExport!=AppSettings.ExportNothing)_=CompleteExportActionAsync(exportedJobs.ToArray(),afterExport);
             Notify($"{queued} {(share?"share":"export")} job(s) queued. Open Jobs for actual status.");
         }
@@ -976,7 +1028,9 @@ public partial class NativeWindow
             if(p.Status==PlaybackStateDto.Failed||p.Status==PlaybackStateDto.Loading&&Environment.TickCount64>=playbackLoadUntil)
             {FailPlayback(activeClip);return;}
             var presented=scrubbing?scrubTarget:settleTarget??ScopePresentationPosition((p.Paused?confirmedScrub??p.PositionSeconds:latestNativePosition??p.PositionSeconds)??0);
-            var v=player.ViewportState;watch.Present(Resolution(),p.DurationSeconds??info?.Duration??0,presented,p.Paused,p.Volume,p.Muted,Ready,Ready?"":"Opening verified video…",$"{v.Percent}%",v.OffCenter,index>0,index>=0&&index<clips.Length-1);
+            player.SetAutoFit(AppSettings.Current.AutoFitPlayback&&mode=="Watch",AppSettings.Current.AutoFitPreserveOverlays);
+            watch.SetFittedAspect(player.AutoFitAspect);
+            var v=player.ViewportState;var fit=player.AutoFit;watch.Present(Resolution(),p.DurationSeconds??info?.Duration??0,presented,p.Paused,p.Volume,p.Muted,Ready,Ready?"":"Opening verified video…",fit.Active?$"Auto {fit.Percent}%":$"{v.Percent}%",v.OffCenter,index>0,index>=0&&index<clips.Length-1);
             SynchronizePresentation(p);
             if(Ready)UpdateMediaLayout();else HideMediaLayout();
             if(p.Status==PlaybackStateDto.Loading||Ready&&!p.Paused||seekPendingUntil>Environment.TickCount64)poll.Start();else poll.Stop();
@@ -1094,6 +1148,7 @@ public partial class NativeWindow
             case Key.OemCloseBrackets:OnMediaRequest("next",null);break;
             case Key.F2:if(activeClip is {} c)_=EditAnnotationsAsync(c);break;
             case Key.F when !ctrl:ToggleVideoFullscreen();break;
+            case Key.C when shift&&!ctrl&&!alt&&mode=="Watch":ToggleAutoFitPlayback();break;
             case Key.E when mode=="Watch":_=ChangeModeAsync(EditorEntryMode);break;
             case >=Key.D1 and <=Key.D9 when editing&&!ctrl&&!shift:edit!.SelectPart(key-Key.D1,true);break;
             default:handled=false;break;
@@ -1149,6 +1204,8 @@ public partial class NativeWindow
         // clipped child of this client, not a top-level overlay. Do not use stale
         // slot geometry to reposition it. LayoutUpdated rechecks after arrange.
         if(!MediaArrangeValid)return;
+        // Auto-fit judges benefit against the whole stage area; the slot itself follows AutoFitAspect.
+        if(watch is {} stage){player.SetAutoFitArea(stage.Fit.ActualWidth,stage.Fit.ActualHeight);if(!MediaArrangeValid)return;}
         if(!TryDeviceRect(out var rect,out int w,out int h)){HideMediaLayout();return;}
         if(lastRect==rect&&surface?.PlacementVisible==true)return;
         try
@@ -1211,20 +1268,36 @@ public partial class NativeWindow
     [DllImport("user32.dll")]private static extern IntPtr MonitorFromWindow(IntPtr hwnd,uint flags);
     [DllImport("user32.dll",EntryPoint="GetMonitorInfoW")]private static extern bool GetMonitorInfo(IntPtr monitor,ref MonitorInfo info);
     [DllImport("user32.dll")]private static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int cx,int cy,uint flags);
+    /// <summary>Shift+C in Watch: flips the persisted auto-fit setting and applies it at once.</summary>
+    private void ToggleAutoFitPlayback()
+    {
+        AppSettings.Current.AutoFitPlayback=!AppSettings.Current.AutoFitPlayback;AppSettings.Current.Save();
+        Notify(AppSettings.Current.AutoFitPlayback?"Auto-fit playback on (Ctrl+0 shows the original frame)":"Auto-fit playback off");UpdatePlayback();
+    }
     private void ToggleVideoFullscreen()
     {
         FinishVideoCrop();
         if(watch==null)return;InvalidateMediaLayout();
         if(fullscreen is {} previous)
         {
+            bool restoreFocus=ReferenceEquals(WindowFocus,watch.VideoSlot);
             fullscreen=null;WindowState=WindowState.Normal;ResizeMode=previous.Resize;Left=previous.Bounds.X;Top=previous.Bounds.Y;Width=previous.Bounds.Width;Height=previous.Bounds.Height;WindowState=previous.State;
             TitleBar.Visibility=Rail.Visibility=MediaHeader.Visibility=Visibility.Visible;Root.RowDefinitions[0].Height=new GridLength(40);Workspace.RowDefinitions[0].Height=new GridLength(52);watch.SetFullscreen(false);watch.SetMode(mode,mode=="Watch"?null:edit);ApplyViewport();
+            if(restoreFocus&&fullscreenReturnFocus is {IsVisible:true,IsEnabled:true,Focusable:true} target&&IsAncestorOf(target))
+                FocusInWindow(target);
+            fullscreenReturnFocus=null;
         }
         else
         {
             var hwnd=new WindowInteropHelper(this).Handle;var mi=new MonitorInfo{Size=Marshal.SizeOf<MonitorInfo>()};if(!GetMonitorInfo(MonitorFromWindow(hwnd,2),ref mi))return;
+            var focused=WindowFocus is {IsVisible:true} current&&IsAncestorOf(current)?current:null;
             fullscreen=(WindowState==WindowState.Normal?new Rect(Left,Top,Width,Height):RestoreBounds,WindowState,ResizeMode);
             WindowState=WindowState.Normal;ResizeMode=ResizeMode.NoResize;TitleBar.Visibility=Rail.Visibility=MediaHeader.Visibility=GalleryHeader.Visibility=Visibility.Collapsed;Root.RowDefinitions[0].Height=new GridLength(0);Workspace.RowDefinitions[0].Height=new GridLength(0);RailColumn.Width=new GridLength(0);watch.SetFullscreen(true);watch.SetMode("Watch",null);
+            if(focused is {IsVisible:false})
+            {
+                fullscreenReturnFocus=focused;
+                FocusInWindow(watch.VideoSlot);
+            }
             if(!SetWindowPos(hwnd,IntPtr.Zero,mi.Monitor.Left,mi.Monitor.Top,mi.Monitor.Right-mi.Monitor.Left,mi.Monitor.Bottom-mi.Monitor.Top,0x0014))ToggleVideoFullscreen();
         }
         UpdateLayout();QueueMediaLayout();
@@ -1274,7 +1347,7 @@ public partial class NativeWindow
         }
         else
         {
-            watch=null;mediaActionStrip?.Complete();mediaActionStrip=null;mediaFavorite=null;mediaMore=null;mediaExport=null;mediaShare=null;mediaIdentity=null;mediaActionTier=null;mediaActionReplace=null;undoButton=null;
+            watch=null;mediaActionStrip=null;automaticCropButton=null;mediaFavorite=null;mediaMore=null;mediaExport=null;mediaShare=null;mediaIdentity=null;mediaActionTier=null;mediaActionReplace=null;undoButton=null;
             ShowMediaHeader(false);MediaIdentity.Children.Clear();MediaActions.Children.Clear();MediaModes.Content=null;
         }
         loopPart=false;playback=null;info=null;saveTask=null;draftRevision=null;draftDirty=false;draftWarning=null;previewEdits=false;restoreInitialDraftPosition=false;initialCursor=null;initialPlaying=false;lastEditorMode=null;lastEditorPreview=true;

@@ -35,6 +35,7 @@ public sealed class AcceptanceGalleryProjectionTests
             Field("libraryReady",true);Field("loading",false);Field("gallerySkeletonVisible",false);
             Field("clips",new[]{new ClipDto("fixture","Fixture","Game","2026-11-30T00:00:00Z",3,10,false,false,[],null)});
             Field("total",1);Call("BuildHeader");Call("BuildRows",false);
+            Assert.Equal("1 clip",((TextBlock)typeof(NativeWindow).GetField("galleryCount",Private)!.GetValue(window)!).Text);
             var rows=gallery.ItemsSource;var buttons=actions.Children.Cast<UIElement>().ToArray();
             Field("queryGeneration",42);Field("loading",true);
             using(var canceled=new CancellationTokenSource())
@@ -43,6 +44,8 @@ public sealed class AcceptanceGalleryProjectionTests
             }
             Assert.Same(rows,gallery.ItemsSource);
             await Reveal(41,CancellationToken.None);Assert.Same(rows,gallery.ItemsSource);
+            await Reveal(42,CancellationToken.None);Assert.Same(rows,gallery.ItemsSource);
+            Field("clips",Array.Empty<ClipDto>());
             await Reveal(42,CancellationToken.None);Assert.NotSame(rows,gallery.ItemsSource);
             var skeleton=gallery.ItemsSource;Assert.Equal(buttons,actions.Children.Cast<UIElement>().ToArray());
             // A second query while an existing slow placeholder is mounted must

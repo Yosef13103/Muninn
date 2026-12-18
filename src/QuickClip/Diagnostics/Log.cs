@@ -8,6 +8,9 @@ namespace QuickClip;
 internal static class Log
 {
     private static readonly DiagnosticBuffer Buffer = new();
+    private static readonly object EnableGate = new();
+    private static bool _independentlyEnabled;
+    private static int _historyOwners;
     private static readonly JsonSerializerOptions StructuredJson = new() { IncludeFields = true };
     private static DevelopmentDiagnostics? _development;
     private static IDisposable? _dispatcherProbe;
@@ -61,13 +64,50 @@ internal static class Log
     }
 
     public static bool Enabled => Buffer.Enabled;
+    internal static bool IndependentlyEnabled { get { lock (EnableGate) return _independentlyEnabled; } }
     internal static string EssentialFilePath => Path.Combine(AppProfile.LocalDirectory, "quickclip-errors.log");
     public static DiagnosticSnapshot? Read(ref DiagnosticCursor cursor) => Buffer.Read(ref cursor);
     internal static DiagnosticSnapshot? ReadIncremental(ref DiagnosticCursor cursor) => Buffer.Read(ref cursor, incremental: true);
 
     public static void SetEnabled(bool enabled)
     {
-        Buffer.SetEnabled(enabled);
+        lock (EnableGate)
+        {
+            _independentlyEnabled = enabled;
+            ApplyEnabled();
+        }
+    }
+
+    internal static IDisposable AcquireHistoryLogging()
+    {
+        var owner = new HistoryLogging();
+        lock (EnableGate)
+        {
+            _historyOwners++;
+            try { ApplyEnabled(); }
+            catch { owner.Dispose(); throw; }
+        }
+        return owner;
+    }
+
+    private sealed class HistoryLogging : IDisposable
+    {
+        private bool released;
+        public void Dispose()
+        {
+            lock (EnableGate)
+            {
+                if (released) return;
+                released = true;
+                _historyOwners--;
+                ApplyEnabled();
+            }
+        }
+    }
+
+    private static void ApplyEnabled()
+    {
+        Buffer.SetEnabled(_independentlyEnabled || _historyOwners > 0);
         CaptureEngine.UpdateDiagnosticLogging();
     }
 

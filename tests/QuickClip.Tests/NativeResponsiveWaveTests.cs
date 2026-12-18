@@ -246,7 +246,7 @@ public sealed class NativeResponsiveWaveTests
                     Assert.Equal(identity,heading.Children.Cast<UIElement>().ToArray());
                     Assert.Equal(Visibility.Visible,Find<Button>(actions,"CancelLibraryRecovery").Visibility);
                     var more=Find<Button>(actions,"LoadMoreGallery");
-                    Assert.Equal(Visibility.Visible,more.Visibility);
+                    Assert.Equal(Visibility.Collapsed,more.Visibility);
                     Assert.False(more.IsEnabled);
                     Assert.Equal($"200 / {1234567:N0} clips",Find<TextBlock>(heading,"GalleryCount").Text);
                     Assert.DoesNotContain(Tree<Button>(actions),b=>AutomationProperties.GetAutomationId(b)=="Previouspage");
@@ -325,7 +325,7 @@ public sealed class NativeResponsiveWaveTests
                 Assert.Equal("Selection mode on",AutomationProperties.GetItemStatus(select));
                 Assert.Equal(Visibility.Visible,cancel.Visibility);
                 Assert.Equal("200 / 234 clips",Find<TextBlock>(heading,"GalleryCount").Text);
-                Assert.Equal(Visibility.Visible,Find<Button>(actions,"LoadMoreGallery").Visibility);
+                Assert.Equal(Visibility.Collapsed,Find<Button>(actions,"LoadMoreGallery").Visibility);
                 AssertHeaderGeometry(header,heading,actions,target+" return");
             }
             Field(window,"loading",true);Call(window,"BuildHeader");Assert.Equal("Loading\u2026",Find<TextBlock>(heading,"GalleryCount").Text);

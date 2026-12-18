@@ -162,6 +162,27 @@ public sealed class ReplayOverlapTests
                 clip.Media, packets, true);
     }
 
+    [Fact]
+    public void Combined_name_uses_last_save_in_selection_preserves_full_stem_and_allows_manual_title()
+    {
+        var session = Guid.NewGuid();
+        ReplayOverlap.Candidate Saved(int second, string timestamp)
+        {
+            var clip = Standard(session, 1, second, second + 60);
+            string path = $"Marvel Rivals__2026-12-17-{timestamp}.mkv";
+            return clip with { Row = clip.Row with { Path = path }, Media = clip.Media with { Path = path },
+                Manifest = clip.Manifest with { CapturedAt = DateTimeOffset.UnixEpoch.AddSeconds(second) } };
+        }
+        var a = Saved(0, "21-16-31");
+        var b = Saved(5, "21-16-36");
+        var c = Saved(52, "21-17-23");
+        var group = ReplayOverlap.Select([c, a, b], 600);
+        Assert.Equal("Marvel Rivals__2026-12-17-21-17-23__Combined", group.OutputStem);
+        Assert.Equal("Marvel Rivals__2026-12-17-21-16-36__Combined", ReplayOverlap.Select([a, b], 600).OutputStem);
+        Assert.Equal("Winning play", (group with { CustomName = "Winning play" }).OutputStem);
+        Assert.DoesNotContain("..\\", (group with { CustomName = "..\\escape" }).OutputStem);
+    }
+
     private static ReplayOverlap.Candidate Standard(Guid session, long epoch, long start, long end, Guid? indexId = null)
     {
         var details = new ClipDetails(DateTimeOffset.UnixEpoch, "Fixture") { IndexId = indexId ?? Guid.NewGuid() };

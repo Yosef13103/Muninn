@@ -48,11 +48,11 @@ internal sealed partial class NativeSettingsView
             });
 
         bool preview = !NativeWindow.LiveRecorderAllowed;
-        var panel = CreateAudioRoutingPanel(settings, enumerate, (baseline, candidate, confirmedGeneration) =>
+        var panel = CreateAudioRoutingPanel(settings, enumerate, (baseline, candidate) =>
             preview ? Task.FromResult(ApplyExploreRouting(settings, baseline, candidate))
-                : NativeWindow.LiveRecorderAllowed ? App.Host!.RequestAudioRoutingAsync(baseline, candidate, confirmedGeneration)
+                : NativeWindow.LiveRecorderAllowed ? App.Host!.RequestAudioRoutingAsync(baseline, candidate)
                 : Task.FromResult(AudioRoutingApplyResult.Rejected), preview,
-            direct: !preview, captureGeneration: () => Recorder.Instance.AudioRestartGeneration);
+            direct: !preview);
         AddRow(group, panel, "Audio routing", "Sources Desktop microphone playback endpoint track mix device advanced simple Apply routing Discard changes application audio");
         BuildMicrophoneCheck(group, settings);
     }
@@ -71,14 +71,12 @@ internal sealed partial class NativeSettingsView
         return AudioRoutingApplyResult.Saved;
     }
 
-    // Same controls in the admitted host and deterministic tests. Endpoints are listed on the first
-    // visible entry or on request; constructing, listing or editing never opens a stream.
-    // Direct mode sends each edit through the same routing transaction. A change that would restart
-    // an active replay stays a draft until it is applied deliberately, so no edit discards a replay.
+    // Direct edits use the recorder transaction. Only failed saves need a retry or discard.
+    // Explore stays in memory and never opens devices.
     internal FrameworkElement CreateAudioRoutingPanel(AppSettings settings,
         Func<Task<IReadOnlyList<AudioEndpoint>>>? enumerate,
-        Func<AudioRoutingPreferences, AudioRoutingPreferences, long?, Task<AudioRoutingApplyResult>> applyRouting,
-        bool preview = false, bool direct = false, Func<long?>? captureGeneration = null)
+        Func<AudioRoutingPreferences, AudioRoutingPreferences, Task<AudioRoutingApplyResult>> applyRouting,
+        bool preview = false, bool direct = false)
     {
         var baseline = AudioRoutingPreferences.Read(settings).Copy();
         var draft = baseline.Copy();
@@ -86,7 +84,6 @@ internal sealed partial class NativeSettingsView
         bool checkedDevices = false, busy = false, syncing = false, listing = false, entered = false;
         bool needsDecision = false; // direct mode: the draft could not be saved without the user
         bool reorderingAudio=false;
-        long? offeredRestartGeneration = null;
         var warningLines = new List<(EndpointTrack Track, ToggleButton Enabled, TextBlock Title, TextBlock Line)>();
 
         var levelTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(350) };
@@ -133,9 +130,9 @@ internal sealed partial class NativeSettingsView
         actions.Children.Add(apply); actions.Children.Add(cancel);
         var applyCard = new StackPanel();
         applyCard.Children.Add(CardHeader(direct ? "Saved routing" : "Apply routing", direct
-            ? "Choices are saved immediately for the next recording. While replay is running, a change that would restart it and discard the current replay waits until you apply or discard it. Stop active Discord capture before changing its graph."
-            : preview ? "Session only: no device access or replay restart. Edit again to apply another change."
-            : "When idle, changes are saved for the next recording. Changing an active audio graph may restart replay; mix defaults alone do not. Stop active Discord capture before changing its graph.", null));
+            ? "Routing saves automatically. Changing active sources restarts replay and clears unsaved footage. Saved clips are safe. Mix levels do not restart replay."
+            : preview ? "Session only. No device access or replay restart."
+            : "Changing active sources restarts replay automatically. Mix levels do not restart replay.", null));
         var processAudio = Note(AudioRouting.ProcessCaptureExplanation(Environment.OSVersion.Version.Build));
         AutomationProperties.SetAutomationId(processAudio, "AudioApplicationCaptureStatus");
         applyCard.Children.Add(processAudio);
@@ -492,7 +489,6 @@ internal sealed partial class NativeSettingsView
 
         void ReloadSaved()
         {
-            offeredRestartGeneration = null;
             baseline = AudioRoutingPreferences.Read(settings).Copy();
             draft = baseline.Copy();
             syncing = true;
@@ -517,19 +513,8 @@ internal sealed partial class NativeSettingsView
             {
                 if (busy) return; // the running transaction's caller sends newer edits
                 levelTimer.Stop();
-                if (captureGeneration?.Invoke() is long generation && !baseline.GraphEquivalent(draft))
-                {
-                    offeredRestartGeneration = generation;
-                    needsDecision = true;
-                    status.Text = "Not saved yet. This will reset the current recording buffer. Apply it or discard the change.";
-                    UpdateSummary();
-                    return;
-                }
                 if (!await ApplyAsync()) return;
             }
-            offeredRestartGeneration = null;
-            if (status.Text.StartsWith("Not saved yet", StringComparison.Ordinal))
-                status.Text = "Routing unchanged.";
         }
 
         mode.SelectionChanged += (_, _) =>
@@ -548,15 +533,11 @@ internal sealed partial class NativeSettingsView
         apply.Click += async (_, _) =>
         {
             if (busy || baseline.Equivalent(draft)) return;
-            // Consume only the generation for which a destructive warning was
-            // offered. A newer queued edit never inherits this confirmation.
-            var consent = offeredRestartGeneration;
-            offeredRestartGeneration = null;
-            if (await ApplyAsync(consent) && direct) await CommitDirectAsync();
+            if (await ApplyAsync() && direct) await CommitDirectAsync();
         };
 
         // True when the service confirmed the candidate.
-        async Task<bool> ApplyAsync(long? confirmedGeneration = null)
+        async Task<bool> ApplyAsync()
         {
             var candidate = draft.Copy();
             if (!AudioRoutingPreferences.Valid(candidate))
@@ -571,28 +552,24 @@ internal sealed partial class NativeSettingsView
             {
                 SetBusy(true);
                 status.Text = preview ? "Applying session routing..." : "Applying audio routing...";
-                var result = await applyRouting(baseline.Copy(), candidate, confirmedGeneration);
+                var result = await applyRouting(baseline.Copy(), candidate);
                 status.Text = result switch
                 {
                     AudioRoutingApplyResult.Unchanged => "Routing unchanged.",
-                    AudioRoutingApplyResult.Saved => preview ? "Session routing applied. No device or capture opened." : "Routing saved; the active replay graph was restarted. Check recording status for readiness.",
+                    AudioRoutingApplyResult.Saved => preview ? "Session routing applied. No device or capture opened." : "Routing saved. Replay restarted automatically and is refilling.",
                     AudioRoutingApplyResult.SavedDeferred => "Routing saved for the next recording. No replay graph started.",
                     AudioRoutingApplyResult.SavedWithoutRestart => "Routing saved without restarting replay.",
                     AudioRoutingApplyResult.Rejected => "Routing not saved. Previous preferences retained; draft kept.",
                     AudioRoutingApplyResult.StaleDraft => "Routing changed elsewhere. Reloaded current settings; apply your changes again.",
-                    AudioRoutingApplyResult.ConfirmationRequired => "Not saved yet. This will reset the current recording buffer. Apply it or discard the change.",
-                    AudioRoutingApplyResult.CompanionBusy => "Stop the active Discord recording before changing audio routing.",
+                    AudioRoutingApplyResult.WaitingForSource => "Routing saved. Waiting for fresh source authorization before resuming capture.",
                     AudioRoutingApplyResult.Restored => "New graph could not start. Previous audio routing restored; replay buffer restarted.",
                     AudioRoutingApplyResult.RestoredRecorderUnavailable => "Previous routing restored, but recording is not currently available.",
                     AudioRoutingApplyResult.RestoreSaveFailed => "Could not restore saved audio routing. Recording stopped. Review settings and toggle recording to retry.",
                     _ => "Routing could not be confirmed. Check the saved preferences and recording status."
                 };
-                reload = result != AudioRoutingApplyResult.CompanionBusy && result != AudioRoutingApplyResult.Rejected
-                    && result != AudioRoutingApplyResult.ConfirmationRequired;
-                if (result is AudioRoutingApplyResult.ConfirmationRequired or AudioRoutingApplyResult.CompanionBusy)
-                    offeredRestartGeneration = captureGeneration?.Invoke();
+                reload = result != AudioRoutingApplyResult.Rejected;
                 confirmed = result is AudioRoutingApplyResult.Unchanged or AudioRoutingApplyResult.Saved
-                    or AudioRoutingApplyResult.SavedDeferred or AudioRoutingApplyResult.SavedWithoutRestart;
+                    or AudioRoutingApplyResult.SavedDeferred or AudioRoutingApplyResult.SavedWithoutRestart or AudioRoutingApplyResult.WaitingForSource;
                 needsDecision = direct && !reload;
             }
             catch (Exception ex)

@@ -12,7 +12,7 @@ internal sealed partial class NativeSettingsView
     private NativeDiagnosticHistoryAccess LiveDiagnosticHistory() => new(
         () => DiagnosticSession.Current.Active, () => DiagnosticSession.Current.HasHistory,
         () => DiagnosticSession.Current.SessionId,
-        budget => { Log.SetEnabled(true); DiagnosticSession.Current.Start(budget); },
+        budget => DiagnosticSession.Current.Start(budget),
         DiagnosticSession.Current.StopAsync,
         () =>
         {
@@ -50,7 +50,7 @@ internal sealed partial class NativeSettingsView
             start.IsEnabled = budget.IsEnabled = allowed && !history.Active();
             stop.IsEnabled = allowed && history.Active();
             export.IsEnabled = allowed && history.HasHistory();
-            if (!busy) status.Text = history.Active() ? "Sampling in background. Keep detailed logging on for events."
+            if (!busy) status.Text = history.Active() ? "Sampling in background, including detailed events."
                 : history.HasHistory() ? "Sampling stopped. Retained history is available for full ZIP export." : "No diagnostic session started.";
         }
         panel.Loaded += (_, _) => Refresh();

@@ -29,6 +29,21 @@ public sealed class LibraryRemuxTests(MediaFixture media)
         return (root, source, db, index, rootId, new(media.Out(name + "-proof.sqlite3")), new() { ClipsFolder = root });
     }
 
+    [Fact]
+    public async Task Badge_reads_only_authorized_index_candidates_even_when_the_MKV_is_locked()
+    {
+        var f = await Fixture();
+        var row = Assert.Single(await f.Index.ReadGalleryAsync(f.RootId, null));
+        Task<int> Count(Guid[]? ids) => f.Index.CountRemuxCandidatesAsync(() => f.Settings, ids, default);
+        using var exclusive = File.Open(f.Source, FileMode.Open, FileAccess.Read, FileShare.None);
+        Assert.Equal(1, await Count(null));
+        Assert.Equal(1, await Count([row.Details.IndexId!.Value]));
+        Assert.Equal(0, await Count([]));
+        Assert.Equal(0, await Count([Guid.NewGuid()]));
+        f.Settings.ClipsFolder = media.Out("other-" + Guid.NewGuid().ToString("N"));
+        Assert.Equal(0, await Count(null));
+    }
+
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
 
     [Theory]

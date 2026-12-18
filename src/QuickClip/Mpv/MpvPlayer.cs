@@ -279,6 +279,73 @@ internal sealed class MpvPlayer : IDisposable
         }
     }
 
+    private readonly object _sampleGate = new();
+
+    /// <summary>
+    /// Runs <paramref name="body"/> (background sampler work: property reads and <see cref="WithVideoFrame{T}"/>) while
+    /// the handle is guaranteed alive: <see cref="Dispose"/> waits for a running body, a later one is skipped (null).
+    /// </summary>
+    internal T? WhileAlive<T>(Func<T?> body) where T : struct
+    {
+        lock (_sampleGate) return _disposing || _ctx == IntPtr.Zero ? null : body();
+    }
+
+    /// <summary>
+    /// The current decoded video frame (no OSD, subtitles, zoom or pan) via one bounded screenshot-raw on the calling
+    /// thread, handed to <paramref name="use"/> as a borrowed view of mpv's buffer, freed when it returns: nothing is
+    /// copied or converted up front. Null when no frame is available or the layout is unexpected. Playback auto-fit
+    /// sampling only; never part of recording or export. With vo=gpu-next mpv renders the frame on its VO thread and
+    /// reads it back; property reads from other threads wait behind it (measured ~35 ms at 1080p, ~50 ms at 4K).
+    /// </summary>
+    internal T? WithVideoFrame<T>(Func<AutoCropFrame, T?> use) where T : struct
+    {
+        lock (_sampleGate)
+        {
+            if (_disposing || _ctx == IntPtr.Zero) return null;
+            var args = new[] { "screenshot-raw", "video" };
+            var ptrs = new IntPtr[args.Length + 1];
+            try
+            {
+                for (int i = 0; i < args.Length; i++) ptrs[i] = Marshal.StringToCoTaskMemUTF8(args[i]);
+                if (mpv_command_ret(_ctx, ptrs, out var result) < 0) return null;
+                try { return FrameFrom(result) is { } frame ? use(frame) : null; }
+                finally { mpv_free_node_contents(ref result); }
+            }
+            finally
+            {
+                foreach (var p in ptrs)
+                    if (p != IntPtr.Zero) Marshal.FreeCoTaskMem(p);
+            }
+        }
+    }
+
+    private static AutoCropFrame? FrameFrom(MpvNode node)
+    {
+        if (node.Format != MpvFormat.NodeMap || node.Value == 0) return null;
+        var list = Marshal.PtrToStructure<MpvNodeList>(new IntPtr(node.Value));
+        long w = 0, h = 0, stride = 0, size = 0; string? format = null; IntPtr data = IntPtr.Zero;
+        int nodeSize = Marshal.SizeOf<MpvNode>();
+        for (int i = 0; i < list.Count; i++)
+        {
+            var key = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(list.Keys, i * IntPtr.Size));
+            var value = Marshal.PtrToStructure<MpvNode>(list.Values + i * nodeSize);
+            switch (key)
+            {
+                case "w": w = value.Value; break;
+                case "h": h = value.Value; break;
+                case "stride": stride = value.Value; break;
+                case "format": format = Marshal.PtrToStringUTF8(new IntPtr(value.Value)); break;
+                case "data" when value.Format == MpvFormat.ByteArray && value.Value != 0:
+                    data = Marshal.ReadIntPtr(new IntPtr(value.Value));
+                    size = Marshal.ReadIntPtr(new IntPtr(value.Value), IntPtr.Size).ToInt64();
+                    break;
+            }
+        }
+        // bgr0/bgra/rgb0/rgba are 4 bytes per pixel.
+        if (format is not ("bgr0" or "bgra" or "rgb0" or "rgba") || data == IntPtr.Zero || w < 64 || h < 64 ||
+            w > 16384 || h > 16384 || stride < w * 4 || stride > int.MaxValue / h || size < stride * (h - 1) + w * 4) return null;
+        return new AutoCropFrame(data, size, (int)w, (int)h, (int)stride, format[0] == 'b');
+    }
     private static long PlaylistEntry(MpvNode node)
     {
         if (node.Format != MpvFormat.NodeMap || node.Value == 0) return 0;
@@ -403,8 +470,9 @@ internal sealed class MpvPlayer : IDisposable
         }
         mpv_wakeup(_ctx);
         _eventThread.Join(2000);
-        var ctx = _ctx;
-        _ctx = IntPtr.Zero;
+        IntPtr ctx;
+        // A background sampler inside mpv (one bounded screenshot) finishes before the handle goes away.
+        lock (_sampleGate) { ctx = _ctx; _ctx = IntPtr.Zero; }
         mpv_terminate_destroy(ctx);
         lock (_playbackGate)
         {

@@ -10,6 +10,11 @@ public partial class NativeWindow
 {
     private async Task<SharingProfile?> PickDestinationFramingAsync(SharingProfile profile)
     {
+        if (profile.Destination == ShareDestination.X)
+        {
+            string? text = await PromptTextOverlayAsync("Post text or link for X (optional)", "", "Prepare and open X", 280, allowEmpty: true);
+            return text == null ? null : profile with { PostText = text };
+        }
         if(!ShareDestinations.OffersVertical(profile.Destination))return profile;
         SharingProfile? selected=null;
         await ShowInWindowOverlayAsync("Share format",460,overlay=>{
@@ -43,25 +48,36 @@ public partial class NativeWindow
         return selected;
     }
 
-    private async Task CompleteDestinationAsync(Guid[] ids, ShareDestinations.Rule target)
+    private async Task CompleteDestinationAsync(Guid[] ids, SharingProfile profile, Func<bool>? copyRequest)
     {
         if(ids.Length!=1||NativePreviewGate.Protected||Application.Current is not App {NativeProduction:true})return;
+        string? url = ShareDestinations.BrowserUrl(profile.Destination, profile.PostText);
+        if (url == null && copyRequest == null) return;
         try
         {
             var completion=MediaJobs.Current.CompletionFor(ids[0]);
             if(completion==null)return;
             var result=await completion.WaitAsync(lifetime.Token);
             if(closed||closingPending||result.State!=MediaJobState.Completed||!result.CanReveal)return;
+            if (NativePreviewGate.Protected || Application.Current is not App { NativeProduction: true }) return;
+            if (copyRequest != null)
+            {
+                bool copied = result.Share && result.Output != null &&
+                    await ClipSharing.CopyVerifiedShareAsync(result.Output, copyRequest);
+                Notify(copied ? "Video copied. Paste it into Discord or another app."
+                    : "Clipboard unchanged. Use Copy share in Jobs to try again.");
+                return;
+            }
             if(!MediaJobs.Current.TryRevealOutputs(ids,paths=>
             {
                 // The user's Share gesture selected this fixed HTTPS route.
                 // No file or token is sent to the browser or platform.
                 MediaJobReveal.Open(paths[0]);
-                using var opened=Process.Start(new ProcessStartInfo(target.Url){UseShellExecute=true});
+                using var opened=Process.Start(new ProcessStartInfo(url!){UseShellExecute=true});
             })) { Notify("Prepared file changed. Open Jobs to inspect the result.");return; }
-            Notify("Prepared copy revealed. Attach it in your browser and post yourself. Nothing was uploaded.");
+            Notify($"Copy ready. Attach it in {ShareDestinations.Label(profile.Destination)} and publish when ready.");
         }
         catch(OperationCanceledException)when(lifetime.IsCancellationRequested){}
-        catch(Exception){if(!closed)Notify("Copy prepared; open Jobs to reveal it and attach it manually.");}
+        catch(Exception){if(!closed)Notify("Open Jobs to check the share and copy or reveal the file.");}
     }
 }

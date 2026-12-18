@@ -184,7 +184,7 @@ public sealed class ExploreIndependentQualificationTests(ITestOutputHelper outpu
         var view=new NativeSettingsView(model,_=>{},_=>{},_=>{},_=>{},_=>{},_=>{});
         var gate=new TaskCompletionSource<AudioRoutingApplyResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls=new List<(AudioRoutingPreferences Baseline,AudioRoutingPreferences Candidate)>();
-        var panel=view.CreateAudioRoutingPanel(settings,null,(baseline,candidate,confirmedGeneration)=>{
+        var panel=view.CreateAudioRoutingPanel(settings,null,(baseline,candidate)=>{
             calls.Add((baseline.Copy(),candidate.Copy()));return gate.Task;
         },preview:true);
         var mode=Find<ComboBox>(panel,"AudioRoutingMode");mode.SelectedIndex=1;
@@ -192,18 +192,18 @@ public sealed class ExploreIndependentQualificationTests(ITestOutputHelper outpu
         var discard=Find<Button>(panel,"AudioDiscardRouting");
         Assert.True(apply.IsEnabled&&discard.IsEnabled);
         void Click(Button b)=>b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-        foreach(var result in new[]{AudioRoutingApplyResult.CompanionBusy,AudioRoutingApplyResult.Rejected})
+        for (int attempt = 0; attempt < 2; attempt++)
         {
             int n=calls.Count;Click(apply);Assert.Equal(n+1,calls.Count);
             Assert.False(apply.IsEnabled);Assert.False(discard.IsEnabled);
             Click(apply);Assert.Equal(n+1,calls.Count);
             Assert.True(original.Equivalent(AudioRoutingPreferences.Read(settings)));
-            gate.SetResult(result);
+            gate.SetResult(AudioRoutingApplyResult.Rejected);
             await Drain();
             Assert.True(apply.IsEnabled&&discard.IsEnabled);
             Assert.True(original.Equivalent(AudioRoutingPreferences.Read(settings)));
             Assert.Equal(1,mode.SelectedIndex);
-            output.WriteLine($"{result}: one apply, preserved draft, controls recovered");
+            output.WriteLine($"Rejected attempt {attempt + 1} preserved the draft and restored controls");
             gate=new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
         Assert.True(calls[0].Baseline.Equivalent(calls[1].Baseline));

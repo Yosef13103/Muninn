@@ -35,6 +35,111 @@ public sealed class WebEditorExportTests(MediaFixture media)
         throw new TimeoutException("Export did not settle.");
     }
 
+    private sealed class CropProgress(Action<double> update) : IProgress<double>
+    {
+        public void Report(double value) => update(value);
+    }
+
+    [Fact]
+    public async Task Automatic_crop_preview_and_combined_export_keep_manual_overlap_pixels_timing_and_audio()
+    {
+        string dir = Directory.CreateDirectory(media.Out("automatic-export")).FullName;
+        string original = Path.Combine(dir, "original.mkv");
+        await MediaFixture.Run(["-f", "lavfi", "-i",
+            "color=red:s=320x160:r=30:d=3,drawbox=color=lime:t=fill:enable='gte(t,1.5)',pad=320:240:0:40:black",
+            "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=3,volume=0:enable='gte(t,1.5)'",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", original]);
+        var hash = Hash(original);
+        var (library, id) = await Indexed(original);
+        var jobs = new MediaJobs(new MediaOwnership(), () => 1);
+        try
+        {
+            var editor = new WebEditorService(library, jobs);
+            var info = await editor.InspectAsync(id, default);
+            var manual = new EditCrop(80, 40, 160, 160);
+            var parts = EditorParts.FromLegacy([new(.5, 2), new(1, 2.5)], null).Select(1).WithCrop(manual);
+            var draft = parts.Project(new EditSelection(parts.Ranges, null, [new(info.Tracks.Single().Index, 1)], "mp4", "high", null));
+            List<double> values = [];
+            var progress = new CropProgress(values.Add);
+            using var stop = new CancellationTokenSource();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => editor.PreviewAutomaticCropAsync(id, draft,
+                false, new CropProgress(_ => stop.Cancel()), stop.Token));
+            Assert.Empty(jobs.Snapshot());
+            var plan = await editor.PreviewAutomaticCropAsync(id, draft, false, progress, default);
+            Assert.Equal(1, values.Last());
+            Assert.Equal(values.Order(), values);
+            Assert.Null(draft.NativeParts!.Parts[0].Crop);
+            Assert.Equal(manual, plan.Selection.NativeParts!.Parts[1].Crop);
+            Assert.Equal(parts.Ranges, plan.Selection.Ranges);
+            Assert.Equal((320, 164), plan.Canvas);
+            Assert.Equal(2, plan.Previews.Count);
+            Assert.True(plan.Previews[0].Pixels[2 + 3 * (plan.Previews[0].Width * 20 + 20)] > 180);
+            Assert.True(plan.Previews[1].Pixels[2 + 3 * (plan.Previews[1].Width * 20 + 20)] < 20);
+            await Assert.ThrowsAsync<ExportException>(() => editor.SubmitAsync(id, plan.Selection, default,
+                previewSource: plan.Source with { Path = original + ".different" }));
+            Assert.Empty(jobs.Snapshot());
+            var job = await editor.SubmitAsync(id, plan.Selection, default, previewSource: plan.Source);
+            var result = await Terminal(jobs, job.Id);
+            Assert.True(result.State == MediaJobState.Completed, result.Message);
+            string path = Assert.IsType<string>(result.Output);
+            var exported = await MediaInfo.ProbeAsync(path, localOnly: true);
+            Assert.Equal(plan.Canvas, (exported.Video!.Width, exported.Video.Height));
+            Assert.Single(exported.Audio);
+            Assert.InRange(exported.Duration, 2.97, 3.05);
+            var (code, json, error) = await Proc.RunAsync(Deps.FFprobe!,
+                ["-v", "error", "-show_frames", "-show_entries", "frame=media_type,best_effort_timestamp_time,nb_samples", "-of", "json", path]);
+            Assert.True(code == 0, error);
+            using var doc = JsonDocument.Parse(json);
+            var frames = doc.RootElement.GetProperty("frames").EnumerateArray().ToArray();
+            static double Time(JsonElement frame) => double.Parse(frame.GetProperty("best_effort_timestamp_time").GetString()!,
+                System.Globalization.CultureInfo.InvariantCulture);
+            var video = frames.Where(f => f.GetProperty("media_type").GetString() == "video").ToArray();
+            var audio = frames.Where(f => f.GetProperty("media_type").GetString() == "audio").ToArray();
+            Assert.Equal(90, video.Length);
+            for (int i = 0; i < video.Length; i++) Assert.InRange(Math.Abs(Time(video[i]) - i / 30d), 0, .002);
+            int samples = 0;
+            foreach (var frame in audio)
+            {
+                Assert.InRange(Math.Abs(Time(frame) - samples / 48000d), 0, .002);
+                samples += frame.GetProperty("nb_samples").GetInt32();
+            }
+            Assert.InRange(samples, 143990, 145024);
+            foreach (var (at, red, padded) in new[] { (.2, true, false), (1.2, false, false), (1.65, true, true), (2.3, false, true) })
+            {
+                string file = Path.Combine(dir, "pixels.rgb");
+                await MediaFixture.Run(["-ss", Fmt.Num(at), "-i", path, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", file]);
+                var pixels = File.ReadAllBytes(file);
+                Assert.Equal(320 * 164 * 3, pixels.Length);
+                int channel = red ? 0 : 1;
+                Assert.True(pixels[(80 * 320 + 160) * 3 + channel] > 190);
+                Assert.Equal(padded, pixels[(12 * 320 + 10) * 3 + channel] < 20);
+                double tone = await MediaFixture.BandLevel(path, 0, 880, at, .2);
+                Assert.True(red ? tone > -30 : tone < -60, $"Audio at {at}s: {tone} dB");
+            }
+            Assert.Equal(hash, Hash(original));
+        }
+        finally { await jobs.StopAsync(); }
+    }
+
+    [Fact]
+    public async Task Automatic_crop_rejects_one_full_frame_reveal_even_between_preview_samples()
+    {
+        string file = media.Out("automatic-crop-reveal.mp4");
+        await MediaFixture.Run(["-f", "lavfi", "-i",
+            "color=red:s=320x160:r=30:d=2,pad=320:240:0:40:black,drawbox=color=yellow:t=fill:enable='eq(n,17)'",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", file]);
+        var source = MediaSource.Capture(file);
+        var draft = new EditSelection([new(0, 2)], null, [], "mp4", "high", null);
+        var progress = new CropProgress(_ => { });
+        var error = await Assert.ThrowsAsync<ExportException>(() =>
+            AutomaticCropExport.AnalyzeAsync(source, draft, false, progress, default));
+        Assert.Contains("No stable bars", error.Message);
+        var trimmed = draft with { Ranges = [new(1, 2)] };
+        var plan = await AutomaticCropExport.AnalyzeAsync(source, trimmed, false, progress, default);
+        Assert.Equal(new EditCrop(0, 38, 320, 164), plan.Selection.Crop);
+        Assert.Null(trimmed.Crop);
+    }
+
     [Fact]
     public async Task Native_export_mix_preference_keeps_separate_streams_and_share_compatible()
     {

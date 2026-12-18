@@ -9,7 +9,7 @@ using QuickClip.Gallery;
 
 namespace QuickClip.Library;
 
-internal static class LibraryFiles
+internal static partial class LibraryFiles
 {
     private static readonly HashSet<string> ExcludedNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -28,7 +28,9 @@ internal static class LibraryFiles
         var full = CatalogPaths.LocalPath(path);
         if (full == null || full == Path.GetPathRoot(full) || ClipLibrary.IsMomentsPath(full) ||
             ClipLibrary.IsSharedCopyPath(full) || ClipLibrary.IsRetainedReplayPath(full) ||
-            HasExcludedRootComponent(full) || ManagedLibraryArea.Contains(full) ||
+            HasExcludedRootComponent(full,
+                AppProfile.UsesDefaultDataRoot ? null : CatalogPaths.LocalPath(AppProfile.ClipsDirectory),
+                AppProfile.UsesDefaultDataRoot ? null : WorkspaceFixtures.Value) || ManagedLibraryArea.Contains(full) ||
             Path.GetFileName(full).Equals("QuickClip", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Select a specific media directory outside archive, project and cache folders.", nameof(path));
         return full;
@@ -51,14 +53,18 @@ internal static class LibraryFiles
         return null;
     });
 
-    private static bool HasExcludedRootComponent(string full)
+    internal static bool HasExcludedRootComponent(string full, string? portableClips, string? fixtures)
     {
         var parts = full.Split(Path.DirectorySeparatorChar);
         if (!parts.Any(ExcludedNames.Contains)) return false;
         if (parts.Any(part => ExcludedNames.Contains(part) &&
             !part.Equals(ProjectLibrary.FolderName, StringComparison.OrdinalIgnoreCase))) return true;
-        if (AppProfile.UsesDefaultDataRoot || WorkspaceFixtures.Value is not { } fixtures ||
-            !Within(full, fixtures) || string.Equals(full, fixtures, StringComparison.OrdinalIgnoreCase))
+        // A portable installation can live under an ordinary ancestor named Projects.
+        // Admit only its exact default clips root; never relax reserved children or
+        // arbitrary paths selected by the user. Other root/identity checks still apply.
+        if (portableClips != null && string.Equals(full, portableClips, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (fixtures == null || !Within(full, fixtures) || string.Equals(full, fixtures, StringComparison.OrdinalIgnoreCase))
             return true;
         return Path.GetRelativePath(fixtures, full).Split(Path.DirectorySeparatorChar)
             .Any(ExcludedNames.Contains);

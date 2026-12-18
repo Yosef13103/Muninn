@@ -73,7 +73,14 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
         return EditorExportService.Describe(media,defaults);
     }
 
-    internal async Task<WebExportJob> SubmitAsync(string id, EditSelection selection, CancellationToken token, bool share = false, int? partNumber = null, SharingProfile? shareProfile = null, string? exportDestination = null,ExportSizeChoice? sizeChoice=null,bool mixAudio=true)
+    internal async Task<AutomaticCropPlan> PreviewAutomaticCropAsync(string id, EditSelection selection,
+        bool preserveOverlays, IProgress<double> progress, CancellationToken token)
+    {
+        var (source, _) = await library.ResolveEditAsync(id, token);
+        return await Task.Run(() => AutomaticCropExport.AnalyzeAsync(source, selection, preserveOverlays, progress, token), token);
+    }
+
+    internal async Task<WebExportJob> SubmitAsync(string id, EditSelection selection, CancellationToken token, bool share = false, int? partNumber = null, SharingProfile? shareProfile = null, string? exportDestination = null,ExportSizeChoice? sizeChoice=null,bool mixAudio=true, MediaSource? previewSource=null)
     {
         if(sizeChoice is {Valid:false}||share&&sizeChoice!=null)throw new ExportException("Invalid one-time export size.");
         if(shareProfile is {} selected && (!share || selected.Id==Guid.Empty || !SharingProfiles.ValidName(selected.Name) || !TargetSizeExport.IsValidLimit(selected.LimitMB)))
@@ -81,6 +88,8 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
         var (source, details) = await library.ResolveEditAsync(id, token);
         var sources = ResolveSources(source);
         using var reads = MediaSource.HoldVerifiedReads(sources, token);
+        if (previewSource != null && previewSource != source)
+            throw new ExportException("The video changed. Preview the crop again before exporting.");
         var media = await ProbeAsync(source, sources, token);
         string directory = Path.GetDirectoryName(source.Path)!;
         MediaProcessing.RequireSafeDirectory(directory);

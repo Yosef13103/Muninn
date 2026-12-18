@@ -124,7 +124,8 @@ public sealed class NativeGalleryWatcherTests(MediaFixture media)
             File.Copy(media.TwoTracks,Path.Combine(excluded,"ignored.mp4"));
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var batch=await batches.Reader.ReadAsync(timeout.Token);
-            Assert.NotNull(batch);Assert.Equal(a,Assert.Single(batch!));
+            Assert.NotNull(batch);
+            Assert.Equal(new[]{Path.Combine(a,"added.mp4"),changed,gone,Path.Combine(a,"renamed.mp4")}.Order(),batch!.Order());
             await service.RefreshFromDiskAsync(batch,timeout.Token);
             var second=await Read();Assert.Equal(new[]{"added","changed","keep","renamed"},second.Select(x=>x.Title).Order().ToArray());
             Assert.Equal(first.Single(x=>x.Title=="keep").Id,second.Single(x=>x.Title=="keep").Id);

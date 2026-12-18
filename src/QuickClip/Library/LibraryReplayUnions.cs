@@ -26,6 +26,36 @@ internal sealed partial class LibraryIndex
             return IndexVerifiedRecording(rootId, media, save.Details, new(manifest.Duration, manifest.CapturedAt), cancellation);
         });
 
+    // An active union owns the exact former occupant even after retention moved it.
+    // An identically named new save must never inherit that decision.
+    internal Task<bool> HasConsumedReplayAsync(IEnumerable<MediaSource> sources, CancellationToken token, bool includeRemux = false) =>
+        Run(token, _ =>
+        {
+            using var db = _database.Open();
+            using var tx = db.BeginTransaction(deferred: true);
+            return sources.Any(source => ConsumedReplay(db, tx, source) || includeRemux && AlreadyRemuxed(db, tx, source));
+        });
+
+    private static bool AlreadyRemuxed(SqliteConnection db, SqliteTransaction? tx, MediaSource media) =>
+        Scalar(db, tx, """
+            SELECT 1 FROM remux_retained_media m
+            WHERE m.original_path=$path AND m.original_stamp=$stamp
+              AND NOT EXISTS(SELECT 1 FROM remux_restores r WHERE r.operation_id=m.operation_id) LIMIT 1;
+            """, ("$path", media.Path), ("$stamp", System.Text.Json.JsonSerializer.Serialize(media.Stamp))) != null;
+
+    private static bool ConsumedReplay(SqliteConnection db, SqliteTransaction? tx, MediaSource source)
+    {
+        var stamp = source.Stamp;
+        if (stamp.Identity == null) return false;
+        return Scalar(db, tx, """
+            SELECT 1 FROM clips c JOIN replay_union_members m ON m.clip_id=c.id
+            JOIN replay_unions u ON u.clip_id=m.union_id
+            WHERE u.active=1 AND c.path_key=$path AND m.file_id=$identity
+              AND m.created_ticks=$created AND m.modified_ticks=$modified AND m.bytes=$bytes LIMIT 1;
+            """, ("$path", LibraryFiles.PathKey(source.Path)), ("$identity", stamp.Identity),
+            ("$created", stamp.Created), ("$modified", stamp.Modified), ("$bytes", stamp.Bytes)) != null;
+    }
+
     // Called only for an exact fresh recorder receipt. Do not scan a whole directory
     // or infer that an arbitrary imported MKV is a recording needing auto-remux.
     internal Task<bool> IndexFreshRecordingForRemuxAsync(Guid rootId, MediaSource media, ClipDetails details,
@@ -34,6 +64,8 @@ internal sealed partial class LibraryIndex
             if (media.Stamp.Identity == null || details.RecordingSessionId is not Guid session || session == Guid.Empty ||
                 !Path.GetExtension(media.Path).Equals(".mkv", StringComparison.OrdinalIgnoreCase) ||
                 !LibraryFiles.EligibleFile(media.Path)) return false;
+            using (var db = _database.Open())
+                if (ConsumedReplay(db, null, media) || AlreadyRemuxed(db, null, media)) return false;
             using var handle = media.OpenVerified();
             var stored = ClipDetailsStore.Read(new FileInfo(media.Path), "", null);
             if (stored.RecordingSessionId != session) return false;
@@ -205,8 +237,7 @@ internal sealed partial class LibraryIndex
                 throw new LibraryConflictException("The Gallery location is unavailable or excluded.");
 
             stage = "registering result and membership rows";
-            var title = "Combined · " + first.Title;
-            if (title.Length > 256) title = title[..256];
+            var title = standard ? Path.GetFileNameWithoutExtension(result.Path) : selection.OutputStem;
             var details = new ClipDetails(first.Row.Details.CapturedAt, first.Row.Details.Game, title)
             {
                 IsFavorite = selection.Clips.Any(clip => clip.Row.Details.IsFavorite),

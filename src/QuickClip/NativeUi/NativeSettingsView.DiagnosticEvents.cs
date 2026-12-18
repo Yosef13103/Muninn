@@ -95,7 +95,8 @@ internal sealed partial class NativeSettingsView
         var timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromSeconds(1) };
 
         bool Current() => access.Admitted() && access.Current() && output?.Current(panel) == true;
-        bool Allowed() => Current() && access.ReadLogEnabled();
+        bool EventsEnabled() => access.ReadLogEnabled() || access.History?.Active() == true;
+        bool Allowed() => Current() && EventsEnabled();
 
         void Clear(string message)
         {
@@ -121,7 +122,7 @@ internal sealed partial class NativeSettingsView
                     Clear("Diagnostic events unavailable in this view.");
                     return false;
                 }
-                if (!access.ReadLogEnabled())
+                if (!EventsEnabled())
                 {
                     timer.Stop();
                     Clear("Diagnostic logging is off.");

@@ -107,7 +107,7 @@ public sealed class OwnedUtilityFixtureTests
             s => s.UtilityRecordingRules = [UtilityRule.Discord, Target.Rule, Target.Rule with { Id = Guid.NewGuid(), Executable = @"C:\Other\Other.exe" }],
             s => s.ClipsFolder = Path.Combine(media, "other"),
             s => s.AdditionalClipSources = [media],
-            s => s.OverlapMode = ReplayOverlapMode.ExtendPrevious,
+            s => s.OverlapMode = ReplayOverlapMode.CombineAfterRecording,
             s => s.BufferSeconds = 31,
             s => s.RecordFps = 120,
             s => s.RecordResolution = 1080

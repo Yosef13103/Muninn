@@ -41,6 +41,11 @@ public partial class NativeWindow
             }
             finally{dialog?.Dispose();artwork.Cancel();}
             if(accepted!=true||dialog?.Selected is not {} selected)return false;
+            if(Recorder.Instance.IsRecordingSession(selected.Clips[0].Manifest.Session))
+            {
+                Notify("This session is still recording. Review these clips after it ends.");
+                return false;
+            }
             int limit=dialog.Limit;
             SetRecoveryBusy(true);Notify("Combining verified replay. Follow the job in Jobs.");
             var (job, result)=await session.CombineOverlapAsync(selected,limit,ct);
@@ -169,6 +174,7 @@ public partial class NativeWindow
             UIElement[] Children,OverlapReviewArtwork.Target[] Artwork);
         private sealed class GroupView
         {
+            internal string? CustomName { get; set; }
             internal GroupVisual? Visual{get;set;}
             internal required ReplayOverlap.Group Group{get;init;}
             internal required HashSet<ReplayOverlap.Candidate> Included{get;init;}
@@ -196,6 +202,8 @@ public partial class NativeWindow
         private readonly TextBlock resultNote=T("",12,"Fg1");
         private readonly TextBlock summary=T("",12,"Fg3");
         private readonly TextBlock proof=T("",12,"Fg3");
+        private readonly TextBox outputName = new() { MaxLength = 200 };
+        private bool fillingName;
         private readonly TextBox cap=new(){MaxLength=12,Width=90};
         private readonly ComboBox units=NativeReplayDuration.Units("OverlapDurationUnit");
         private readonly TextBlock range=T("",11,"Fg3");
@@ -291,6 +299,25 @@ public partial class NativeWindow
             units.Margin=new Thickness(6,0,0,0);Auto(units,"OverlapDurationUnit","Maximum combined duration unit");limitRow.Children.Add(units);
             range.Text=OverlapDuration.Range(false);range.Margin=new Thickness(8,0,0,0);range.VerticalAlignment=VerticalAlignment.Center;
             limitRow.Children.Add(range);main.Children.Add(limitRow);
+            var naming = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+            var label = T("Clip name", 13, "Fg1");
+            label.VerticalAlignment = VerticalAlignment.Center;
+            label.Margin = new Thickness(0, 0, 12, 0);
+            naming.Children.Add(label);
+            Auto(outputName, "OverlapOutputName", "Combined clip name");
+            outputName.ToolTip = "Uses the latest selected save. Type a custom name without the file extension, or clear to reset.";
+            outputName.TextChanged += (_, _) =>
+            {
+                if (fillingName || current == null) return;
+                current.CustomName = outputName.Text;
+                Validate();
+            };
+            outputName.LostKeyboardFocus += (_, _) =>
+            {
+                if (current != null && string.IsNullOrWhiteSpace(current.CustomName)) { current.CustomName = null; Validate(); }
+            };
+            naming.Children.Add(outputName);
+            main.Children.Add(naming);
             summary.TextWrapping=TextWrapping.Wrap;summary.Margin=new Thickness(0,8,0,0);Auto(summary,"OverlapSummary","Selection details");main.Children.Add(summary);
 
             body.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
@@ -526,6 +553,24 @@ public partial class NativeWindow
                 Limit=limit;
                 try{Selected=ReplayOverlap.Select(chosen,limit);}
                 catch(InvalidDataException ex){problem=ex.Message;}
+            }
+            string? custom = current.CustomName?.Trim();
+            if (Selected != null && !string.IsNullOrEmpty(custom))
+            {
+                if (custom.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)) custom = custom[..^4];
+                if (custom != Gallery.ClipNaming.SafeComponent(custom))
+                {
+                    problem = "Choose a valid filename without a folder path.";
+                    Selected = null;
+                }
+                else Selected = Selected with { CustomName = custom };
+            }
+            string name = current.CustomName ?? Selected?.OutputStem ?? "";
+            if (outputName.Text != name)
+            {
+                fillingName = true;
+                try { outputName.Text = name; }
+                finally { fillingName = false; }
             }
             var plan=NativeOverlapModel.Build(current.Group,chosen,Selected!=null);
             var coveredClips=Selected==null?null:new HashSet<ReplayOverlap.Candidate>(Selected.Covered,ReferenceEqualityComparer.Instance);

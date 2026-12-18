@@ -99,8 +99,8 @@ internal sealed partial class NativeSettingsView
             BuildSound();
             BuildBanner();
             BuildImage();
-            BuildEvents();
             BuildStatusIcons();
+            BuildEvents();
             Sync();
             view.search.TextChanged += (_, _) =>
             {
@@ -276,7 +276,7 @@ internal sealed partial class NativeSettingsView
 
         private static (string Chip, string Title, string Dot) Example(BannerKind kind) => kind switch
         {
-            BannerKind.Saved => ("Clip saved", "Clip saved", "Ok"),
+            BannerKind.Saved => ("Clip Saved", "Clip Saved", "Ok"),
             BannerKind.ReplayEnabled => ("Replay enabled", "Instant replay enabled", "AccentFg"),
             BannerKind.GameStarted => ("Game recording", "Game recording started", "Game"),
             BannerKind.DesktopStarted => ("Desktop start", "Desktop recording started", "Desktop"),
@@ -720,7 +720,7 @@ internal sealed partial class NativeSettingsView
                     sample.Present(ImageElement(), options.Opacity,
                         $"{(CurrentFrame() == null ? "Synthetic placeholder (asset not decoded)" : AssetName())} / {overlay.ImageFit} / {NativeFeedbackSample.AnchorWords(options.Anchor.ToString())} / {options.Animation} / {options.Seconds:0.##} s", options);
                 }
-                else sample.Update(BannerOptions(BannerKind.Saved), BannerKind.Saved, "Clip saved", NativeBannerSample.ExampleDetails);
+                else sample.Update(BannerOptions(BannerKind.Saved), BannerKind.Saved, "Clip Saved", NativeBannerSample.ExampleDetails);
             });
             Put(group, body, local, image ? "Saved image appearance replay entrance" : "Saved banner appearance replay entrance", false);
         }
@@ -1309,7 +1309,7 @@ internal sealed partial class NativeSettingsView
 
             const string actualEvent = "Applies to the actual recorder event.";
             var (left, right) = Columns(body);
-            EventRow(left, BannerKind.Saved, "Notify when clip is saved", "Clip saved",
+            EventRow(left, BannerKind.Saved, "Notify when clip is saved", "Clip Saved",
                 "Saved text and Windows notice only; sound and image stay independent.", () => Events().Saved,
                 v => SetEvent("Notify when clip is saved", (x, on) => x with { Saved = on }, v));
             EventRow(left, BannerKind.ReplayEnabled, "Notify when replay is enabled", "Replay enabled", actualEvent,
@@ -1342,29 +1342,54 @@ internal sealed partial class NativeSettingsView
             Line(group, notes, "Alert me if recording stops", stopHelp, notSetting);
             var jobHeading=Text("Job and storage notices","Fg1",13,FontWeights.SemiBold);
             Put(group,body,jobHeading,"Job storage notices",false);
-            Put(group,body,Sub("In-app banners follow live jobs and available recording-drive capacity. The master notification switch controls banners; Jobs and activity history remain available."),"Job storage notices",false);
-            void NoticeSetting(string label,string id,Func<bool> read,Func<ClipEventOptions,bool,ClipEventOptions> change)
+            Put(group,body,Sub("Choose which notices appear as cards in Activity. Jobs and history stay available."),"Job storage notices",false);
+            var examples = new StackPanel();
+            AutomationProperties.SetAutomationId(examples, "JobStorageBannerPreviews");
+            void NoticeSetting(string label, string id, Func<bool> read, Func<ClipEventOptions,bool,ClipEventOptions> change,
+                params (BannerKind Kind, string Text, string Tone)[] samples)
             {
-                Line(group,body,label,null,Switch(label,id,"Show in-app notice",read,v=>SetEvent(label,change,v)));
+                var row = new DockPanel { Margin = new Thickness(0, 8, 0, 8) };
+                var toggle = Switch(label, id, "Show notice in Activity", read, v => SetEvent(label, change, v));
+                DockPanel.SetDock(toggle, Dock.Right);
+                toggle.Margin = new Thickness(12, 0, 0, 0);
+                row.Children.Add(toggle);
+                var words = new StackPanel();
+                words.Children.Add(Text(label, "Fg1", 13, FontWeights.Medium));
+                var sampleLine = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+                foreach (var (kind, text, tone) in samples)
+                {
+                    var item = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 18, 0) };
+                    AutomationProperties.SetAutomationId(item, "NoticeExample:" + kind);
+                    AutomationProperties.SetName(item, "Example: " + text);
+                    var icon = Glyph(BannerStyle.For(kind).Icon, tone, 14);
+                    icon.Margin = new Thickness(0, 0, 6, 0);
+                    item.Children.Add(icon);
+                    item.Children.Add(Text(text, "Fg2", 12, FontWeights.Normal));
+                    if (kind == BannerKind.JobProgress)
+                    {
+                        var progress = new ProgressBar { Maximum = 1, Value = .42, Height = 4, Width = 64,
+                            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+                        NativeWindow.StyleJobProgress(progress);
+                        AutomationProperties.SetAutomationId(progress, "JobStorageProgress:preview");
+                        AutomationProperties.SetName(progress, "Export running progress");
+                        item.Children.Add(progress);
+                    }
+                    sampleLine.Children.Add(item);
+                }
+                updates.Add(() => sampleLine.Opacity = read() && settings.ClipNotificationsEnabled ? 1 : .55);
+                words.Children.Add(sampleLine);
+                row.Children.Add(words);
+                examples.Children.Add(row);
             }
-            NoticeSetting("Job progress","JobProgressNotices",()=>Events().JobProgress,(x,v)=>x with {JobProgress=v});
-            NoticeSetting("Job completion and cancellation","JobCompletionNotices",()=>Events().JobCompletion,(x,v)=>x with {JobCompletion=v});
-            NoticeSetting("Job failures and recovery","JobFailureNotices",()=>Events().JobFailure,(x,v)=>x with {JobFailure=v});
-            NoticeSetting("Storage warnings","StorageWarningNotices",()=>Events().StorageWarnings,(x,v)=>x with {StorageWarnings=v});
-            Put(group,body,Sub("Examples only - no job runs, no files are opened and no storage changes occur."),"Job storage banner previews",false);
-            var examples=new WrapPanel();
-            AutomationProperties.SetAutomationId(examples,"JobStorageBannerPreviews");
-            foreach(var notice in new JobStorageNotice[]
-            {
-                new("preview",BannerKind.JobProgress,"Export running","Example clip.mp4",ShellActivityTarget.Jobs,Fraction:.42,Working:true),
-                new("preview",BannerKind.ProposedJobDone,"Remux completed","Example clip.mp4",ShellActivityTarget.Jobs,Reveal:true),
-                new("preview",BannerKind.ProposedJobFailed,"Export failed","Not enough available space. Free space and retry.",ShellActivityTarget.Jobs,Retry:true),
-                new("preview",BannerKind.JobCancelled,"Share cancelled","No successful output reported.",ShellActivityTarget.Jobs),
-                new("preview",BannerKind.ProposedLowSpace,"Low storage space","3.8% available. Saving clips or exports may fail.",ShellActivityTarget.Storage),
-                new("preview",BannerKind.CriticalSpace,"Critical storage space","No available write space. Free space before saving.",ShellActivityTarget.Storage)
-            })
-                examples.Children.Add(new JobStorageBannerCard(notice){Width=300,Margin=new Thickness(0,0,8,8)});
-            Put(group,body,examples,"Job storage banner previews progress completed failed cancelled critical",false);
+            NoticeSetting("Job progress","JobProgressNotices",()=>Events().JobProgress,(x,v)=>x with {JobProgress=v},
+                (BannerKind.JobProgress, "Export running · 42%", "AccentFg"));
+            NoticeSetting("Job completion and cancellation","JobCompletionNotices",()=>Events().JobCompletion,(x,v)=>x with {JobCompletion=v},
+                (BannerKind.ProposedJobDone, "Remux completed", "Ok"), (BannerKind.JobCancelled, "Share cancelled", "Fg2"));
+            NoticeSetting("Job failures and recovery","JobFailureNotices",()=>Events().JobFailure,(x,v)=>x with {JobFailure=v},
+                (BannerKind.ProposedJobFailed, "Export failed · Retry in Jobs", "Err"));
+            NoticeSetting("Storage warnings","StorageWarningNotices",()=>Events().StorageWarnings,(x,v)=>x with {StorageWarnings=v},
+                (BannerKind.ProposedLowSpace, "Low storage space", "Warn"), (BannerKind.CriticalSpace, "Critical storage space", "Err"));
+            Put(group,body,examples,"Job storage banner previews progress completion cancellation failures recovery storage warnings export running remux completed failed share cancelled critical",false);
         }
 
         // ------------------------------------------------------------ device pickers

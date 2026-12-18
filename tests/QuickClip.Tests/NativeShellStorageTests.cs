@@ -61,6 +61,7 @@ public sealed class NativeShellStorageTests
         Assert.NotNull(result.Clips);
         Assert.False(result.Clips.Partial);
         Assert.Equal(12288,result.Clips.LogicalBytes);
+        Assert.Equal(8192,result.Clips.PrimaryBytes);
         Assert.Equal(3,result.Clips.Files);
         Assert.NotNull(result.PublicAllocationEstimate);
         Assert.Equal(result.Volume.TotalBytes,result.PublicAllocationEstimate+result.OtherUsedEstimate+result.Volume.FreeBytes);

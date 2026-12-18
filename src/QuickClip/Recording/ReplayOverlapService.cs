@@ -12,47 +12,62 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
 {
     internal sealed record Published(Guid Id, MediaSource Media, MediaSource Playback, SharedReplayManifest Manifest);
 
-    // Native union streams payloads. Resident packet timing/digest tables and proof
-    // records, rather than the size of the files on disk, determine the live budget.
-    internal const int MaxLiveStandardClips = 8;
-    internal const long MaxLiveStandardPackets = 100_000;
-    internal const long MaxLiveProofBytes = 8L * 1024 * 1024;
-
-    internal static TimeSpan? LiveStandardDeadline(IEnumerable<long> sizes)
+    internal async Task ResumeAsync(ReplayAutoConsolidation queue, AppSettings settings,
+        IReadOnlyList<ReplayArchiveJob> jobs, Func<Guid, Task<MediaSource?>> placement,
+        Action<ReplaySaveReceipt> remux, CancellationToken token)
     {
-        long total = 0;
-        int count = 0;
-        foreach (long size in sizes)
+        if (!settings.EnableLibraryIndex) return;
+        var waiting = jobs.Where(job => job.Receipt.FollowUp != null).ToDictionary(job => job.Id);
+        var work = catalog.PendingReplays().Where(item => item.ArchiveId is not Guid id || !waiting.ContainsKey(id))
+            .Concat(waiting.Values.Select(job => new ReplaySegmentCatalog.PendingReplay(
+                job.Receipt.SessionId, job.Original, job.Receipt.FollowUp!, job.Id)));
+        foreach (var session in work.Where(item => item.Policy.Process != ReplayPolicy.CurrentProcess)
+            .GroupBy(item => item.Session))
         {
-            if (++count > MaxLiveStandardClips || size <= 0 || size > long.MaxValue - total) return null;
-            total += size;
+            if (Recorder.Instance.IsRecordingSession(session.Key)) continue;
+            var ready = new List<ReplaySaveReceipt>();
+            foreach (var item in session.OrderBy(entry => entry.Policy.FirstUs).ThenBy(entry => entry.Media.Stamp.Created))
+            {
+                token.ThrowIfCancellationRequested();
+                var policy = item.Policy;
+                if (!SavedRecordingFolders.Paths.Equals(settings.ClipsFolder, policy.Root)) continue;
+                if (item.ArchiveId is Guid jobId && waiting.TryGetValue(jobId, out var job))
+                {
+                    if (policy.Limit > 0 && job.Proof != null)
+                        queue.SavedStandard(item.Session, job.Original, job.Details, ReplayOverlapMode.CombineAfterRecording,
+                            policy.Limit, policy.Root, queue.Version, desktop: policy.Desktop, diagnosticId: policy.SaveId,
+                            placement: placement(jobId));
+                    else queue.Break(item.Session, queue.Version);
+                    continue;
+                }
+                var media = item.Media;
+                if (!SavedRecordingFolders.ContainsMedia(settings, media.Path) || !LibraryFiles.Within(media.Path, policy.Root) ||
+                    !LibraryFiles.EligibleFile(media.Path) || catalog.ArchivePending(media)) continue;
+                if (await index.HasConsumedReplayAsync([media], token, includeRemux: true).ConfigureAwait(false))
+                {
+                    catalog.CompleteAutomatic([media]);
+                    continue;
+                }
+                if (LibraryFiles.InspectPath(media.Path, false) != ClipAvailability.Available ||
+                    Recorder.VerifyAdmission(media.Path, item.Session) != media) continue;
+                var details = ClipDetailsStore.Read(new FileInfo(media.Path), "", null);
+                if (details.RecordingSessionId != item.Session) continue;
+                if (policy.Limit > 0)
+                    queue.SavedStandard(item.Session, media, details, ReplayOverlapMode.CombineAfterRecording,
+                        policy.Limit, policy.Root, queue.Version, desktop: policy.Desktop, diagnosticId: policy.SaveId);
+                else queue.Break(item.Session, queue.Version);
+                ready.Add(new(media.Path, details.Game, item.Session, 0, null, default, default, default,
+                    0, 0, details.CapturedAt, []) { PublishedMedia = media, PublishedDetails = details, FollowUp = policy });
+            }
+            queue.End(session.Key);
+            foreach (var receipt in ready) remux(receipt);
         }
-        if (count < 2) return null;
-        // Scheduling estimate, not a file-size refusal: allow streamed verification
-        // and output passes at a conservative effective input throughput.
-        return TimeSpan.FromSeconds(Math.Min(60, 10 + Math.Ceiling(total / (32d * 1024 * 1024))));
     }
 
-    internal static bool WithinLiveStandardBudget(ReplayOverlap.Group group) => LiveStandardBudgetReason(group) == null;
+    internal bool ArchivePending(IEnumerable<MediaSource> sources) => sources.Any(catalog.ArchivePending);
 
-    internal static string? LiveStandardBudgetReason(ReplayOverlap.Group group)
-    {
-        if (group.Clips.Length < 2) return "fewer-than-two-inputs";
-        if (group.Clips.Length > MaxLiveStandardClips) return "live-clip-limit";
-        if (group.Clips.Any(clip => !clip.IsStandard || clip.PacketSources.Length != 1)) return "unsupported-live-input-shape";
-        if (group.RawSourcePackets > MaxLiveStandardPackets) return "live-packet-limit";
-        long remaining = MaxLiveProofBytes;
-        foreach (var packet in group.Clips.SelectMany(clip => clip.PacketSources))
-        {
-            long proof = packet.Proof.Stamp.Bytes;
-            if (packet.Source.Media.Stamp.Bytes <= 0) return "invalid-media-size";
-            if (packet.PacketCount <= 0) return "empty-packet-proof";
-            if (proof <= 0) return "invalid-proof-size";
-            if (proof > remaining) return "live-proof-byte-limit";
-            remaining -= proof;
-        }
-        return null;
-    }
+    internal Task<bool> HasConsumedAsync(IEnumerable<MediaSource> sources, CancellationToken token) =>
+        index.HasConsumedReplayAsync(sources, token);
 
     internal async Task<bool> IndexRecordedAsync(ReplayAutoConsolidation.Save save, AppSettings settings, CancellationToken token)
     {
@@ -94,7 +109,7 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
     {
         var ordinary=AdmitStandard(media,details,mode,limitSeconds,root,token);
         if(ordinary!=null)return ordinary;
-        if(mode is not (ReplayOverlapMode.ExtendPrevious or ReplayOverlapMode.CombineAfterRecording) ||
+        if(mode != ReplayOverlapMode.CombineAfterRecording ||
             details.IsHidden || details.RecordingSessionId is not Guid session || session==Guid.Empty)return null;
         var bindings=await ReadStandardBindingsAsync([media.Path],null,null,token).ConfigureAwait(false);
         if(!bindings.Entries.TryGetValue(media.Path,out var binding) || binding.Original!=media ||
@@ -144,7 +159,7 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
     /// <summary>
     /// Admits one durable standard MKV into the automatic queue only when the private catalog packet
     /// proof matches the exact media stamp and the recording session. Returns null for any other
-    /// state, so the save stays independent. Both explicit combination modes require this proof.
+    /// state, so the save stays independent. Explicit review and after-session combination both require this proof.
     /// </summary>
     internal ReplayAutoConsolidation.Save? AdmitStandard(MediaSource media, ClipDetails details,
         ReplayOverlapMode mode, int limitSeconds, string root, CancellationToken token = default)
@@ -155,7 +170,7 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
                 reason, session = details.RecordingSessionId, bytes = media.Stamp.Bytes, code });
             return null;
         }
-        if (mode is not (ReplayOverlapMode.ExtendPrevious or ReplayOverlapMode.CombineAfterRecording)) return Refuse("mode-separate");
+        if (mode != ReplayOverlapMode.CombineAfterRecording) return Refuse("mode-separate");
         if (details.RecordingSessionId is not Guid session || session == Guid.Empty) return Refuse("missing-session");
         if (media.Stamp.Identity == null) return Refuse("missing-file-identity");
         if (details.IsHidden) return Refuse("hidden-media");
@@ -303,6 +318,10 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
         int limitSeconds, CancellationToken token)
     {
         var result = await CombineCoreAsync(selection, null, settings, limitSeconds, null, token).ConfigureAwait(false);
+        // Retire exact stale intents before Undo can restore the old paths. A queued
+        // viewer callback must not join the same group again after manual review.
+        ReplayAutoConsolidation.Current.Invalidate(selection.Clips.Select(clip => clip.Media.Path).ToArray());
+        ReplayAutoConsolidation.Current.NotifyViewerReleased();
         // Publication has committed; cleanup failure must not report the combination as failed.
         await CleanupDueAsync(settings, CancellationToken.None, result: result.Id).ConfigureAwait(false);
         return result;
@@ -324,9 +343,13 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
         int limitSeconds, Action<Action>? commit, CancellationToken token) =>
         Task.Run(async () =>
         {
-            var group = ReplayOverlap.Select(selection.Clips, limitSeconds);
+            var group = ReplayOverlap.Select(selection.Clips, limitSeconds) with { CustomName = selection.CustomName };
             var first = group.Clips[0];
+            if (Recorder.Instance.IsRecordingSession(first.Manifest.Session))
+                throw new LibraryConflictException("Wait for this recording session to end before combining its clips.");
             var originals = group.Clips.Select(clip => clip.Media).ToArray();
+            if (ArchivePending(originals))
+                throw new LibraryConflictException("Wait for archive cleanup before combining these recordings.");
             var affected = previous == null ? originals : [.. originals, previous.Media];
             var replayIds = group.Clips.Select(clip => clip.Manifest.Id).ToList();
             if (previous != null) replayIds.Add(previous.Manifest.Id);
@@ -340,7 +363,11 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
                     .ConfigureAwait(false) != null)
                 throw new LibraryConflictException("The previous combined replay has an edit draft.");
             if (first.IsStandard)
-                return await CombineStandardAsync(group, previous, commit, token, settings.CombinedOriginalRetentionDays >= 0).ConfigureAwait(false);
+            {
+                var standardResult = await CombineStandardAsync(group, previous, commit, token, settings.CombinedOriginalRetentionDays >= 0).ConfigureAwait(false);
+                catalog.CompleteAutomatic(originals);
+                return standardResult;
+            }
             var originalPaths = MediaSource.HoldVerifiedPaths(originals, token);
             using var originalReads = originalPaths.Reads;
             var sealedSelections = catalog.VerifyUnionSelections(group.Clips.Select(clip => clip.Manifest).ToArray(), token);
@@ -533,7 +560,7 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
             if (!created.Stamp.SameOccupant(packed.Stamp))
                 throw new LibraryConflictException("The combined staging file changed.");
             staged = packed;
-            string output = await index.NextCombinedReplayPathAsync(folder, token).ConfigureAwait(false);
+            string output = await index.NextCombinedReplayPathAsync(folder, group.OutputStem, token).ConfigureAwait(false);
             var result = staged with { Path = output };
 
             var timeline = first.Manifest with
@@ -541,7 +568,7 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
                 Id = Guid.NewGuid(), LastUs = group.LastUs, IsCombined = true,
             };
             var mix = ClipDetailsStore.Read(new FileInfo(previous?.Media.Path ?? first.Media.Path), timeline.Game, null).InitialAudioMix;
-            var details = new ClipDetails(timeline.CapturedAt, timeline.Game)
+            var details = new ClipDetails(timeline.CapturedAt, timeline.Game, Path.GetFileNameWithoutExtension(output))
             {
                 InitialAudioMix = mix,
                 GameId = first.Row.Details.GameId,

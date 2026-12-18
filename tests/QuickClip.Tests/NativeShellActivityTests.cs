@@ -220,6 +220,19 @@ public sealed class NativeShellActivityTests
     }
 
     [Fact]
+    public void A_failed_automatic_join_stays_visible_and_opens_the_Gallery()
+    {
+        var history=new ShellActivityHistory();
+        history.RecordClipsLeftSeparate();
+        var row=Assert.Single(history.Snapshot(ShellEventFilter.Failures));
+        Assert.Equal("Clips left separate",row.Title);
+        Assert.Equal(ShellActivityHistory.ClipsLeftSeparateDetail,row.Detail);
+        Assert.Equal(ShellActivityTarget.Library,row.Target);
+        Assert.True(row.NeedsAttention);
+        Assert.Equal(row.Id,Assert.Single(history.Snapshot(ShellEventFilter.Recordings)).Id);
+    }
+
+    [Fact]
     public async Task Actual_index_activity_reports_progress_and_terminal_history_without_resurrection()
     {
         var history=new ShellActivityHistory();

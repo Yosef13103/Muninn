@@ -37,6 +37,16 @@ public sealed record ReplaySaveReceipt(string Path, string Game, Guid SessionId,
         : gameWindow ? "Game window (Windows Graphics Capture)"
         : spansEpochs ? "Mixed or unverified sources" : "Unverified source";
     public ReplayVideoOutput? VideoOutput { get; init; }
+    internal bool ArchivePending { get; init; }
+    internal long? ClipBytesAfterSave { get; init; }
+    // Absent in historical archive manifests. Keep the original byte representation on reserialization.
+    [System.Text.Json.Serialization.JsonInclude]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    internal ReplayPolicy? FollowUp { get; init; }
+    // In-memory notification identity from the verified archive job. Never persisted in the receipt.
+    internal Guid? ArchiveJobId { get; init; }
+    // Gallery placement is complete, but retirement still needs the exact public MKV.
+    internal bool ArchiveCleanupPending { get; init; }
     internal bool ShortenedAtSessionStart { get; init; }
     // Exact durable publication, never reconstructed from a later path occupant.
     internal QuickClip.Media.MediaSource? PublishedMedia { get; init; }
@@ -135,24 +145,26 @@ internal sealed class ReplaySaveActivityTracker
         Func<Task<(SavedClip Clip, ReplaySaveReceipt Receipt)?>> save)
     {
         long sequence = Interlocked.Increment(ref _sequence);
-        Volatile.Write(ref _current, new(sequence, ReplaySaveStage.Saving, requestedSeconds, null));
+        var started = new ReplaySaveActivity(sequence, ReplaySaveStage.Saving, requestedSeconds, null);
+        Volatile.Write(ref _current, started);
+        void Finish(ReplaySaveActivity value) => Interlocked.CompareExchange(ref _current, value, started);
         try
         {
             var result = await save().ConfigureAwait(false);
             long completedAt = _now();
-            Volatile.Write(ref _current, result is { } completed
+            Finish(result is { } completed
                 ? new(sequence, ReplaySaveStage.Succeeded, completed.Receipt.RequestedSeconds, completed.Receipt.ActualVideoDuration, completedAt)
                 : new(sequence, ReplaySaveStage.Failed, requestedSeconds, null, completedAt));
             return result;
         }
         catch (OperationCanceledException)
         {
-            Volatile.Write(ref _current, new(sequence, ReplaySaveStage.Cancelled, requestedSeconds, null, _now()));
+            Finish(new(sequence, ReplaySaveStage.Cancelled, requestedSeconds, null, _now()));
             throw;
         }
         catch
         {
-            Volatile.Write(ref _current, new(sequence, ReplaySaveStage.Failed, requestedSeconds, null, _now()));
+            Finish(new(sequence, ReplaySaveStage.Failed, requestedSeconds, null, _now()));
             throw;
         }
     }
@@ -166,21 +178,102 @@ internal static class ReplaySaveFeedback
         && now >= completed && now - completed < 3000;
 }
 
-/// <summary>Rejects a second save while the first is preparing, muxing or publishing its clip.</summary>
-internal sealed class ReplaySaveGate
+/// <summary>Serializes native snapshot/mux work independently of ordered publication.
+/// A slow flush or catalog write must not occupy the native replay retention slot.</summary>
+internal sealed class ReplaySaveGate(long maxStagedBytes = 8L << 30, int maxOutstanding = ReplayOverlap.MaxClips)
 {
+    internal enum Rejection { Capacity, RetentionExpired, StagingPressure, ShuttingDown }
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private int _retainedRequests;
+    private bool _closing;
+    private TaskCompletionSource? _snapshotsDone;
+    internal (int Pending, long Bytes) Pressure
+    {
+        get { lock (_remuxIdleGate) return (_remuxSaveRequests, Interlocked.Read(ref _stagedBytes)); }
+    }
+
+    // Stop admitting requests before shutdown observes idle. Only already accepted
+    // snapshots can still need native state. Publication drains independently.
+    internal Task CloseIntake()
+    {
+        lock (_remuxIdleGate)
+        {
+            _closing = true;
+            return _retainedRequests == 0 ? Task.CompletedTask :
+                (_snapshotsDone ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+        }
+    }
+
+    private void ReleaseRequest(bool entered)
+    {
+        lock (_remuxIdleGate)
+        {
+            if (entered) _gate.Release();
+            if (--_retainedRequests == 0) _snapshotsDone?.TrySetResult();
+        }
+    }
     private readonly object _remuxIdleGate = new();
     private int _remuxSaveRequests;
     private long _remuxSaveVersion;
+    private TaskCompletionSource? _idle;
+    private Task _publicationTail = Task.CompletedTask;
+    private long _stagedBytes;
+
+    // Created under the snapshot gate, so publications remain ordered across
+    // captures and failures. Only staging has a ring-retention deadline.
+    internal sealed class SnapshotLease : IAsyncDisposable
+    {
+        private readonly ReplaySaveGate _owner;
+        private readonly Task _previous;
+        private readonly TaskCompletionSource _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool _released;
+        private int _disposed;
+        private long _bytes;
+
+        internal SnapshotLease(ReplaySaveGate owner)
+        {
+            _owner = owner;
+            _previous = owner._publicationTail;
+            owner._publicationTail = _finished.Task;
+        }
+
+        internal Task BeginPublicationAsync(long stagedBytes = 0)
+        {
+            lock (_owner._remuxIdleGate)
+            {
+                if (_released) return _previous;
+                _released = true;
+                // Minimum charge bounds tiny snapshots too. The soft byte
+                // budget never discards an already admitted snapshot.
+                _bytes = Math.Max(1L << 20, stagedBytes);
+                Interlocked.Add(ref _owner._stagedBytes, _bytes);
+                _owner.ReleaseRequest(entered: true);
+            }
+            return _previous;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await BeginPublicationAsync().ConfigureAwait(false);
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            Interlocked.Add(ref _owner._stagedBytes, -_bytes);
+            _finished.TrySetResult();
+        }
+    }
 
     private sealed class RemuxSaveScope(ReplaySaveGate owner) : IDisposable
     {
         public void Dispose()
         {
             lock (owner._remuxIdleGate)
-                owner._remuxSaveRequests--;
+            {
+                if (--owner._remuxSaveRequests == 0)
+                {
+                    owner._idle?.TrySetResult();
+                    owner._idle = null;
+                }
+            }
         }
     }
 
@@ -188,54 +281,76 @@ internal sealed class ReplaySaveGate
     {
         lock (_remuxIdleGate)
         {
-            _remuxSaveRequests++;
+            if (_remuxSaveRequests++ == 0)
+                _idle = new(TaskCreationOptions.RunContinuationsAsynchronously);
             _remuxSaveVersion++;
         }
         return new RemuxSaveScope(this);
     }
 
-    // The callback may only inspect or claim admission.
     internal bool TryWithRemuxIdleVersion(Func<long, bool> action)
     {
         lock (_remuxIdleGate)
             return _remuxSaveRequests == 0 && action(_remuxSaveVersion);
     }
 
-    // At most one additional request may wait behind the active save. The
-    // native ring retains two seconds of keyframe slack; keep queue waiting
-    // bounded, and never move a retained request's time to when it runs.
-    internal async Task<T?> RunRetainedAsync<T>(Func<Task<T?>> save, CancellationToken cancellationToken,
-        Action onAccepted, Action onBusy) where T : struct
+    internal Task<T?> RunRetainedAsync<T>(Func<Task<T?>> save, CancellationToken cancellationToken,
+        Action onAccepted, Action<Rejection> onBusy) where T : struct =>
+        RunRetainedAsync<T>(_ => save(), cancellationToken, onAccepted, onBusy);
+
+    internal async Task<T?> RunRetainedAsync<T>(Func<SnapshotLease, Task<T?>> save, CancellationToken cancellationToken,
+        Action onAccepted, Action<Rejection> onBusy) where T : struct
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var remuxSave = TrackRemuxSave();
-        if (Interlocked.Increment(ref _retainedRequests) > 2)
+        Task<bool>? pending = null;
+        Rejection? rejection;
+        IDisposable? scope = null;
+        lock (_remuxIdleGate)
         {
-            Interlocked.Decrement(ref _retainedRequests);
-            onBusy();
+            rejection = _closing ? Rejection.ShuttingDown :
+                _retainedRequests >= 2 ? Rejection.Capacity :
+                _remuxSaveRequests >= maxOutstanding || Interlocked.Read(ref _stagedBytes) >= maxStagedBytes
+                    ? Rejection.StagingPressure : null;
+            if (rejection == null)
+            {
+                // Enqueue the native wait in the same critical section as admission.
+                pending = _gate.WaitAsync(TimeSpan.FromMilliseconds(750), cancellationToken);
+                _retainedRequests++;
+                scope = TrackRemuxSave();
+            }
+        }
+        using var remuxSave = scope;
+        if (rejection is { } reason)
+        {
+            onBusy(reason);
             return null;
         }
         bool entered = false;
+        SnapshotLease? lease = null;
         try
         {
-            var pending = _gate.WaitAsync(TimeSpan.FromMilliseconds(750), cancellationToken);
             try { onAccepted(); }
-            finally { entered = await pending.ConfigureAwait(false); }
-            if (!entered) { onBusy(); return null; }
-            return await Task.Run(save, CancellationToken.None).ConfigureAwait(false);
+            finally { entered = await pending!.ConfigureAwait(false); }
+            if (!entered) { onBusy(Rejection.RetentionExpired); return null; }
+            if (Interlocked.Read(ref _stagedBytes) >= maxStagedBytes)
+            {
+                onBusy(Rejection.StagingPressure);
+                return null;
+            }
+            lease = new SnapshotLease(this);
+            return await Task.Run(() => save(lease), CancellationToken.None).ConfigureAwait(false);
         }
         finally
         {
-            if (entered) _gate.Release();
-            Interlocked.Decrement(ref _retainedRequests);
+            if (lease != null) await lease.DisposeAsync().ConfigureAwait(false);
+            else ReleaseRequest(entered);
         }
     }
 
-    // Await an in-flight durable save after recording has been stopped.
-    internal async Task WhenIdleAsync()
+    // Includes staged publications, not just the native snapshot slot.
+    internal Task WhenIdleAsync()
     {
-        await _gate.WaitAsync().ConfigureAwait(false);
-        _gate.Release();
+        lock (_remuxIdleGate) return _idle?.Task ?? Task.CompletedTask;
     }
 
     internal async Task<T?> RunAsync<T>(Func<Task<T?>> save, CancellationToken cancellationToken, Action? onBusy = null, Func<bool>? admit = null)
@@ -250,7 +365,6 @@ internal sealed class ReplaySaveGate
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            // The request boundary runs on the admitted caller before worker dispatch.
             if (admit != null && !admit()) return null;
             return await Task.Run(save, admit == null ? cancellationToken : CancellationToken.None).ConfigureAwait(false);
         }

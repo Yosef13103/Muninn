@@ -127,7 +127,12 @@ public sealed class FeedbackRendererTests
         foreach (var style in new[] { OverlayStyle.Compact, OverlayStyle.Detailed })
         {
             var options = all with { Style = style };
+            const string warning = "2 GB left before the clip limit";
+            var warned = Banner(BannerKind.Saved, options, Details with { StorageWarning = warning });
+            Measure(warned);
+            Assert.Contains(warning, Words(warned));
             var full = Banner(BannerKind.Saved, options, Details);
+            Assert.DoesNotContain(warning, Words(full));
             Assert.Equal(style == OverlayStyle.Detailed, full.Detailed);
             Measure(full);
             foreach (var (_, value, label) in toggles)

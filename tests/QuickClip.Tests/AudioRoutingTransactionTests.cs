@@ -34,7 +34,7 @@ public sealed class AudioRoutingTransactionTests
         }, true, false, () =>
         {
             Assert.True(s.UseAudioEndpoints); calls.Add("restart"); return true;
-        }, () => throw new InvalidOperationException("must not stop"), confirmedGeneration: 1, activeGeneration: 1);
+        }, () => throw new InvalidOperationException("must not stop"));
         Assert.Equal(AudioRoutingApplyResult.Saved, result);
         Assert.Equal(["save", "restart"], calls);
     }
@@ -57,7 +57,7 @@ public sealed class AudioRoutingTransactionTests
         {
             calls.Add(s.UseAudioEndpoints ? "start-new" : "start-old");
             return !s.UseAudioEndpoints && oldAvailable;
-        }, () => throw new InvalidOperationException("restore was persisted"), confirmedGeneration: 1, activeGeneration: 1);
+        }, () => throw new InvalidOperationException("restore was persisted"));
         Assert.Equal((AudioRoutingApplyResult)expected, result);
         Assert.Equal(["save-new", "start-new", "save-old", "start-old"], calls);
         Assert.True(before.Equivalent(AudioRoutingPreferences.Read(s)));
@@ -71,7 +71,7 @@ public sealed class AudioRoutingTransactionTests
         int attempts = 0, stops = 0;
         var result = Recorder.ApplyAudioRouting(s, requested, candidate =>
             candidate.Exact && s.TrySave(audioRouting: candidate),
-            true, false, () => { attempts++; return false; }, () => stops++, confirmedGeneration: 1, activeGeneration: 1);
+            true, false, () => { attempts++; return false; }, () => stops++);
         Assert.Equal(AudioRoutingApplyResult.RestoreSaveFailed, result);
         Assert.Equal(1, attempts);
         Assert.Equal(1, stops);
@@ -80,32 +80,34 @@ public sealed class AudioRoutingTransactionTests
 
     [Theory]
     [InlineData(false, false, (int)AudioRoutingApplyResult.Unchanged)]
-    [InlineData(true, true, (int)AudioRoutingApplyResult.CompanionBusy)]
+    [InlineData(true, true, (int)AudioRoutingApplyResult.Rejected)]
     [InlineData(true, false, (int)AudioRoutingApplyResult.Rejected)]
-    public void Unchanged_companion_or_failed_save_does_not_restart(bool change, bool companion, int expected)
+    public void Unchanged_or_failed_save_does_not_restart(bool change, bool companion, int expected)
     {
         var s = new AppSettings { UseAudioEndpoints = false };
         var requested = AudioRoutingPreferences.Read(s).Copy() with { Exact = change };
         int saves = 0;
         var result = Recorder.ApplyAudioRouting(s, requested, _ => { saves++; return false; }, true, companion,
             () => throw new InvalidOperationException("must not restart"),
-            () => throw new InvalidOperationException("must not stop"), confirmedGeneration: 1, activeGeneration: 1);
+            () => throw new InvalidOperationException("must not stop"));
         Assert.Equal((AudioRoutingApplyResult)expected, result);
         Assert.Equal((AudioRoutingApplyResult)expected == AudioRoutingApplyResult.Rejected ? 1 : 0, saves);
         Assert.False(s.UseAudioEndpoints);
     }
+
     [Theory]
-    [InlineData(null)]
-    [InlineData(41L)]
-    public void Active_graph_change_requires_current_generation_before_any_persistence(long? confirmed)
+    [InlineData(false, (int)AudioRoutingApplyResult.Saved)]
+    [InlineData(true, (int)AudioRoutingApplyResult.WaitingForSource)]
+    public void Active_graph_change_saves_before_one_automatic_restart(bool discord, int expected)
     {
-        var s = new AppSettings();
+        var s = new AppSettings { UseAudioEndpoints = false };
         var requested = AudioRoutingPreferences.Read(s).Copy() with { Exact = true };
-        var result = Recorder.ApplyAudioRouting(s, requested, _ => throw new InvalidOperationException("must not save"),
-            true, false, () => throw new InvalidOperationException("must not restart"),
-            () => throw new InvalidOperationException("must not stop"), confirmed, activeGeneration: 42);
-        Assert.Equal(AudioRoutingApplyResult.ConfirmationRequired, result);
-        Assert.False(s.UseAudioEndpoints);
+        int attempts = 0;
+        var result = Recorder.ApplyAudioRouting(s, requested, value => s.TrySave(audioRouting: value),
+            true, discord, () => { Assert.True(s.UseAudioEndpoints); attempts++; return true; },
+            () => throw new InvalidOperationException("must not stop"));
+        Assert.Equal((AudioRoutingApplyResult)expected, result);
+        Assert.Equal(1, attempts);
     }
 
     [Fact]

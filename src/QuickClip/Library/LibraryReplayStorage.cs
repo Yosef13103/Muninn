@@ -160,14 +160,21 @@ internal sealed partial class LibraryIndex
 
     internal bool ReplayStoragePending => NewReplayJournal().Pending;
 
-    internal Task<string> NextCombinedReplayPathAsync(string folder, CancellationToken token) =>
+    internal bool IsReplayPathReserved(string path)
+    {
+        using var db = _database.Open();
+        return Scalar(db, null, "SELECT 1 FROM clips WHERE path_key=$path LIMIT 1;",
+            ("$path", LibraryFiles.PathKey(path))) != null;
+    }
+
+    internal Task<string> NextCombinedReplayPathAsync(string folder, string stem, CancellationToken token) =>
         Run(token, cancellation =>
         {
             using var db = _database.Open();
             for (int ordinal = 1; ; ordinal++)
             {
                 cancellation.ThrowIfCancellationRequested();
-                string path = ClipNaming.Candidate(folder, "Combined replay", ".mp4", ordinal);
+                string path = ClipNaming.Candidate(folder, stem, ".mp4", ordinal);
                 var scope = CaptureGalleryReadScope();
                 scope?.RequireCurrent();
                 if (scope != null && !scope.AllowsPublic(path))

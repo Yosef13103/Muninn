@@ -75,7 +75,7 @@ public sealed partial class NativeSettingsPresentationTests
         {
             int calls = 0;
             var pending = new TaskCompletionSource<AudioRoutingApplyResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var panel = view.CreateAudioRoutingPanel(settings, null, (baseline, candidate, confirmedGeneration) =>
+            var panel = view.CreateAudioRoutingPanel(settings, null, (baseline, candidate) =>
             {
                 calls++;
                 return pending.Task;

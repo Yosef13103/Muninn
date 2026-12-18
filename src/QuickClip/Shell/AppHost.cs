@@ -93,6 +93,8 @@ internal sealed class AppHost : IDisposable
         recorder.SaveAccepted += OnSaveAccepted;
         ReplayAutoConsolidation.Current.ReleaseViewersAsync = ReleaseReplayViewersAsync;
         ReplayAutoConsolidation.Current.Combined += OnAutomaticReplayCombined;
+        ReplayAutoConsolidation.Current.Pending += OnAutomaticReplayPending;
+        ReplayAutoConsolidation.Current.LeftSeparate += OnAutomaticReplayLeftSeparate;
         recorder.SaveFailed += OnSaveFailed;
         recorder.StateChanged += OnRecorderState;
         if (RecorderCommandsAllowed)
@@ -101,6 +103,17 @@ internal sealed class AppHost : IDisposable
             _nativeReconfigureTask = ApplyNativeSettingsAfterAsync(Task.CompletedTask);
             if (AppProfile.IsPersonal)
             {
+                recorder.StartReplayArchive((message, jobs) => _dispatcher.BeginInvoke(() =>
+                {
+                    var id = Application.Current is App { NativeProduction: true }
+                        ? NativeUi.ShellActivityHistory.Current.RecordArchiveNotice(message, jobs) : null;
+                    if (message != null && _window != null)
+                        ShowSourceNotification(NativeUi.ShellActivityHistory.ArchiveNoticeTitle(message), message, id);
+                }), receipt => _dispatcher.BeginInvoke(() =>
+                {
+                    if (receipt.ArchiveJobId != null) ReplayAutoConsolidation.Current.NotifyViewerReleased();
+                    QueueAutomaticRemux(receipt);
+                }));
                 Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnManualDefaultTopologyChanged;
                 _ = RefreshManualDefaultAsync();
                 GameCatalogRuntime.Discovery.Start();
@@ -209,26 +222,34 @@ internal sealed class AppHost : IDisposable
             _ => Task.FromResult(true)
         }, DispatcherPriority.Background, token).Task.Unwrap();
 
+    private void OnAutomaticReplayPending(string message) => _dispatcher.BeginInvoke(() =>
+        NativeUi.ShellActivityHistory.Current.RecordRecorderEvent("Combination pending", message, false));
+
     private void OnAutomaticReplayCombined(string _) => _dispatcher.BeginInvoke(() =>
     {
+        NativeUi.ShellActivityHistory.Current.RecordRecorderEvent("Clips combined", "The verified MP4 is in Gallery.", false);
         var settings = AppSettings.Current;
         if (_window != null && settings.ClipNotificationsEnabled && settings.ClipWindowsNotification &&
             settings.ClipEvents.Saved)
             Notify("Clips combined", "Review the combined clip in Gallery for available recovery actions.");
     });
 
+    // The log alone left a failed automatic join invisible: the owner saw two clips and no reason.
+    private void OnAutomaticReplayLeftSeparate() => _dispatcher.BeginInvoke(() =>
+    {
+        if (_window != null && Application.Current is App { NativeProduction: true })
+            NativeUi.ShellActivityHistory.Current.RecordClipsLeftSeparate();
+    });
+
+    // Acceptance is internal timing only. The durable save owns the user's feedback.
     private void OnSaveAccepted(int seconds)
     {
+        if (!AppSettings.Current.RecordingDiagnostics) return;
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         _dispatcher.BeginInvoke(new Action(() =>
         {
             if (_window == null || _readOnlyPreview) return;
-            var message = $"Request accepted. Saving the last {seconds} s of available replay.";
-            var activityId = Application.Current is App { NativeProduction: true }
-                ? NativeUi.ShellActivityHistory.Current.RecordRecorderEvent("Saving clip", message, false) : (long?)null;
-            ShowClipFeedback(ClipEvent.SaveAccepted, message, activityId: activityId);
-            if (AppSettings.Current.RecordingDiagnostics)
-                Log.Event(DiagnosticCategory.Capture, FormattableString.Invariant($"Save acceptance UI dispatch: {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms."));
+            Log.Event(DiagnosticCategory.Capture, FormattableString.Invariant($"Save acceptance UI dispatch: {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms."));
         }), DispatcherPriority.Normal);
     }
 
@@ -236,12 +257,15 @@ internal sealed class AppHost : IDisposable
     {
         if (!_readOnlyPreview && Application.Current is App { NativeProduction: true })
         {
+            if (receipt.ArchiveJobId.HasValue) NativeUi.ShellActivityHistory.Current.RecordSaved(receipt);
             _ = IngestNativeRecordedPublicationAsync(receipt.Path);
-            if (RecorderCommandsAllowed && receipt.PublishedMedia != null && receipt.PublishedDetails != null &&
-                System.IO.Path.GetExtension(receipt.Path).Equals(".mkv", StringComparison.OrdinalIgnoreCase))
-                QueueAutomaticRemux(receipt);
+            QueueAutomaticRemux(receipt);
         }
     });
+
+    // A pending clip still has a private staging name and may be renamed at its final folder.
+    internal static string? SavedClipTitle(ReplaySaveReceipt receipt) =>
+        receipt.ArchivePending ? "Gallery transfer pending" : Path.GetFileNameWithoutExtension(receipt.Path);
 
     private void OnReplayPublished(ReplaySaveReceipt receipt)
     {
@@ -257,13 +281,27 @@ internal sealed class AppHost : IDisposable
             : receipt.Game;
         string message = receipt.ActualVideoDuration is { } actual
             ? $"{label} · {Fmt.FriendlyDuration(actual.TotalSeconds)} saved" : label;
+        if (receipt.ArchivePending) message += " · On SSD, transfer to Gallery pending";
+        var settings = AppSettings.Current;
+        string? storageWarning = null;
+        if (settings.ClipEvents.StorageWarnings && settings.ClipStorageLimitGB > 0 && receipt.ClipBytesAfterSave is long bytes)
+        {
+            var limit = new Library.ClipStorageLimit(settings.ClipStorageLimitGB, settings.ClipStorageWarningPercent);
+            if (bytes >= limit.WarnAt)
+            {
+                storageWarning = bytes >= limit.Bytes ? "Clip storage limit reached"
+                    : $"{(limit.Bytes - bytes) / 1e9:0.##} GB left before the clip limit";
+                message += " · " + storageWarning;
+            }
+        }
         if (receipt.IsShorterThanRequested == true) message += " · Only the available buffer was saved";
-        var details = new ClipNotificationDetails(receipt.GameContext, Path.GetFileNameWithoutExtension(receipt.Path),
+        var details = new ClipNotificationDetails(receipt.GameContext, SavedClipTitle(receipt),
             source,
             receipt.ActualVideoDuration is { } duration ? Fmt.CompactDuration(duration.TotalSeconds) : null,
             receipt.VideoOutput is { Width: > 0, Height: > 0 } video ? $"{video.Width} × {video.Height}" : null,
             receipt.VideoOutput?.AverageFps is > 0 and var fps && double.IsFinite(fps) ? $"{fps:0.##} FPS" : null,
             HotkeyActive ? $"Save clip · {new Hotkey(AppSettings.Current.HotkeyModifiers, AppSettings.Current.HotkeyKey)}" : null);
+        if (storageWarning != null) details = details with { StorageWarning = storageWarning };
         var activityId = Application.Current is App { NativeProduction: true } ? NativeUi.ShellActivityHistory.Current.RecordSaved(receipt) : (long?)null;
         ShowClipFeedback(ClipEvent.Saved, message, details, activityId);
         if (AppSettings.Current.RecordingDiagnostics)
@@ -296,9 +334,15 @@ internal sealed class AppHost : IDisposable
         }
     }
 
+    internal static bool ReadyForAutomaticRemux(ReplaySaveReceipt receipt) =>
+        !receipt.ArchiveCleanupPending && receipt.PublishedMedia != null && receipt.PublishedDetails != null &&
+        System.IO.Path.GetExtension(receipt.Path).Equals(".mkv", StringComparison.OrdinalIgnoreCase);
+
     private void QueueAutomaticRemux(ReplaySaveReceipt receipt)
     {
         _dispatcher.VerifyAccess();
+        if (!RecorderCommandsAllowed || Application.Current is not App { NativeProduction: true } ||
+            !ReadyForAutomaticRemux(receipt)) return;
         if (!_autoRemux.TryEnqueue(receipt, System.Diagnostics.Stopwatch.GetTimestamp()))
         {
             NotifySource("MKV retained", "Automatic MP4 conversion could not be queued. The original is available in Gallery.");
@@ -327,7 +371,8 @@ internal sealed class AppHost : IDisposable
         (long Capture, long Save)? idle = null;
         if (allowed)
             recorder.TryWithAutomaticRemuxIdle(null, observed => { idle = observed; return true; });
-        if (_autoRemux.TryStart(idle, out var queued) is { } attempt)
+        if (_autoRemux.TryStart(idle, out var queued, session =>
+            !recorder.IsRecordingSession(session) && !ReplayAutoConsolidation.Current.BlocksSession(session)) is { } attempt)
             _autoRemuxTail = RunAutomaticRemuxAsync(recorder, queued.Receipt, queued.Queued, attempt);
     }
 
@@ -339,6 +384,8 @@ internal sealed class AppHost : IDisposable
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
+            Log.Structured(DiagnosticCategory.Library, "remux", new { stage = "automatic-start",
+                receipt.SessionId, saveId = receipt.FollowUp?.SaveId, receipt.ArchiveJobId });
             var result = await Task.Run(async () =>
             {
                 attempt.RequireAdmission(recorder.TryWithAutomaticRemuxIdle(attempt.Idle, _ => true));
@@ -349,6 +396,9 @@ internal sealed class AppHost : IDisposable
                     .ConfigureAwait(false);
             }, token);
             retry = attempt.ShouldRetry(result);
+            Log.Structured(DiagnosticCategory.Library, "remux", new { stage = "automatic-finished",
+                receipt.SessionId, saveId = receipt.FollowUp?.SaveId, receipt.ArchiveJobId,
+                status = result?.Status.ToString() ?? "no-action", retry });
             if (AppSettings.Current.RecordingDiagnostics)
                 Log.Event(DiagnosticCategory.Library, FormattableString.Invariant(
                     $"Automatic remux: queue {System.Diagnostics.Stopwatch.GetElapsedTime(queued, started).TotalMilliseconds:F0} ms, processing {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms."));
@@ -490,7 +540,13 @@ internal sealed class AppHost : IDisposable
 
     private void NotifySource(string title, string message)
     {
-        var activityId = Application.Current is App { NativeProduction: true } ? NativeUi.ShellActivityHistory.Current.RecordRecorderEvent(title,message,title != "Manual default changed") : (long?)null;
+        long? id = Application.Current is App { NativeProduction: true }
+            ? NativeUi.ShellActivityHistory.Current.RecordRecorderEvent(title, message, title != "Manual default changed") : null;
+        ShowSourceNotification(title, message, id);
+    }
+
+    private void ShowSourceNotification(string title, string message, long? activityId)
+    {
         if (!SourceWindowsNotificationAllowed(AppProfile.IsPersonal, AppSettings.Current)) return;
         Notify(title, message);
         _sourceBalloonShown = true;
@@ -547,7 +603,7 @@ internal sealed class AppHost : IDisposable
                 details == null ? feedback.Message : null, saved: kind == ClipEvent.Saved, eventKind: kind);
         if (feedback.ImageOverlay is { } image)
             _ = ShowOverlayAsync(image, feedback.Title, feedback.Success, details,
-                saved: false, imageChannel: true);
+                saved: kind == ClipEvent.Saved, imageChannel: true);
     }
 
     private static async Task PlaySavedFeedbackAsync(string? endpoint, int volume, string? customPath)
@@ -571,7 +627,7 @@ internal sealed class AppHost : IDisposable
         var banner = critical ? CriticalCaptureChannels(settings).Overlay :
             bannerEvent is { } kind ? ClipFeedback.From(settings, kind, "").BannerOverlay != null :
             settings.ClipNotificationsEnabled && settings.ClipOverlay?.Enabled == true;
-        return (banner, ClipFeedback.From(settings, ClipEvent.SaveAccepted, "").ImageOverlay != null);
+        return (banner, ClipFeedback.From(settings, ClipEvent.Saved, "").ImageOverlay != null);
     }
 
     internal void RefreshClipFeedbackPreferences()
@@ -599,21 +655,21 @@ internal sealed class AppHost : IDisposable
         if (savedBanner || image)
         {
             if (savedBanner)
-                _ = ShowOverlayAsync(options.Banner(options.Style == OverlayStyle.Detailed) with { HideSavedBannerFromCapture = false }, "Clip saved", true, details, saved: true);
+                _ = ShowOverlayAsync(options.Banner(options.Style == OverlayStyle.Detailed) with { HideSavedBannerFromCapture = false }, "Clip Saved", true, details, saved: true);
             if (image)
-                _ = ShowOverlayAsync(options.Image(), "Clip saved", true, details, saved: true, imageChannel: true);
+                _ = ShowOverlayAsync(options.Image(), "Clip Saved", true, details, saved: true, imageChannel: true);
             return;
         }
         var feedback = ClipFeedback.From(AppSettings.Current, ClipEvent.Saved, "Example clip");
         if (feedback.BannerOverlay is { } saved)
-            _ = ShowOverlayAsync(saved, "Clip saved", true, details, saved: true);
-        if (ClipFeedback.From(AppSettings.Current, ClipEvent.SaveAccepted, "").ImageOverlay is { } celebration)
-            _ = ShowOverlayAsync(celebration, "Saving clip", true, details, saved: false, imageChannel: true);
+            _ = ShowOverlayAsync(saved, "Clip Saved", true, details, saved: true);
+        if (feedback.ImageOverlay is { } celebration)
+            _ = ShowOverlayAsync(celebration, "Clip Saved", true, details, saved: true, imageChannel: true);
         // Settings preview must never emit a real Windows notification.
         // For Windows-only preference, show a clearly synthetic local overlay instead.
         if (feedback.Windows && feedback.BannerOverlay == null && feedback.ImageOverlay == null)
             _ = ShowOverlayAsync(options.Banner() with { HideSavedBannerFromCapture = false },
-                "Clip saved (preview)", true, details, saved: true);
+                "Clip Saved (preview)", true, details, saved: true);
     }
 
     // Explicit Settings preview, not a recorder event: no Windows notification, sound, history or recorder command.
@@ -705,6 +761,11 @@ internal sealed class AppHost : IDisposable
                     RunRecordingCommand(command, receivedTick);
                 handled = true;
             }
+        }
+        else if (msg == 0x0219 && wParam == (IntPtr)0x8000 && !_readOnlyPreview && AppProfile.IsPersonal)
+        {
+            // WM_DEVICECHANGE / DBT_DEVICEARRIVAL. The worker rechecks the pinned physical destination.
+            Recorder.Instance.ResumePendingArchive();
         }
         else if (msg == TrayCallback)
         {
@@ -873,22 +934,22 @@ internal sealed class AppHost : IDisposable
         try{await Recorder.Instance.ApplySettingsAsync();}
         catch(Exception ex){Log.Failure(DiagnosticCategory.Settings,"Recording preferences could not be applied",ex);NotifySource("Recording configuration error","Settings were saved, but the recorder could not apply them.");}
     }
-    internal Task<AudioRoutingApplyResult> RequestAudioRoutingAsync(AudioRoutingPreferences baseline, AudioRoutingPreferences requested, long? confirmedGeneration = null)
+    internal Task<AudioRoutingApplyResult> RequestAudioRoutingAsync(AudioRoutingPreferences baseline, AudioRoutingPreferences requested)
     {
         _dispatcher.VerifyAccess();
         if (!RecorderCommandsAllowed) return Task.FromResult(AudioRoutingApplyResult.Rejected);
-        var pending = ApplyAudioRoutingAfterAsync(_nativeReconfigureTask, baseline.Copy(), requested.Copy(), confirmedGeneration);
+        var pending = ApplyAudioRoutingAfterAsync(_nativeReconfigureTask, baseline.Copy(), requested.Copy());
         _nativeReconfigureTask = pending;
         return pending;
     }
 
-    private async Task<AudioRoutingApplyResult> ApplyAudioRoutingAfterAsync(Task prior, AudioRoutingPreferences baseline, AudioRoutingPreferences requested, long? confirmedGeneration)
+    private async Task<AudioRoutingApplyResult> ApplyAudioRoutingAfterAsync(Task prior, AudioRoutingPreferences baseline, AudioRoutingPreferences requested)
     {
         try
         {
             await prior;
             if (!RecorderCommandsAllowed) return AudioRoutingApplyResult.Rejected;
-            return await Recorder.Instance.ApplyAudioRoutingAsync(baseline, requested, confirmedGeneration);
+            return await Recorder.Instance.ApplyAudioRoutingAsync(baseline, requested);
         }
         catch (Exception ex)
         {
@@ -925,17 +986,17 @@ internal sealed class AppHost : IDisposable
     // Session-scoped diagnostic events are separate from persisted graph timing.
     // Use the existing bounded, categorized/redacted log, not private paths,
     // settings dumps, captures or raw process inventories.
-    internal bool RecordingDiagnosticLogEnabled => RecorderCommandsAllowed && Log.Enabled;
+    internal bool RecordingDiagnosticLogEnabled => RecorderCommandsAllowed && Log.IndependentlyEnabled;
 
     internal RecordingPreferenceResult RequestRecordingDiagnosticLog(bool expected, bool requested)
     {
         _dispatcher.VerifyAccess();
         if (!RecorderCommandsAllowed)
             return RecordingPreferenceResult.Rejected("Live diagnostics are not admitted.");
-        if (Log.Enabled != expected)
+        if (Log.IndependentlyEnabled != expected)
             return RecordingPreferenceResult.Rejected("Diagnostic logging changed; refresh before applying.");
         if (expected != requested) Log.SetEnabled(requested);
-        return Log.Enabled == requested ? RecordingPreferenceResult.Success :
+        return Log.IndependentlyEnabled == requested ? RecordingPreferenceResult.Success :
             RecordingPreferenceResult.Rejected("Diagnostic logging could not be changed.");
     }
 
@@ -1393,6 +1454,8 @@ internal sealed class AppHost : IDisposable
         Recorder.Instance.SaveAccepted -= OnSaveAccepted;
         ReplayAutoConsolidation.Current.ReleaseViewersAsync = null;
         ReplayAutoConsolidation.Current.Combined -= OnAutomaticReplayCombined;
+        ReplayAutoConsolidation.Current.Pending -= OnAutomaticReplayPending;
+        ReplayAutoConsolidation.Current.LeftSeparate -= OnAutomaticReplayLeftSeparate;
         Recorder.Instance.SaveFailed -= OnSaveFailed;
         Recorder.Instance.StateChanged -= OnRecorderState;
         _recordingIndicator.Dispose();

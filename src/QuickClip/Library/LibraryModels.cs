@@ -13,7 +13,7 @@ internal sealed record LibraryRoot(Guid Id, string Directory, MediaCategory Cate
     ImmutableArray<string> ExcludedDirectories, ClipAvailability Availability, DateTimeOffset? LastScanAt);
 
 internal sealed record LibraryScanOptions(int MaxEntries = 100_000, int MaxDepth = 16,
-    string? RelativeDirectory = null);
+    string? RelativeDirectory = null, string[]? RelativeFiles = null);
 
 internal sealed record LibraryScanResult(
     Guid RootId, int Visited, int Indexed, int HeaderReads, int MarkedMissing,

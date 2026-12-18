@@ -15,6 +15,7 @@ internal sealed partial class NativeSettingsView
         int build = Environment.OSVersion.Version.Build;
         string border = CaptureSourcePolicy.WgcBorderNote(build);
         bool gameWgc = CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable;
+        bool automaticWgc = CaptureSourcePolicy.GameWindowOptionsAvailable;
 
         var games = new (AutomaticGameCaptureSource Value, string Label, string Hint, bool Available)[]
         {
@@ -28,7 +29,7 @@ internal sealed partial class NativeSettingsView
             (Backend.Automatic, "Automatic", "DXGI (stable beta)", true),
             (Backend.DesktopDuplication, "DXGI", "Allowed monitor", true)
         };
-        AddMethods("Game capture", CaptureSourcePolicy.AutomaticSourceNote(gameWgc) +
+        AddMethods("Game capture", CaptureSourcePolicy.AutomaticSourceNote(automaticWgc) +
             " Explicit methods never fall back.",
             "AutomaticGameCaptureSource", "GameCaptureMethodChoice", games, () => settings.AutomaticGameCaptureSource,
             value => App.Host!.RequestGameCaptureSourceAsync(value),
@@ -52,8 +53,8 @@ internal sealed partial class NativeSettingsView
         fallback.Items.Add(missingChoice);
         fallback.Items.Add(unknownChoice);
         fallback.Items.Add(new ComboBoxItem { Tag = AutomaticObsFallback.None, Content = "Stay off" });
-        fallback.Items.Add(new ComboBoxItem { Tag = AutomaticObsFallback.GameWindow, Content = gameWgc ? "Game-window WGC" : "Game-window WGC (unavailable)", IsEnabled = gameWgc });
-        fallback.Items.Add(new ComboBoxItem { Tag = AutomaticObsFallback.WholeDisplay, Content = "Window, then allowed display" });
+        fallback.Items.Add(new ComboBoxItem { Tag = AutomaticObsFallback.GameWindow, Content = automaticWgc ? "Game-window WGC" : "Game-window WGC (unavailable)", IsEnabled = automaticWgc });
+        fallback.Items.Add(new ComboBoxItem { Tag = AutomaticObsFallback.WholeDisplay, Content = automaticWgc ? "Window, then allowed display" : "Allowed display (DXGI)" });
         ComboBoxItem SavedFallback() => AppSettings.Current.AutomaticObsFallback is { } saved
             ? fallback.Items.Cast<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, saved)) ?? unknownChoice
             : missingChoice;

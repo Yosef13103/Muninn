@@ -225,7 +225,8 @@ public sealed class NativeFeedbackAdmissionTests
         var row = (WrapPanel)Find<RadioButton>(view, "NotificationEvent:Saved").Parent;
         Assert.DoesNotContain(row.Children.Cast<RadioButton>(), chip =>
             AutomationProperties.GetAutomationId(chip).Contains("Proposed", StringComparison.Ordinal));
-        Assert.Equal(6,Find<WrapPanel>(view,"JobStorageBannerPreviews").Children.Count);
+        var previewRows = Find<StackPanel>(view,"JobStorageBannerPreviews");
+        Assert.Equal(6, Walk(previewRows).OfType<StackPanel>().Count(p => AutomationProperties.GetAutomationId(p).StartsWith("NoticeExample:")));
         foreach (var (id, read) in new (string, Func<AppSettings, bool>)[]
         {
             ("Notifywhenclipissaved", s => s.ClipEvents.Saved), ("Notifywhenreplayisenabled", s => s.ClipEvents.ReplayEnabled),

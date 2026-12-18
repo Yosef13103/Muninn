@@ -181,7 +181,7 @@ internal static partial class Program
         string legacyPayload=await LegacyPartRoundtrip(dir,index,source);
         await index.SaveEditDraftAsync(video,source.Stamp,legacyPayload,draft);
         Need((await index.ReadEditDraftAsync(video,source.Stamp))?.Payload==draft.Serialize(),"Initial draft mismatch");
-        var journal=new NativeTrashJournal(Path.Combine(dir,"journal"));
+        var journal=new NativeTrashJournal(Path.Combine(dir,"journal"),path=>TrashAllowed(path,gallery)?gallery:null);
         bool Allowed(string path)=>TrashAllowed(path,gallery);
         var original=Capture(video);var sounds=new[]{Capture(a),Capture(b)};
         var receipt=await journal.MoveAsync(Guid.NewGuid(),source,row.Details,Allowed,index.ValidateTrashAsync,default);
@@ -208,7 +208,7 @@ internal static partial class Program
         string gallery=Path.Combine(dir,"gallery"),video=Path.Combine(gallery,"original.mp4");
         Need(e.Video.Path==video&&e.Sounds.Select(s=>s.Path).SequenceEqual(new[]{Path.Combine(dir,"a.wav"),Path.Combine(dir,"b.wav")}),"Unexpected fixture identity");
         var index=new LibraryIndex(Path.Combine(dir,"library.sqlite3"));
-        var journal=new NativeTrashJournal(Path.Combine(dir,"journal"));
+        var journal=new NativeTrashJournal(Path.Combine(dir,"journal"),path=>TrashAllowed(path,gallery)?gallery:null);
         bool Allowed(string path)=>TrashAllowed(path,gallery);
         Need(journal.Inventory(Allowed,default).Single().IndexRepairPending,"Missing persisted pending repair");
         await journal.RestoreAsync(e.ReceiptId,Allowed,index.RebindTrashRestoreAsync,default);

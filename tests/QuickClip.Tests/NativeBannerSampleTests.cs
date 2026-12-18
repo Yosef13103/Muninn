@@ -34,7 +34,7 @@ public sealed class NativeBannerSampleTests
         Assert.Equal(380, banner.MaxWidth);
         Assert.Equal(2, Assert.IsType<ScaleTransform>(banner.LayoutTransform).ScaleX);
         Assert.Equal(.5, ((FrameworkElement)banner.Parent).Opacity);
-        Assert.Equal(new[] { "Clip saved", "Game", "Example game" }, Words(banner));
+        Assert.Equal(new[] { "Clip Saved", "Game", "Example game" }, Words(banner));
         Assert.Equal("Detailed · Top left · Slide · 1.5 s · 50%", sample.Caption);
 
         // Twice the reference size cannot fit a 320-DIP panel: shrunk, and said so.
@@ -57,7 +57,7 @@ public sealed class NativeBannerSampleTests
         Assert.False(compact.Detailed);
         Assert.Equal(220, compact.MinWidth);
         Assert.Equal(1, Assert.IsType<ScaleTransform>(compact.LayoutTransform).ScaleX);
-        Assert.Equal(new[] { "Clip saved" }, Words(compact));
+        Assert.Equal(new[] { "Clip Saved" }, Words(compact));
         return Task.CompletedTask;
     });
 

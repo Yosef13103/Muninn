@@ -10,7 +10,10 @@ internal sealed record ShellVolumeCapacity(string Root,string Identity,long Tota
     internal long UsedBytes=>TotalBytes-FreeBytes;
     internal double FreeFraction=>(double)FreeBytes/TotalBytes;
 }
-internal sealed record ShellClipMeasurement(long? LogicalBytes,long? AllocatedBytes,int Files,bool Partial);
+internal sealed record ShellClipMeasurement(long? LogicalBytes,long? AllocatedBytes,int Files,bool Partial)
+{
+    internal long? PrimaryBytes { get; init; } = LogicalBytes;
+}
 internal sealed record ShellStorageValue(ShellVolumeCapacity? Volume,ShellClipMeasurement? Clips,DateTimeOffset MeasuredAt)
 {
     // Allocation is an estimate (shared/deduplicated extents are not observable here).
@@ -106,7 +109,8 @@ internal static class NativeShellStorage
         var current=NativeVolumeStorage.Read(request.Key.Destination);
         if(current?.Identity!=volume.Identity)return new(current,null,DateTimeOffset.UtcNow);
         long? logical=partial&&measured.IndexedFiles==0?null:measured.IndexedBytes;
-        return new(current,new(logical,partial?null:measured.IndexedAllocationBytes,measured.IndexedFiles,partial),DateTimeOffset.UtcNow);
+        return new(current,new(logical,partial?null:measured.IndexedAllocationBytes,measured.IndexedFiles,partial)
+            { PrimaryBytes = logical.HasValue && roots.FirstOrDefault() == primary ? measured.PrimaryBytes : null },DateTimeOffset.UtcNow);
     }
 }
 

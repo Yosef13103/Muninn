@@ -102,12 +102,17 @@ internal static class Startup
         executable != null && Path.IsPathFullyQualified(executable) && executable.IndexOfAny(['"', '\r', '\n']) < 0
             && $"\"{executable}\" {WindowsStartupArgument}" is { Length: <= 260 } command ? command : null;
 
-    internal static void SetPersonalEntry(RegistryKey key, string executable, bool enabled)
+    internal static void SetPersonalEntry(RegistryKey key, string executable, bool enabled) =>
+        SetPersonalEntry(executable, enabled, (name, value) => key.SetValue(name, value),
+            name => key.DeleteValue(name, throwOnMissingValue: false));
+
+    internal static void SetPersonalEntry(string executable, bool enabled,
+        Action<string, string> setValue, Action<string> deleteValue)
     {
         if (enabled)
-            key.SetValue(PersonalValueName, PersonalCommand(executable) ??
+            setValue(PersonalValueName, PersonalCommand(executable) ??
                 throw new InvalidOperationException("The installation path is too long or invalid for Windows startup."));
-        else key.DeleteValue(PersonalValueName, throwOnMissingValue: false);
+        else deleteValue(PersonalValueName);
     }
 }
 

@@ -104,7 +104,16 @@ internal sealed partial class LibraryIndex
         Run(cancellationToken, _ => { _database.Backup(destination); return true; });
 
     public Task<LibraryScanResult> ReconcileAsync(Guid rootId, LibraryScanOptions? options = null,
-        CancellationToken cancellationToken = default, Action<int, int>? progress = null) => Run(cancellationToken, token => Reconcile(rootId, options ?? new(), token, progress));
+        CancellationToken cancellationToken = default, Action<int, int>? progress = null) => Run(cancellationToken, token =>
+    {
+        // A recorder insert can win the revision check during header reads.
+        // Retry only that stale scan, after releasing all handles and the
+        // transaction. Re-read the root, exclusions, read scope and identities.
+        var scope = options ?? new();
+        return TryReconcile(rootId, scope, token, progress) ??
+            TryReconcile(rootId, scope, token, progress) ??
+            throw new LibraryConflictException("The library root was reconciled by another scan. Retry using the current index.");
+    });
 
     private static Task<T> Run<T>(CancellationToken token, Func<CancellationToken, T> action,
         [CallerMemberName] string purpose = "")
@@ -170,7 +179,7 @@ internal sealed partial class LibraryIndex
     private static long? Ticks(double? seconds) => seconds is double s && s > 0 && double.IsFinite(s) &&
         s < TimeSpan.MaxValue.TotalSeconds ? TimeSpan.FromSeconds(s).Ticks : null;
 
-    private LibraryScanResult Reconcile(Guid id, LibraryScanOptions options, CancellationToken token, Action<int, int>? progress)
+    private LibraryScanResult? TryReconcile(Guid id, LibraryScanOptions options, CancellationToken token, Action<int, int>? progress)
     {
         if (options.MaxEntries is < 1 or > 250_000 || options.MaxDepth is < 0 or > 32)
             throw new ArgumentOutOfRangeException(nameof(options));
@@ -200,6 +209,20 @@ internal sealed partial class LibraryIndex
         if (LibraryFiles.IsExcluded(root.Directory, scope, root.ExcludedDirectories))
             throw new ArgumentException("The selected scan scope is excluded.", nameof(options));
 
+        HashSet<string>? targets = null;
+        if (options.RelativeFiles is { } files)
+        {
+            if (files.Length is 0 or > 16 || options.RelativeDirectory != null)
+                throw new ArgumentException("Use one bounded file batch or a directory.");
+            targets = new(SavedRecordingFolders.Paths);
+            foreach (string relative in files)
+            {
+                string file = Path.Combine(root.Directory, LibraryFiles.RelativePath(relative));
+                if (!LibraryFiles.EligibleFile(file) || LibraryFiles.IsExcluded(root.Directory, file, root.ExcludedDirectories))
+                    throw new ArgumentException("The selected file is excluded.");
+                targets.Add(file);
+            }
+        }
         string? volume = null;
         bool online = LibraryFiles.InspectPath(root.Directory, directory: true) == ClipAvailability.Available;
         if (online)
@@ -210,7 +233,7 @@ internal sealed partial class LibraryIndex
         }
         if (!online) return Unavailable();
 
-        var existing = LoadExisting(connection, id, token);
+        var existing = LoadExisting(connection, id, token, targets?.Select(LibraryFiles.PathKey).ToArray());
         var seen = new Dictionary<string, Observation>(StringComparer.Ordinal);
         var unreadable = new HashSet<string>(StringComparer.Ordinal);
         var durationRepairs = new Dictionary<string, (FileStamp Stamp, long Ticks)>(StringComparer.Ordinal);
@@ -227,7 +250,8 @@ internal sealed partial class LibraryIndex
             }
             try
             {
-                using var enumerator = Directory.EnumerateFileSystemEntries(directory).GetEnumerator();
+                IEnumerable<string> entries = targets != null && depth == 0 ? targets : Directory.EnumerateFileSystemEntries(directory);
+                using var enumerator = entries.GetEnumerator();
                 while (visited < options.MaxEntries && enumerator.MoveNext())
                 {
                     token.ThrowIfCancellationRequested();
@@ -238,6 +262,12 @@ internal sealed partial class LibraryIndex
                     string key = LibraryFiles.PathKey(path);
                     try
                     {
+                        if (targets != null)
+                        {
+                            var state = LibraryFiles.InspectPath(path, directory: false);
+                            if (state == ClipAvailability.Missing) continue;
+                            if (state != ClipAvailability.Available) { unreadable.Add(key); complete = false; continue; }
+                        }
                         var attributes = File.GetAttributes(path);
                         if (LibraryFiles.ShouldSkip(attributes)) continue;
                         bool isDirectory = (attributes & FileAttributes.Directory) != 0;
@@ -314,6 +344,16 @@ internal sealed partial class LibraryIndex
                 matches.Add(key, old);
                 assigned.Add(old.Id);
             }
+        // A watcher may deliver just the destination of a rename. Consult the identity
+        // index for unmatched files, including conflicting hard links outside this batch.
+        if (targets != null)
+        {
+            var identities = seen.Where(pair => !matches.ContainsKey(pair.Key))
+                .Select(pair => pair.Value.Stamp.Identity).OfType<string>().Distinct().ToArray();
+            if (identities.Length > 0)
+                foreach (var pair in LoadExisting(connection, id, token, identities, byIdentity: true))
+                    existing.TryAdd(pair.Key, pair.Value);
+        }
         var identityMatches = existing.Values.Where(x => x.Stamp.Identity != null)
             .ToLookup(x => (x.Stamp.Identity, x.Stamp.Created));
         var newIdentityCounts = seen.Where(x => !matches.ContainsKey(x.Key) && x.Value.Stamp.Identity != null)
@@ -341,7 +381,7 @@ internal sealed partial class LibraryIndex
             {
                 token.ThrowIfCancellationRequested();
                 if (assigned.Contains(old.Id) || seen.ContainsKey(old.Key) || unreadable.Contains(old.Key) ||
-                    !LibraryFiles.Within(old.Path, scope)) continue;
+                    !(targets?.Contains(old.Path) ?? LibraryFiles.Within(old.Path, scope))) continue;
                 switch (LibraryFiles.InspectPath(old.Path, directory: false))
                 {
                     case ClipAvailability.Missing: missing.Add(old); break;
@@ -354,7 +394,19 @@ internal sealed partial class LibraryIndex
         {
             if (journal.Pending || storageVersion != journal.ScanVersion)
                 throw new LibraryConflictException("Replay storage changed during the scan. Refresh the library and try again.");
-            SaveRootState(connection, transaction, id, revision, ClipAvailability.Available, volume);
+            readScope?.RequireCurrent();
+            bool changed = root.Availability != ClipAvailability.Available || root.LastScanAt == null ||
+                priorVolume != volume || durationRepairs.Count != 0 ||
+                missing.Any(old => old.Availability != ClipAvailability.Missing) ||
+                unreadable.Any(key => existing.TryGetValue(key, out var old) && old.Availability != ClipAvailability.Unavailable) ||
+                seen.Any(pair => !matches.TryGetValue(pair.Key, out var old) || old.Availability != ClipAvailability.Available ||
+                    old.Path != pair.Value.Path || old.Stamp != pair.Value.Stamp);
+            if (changed)
+            {
+                if (!TrySaveRootState(connection, transaction, id, revision, ClipAvailability.Available, volume)) return null;
+            }
+            else if (Scalar(connection, transaction, "SELECT scan_revision FROM roots WHERE id=$id;", ("$id", Id(id)))
+                is not long current || current != revision) return null;
             // Vacate changed paths first so rename swaps and replacements are independent of traversal order.
             foreach (var (key, _) in seen)
             {
@@ -381,7 +433,7 @@ internal sealed partial class LibraryIndex
                     """, ("$id", old.Id));
             foreach (string key in unreadable)
                 if (existing.TryGetValue(key, out var old) && !assigned.Contains(old.Id))
-                    Execute(connection, transaction, "UPDATE clips SET availability=2 WHERE id=$id;", ("$id", old.Id));
+                    Execute(connection, transaction, "UPDATE clips SET availability=2 WHERE id=$id AND availability<>2;", ("$id", old.Id));
             token.ThrowIfCancellationRequested();
             transaction.Commit();
         }
@@ -390,24 +442,29 @@ internal sealed partial class LibraryIndex
         return new(id, visited, seen.Count, headerReads, markedMissing, unreadable.Count + errors, complete, ClipAvailability.Available)
         { RecordedRepairs = recordedRepairs };
 
-        LibraryScanResult Unavailable()
+        LibraryScanResult? Unavailable()
         {
             token.ThrowIfCancellationRequested();
             using var transaction = connection.BeginTransaction();
-            SaveRootState(connection, transaction, id, revision, ClipAvailability.Unavailable, null);
+            if (!TrySaveRootState(connection, transaction, id, revision, ClipAvailability.Unavailable, null)) return null;
             token.ThrowIfCancellationRequested();
             transaction.Commit();
             return new(id, 0, 0, 0, 0, 0, false, ClipAvailability.Unavailable);
         }
     }
 
-    private static Dictionary<string, Existing> LoadExisting(SqliteConnection connection, Guid rootId, CancellationToken token)
+    private static Dictionary<string, Existing> LoadExisting(SqliteConnection connection, Guid rootId,
+        CancellationToken token, string[]? keys = null, bool byIdentity = false)
     {
+        string filter = keys == null ? "" : byIdentity
+            ? " AND file_id IN (SELECT value FROM json_each($keys))"
+            : " AND path_key IN (SELECT value FROM json_each($keys))";
         using var command = Command(connection, null, """
             SELECT id,path,path_key,created_ticks,modified_ticks,bytes,file_id,availability,
                 duration_ticks IS NULL AND legacy_metadata=$imported FROM clips
-            WHERE root_id=$root AND path_key IS NOT NULL;
-            """, ("$root", Id(rootId)), ("$imported", (int)LegacyMetadataStatus.Imported));
+            WHERE root_id=$root AND path_key IS NOT NULL
+            """ + filter, ("$root", Id(rootId)), ("$imported", (int)LegacyMetadataStatus.Imported));
+        if (keys != null) command.Parameters.AddWithValue("$keys", JsonSerializer.Serialize(keys));
         using var reader = command.ExecuteReader();
         var result = new Dictionary<string, Existing>(StringComparer.Ordinal);
         while (reader.Read())
@@ -421,16 +478,13 @@ internal sealed partial class LibraryIndex
         return result;
     }
 
-    private static void SaveRootState(SqliteConnection connection, SqliteTransaction transaction, Guid rootId,
-        long revision, ClipAvailability availability, string? volume)
-    {
-        if (Execute(connection, transaction, """
+    private static bool TrySaveRootState(SqliteConnection connection, SqliteTransaction transaction, Guid rootId,
+        long revision, ClipAvailability availability, string? volume) =>
+        Execute(connection, transaction, """
             UPDATE roots SET availability=$state,scanned_ticks=$now,volume=coalesce(volume,$volume),scan_revision=scan_revision+1
             WHERE id=$id AND scan_revision=$revision;
             """, ("$state", (int)availability), ("$now", DateTime.UtcNow.Ticks), ("$volume", volume),
-            ("$id", Id(rootId)), ("$revision", revision)) != 1)
-            throw new LibraryConflictException("The library root was reconciled by another scan. Retry using the current index.");
-    }
+            ("$id", Id(rootId)), ("$revision", revision)) == 1;
 
     private static void ApplyObservation(SqliteConnection connection, SqliteTransaction transaction, LibraryRoot root,
         string key, Observation observation, Existing? existing)

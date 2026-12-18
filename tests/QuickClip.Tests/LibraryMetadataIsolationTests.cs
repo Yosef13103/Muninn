@@ -22,6 +22,62 @@ public sealed class LibraryMetadataIsolationTests
     }
 
     [Fact]
+    public void Portable_default_clips_root_allows_ordinary_Projects_ancestor_only()
+    {
+        const string root = @"F:\Projects\Muninn Builds\New DEV\Profile\clips";
+        Assert.False(LibraryFiles.HasExcludedRootComponent(root, root, null));
+        Assert.True(LibraryFiles.HasExcludedRootComponent(root, null, null));
+        Assert.True(LibraryFiles.HasExcludedRootComponent(Path.Combine(root, "Projects", "Montage"), root, null));
+        Assert.True(LibraryFiles.HasExcludedRootComponent(@"F:\Projects\Unrelated\clips", root, null));
+        const string cache = @"F:\Projects\Cache\Profile\clips";
+        Assert.True(LibraryFiles.HasExcludedRootComponent(cache, cache, null));
+    }
+
+    [Fact]
+    public async Task Concurrent_recording_admission_during_header_read_refreshes_without_duplicate_or_lost_metadata()
+    {
+        var scratch = Directory.CreateTempSubdirectory("muninn-scan-publication-");
+        try
+        {
+            string root = scratch.CreateSubdirectory("clips").FullName;
+            string path = Path.Combine(root, "clip.mkv");
+            await File.WriteAllTextAsync(path, "owned fixture");
+            string db = Path.Combine(scratch.FullName, "library.sqlite3");
+            var writer = new LibraryIndex(db);
+            var id = await writer.RegisterRootAsync(root);
+            var media = MediaSource.Capture(path);
+            var details = new ClipDetails(DateTimeOffset.UnixEpoch, "Fixture")
+            {
+                RecordingSessionId = Guid.NewGuid(), RecordedDurationSeconds = 4, Bookmarks = [new(1, "Marker")]
+            };
+            ClipDetailsStore.Write(path, details);
+            var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var release = new ManualResetEventSlim();
+            var reader = new LibraryIndex(db, null, _ =>
+            {
+                reading.TrySetResult();
+                if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+                return new ClipHeader(4, null);
+            });
+            var scan = reader.ReconcileAsync(id);
+            Guid? expected;
+            try
+            {
+                await reading.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.True(await writer.IndexFreshRecordingForRemuxAsync(id, media, details, default));
+                expected = Assert.Single(await writer.ReadGalleryAsync(id, null)).Details.IndexId;
+            }
+            finally { release.Set(); }
+            Assert.True((await scan).Complete);
+            var row = Assert.Single(await reader.ReadGalleryAsync(id, null));
+            Assert.Equal(expected, row.Details.IndexId);
+            Assert.Equal(details.RecordingSessionId, row.Details.RecordingSessionId);
+            Assert.Equal("Marker", Assert.Single(row.Details.Bookmarks).Label);
+        }
+        finally { scratch.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task Favorite_only_save_preserves_automatic_game_and_existing_annotations()
     {
         var scratch = Directory.CreateTempSubdirectory("muninn-metadata-isolation-");

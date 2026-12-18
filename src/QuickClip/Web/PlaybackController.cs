@@ -61,8 +61,10 @@ internal interface IPlaybackRoutingSeek
     bool RestoreRoutingPosition(double seconds);
 }
 
-internal sealed class MpvPlaybackEngine : IPlaybackEngine, IPlaybackPositionSource, IPlaybackScrubEngine, IPlaybackVideoGeometrySource, IPlaybackRoutingSeek
+internal sealed class MpvPlaybackEngine : IPlaybackEngine, IPlaybackPositionSource, IPlaybackScrubEngine, IPlaybackVideoGeometrySource, IPlaybackRoutingSeek, IPlaybackLumaSource
 {
+    public T? WhileAlive<T>(Func<T?> body) where T : struct => _player.WhileAlive(body);
+    public T? WithVideoFrame<T>(Func<AutoCropFrame, T?> use) where T : struct => _player.WithVideoFrame(use);
     private readonly MpvPlayer _player;
     private readonly object _routingClockGate = new();
     private long _routingSeekSerial, _routingRestartSerial, _routingFileEpoch;
@@ -190,7 +192,7 @@ internal sealed class MpvPlaybackEngine : IPlaybackEngine, IPlaybackPositionSour
 /// older id are rejected as not_found and cannot affect the new media.
 /// Reported state is read back from the engine, never echoed from requests.
 /// </summary>
-internal sealed class PlaybackController : IDisposable
+internal sealed partial class PlaybackController : IDisposable
 {
     private readonly Func<IPlaybackEngine> _createEngine;
     private readonly Func<string, CancellationToken, Task<PlaybackSource>> _resolve;
@@ -369,6 +371,7 @@ internal sealed class PlaybackController : IDisposable
                 SetNativeEndLimit(engine,null);
                 break;
             case PlaybackAction.Seek:
+                AutoFitSeek();
                 double target = request.Value!.Value;
                 _nativeBoundaryReached=false;
                 if (!PlaybackContract.IsSeekAllowed(target, EffectiveDuration(engine)))
@@ -673,6 +676,7 @@ internal sealed class PlaybackController : IDisposable
         {
             Interlocked.Exchange(ref _restartPosted, 0);
             if (_disposed || engine == null || engine != _engine || !ViewportReady) return;
+            AutoFitSeek();
             NativeSeekRestarted?.Invoke();
         });
     }
@@ -828,8 +832,8 @@ internal sealed class PlaybackController : IDisposable
     public void ZoomAt(int x,int y,int delta)
     {
         if (!ViewportReady || _surface.Bounds is not { } r || !_surface.Visible) return;
-        _zoom=VideoPreviewZoom.ZoomAt(_zoom,delta,x,y,r.Width,r.Height,Aspect(r));
-        ApplyViewport();
+        _zoom=VideoPreviewZoom.ZoomAt(CurrentView,delta,x,y,r.Width,r.Height,Aspect(r));
+        ApplyViewport();AutoFitReapply();
     }
     public bool BeginPan(int x,int y)
     {
@@ -840,18 +844,19 @@ internal sealed class PlaybackController : IDisposable
     {
         if (_pan is not { } last || !ViewportReady || _surface.Bounds is not { } r) return;
         _pan=(x,y);
-        _zoom=VideoPreviewZoom.PanBy(_zoom,x-last.X,y-last.Y,r.Width,r.Height,Aspect(r));
-        ApplyViewport();
+        _zoom=VideoPreviewZoom.PanBy(CurrentView,x-last.X,y-last.Y,r.Width,r.Height,Aspect(r));
+        ApplyViewport();AutoFitReapply();
     }
     public void EndPan()=>_pan=null;
-    public void ResetViewport(string id) { RequireActive(id); ResetViewport(); }
-    private void ResetViewport(){_pan=null;_zoom=default;ApplyViewport();}
+    public void ResetViewport(string id) { RequireActive(id); AutoFitUserReset(); ResetViewport(); }
+    private void ResetViewport(){_pan=null;_zoom=default;ApplyViewport();AutoFitReapply();}
     private void ApplyViewport()
     {
         if (_engine is not { } engine) return;
-        engine.Set("video-zoom",Format(_zoom.Zoom));
-        engine.Set("video-pan-x",Format(_zoom.PanX));
-        engine.Set("video-pan-y",Format(_zoom.PanY));
+        var view = CurrentView; // manual zoom/pan if any, otherwise the reversible auto-fit view
+        engine.Set("video-zoom",Format(view.Zoom));
+        engine.Set("video-pan-x",Format(view.PanX));
+        engine.Set("video-pan-y",Format(view.PanY));
     }
 
     public void Layout(PlaybackLayoutRequest layout)
@@ -869,6 +874,7 @@ internal sealed class PlaybackController : IDisposable
             throw new BridgeException(BridgeError.InvalidParams("Invalid geometry."));
         }
         _surface.ApplyLayout(rect, []);
+        AutoFitReapply();
         if (!_layoutMeasured)
         {
             _layoutMeasured = true;
@@ -901,9 +907,13 @@ internal sealed class PlaybackController : IDisposable
     {
         if (_disposed) return null;
         _disposed = true;
-        CloseAll();
+        // Detach before resetting controller state. A synchronous mpv stop or
+        // property reset can wait for the very window thread running this method.
+        // Engine disposal owns decoder termination and releases pinned sources.
         var engine = _engine;
         _engine = null;
+        CloseAll();
+        _autoWanted = false; StopAutoFitTimer();
         if (engine != null)
         {
             engine.Ready -= OnEngineReady;
@@ -1026,6 +1036,7 @@ internal sealed class PlaybackController : IDisposable
             }
         }
         _nativeEndLimit=null;_nativeDecoderLoop=null;
+        AutoFitReset();
         _previewPlaying=false;_previewRanges=null;_nativeScope=null;_nativeLoop=false;_nativeBoundaryReached=false;_previewCrop=null;_zoom=default;_pan=null;
         _status = PlaybackStateDto.Loading;
         _error = null;
@@ -1037,7 +1048,9 @@ internal sealed class PlaybackController : IDisposable
     private PlaybackStateDto Snapshot(bool force)
     {
         long now = _nowMs();
-        if (!force && _cached != null && _cachedGeneration == _generation && now - _cachedAt < PlaybackContract.MinPollIntervalMs)
+        // While auto-fit is reading a frame (tens of ms at 4K) mpv answers nothing; a poll keeps the last state rather than stall the UI.
+        if (!force && _cached != null && _cachedGeneration == _generation &&
+            (now - _cachedAt < PlaybackContract.MinPollIntervalMs || Volatile.Read(ref _autoCapturing) != 0))
             return _cached;
         var engine = _engine;
         bool live = engine != null && _entry != 0 &&

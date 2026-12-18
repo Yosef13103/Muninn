@@ -75,12 +75,13 @@ public sealed class CombinedReplayNameTests : IDisposable
         // The unique catalog identity stays the final safeguard: the reserved name is refused and nothing moves.
         var collision = await Assert.ThrowsAsync<SqliteException>(() => PublishAsync(absent));
         Assert.Equal(19, collision.SqliteErrorCode); // SQLITE_CONSTRAINT
+        Assert.Equal(2067, collision.SqliteExtendedErrorCode);
         Assert.False(_index.ReplayStoragePending);
         Assert.False(File.Exists(absent));
         staged.Verify();
         foreach (var clip in group.Clips) clip.Media.Verify();
 
-        string output = await _index.NextCombinedReplayPathAsync(_root, default);
+        string output = await _index.NextCombinedReplayPathAsync(_root, "Combined replay", default);
         Assert.Equal(Path.Combine(_root, "Combined replay (2).mp4"), output);
         await PublishAsync(output);
 
@@ -103,11 +104,11 @@ public sealed class CombinedReplayNameTests : IDisposable
 
         foreach (string folder in new[] { game, game.ToUpperInvariant(), game.ToLowerInvariant() })
             Assert.Equal(Path.Combine(folder, "Combined replay (2).mp4"),
-                await _index.NextCombinedReplayPathAsync(folder, default));
+                await _index.NextCombinedReplayPathAsync(folder, "Combined replay", default));
         Assert.Equal(Path.Combine(otherRoot, "Combined replay (2).mp4"),
-            await _index.NextCombinedReplayPathAsync(otherRoot, default));
+            await _index.NextCombinedReplayPathAsync(otherRoot, "Combined replay", default));
         // The same leaf name in another folder or root reserves nothing here.
-        Assert.Equal(Path.Combine(_root, "Combined replay.mp4"), await _index.NextCombinedReplayPathAsync(_root, default));
+        Assert.Equal(Path.Combine(_root, "Combined replay.mp4"), await _index.NextCombinedReplayPathAsync(_root, "Combined replay", default));
     }
 
     [Fact]
@@ -121,7 +122,7 @@ public sealed class CombinedReplayNameTests : IDisposable
         var live = MediaSource.Capture(livePath);
 
         Assert.Equal(Path.Combine(_root, "Combined replay (3).mp4"),
-            await _index.NextCombinedReplayPathAsync(_root, default));
+            await _index.NextCombinedReplayPathAsync(_root, "Combined replay", default));
 
         live.Verify();
         Assert.Equal("Combined replay (2).mp4", File.ReadAllText(livePath));

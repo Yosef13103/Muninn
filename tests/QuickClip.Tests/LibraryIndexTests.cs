@@ -17,6 +17,63 @@ public sealed class LibraryIndexTests : IDisposable
     private LibraryIndex NewIndex() => new(Db, readHeader: _ => new ClipHeader(30, CaptureTime));
 
     [Fact]
+    public async Task Destination_only_event_preserves_identity_and_exact_deletion_leaves_siblings_visible()
+    {
+        var index = NewIndex();
+        string path = FileIn("A", "one.mp4");
+        string sibling = FileIn("B", "two.mp4");
+        var root = await index.RegisterRootAsync(Media);
+        await index.ReconcileAsync(root);
+        var before = await index.QueryClipsAsync(new());
+        var one = Assert.Single(before, clip => clip.Path == path);
+        string relative = Path.Combine("B", "renamed.mp4");
+        string destination = Path.Combine(Media, relative);
+        File.Move(path, destination);
+        var scan = await index.ReconcileAsync(root, new(RelativeFiles: [relative]));
+        Assert.Equal(1, scan.Visited);
+        var moved = await index.QueryClipsAsync(new());
+        Assert.Equal(one.Id, Assert.Single(moved, clip => clip.Path == destination).Id);
+        File.Delete(destination);
+        await index.ReconcileAsync(root, new(RelativeFiles: [relative]));
+        Assert.Equal(sibling, Assert.Single(await index.QueryClipsAsync(new() { Availability = ClipAvailability.Available })).Path);
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            index.ReconcileAsync(root, new(RelativeFiles: [Path.Combine("..", "other.mp4")])));
+    }
+
+    [Fact]
+    public async Task Repeated_unchanged_reconciliation_has_no_catalog_writes()
+    {
+        var index = NewIndex();
+        for (int i = 0; i < 64; i++) FileIn("Game", $"clip-{i}.mp4");
+        Guid root = await index.RegisterRootAsync(Media);
+        using var observer = new LibraryDatabase(Db).Open();
+        long Version() => Convert.ToInt64(LibraryDatabase.Scalar(observer, null, "PRAGMA data_version;"));
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var cold = await index.ReconcileAsync(root);
+        long coldMs = timer.ElapsedMilliseconds;
+        long before = Version();
+        timer.Restart();
+        int visits = 0, headers = 0;
+        for (int i = 0; i < 5; i++)
+        {
+            var warm = await index.ReconcileAsync(root, new(RelativeDirectory: "Game"));
+            visits += warm.Visited;
+            headers += warm.HeaderReads;
+        }
+        long warmMs = timer.ElapsedMilliseconds;
+        long writes = Version() - before;
+        string[] paths = [Path.Combine("Game","clip-0.mp4")];
+        var exact = await index.ReconcileAsync(root, new(RelativeFiles: paths));
+        Assert.Equal(1, exact.Visited);
+        Assert.Equal(0, exact.HeaderReads);
+        Assert.Equal(before, Version());
+        string measurements = $"Cold {cold.Visited}/{cold.HeaderReads}/{coldMs}ms, warm {visits}/{headers}/{warmMs}ms, exact {exact.Visited}/{exact.HeaderReads}, data version delta {writes}";
+        Assert.Equal(64, cold.HeaderReads);
+        Assert.Equal(0, headers);
+        Assert.True(writes == 0, measurements);
+    }
+
+    [Fact]
     public async Task Upgrade_preserves_verified_version16_snapshot_with_committed_wal_data()
     {
         var index = NewIndex();

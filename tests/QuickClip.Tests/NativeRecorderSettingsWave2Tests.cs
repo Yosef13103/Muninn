@@ -142,8 +142,8 @@ public sealed class NativeRecorderSettingsWave2Tests
             ClipSound = true, ClipEvents = new(Saved: false, GameStarted: false) };
         var saved = ClipFeedback.From(s, ClipEvent.Saved, "fixture");
         Assert.Null(saved.BannerOverlay);
-        Assert.Null(saved.ImageOverlay);
-        Assert.NotNull(ClipFeedback.From(s, ClipEvent.SaveAccepted, "fixture").ImageOverlay);
+        Assert.NotNull(saved.ImageOverlay);
+        Assert.Null(ClipFeedback.From(s, ClipEvent.SaveAccepted, "fixture").ImageOverlay);
         Assert.Null(ClipFeedback.From(s, ClipEvent.GameStarted, "fixture").BannerOverlay);
         Assert.NotNull(ClipFeedback.From(s, ClipEvent.DesktopStarted, "fixture").BannerOverlay);
     }

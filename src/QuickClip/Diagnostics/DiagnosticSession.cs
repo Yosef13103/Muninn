@@ -36,6 +36,7 @@ internal sealed class DiagnosticSession : IAsyncDisposable
     private int exporting;
     private bool disposed;
     private readonly bool live;
+    private readonly bool usesSharedLog;
     private static readonly TimeSpan Retention = TimeSpan.FromHours(8);
     private static readonly JsonSerializerOptions Json = new() { IncludeFields = true };
 
@@ -45,6 +46,7 @@ internal sealed class DiagnosticSession : IAsyncDisposable
         if (sampleCapacity < 1 || eventCapacity < 1 || byteCapacity < 1024) throw new ArgumentOutOfRangeException();
         sample = sampler ?? ReadLiveAsync;
         live = sampler == null;
+        usesSharedLog = eventReader == null;
         readEvents = eventReader ?? (() => Log.ReadIncremental(ref cursor));
         clock = time ?? TimeProvider.System;
         sampleLimit = sampleCapacity; eventLimit = eventCapacity; byteLimit = byteCapacity;
@@ -63,22 +65,34 @@ internal sealed class DiagnosticSession : IAsyncDisposable
             if (Volatile.Read(ref exporting) != 0) throw new InvalidOperationException("A diagnostic export is in progress.");
             if (active) return;
             if (!worker.IsCompleted) throw new InvalidOperationException("The previous diagnostic session is still stopping.");
-            if (budgetMiB is int budget) byteLimit = budget * 1024 * 1024;
-            samples.Clear(); events.Clear(); sampleBytes = eventBytes = 0;
-            samplesExpired = eventsExpired = upstreamDropped = sequence = 0;
-            firstExpiredSample = lastExpiredSample = firstExpiredEvent = lastExpiredEvent = null;
-            previousSampleTick = null;
-            gaps = eventReadFailures = 0; longestGapSeconds = 0;
-            cursor = default;
-            configuration = live ? ReadConfiguration() : null;
-            // Establish the event boundary before the first asynchronous recorder read.
-            // Do not mix earlier detailed logging into a newly opted-in session.
-            try { _ = readEvents(); }
-            catch (Exception) { eventReadFailures++; }
-            session = Guid.NewGuid(); started = clock.GetUtcNow(); stopped = default;
-            stop?.Dispose(); stop = new(); active = true;
-            var token = stop.Token;
-            worker = Task.Run(() => RunAsync(token));
+            var newConfiguration = live ? ReadConfiguration() : null;
+            var now = clock.GetUtcNow();
+            var logging = usesSharedLog ? Log.AcquireHistoryLogging() : null;
+            try
+            {
+                if (budgetMiB is int budget) byteLimit = budget * 1024 * 1024;
+                samples.Clear(); events.Clear(); sampleBytes = eventBytes = 0;
+                samplesExpired = eventsExpired = upstreamDropped = sequence = 0;
+                firstExpiredSample = lastExpiredSample = firstExpiredEvent = lastExpiredEvent = null;
+                previousSampleTick = null;
+                gaps = eventReadFailures = 0; longestGapSeconds = 0;
+                cursor = default;
+                configuration = newConfiguration;
+                // Establish the event boundary before the first asynchronous recorder read.
+                // Do not mix earlier detailed logging into a newly opted-in session.
+                try { _ = readEvents(); }
+                catch (Exception) { eventReadFailures++; }
+                session = Guid.NewGuid(); started = now; stopped = default;
+                stop?.Dispose(); stop = new(); active = true;
+                var token = stop.Token;
+                worker = Task.Run(() => RunAsync(token, logging));
+            }
+            catch
+            {
+                active = false;
+                logging?.Dispose();
+                throw;
+            }
         }
     }
 
@@ -97,7 +111,7 @@ internal sealed class DiagnosticSession : IAsyncDisposable
         await StopAsync().ConfigureAwait(false);
     }
 
-    private async Task RunAsync(CancellationToken token)
+    private async Task RunAsync(CancellationToken token, IDisposable? logging)
     {
         try
         {
@@ -109,11 +123,18 @@ internal sealed class DiagnosticSession : IAsyncDisposable
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         finally
         {
-            try { await TakeSampleAsync("final").ConfigureAwait(false); }
+            // Export may be waiting for this sample. Publish stopped state before it can sample again.
+            await sampling.WaitAsync().ConfigureAwait(false);
+            try { await TakeSampleCoreAsync("final").ConfigureAwait(false); }
             finally
             {
-                resources?.Dispose(); resources = null;
-                lock (gate) { active = false; stopped = clock.GetUtcNow(); stop?.Dispose(); stop = null; }
+                try
+                {
+                    logging?.Dispose();
+                    resources?.Dispose(); resources = null;
+                    lock (gate) { active = false; stop?.Dispose(); stop = null; stopped = clock.GetUtcNow(); }
+                }
+                finally { sampling.Release(); }
             }
         }
     }

@@ -397,10 +397,38 @@ public partial class App : Application
         _web = null;
         using var quit = Log.Begin(DiagnosticCategory.General, "Application quit");
         ClipSharing.IgnorePendingClipboardCopies();
-        if(Host!=null)await Host.CancelRecorderReconfigureAsync();
-        await Media.MediaJobs.Current.StopAsync();
-        await Recorder.Instance.StopAsync();
-        await Recorder.Instance.FinishReplayAdmissionsAsync();
+        async Task StopAndDrainAsync()
+        {
+            // Close hotkey intake immediately. Include outstanding reconfiguration,
+            // remux and media jobs in the same visible shutdown wait.
+            Task intake = Recorder.Instance.CloseReplayIntakeAsync();
+            if (Host != null) await Host.CancelRecorderReconfigureAsync();
+            await Media.MediaJobs.Current.StopAsync();
+            await intake.ConfigureAwait(false);
+            await Recorder.Instance.StopAsync().ConfigureAwait(false);
+            await Recorder.Instance.FinishReplayAdmissionsAsync().ConfigureAwait(false);
+        }
+        Task pendingSaves = StopAndDrainAsync();
+        // Never silently abandon a forced flush. A stalled device must not leave
+        // a hidden, unresponsive application with no way to complete shutdown.
+        while (!pendingSaves.IsCompleted)
+        {
+            try { await pendingSaves.WaitAsync(TimeSpan.FromSeconds(90)); }
+            catch (TimeoutException)
+            {
+                if (pendingSaves.IsCompleted) break;
+                if (MessageBox.Show("Muninn is still finishing saves. Exiting now can lose pending clips. Keep waiting?",
+                    AppProfile.Name, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.Yes) == MessageBoxResult.No)
+                {
+                    beforeExit = null;
+                    ReplayAutoConsolidation.Current.CancelForExplicitExit();
+                    break;
+                }
+            }
+        }
+        if (pendingSaves.IsCompleted) await pendingSaves;
+        try { await Recorder.Instance.StopReplayArchiveAsync().WaitAsync(TimeSpan.FromSeconds(3)); }
+        catch (TimeoutException) { Log.Essential(DiagnosticCategory.Library, "Archive pending for next startup"); }
         Host?.Dispose();
         AppSettings.Current.Save();
         ShellClipboard.KeepAfterExit();

@@ -19,11 +19,14 @@ internal sealed partial class ReplaySegmentCatalog
     private readonly string _database;
     private readonly object _gate = new();
 
-    internal ReplaySegmentCatalog(string database)
+    private readonly string _archiveRoot;
+
+    internal ReplaySegmentCatalog(string database, string? archiveRoot = null)
     {
         if (!Path.IsPathFullyQualified(database))
             throw new ArgumentException("Use an absolute private catalog location.", nameof(database));
         _database = Path.GetFullPath(database);
+        _archiveRoot = archiveRoot ?? Path.Combine(AppProfile.LocalDirectory, "ReplayStaging");
     }
 
     internal sealed record Source(
@@ -356,6 +359,10 @@ internal sealed partial class ReplaySegmentCatalog
               PRIMARY KEY(selection_id,ordinal)
             );
             CREATE INDEX IF NOT EXISTS selection_parts_source ON selection_parts(source_id);
+            CREATE TABLE IF NOT EXISTS automatic_replays(
+              save_id TEXT PRIMARY KEY, session TEXT NOT NULL, media TEXT NOT NULL UNIQUE,
+              policy TEXT NOT NULL, archive_id TEXT
+            );
             CREATE TABLE IF NOT EXISTS packet_proofs(
               source_id TEXT PRIMARY KEY REFERENCES sources(id),
               path TEXT NOT NULL, file_identity TEXT NOT NULL, created_ticks INTEGER NOT NULL,

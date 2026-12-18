@@ -21,6 +21,20 @@ internal static class ReplayOverlap
 
     internal sealed record Group(Candidate[] Clips)
     {
+        internal string? CustomName { get; init; }
+        internal Candidate Latest => Clips.MaxBy(c => (c.Manifest.LastUs, c.Manifest.CapturedAt))!;
+        internal string OutputStem
+        {
+            get
+            {
+                if (!string.IsNullOrWhiteSpace(CustomName)) return ClipNaming.SafeComponent(CustomName);
+                const string suffix = "__Combined";
+                var latest = Latest;
+                string stem = latest.IsStandard ? Path.GetFileNameWithoutExtension(latest.Media.Path)
+                    : ClipNaming.Stem(null, latest.Manifest.Game, latest.Manifest.CapturedAt, latest.Row.Details.Title);
+                return ClipNaming.SafeComponent(stem, 200 - suffix.Length) + suffix;
+            }
+        }
         internal long FirstUs => Clips[0].Manifest.FirstUs;
         internal long LastUs => Clips.Max(clip => clip.Manifest.LastUs);
         /// <summary>Standard originals whose packets form the combined replay. The others

@@ -44,7 +44,8 @@ internal static partial class RecordingCollections
         return normalized;
     }
 
-    internal static string SaveDirectory(AppSettings settings, string? gameId, string defaultFolder)
+    internal static string SaveDirectory(AppSettings settings, string? gameId, string defaultFolder, string? capturedRoot = null,
+        bool prepare = true)
     {
         string relative = defaultFolder;
         if (GameRecordingPolicy.IsId(gameId, 256) &&
@@ -53,8 +54,14 @@ internal static partial class RecordingCollections
             try { relative = NormalizeSaveSubfolder(preference?.SaveSubfolder) ?? defaultFolder; }
             catch (ArgumentException) { /* Legacy or corrupted settings cannot redirect writes. */ }
         }
-        string root = Path.GetFullPath(settings.ClipsFolder);
+        string root = Path.GetFullPath(capturedRoot ?? settings.ClipsFolder);
         string result = ValidatedSavePath(settings, root, relative);
+        if (prepare) EnsureSaveDirectory(root, result);
+        return result;
+    }
+
+    internal static void EnsureSaveDirectory(string root, string result)
+    {
         // Reject existing reparse components, including junctions, before writing through them.
         string current = root;
         var rootState = LibraryFiles.InspectPath(current, directory: true);
@@ -69,7 +76,6 @@ internal static partial class RecordingCollections
             if (state == ClipAvailability.Unavailable) throw new IOException("Clip destination includes an unavailable or linked folder.");
             if (state == ClipAvailability.Missing) Directory.CreateDirectory(current);
         }
-        return result;
     }
 
     // The Games pane previews the same destination rules used for replay publication,

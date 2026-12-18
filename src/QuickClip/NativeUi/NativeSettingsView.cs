@@ -344,10 +344,10 @@ internal sealed partial class NativeSettingsView : UserControl
         RecordingSummary(section, settings);
 
         var saved = Group(section, "Saved clips");
-        const string overlapHelp = "Combine while recording attempts a bounded, proof-verified combination after each durable save. Desktop saves exceeding the live budget wait for the recording to end. Other unsafe or busy clips stay separate. Combine after recording waits for the session to end.";
+        const string overlapHelp = "Keep each save separate or combine verified overlaps after its recording session ends. Originals remain available for recovery.";
         var modes = (model.OverlapModes ?? Array.Empty<string>())
             .Distinct(StringComparer.Ordinal)
-            .Select(mode => (mode, mode=="ExtendPrevious"?"Combine while recording":Humanize(mode), true))
+            .Select(mode => (mode, mode=="CombineAfterRecording"?"After session":Humanize(mode), true))
             .ToList();
         EnsureCurrent(modes, model.OverlapMode, Humanize(model.OverlapMode));
         Row(saved, "Overlapping saves", overlapHelp, Segments("Overlap mode", overlapHelp, modes, model.OverlapMode,
@@ -362,6 +362,18 @@ internal sealed partial class NativeSettingsView : UserControl
         BuildUtilityRules(Group(section, "Utility priority"), settings);
     }
 
+    private static StackPanel UnitInput(TextBox value, string unit, Button apply)
+    {
+        var label = Text(unit, "Fg2", 12, FontWeights.Normal);
+        label.VerticalAlignment = VerticalAlignment.Center;
+        label.Margin = new Thickness(8, 0, 12, 0);
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(value);
+        row.Children.Add(label);
+        row.Children.Add(apply);
+        return row;
+    }
+
     private void BuildMinimizedGameSuspension(GroupUi group,AppSettings settings)
     {
         var enabled=SwitchControl("Suspend minimized games","SuspendMinimizedGames",settings.SuspendMinimizedGames,out var enabledToggle);
@@ -370,8 +382,7 @@ internal sealed partial class NativeSettingsView : UserControl
         AutomationProperties.SetName(custom,"Minimized timeout in seconds");
         AutomationProperties.SetAutomationId(custom,"MinimizedGameTimeoutSeconds");
         var apply=ActionButton("Apply","ApplyMinimizedGameTimeout");
-        var input=new StackPanel{Orientation=Orientation.Horizontal};
-        input.Children.Add(custom);input.Children.Add(Text("seconds","Fg2",12,FontWeights.Normal));input.Children.Add(apply);
+        var input = UnitInput(custom, "seconds", apply);
         var status=Text("","Fg2",12,FontWeights.Normal);status.TextWrapping=TextWrapping.Wrap;
         var controls=new StackPanel();controls.Children.Add(input);controls.Children.Add(status);
         bool updating=false;
@@ -384,9 +395,13 @@ internal sealed partial class NativeSettingsView : UserControl
                 enabledToggle.IsChecked=settings.SuspendMinimizedGames;linkToggle.IsChecked=settings.LinkMinimizedTimeoutToReplay;
                 linkToggle.IsEnabled=settings.SuspendMinimizedGames;
                 custom.IsEnabled=settings.SuspendMinimizedGames&&!settings.LinkMinimizedTimeoutToReplay;
-                apply.IsEnabled=custom.IsEnabled&&Valid();
+                bool valid=Valid();
+                apply.IsEnabled=custom.IsEnabled&&valid;
                 status.Text=!settings.SuspendMinimizedGames?"Suspension disabled.":settings.LinkMinimizedTimeoutToReplay?
-                    "Uses your replay duration automatically.":!Valid()?"Enter 1–3600 seconds.":$"Saved timeout: {MinimizedGameSuspension.TimeoutSeconds(settings)} seconds.";
+                    "Uses your replay duration automatically.":!valid?"Enter 1–3600 seconds.":$"Saved timeout: {MinimizedGameSuspension.TimeoutSeconds(settings)} seconds.";
+                string help=apply.IsEnabled?"":status.Text;
+                AutomationProperties.SetHelpText(custom,help);
+                AutomationProperties.SetHelpText(apply,help);
             }finally{updating=false;}
         }
         enabledToggle.Click+=(_,_)=>{
@@ -398,6 +413,7 @@ internal sealed partial class NativeSettingsView : UserControl
             if(updating)return;
             Report("Match replay duration",NativeSettingCommit.Change(()=>settings.LinkMinimizedTimeoutToReplay,v=>settings.LinkMinimizedTimeoutToReplay=v,linkToggle.IsChecked==true));
             Sync();
+            ApplyFilter();
         };
         custom.TextChanged+=(_,_)=>{if(!updating)Sync();};
         apply.Click+=(_,_)=>{
@@ -409,6 +425,7 @@ internal sealed partial class NativeSettingsView : UserControl
         Row(group,"Suspend minimized games","Stop an active game-hook recording after the timeout. Unsaved replay is discarded; restoring the game starts a fresh buffer. Applications and Discord are excluded. Other capture methods may stop sooner for safety.",enabled);
         Row(group,"Match replay duration","Use the configured replay length as the minimized timeout.",linked);
         Row(group,"Custom minimized timeout","1 second to 60 minutes. Applies without restarting an active game.",controls);
+        group.Rows[^1] = group.Rows[^1] with { Available = () => !settings.LinkMinimizedTimeoutToReplay };
         Sync();
     }
 
@@ -597,8 +614,8 @@ internal sealed partial class NativeSettingsView : UserControl
         const string paths = "Folder paths are not shown or changed in this preview.";
         if (NativeWindow.LiveRecorderAllowed) BuildRecordingFolder(group, AppSettings.Current);
         else Unavailable(group, "Clips", null, paths);
-        Unavailable(group, "Exports", null, paths);
-        if (NativeWindow.LiveRecorderAllowed) BuildExcludedFolders(section);
+        Row(group, "Exports", "New exports save beside the original. Use Save As to choose another folder.", null);
+        if (NativeWindow.LiveRecorderAllowed) BuildExcludedFolders(group);
 
         var retention=Group(section,"Retention");
         var retentionDays=new[]{0}.Concat(Enumerable.Range(7,24)).ToArray();
@@ -631,7 +648,33 @@ internal sealed partial class NativeSettingsView : UserControl
                 originalKeep.IsEnabled=true;changingOriginalRetention=false;}
         };
         HeadedRow(retention,"Combined original retention","Never keeps originals for Undo. Automatic expiry applies to newly published combinations only; referenced media is protected.",originalKeep);
-        Unavailable(retention, "Storage limit", null, "There is no setting for this in the preview.");
+        var settings = AppSettings.Current;
+        var limit = new TextBox { Width = 110, MaxLength = 10, Text = settings.ClipStorageLimitGB.ToString(CultureInfo.InvariantCulture) };
+        AutomationProperties.SetName(limit, "Clip storage limit in GB");
+        AutomationProperties.SetAutomationId(limit, "ClipStorageLimitGB");
+        var applyLimit = ActionButton("Apply", "ApplyClipStorageLimit");
+        var warning = UnitInput(limit, "GB", applyLimit);
+        bool ReadLimit(out int value) => int.TryParse(limit.Text, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+        void RefreshLimit()
+        {
+            applyLimit.IsEnabled = ReadLimit(out int value) && value != settings.ClipStorageLimitGB;
+            AutomationProperties.SetHelpText(limit, ReadLimit(out _) ? "0 turns off the limit." : "Enter a whole number of GB.");
+        }
+        limit.TextChanged += (_, _) => RefreshLimit();
+        applyLimit.Click += (_, _) =>
+        {
+            if (!ReadLimit(out int value)) return;
+            Report("Storage limit", NativeSettingCommit.Change(() => settings.ClipStorageLimitGB, v => settings.ClipStorageLimitGB = v, value));
+            limit.Text = settings.ClipStorageLimitGB.ToString(CultureInfo.InvariantCulture);
+            RefreshLimit();
+        };
+        RefreshLimit();
+        Row(retention, "Storage limit", "New saves must fit within this size, including pending transfers. Counts visible videos in the Clips folder. Set 0 for unlimited.", warning);
+        const string percentHelp = "Warn when this much of the clip limit remains.";
+        var percent = Select("Clip storage warning percent", percentHelp, new[] { 5, 10, 15, 20, 25 },
+            n => n + "%", () => settings.ClipStorageWarningPercent, v => settings.ClipStorageWarningPercent = v);
+        AutomationProperties.SetAutomationId(percent, "ClipStorageWarningPercent");
+        Row(retention, "Low storage warning", percentHelp, percent);
         CancellationTokenSource? running=null;
         bool autoRequested=false, restartOnReturn=false;
         async Task MeasureAsync(){
@@ -741,6 +784,10 @@ internal sealed partial class NativeSettingsView : UserControl
 
         BoolRow(library,"Autoplay editor clips","Play a newly opened clip in Quick Edit or Advanced. Returning to an existing editor restores its previous playing or paused state.",
             ()=>settings.GalleryEditorAutoplay,value=>settings.GalleryEditorAutoplay=value);
+        BoolRow(library,"Auto-fit playback","Watch only: when a clip has verified black bars and removing them makes the picture larger in this window, enlarge it automatically. Preview only; the file, edits and exports are unchanged. Shift+C toggles it; Ctrl+0 shows the original frame.",
+            ()=>settings.AutoFitPlayback,value=>settings.AutoFitPlayback=value);
+        BoolRow(library,"Preserve overlays when auto-fitting","Off: small overlays inside verified black bars (game HUD, chat or voice overlay, notification, logo, burned-in text) do not stop auto-fit, so they can be hidden while it is active. On: such overlays stay visible; auto-fit crops around them or not at all. Overlays are recognised only as pixels, never by meaning. Ctrl+0 always shows the original frame.",
+            ()=>settings.AutoFitPreserveOverlays,value=>settings.AutoFitPreserveOverlays=value);
         const string editorHelp = "Initial editor mode for a new edit, independently of how the library opens clips.";
         var editor = Select("Default editor mode", editorHelp,
             new[] { AppSettings.QuickEditDefault, AppSettings.AdvancedEditorMode }, value => value,
@@ -1052,7 +1099,7 @@ internal sealed partial class NativeSettingsView : UserControl
                     var show = searching
                         ? row.Search.Contains(query, StringComparison.OrdinalIgnoreCase)
                         : inCategory;
-                    if (row.Root == setupReviewRow && canShowSetupReview?.Invoke() != true)
+                    if (row.Available?.Invoke() == false || (row.Root == setupReviewRow && canShowSetupReview?.Invoke() != true))
                         show = false;
                     row.Root.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
                     if (!show)
@@ -1774,5 +1821,5 @@ internal sealed partial class NativeSettingsView : UserControl
         public System.Windows.Controls.Primitives.ToggleButton? Expansion { get; set; }
     }
 
-    private sealed record RowUi(Border Root, string Search, bool Visual);
+    private sealed record RowUi(Border Root, string Search, bool Visual, Func<bool>? Available = null);
 }

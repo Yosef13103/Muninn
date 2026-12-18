@@ -31,17 +31,54 @@ public partial class NativeWindow
         catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Native recovery incomplete",ex);Notify("Recovery needs attention. Retained files have not been discarded.");}
         finally{libraryMutation=false;}
         if(closed)return;
-        libraryReady=true;StartGalleryWatcher();await RefreshAsync(true);
+        libraryReady=true;StartGalleryWatcher();
+        int generation=queryGeneration;
+        if(IsGallery&&!HasGalleryFilters&&newest&&QuickClip.Library.PersonalLibrary.Enabled)
+        {
+            try
+            {
+                var cached=await session.ReadStartupGalleryAsync(lifetime.Token);
+                if(closed||!IsGallery||generation!=queryGeneration)return;
+                if(cached.Items.Length>0&&!HasGalleryFilters&&newest&&CurrentGalleryScope(cached))
+                {
+                    galleryWindow=cached;clips=cached.Items;total=cached.Total;
+                    loading=false;gallerySkeletonVisible=false;
+                    BuildHeader();BuildRows(false);
+                }
+            }
+            catch(OperationCanceledException) when(lifetime.IsCancellationRequested){return;}
+            catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Gallery cache unavailable",ex);}
+        }
+        if(!closed&&IsGallery&&generation==queryGeneration)
+            await RefreshAsync(true,preserveScroll:true,background:clips.Length>0);
     }
+
+    private static bool CurrentGalleryScope(NativeGalleryWindow window) =>
+        window.Snapshot.SourcePolicy==QuickClip.Library.GalleryReadScope.PolicyKey(AppSettings.Current);
 
     private async Task ReturnToLibraryAsync()
     {
+        var launchCard=page is "Player" or "Editor"?galleryLaunchCard:null;
+        galleryLaunchCard=null;
         await DrainTrashWorkspaceAsync();
         LeaveSettingsWorkspace();
         StopDiscoveryView();page="Clips";OtherWorkspace.Content=null;OtherWorkspace.Visibility=Visibility.Collapsed;GalleryHeader.Visibility=Visibility.Visible;
+        if(galleryWindow!=null&&!CurrentGalleryScope(galleryWindow))
+        {
+            galleryWindow=null;clips=[];total=offset=0;selection.Clear();summary=new(0,false);BuildSidebar();
+            GalleryList.ItemsSource=null;loading=gallerySkeletonVisible=true;
+        }
         GalleryList.Visibility=Visibility.Visible;SetRail(true);ApplyViewport();
-        if(pendingDiskChanges.Pending&&!libraryMutation&&!session.MutationActive&&diskRefresh is not {IsCompleted:false}){var scopes=pendingDiskChanges.Drain();await ReloadLibraryAsync(scopes);}
-        else await RefreshAsync(true);
+        if(launchCard!=null)FocusInWindow(Search);
+        var refresh=pendingDiskChanges.Pending&&!libraryMutation&&!session.MutationActive&&diskRefresh is not {IsCompleted:false}
+            ?ReloadLibraryAsync(pendingDiskChanges.Drain()):RefreshAsync(true);
+        int generation=queryGeneration;
+        await refresh;
+        if(launchCard!=null&&!closed&&IsGallery&&generation==queryGeneration&&ReferenceEquals(WindowFocus,Search))
+        {
+            ++galleryAnchorGeneration;
+            RestoreGalleryAction(launchCard);
+        }
         ScheduleGalleryChanges();
     }
 
@@ -62,11 +99,21 @@ public partial class NativeWindow
         if(closed||transition||libraryMutation||session.MutationActive||modalDepth>0||!libraryReady)return;
         libraryMutation=true;
         (ClipDto Clip,NativeLibrarySession.StandaloneMedia? Standalone) selected;
-        try{selected=await session.OpenSelectedFileAsync(path,lifetime.Token);}
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        deadline.CancelAfter(MediaLoadTimeout);
+        mediaRead=deadline;
+        try
+        {
+            var token=deadline.Token;
+            selected=await Task.Run(()=>session.OpenSelectedFileAsync(path,token),token).WaitAsync(token);
+            token.ThrowIfCancellationRequested();
+        }
+        catch(OperationCanceledException) when(!closingPending&&!lifetime.IsCancellationRequested)
+        {Notify("Opening this file timed out. Check the drive and try again.");return;}
         catch(OperationCanceledException){return;}
         catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Native open rejected",ex);Notify(ex is ExportException?ex.Message:"The selected file could not be verified.");return;}
-        finally{libraryMutation=false;}
-        if(closed)return;
+        finally{libraryMutation=false;if(ReferenceEquals(mediaRead,deadline))mediaRead=null;}
+        if(closed||closingPending)return;
         string target=activeClip!=null&&mode!="Watch"?mode:AppSettings.Current.NativeDefaultEditorMode;
         await OpenClipAsync(selected.Clip,target,null,selected.Standalone);
         if(standaloneMedia!=null&&activeClip?.Id==selected.Clip.Id&&edit!=null)

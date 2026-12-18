@@ -47,7 +47,7 @@ public partial class DiagnosticsView : UserControl
             return;
         }
         _synchronizing = true;
-        EnabledBox.IsChecked = Log.Enabled;
+        EnabledBox.IsChecked = Log.IndependentlyEnabled;
         _synchronizing = false;
         if (!Log.Enabled)
         {

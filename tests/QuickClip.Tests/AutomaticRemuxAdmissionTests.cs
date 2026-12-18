@@ -22,7 +22,7 @@ public sealed class AutomaticRemuxAdmissionTests
         var release = new TaskCompletionSource<int?>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         var save = retained
-            ? gate.RunRetainedAsync<int>(() => release.Task, default, () => { }, () => { })
+            ? gate.RunRetainedAsync<int>(() => release.Task, default, () => { }, _ => { })
             : gate.RunAsync<int>(() => release.Task, default);
 
         try
@@ -185,6 +185,32 @@ public sealed class AutomaticRemuxAdmissionTests
             await next.DisposeAsync();
             scheduler.Finish(false);
         }
+        Assert.Equal(0, scheduler.Count);
+    }
+
+    [Fact]
+    public async Task Ended_game_remux_skips_an_active_background_session_without_losing_its_receipt()
+    {
+        var scheduler = new AutomaticRemuxScheduler();
+        var active = Saved(1);
+        var game = Saved(2);
+        var ended = Guid.NewGuid();
+        game = game with { SessionId = ended, PublishedDetails = game.PublishedDetails! with { RecordingSessionId = ended } };
+        Assert.True(scheduler.TryEnqueue(active, 1));
+        Assert.True(scheduler.TryEnqueue(game, 2));
+        Assert.Null(scheduler.TryStart((2, 3), out _, id => id == ended));
+        var attempt = Assert.IsType<AutomaticRemuxAttempt>(scheduler.TryStart((2, 3), out var first, id => id == ended));
+        Assert.Same(game, first.Receipt);
+        await attempt.DisposeAsync();
+        scheduler.Finish(false);
+        for (int i = 0; i < 6; i++)
+            Assert.Null(scheduler.TryStart((2, 3), out _, id => id == ended));
+        Assert.Equal(1, scheduler.Count);
+        Assert.Null(scheduler.TryStart((3, 3), out _));
+        var next = Assert.IsType<AutomaticRemuxAttempt>(scheduler.TryStart((3, 3), out var second));
+        Assert.Same(active, second.Receipt);
+        await next.DisposeAsync();
+        scheduler.Finish(false);
         Assert.Equal(0, scheduler.Count);
     }
 

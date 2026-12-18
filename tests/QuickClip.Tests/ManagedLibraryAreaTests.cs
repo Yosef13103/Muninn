@@ -125,6 +125,44 @@ public sealed class ManagedLibraryAreaTests
     }
 
     [Fact]
+    public async Task Null_optional_metadata_does_not_block_inventory_or_restore_after_restart()
+    {
+        var scratch=Directory.CreateTempSubdirectory("mla-metadata-");
+        try
+        {
+            string root=scratch.CreateSubdirectory("clips").FullName;
+            string directory=Path.Combine(scratch.FullName,"journal");
+            var journal=new NativeTrashJournal(directory,_=>root);
+            async Task<NativeTrashJournal.Receipt> Trash(string title)
+            {
+                string path=Write(Path.Combine(root,title+".mp4"),title);
+                var details=new ClipDetails(DateTimeOffset.UtcNow,"Fixture",title){IndexId=Guid.NewGuid(),Tags=["keep"]};
+                return await journal.MoveAsync(Guid.NewGuid(),MediaSource.Capture(path),details,Allowed,(_,_,_,_)=>Task.CompletedTask,default);
+            }
+            var damaged=await Trash("damaged");
+            var healthy=await Trash("healthy");
+            string file=Path.Combine(directory,damaged.Id.ToString("N")+".json");
+            string json=JsonSerializer.Serialize(damaged with{Details=damaged.Details with{Tags=null!,Bookmarks=null!}});
+            File.WriteAllText(file,json);
+
+            var restarted=new NativeTrashJournal(directory,_=>root);
+            var entries=restarted.Inventory(Allowed,default);
+            Assert.Equal(2,entries.Length);
+            Assert.Equal(["keep"],entries.Single(e=>e.Id==healthy.Id).Tags);
+            var entry=entries.Single(e=>e.Id==damaged.Id);
+            Assert.Empty(entry.Tags);
+            Assert.True(entry.CanRestore);
+            Assert.Empty(restarted.RetainedSource(damaged.Id,Allowed).Receipt.Details.Bookmarks);
+            Assert.Equal(json,File.ReadAllText(file));
+            await restarted.RestoreAsync(damaged.Id,Allowed,(_,_,_,_,_)=>Task.CompletedTask,default);
+            Assert.Equal("damaged",File.ReadAllText(damaged.Original));
+            Assert.Equal("healthy",File.ReadAllText(healthy.Retained));
+            Assert.Equal(healthy.Id,Assert.Single(restarted.Inventory(Allowed,default)).Id);
+        }
+        finally{scratch.Delete(true);}
+    }
+
+    [Fact]
     public async Task Receipts_written_before_the_managed_folder_keep_their_sibling_files()
     {
         var scratch=Directory.CreateTempSubdirectory("mla-legacy-");

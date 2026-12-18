@@ -8,8 +8,11 @@
 .DESCRIPTION
     The app is published self-contained, so neither needs .NET installed. Needs the tools from
     scripts\get-deps.ps1 (FFmpeg, libmpv, Inno Setup) and Visual Studio's C++ tools for the recording engine.
+.PARAMETER LocalPortableRun
+    Existing checkout-local evidence run under .quickclip-local/agent. A new portable directory holds the output.
 #>
-param([switch]$Upstream, [switch]$Personal, [string]$FixtureVersion, [string]$ObsRuntimeSource, [switch]$PortableOnly)
+param([switch]$Upstream, [switch]$Personal, [string]$FixtureVersion, [string]$ObsRuntimeSource, [switch]$PortableOnly,
+      [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\z')][string]$LocalPortableRun)
 
 # Keep SDK first-run initialization from modifying the Windows user PATH.
 $env:DOTNET_ADD_GLOBAL_TOOLS_TO_PATH = 'false'
@@ -35,6 +38,10 @@ for ($ancestor = $root; $ancestor; $ancestor = [IO.Path]::GetDirectoryName($ance
     }
 }
 $local = $null -ne $workspace
+if ($PSBoundParameters.ContainsKey('LocalPortableRun') -and
+    (!$local -or !$Personal -or !$PortableOnly -or $env:GITHUB_ACTIONS -eq 'true' -or $FixtureVersion)) {
+    throw 'LocalPortableRun requires local Personal PortableOnly packaging.'
+}
 $lease = $null
 $previous = @{}
 $environmentNames = @('DOTNET_ROOT','DOTNET_CLI_HOME','NUGET_PACKAGES','DOTNET_CLI_TELEMETRY_OPTOUT','MSBUILDDISABLENODEREUSE','DOTNET_CLI_USE_MSBUILD_SERVER','TEMP','TMP')
@@ -64,6 +71,20 @@ if ($local) {
     if ($Personal -and !$PortableOnly) { throw 'Muninn installer identity remains release-gated. Use -Personal -PortableOnly for a DEV candidate.' }
     $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($root.ToUpperInvariant()))).Replace('-','')
     $lease = [IO.File]::Open((Join-Path $shared "Locks\$hash.lock"),'OpenOrCreate','ReadWrite','None')
+    if ($LocalPortableRun) {
+        $run = $root
+        foreach ($part in @('.quickclip-local','agent',$LocalPortableRun)) {
+            $run = Join-Path $run $part
+            $dir = Get-Item -LiteralPath $run -Force -ErrorAction Stop
+            if (!$dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'Local portable evidence requires existing, unredirected directories.'
+            }
+        }
+        $localOutput = Join-Path $run 'portable'
+        git -C $root check-ignore -q -- "$localOutput/"
+        if ($LASTEXITCODE -ne 0) { throw 'Local portable output must be ignored by Git.' }
+        New-Item -ItemType Directory -Path $localOutput -ErrorAction Stop | Out-Null
+    }
     $active = @(Get-Process -Name QuickClip,Muninn,Muninn.ObsHost -ErrorAction SilentlyContinue | Where-Object {$_.Path -and $_.Path.StartsWith($root+'\', [StringComparison]::OrdinalIgnoreCase)})
     if ($active) { throw 'Close the running checkout build normally before packaging.' }
     $recipe = (Get-FileHash -LiteralPath (Join-Path $root 'scripts\get-deps.ps1')).Hash
@@ -125,8 +146,8 @@ if (!$PortableOnly -and (-not (Test-Path $iscc) -or -not (Test-Path (Join-Path $
 $profile = if ($Personal) { 'Personal' } else { 'Upstream' }
 $name = if ($Personal) { 'Muninn' } else { 'QuickClip' }
 $installer = if ($Personal) { 'QuickClip.Personal.iss' } else { 'QuickClip.iss' }
-$out = if ($Personal) { Join-Path $root 'publish-personal' } else { Join-Path $root 'publish' }
-if (Test-Path -LiteralPath $out) {
+$out = if ($LocalPortableRun) { $localOutput } elseif ($Personal) { Join-Path $root 'publish-personal' } else { Join-Path $root 'publish' }
+if (!$LocalPortableRun -and (Test-Path -LiteralPath $out)) {
     throw "Packaging output already exists: $out. Move it before rebuilding."
 }
 $app = Join-Path $out $name

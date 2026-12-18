@@ -416,7 +416,7 @@ export function parseParams(method: string, value: unknown): object {
         case 'recordingEnabled': return object({name:oneOf(['recordingEnabled'] as const),value:bool})(value,'params');
         case 'recordFps': return object({name:oneOf(['recordFps'] as const),value:count})(value,'params');
         case 'theme': return object({name:oneOf(['theme'] as const),value:oneOf(['Dark','Light','Amoled'] as const)})(value,'params');
-        case 'overlapMode': return object({name:oneOf(['overlapMode'] as const),value:oneOf(['Separate','ExtendPrevious','CombineAfterRecording'] as const)})(value,'params');
+        case 'overlapMode': return object({name:oneOf(['overlapMode'] as const),value:oneOf(OVERLAP_MODES)})(value,'params');
         default: throw new SchemaError('params.name','supported setting');
       }
     }

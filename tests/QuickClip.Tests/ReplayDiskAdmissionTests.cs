@@ -89,6 +89,10 @@ public sealed class ReplayDiskAdmissionTests
     [Fact]
     public void Only_nonempty_all_HDD_backing_qualifies_for_the_warning()
     {
+        Assert.Equal(RecordingDestinationMedia.BackingMedia.Ssd, RecordingDestinationMedia.Classify([4, 4]));
+        Assert.Equal(RecordingDestinationMedia.BackingMedia.Unknown, RecordingDestinationMedia.Classify([4, null]));
+        Assert.Equal(RecordingDestinationMedia.BackingMedia.Unknown, RecordingDestinationMedia.Classify([4, 3]));
+        Assert.Equal(RecordingDestinationMedia.BackingMedia.Unknown, RecordingDestinationMedia.Classify([]));
         Assert.True(RecordingDestinationMedia.AllBackingMediaAreHdd([3]));
         Assert.True(RecordingDestinationMedia.AllBackingMediaAreHdd([3, 3]));
         Assert.False(RecordingDestinationMedia.AllBackingMediaAreHdd([]));

@@ -95,8 +95,11 @@ public sealed class XiLiveAvSyncTests
         var json = new JsonSerializerOptions { IncludeFields = true, NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };
         object gate = new();
         void Write(object x) { lock (gate) writer.WriteLine(JsonSerializer.Serialize(x, json)); }
+        string encoder = Env("MUNINN_X_ENCODER", "hevc_nvenc");
+        int videoKbps = (int)EnvDouble("MUNINN_X_VIDEO_KBPS", 20000);
+        Assert.Contains(encoder, new[] { "hevc_nvenc", "h264_nvenc" });
         Write(new { kind = "configuration", route, width = Width, height = Height, fps = Fps, fixtureFps = FixtureFps, periodMs = PeriodMs,
-            saveSeconds = SaveSeconds, amplitude, fixtureSha256 = fixtureHash, encoder = "hevc_nvenc", videoKbps = 20000, audioKbps = 192,
+            saveSeconds = SaveSeconds, amplitude, fixtureSha256 = fixtureHash, encoder, videoKbps, audioKbps = 192,
             stems = AvSyncOracle.StemTitles, ownerEndpoints = false, microphone = false, cursor = false, camera = false });
 
         string title = "MuninnAV-" + Guid.NewGuid().ToString("N");
@@ -194,7 +197,7 @@ public sealed class XiLiveAvSyncTests
             try
             {
                 var backend = trial == null ? CaptureEngine.MonitorBackend.GameWindowGraphics : CaptureEngine.MonitorBackend.ObsGame;
-                start = CaptureEngine.StartWithStatus(display.Device, "", Fps, Width, Height, "hevc_nvenc", 20000, 192, 40,
+                start = CaptureEngine.StartWithStatus(display.Device, "", Fps, Width, Height, encoder, videoKbps, 192, 40,
                     false, false, false, [], false, [], new() { Backend = backend, Preset = CaptureEngine.NvencSpeed.BalancedP4, Diagnostics = 1 },
                     display.Identity, owner, null, obsTrial: trial, obsDisplays: trial == null ? null : [display]);
             }
@@ -273,6 +276,80 @@ public sealed class XiLiveAvSyncTests
             Assert.Null(await Task.Run(() => CaptureEngine.Save(clip, SaveSeconds, "Generated A/V sync fixture")));
             Write(new { kind = "saved", milliseconds = save.Elapsed.TotalMilliseconds, bytes = new FileInfo(clip).Length,
                 stats = CaptureEngine.GetStats(), diagnostics = CaptureEngine.VideoDiagnostics() });
+            if (Env("MUNINN_X_STRESS") == "1" && trial == null)
+            {
+                // Opt-in engine-level save stress on the same owned fixture, after the A/V-sync clip is safe on disk.
+                async Task<object> Probe(string path)
+                {
+                    if (!File.Exists(path)) return new { exists = false };
+                    var mi = await MediaInfo.ProbeAsync(path, localOnly: true);
+                    var (c, _, e) = await Proc.RunAsync(Deps.FFmpeg!, ["-v", "error", "-xerror", "-i", path, "-map", "0:v:0", "-f", "null", "-"]);
+                    return new { exists = true, bytes = new FileInfo(path).Length, duration = mi.Duration, video = mi.Video != null, audio = mi.Audio.Count, decodeExit = c, decodeError = e.Trim() };
+                }
+                // 1. Four overlapping saves of different lengths against the live ring.
+                var wall = Stopwatch.StartNew();
+                var specs = new[] { 5, 10, 15, 20 };
+                var runs = await Task.WhenAll(specs.Select(sec => Task.Run(() =>
+                {
+                    string path = Path.Combine(output, $"concurrent-{sec}s.mkv");
+                    var sw = Stopwatch.StartNew();
+                    string? err = CaptureEngine.Save(path, sec, "Concurrent stress " + sec);
+                    return (sec, path, err, ms: sw.Elapsed.TotalMilliseconds);
+                })));
+                Write(new { kind = "concurrent-saves", wallMs = wall.Elapsed.TotalMilliseconds, running = CaptureEngine.GetStats().Running });
+                foreach (var run in runs)
+                {
+                    var probe = await Probe(run.path);
+                    Write(new { kind = "concurrent-save", seconds = run.sec, error = run.err, ms = run.ms, probe });
+                    Assert.Null(run.err);
+                }
+                // 2. Stop while a save is pending: either a complete decodable clip or no file, never a partial one.
+                string pendingClip = Path.Combine(output, "stop-while-saving.mkv");
+                var pending = Task.Run(() => CaptureEngine.Save(pendingClip, SaveSeconds, "Stop while saving"));
+                int stopDelayMs = (int)EnvDouble("MUNINN_X_STOP_DELAY_MS", 3);
+                await Task.Delay(stopDelayMs);
+                var stopWatch = Stopwatch.StartNew();
+                CaptureEngine.Stop();
+                double stopMs = stopWatch.Elapsed.TotalMilliseconds;
+                string? pendingError = await pending;
+                native = false;
+                var pendingProbe = await Probe(pendingClip);
+                Write(new { kind = "stop-while-saving", stopDelayMs, stopMs, saveError = pendingError, probe = pendingProbe });
+                Assert.Equal(0, CaptureEngine.GetStats().Running);
+                if (pendingError == null) Assert.True(File.Exists(pendingClip)); else Assert.False(File.Exists(pendingClip), "Failed save left a file");
+                // 3. Source loss: restart on the same owned window, then close it and time the engine's detection.
+                Assert.True(CaptureEngine.TestArmFixtureAudio([((uint)av.Id, av.StartTime.ToFileTimeUtc()),
+                    ((uint)chat.Id, chat.StartTime.ToFileTimeUtc()), ((uint)music.Id, music.StartTime.ToFileTimeUtc())]));
+                CaptureEngine.StartResult again;
+                try
+                {
+                    again = CaptureEngine.StartWithStatus(display.Device, "", Fps, Width, Height, encoder, videoKbps, 192, 40,
+                        false, false, false, [], false, [], new() { Backend = CaptureEngine.MonitorBackend.GameWindowGraphics, Preset = CaptureEngine.NvencSpeed.BalancedP4, Diagnostics = 1 },
+                        display.Identity, owner, null);
+                }
+                finally { CaptureEngine.TestArmFixtureAudio([]); }
+                Assert.True(again.Error == null, "Restart failed: " + again.Error);
+                native = true;
+                var ready2 = Stopwatch.StartNew();
+                while (!CaptureEngine.HasVideoOutput()) { Assert.True(ready2.Elapsed.TotalSeconds < 10); await Task.Delay(20); }
+                Write(new { kind = "restart-ready", ms = ready2.Elapsed.TotalMilliseconds });
+                await Task.Delay(4000);
+                Assert.Equal(CaptureEngine.VideoLoss.None, CaptureEngine.VideoSourceLoss());
+                File.WriteAllText(Log("game") + ".stop", "stop");   // the fixture closes its window gracefully
+                var lossWatch = Stopwatch.StartNew();
+                while (CaptureEngine.VideoSourceLoss() == CaptureEngine.VideoLoss.None && lossWatch.Elapsed.TotalSeconds < 15) await Task.Delay(5);
+                var lossKind = CaptureEngine.VideoSourceLoss();
+                Write(new { kind = "source-loss", ms = lossWatch.Elapsed.TotalMilliseconds, loss = lossKind.ToString(), running = CaptureEngine.GetStats().Running });
+                Assert.NotEqual(CaptureEngine.VideoLoss.None, lossKind);
+                string afterLoss = Path.Combine(output, "after-loss.mkv");
+                string? lossSaveError = await Task.Run(() => CaptureEngine.Save(afterLoss, 3, "After source loss"));
+                Write(new { kind = "save-after-loss", error = lossSaveError, probe = await Probe(afterLoss) });
+                var lossStop = Stopwatch.StartNew();
+                CaptureEngine.Stop();
+                native = false;
+                Write(new { kind = "stop-after-loss", ms = lossStop.Elapsed.TotalMilliseconds, running = CaptureEngine.GetStats().Running });
+                Assert.Equal(0, CaptureEngine.GetStats().Running);
+            }
             if (trial != null)
             {
                 ObsTrialSession.ReleaseOrdered(trial.Revoke, CaptureEngine.Stop, trial.Dispose);
@@ -410,7 +487,10 @@ public sealed class XiLiveAvSyncTests
         var leakage = new double[3, 3];
         for (int owner = 0; owner < 3; owner++)
             for (int other = 0; other < 3; other++)
-                leakage[owner, other] = owner == other ? 0 : AvSyncOracle.LeakageDb(pcm[owner], pcm[other], onsets[owner]);
+                // A burst that coincides with the other stem's own burst measures that stem, not leakage. The
+                // Game marker period follows the fixture frame rate, so it drifts across the 1 s tone stems.
+                leakage[owner, other] = owner == other ? 0 : AvSyncOracle.LeakageDb(pcm[owner], pcm[other],
+                    onsets[owner].Where(b => !onsets[other].Any(o => Math.Abs(o.Sample - b.Sample) < AvSyncOracle.Rate / 10)).ToArray());
         var skew = AvSyncOracle.Summarize(game.Select(g => g.Skew));
         var fixtureOffset = AvSyncOracle.Summarize(game.Select(g => g.FixtureOffset));
         var chatOffset = AvSyncOracle.Summarize(chat.Select(c => c.Offset));
@@ -437,9 +517,15 @@ public sealed class XiLiveAvSyncTests
         // Structural truth first, then the bounded A/V claims (parent may tighten via environment).
         Assert.Equal(0, backwards);
         Assert.True(video.Count >= (SaveSeconds - 1) * Fps * 0.9, $"Only {video.Count} identified frames");
+        // The Game marker is tied to a frame count, not wall time. The fixture paces with sleep_until, so under the
+        // default 15.6 ms timer granularity it renders ~97 fps instead of FixtureFps and its markers are ~1.24 s apart.
+        // Ground truth is therefore the marker frames the fixture logged inside the decoded frame-id range.
+        int expectedGame = video.Count == 0 ? 0 : log.Markers.Count(m => m.Stem == 0 && m.Frame >= video[0].Id && m.Frame <= video[^1].Id);
+        Assert.True(expectedGame >= 8, $"Fixture logged only {expectedGame} Game markers inside the decoded clip");
+        int needGame = Math.Min(SaveSeconds - 3, expectedGame - 1);
         for (int stem = 0; stem < 3; stem++)
-            Assert.True(onsets[stem].Count >= SaveSeconds - 3, $"{AvSyncOracle.StemTitles[stem]} markers found: {onsets[stem].Count}");
-        Assert.True(game.Count >= SaveSeconds - 4, $"Paired Game markers: {game.Count}");
+            Assert.True(onsets[stem].Count >= (stem == 0 ? needGame : SaveSeconds - 3), $"{AvSyncOracle.StemTitles[stem]} markers found: {onsets[stem].Count} (fixture logged {expectedGame} Game markers in the clip)");
+        Assert.True(game.Count >= Math.Min(SaveSeconds - 4, needGame), $"Paired Game markers: {game.Count}");
         Assert.True(chat.Count >= SaveSeconds - 4 && music.Count >= SaveSeconds - 4, $"Paired Chat/Music markers: {chat.Count}/{music.Count}");
         for (int owner = 0; owner < 3; owner++)
             for (int other = 0; other < 3; other++)

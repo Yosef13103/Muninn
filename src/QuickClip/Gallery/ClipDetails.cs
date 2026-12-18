@@ -117,7 +117,7 @@ internal static class ClipDetailsStore
         return new ClipDetails((embedded ?? new DateTimeOffset(fallback)).ToLocalTime(), game);
     }
 
-    public static void Write(string mediaPath, ClipDetails details, CancellationToken token = default)
+    public static void Write(string mediaPath, ClipDetails details, CancellationToken token = default, bool durable = false)
     {
         var file = new FileInfo(mediaPath);
         string path = MetadataPath(file);
@@ -125,7 +125,11 @@ internal static class ClipDetailsStore
         string staged = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(staged, JsonSerializer.Serialize(new Entry(file.CreationTimeUtc.Ticks, file.LastWriteTimeUtc.Ticks, file.Length, details.Normalize())));
+            using (var stream = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, new Entry(file.CreationTimeUtc.Ticks, file.LastWriteTimeUtc.Ticks, file.Length, details.Normalize()));
+                if (durable) stream.Flush(flushToDisk: true);
+            }
             token.ThrowIfCancellationRequested();
             File.Move(staged, path, overwrite: true);
         }

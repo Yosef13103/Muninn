@@ -15,7 +15,8 @@ internal sealed record AutomaticGameRoute(bool WindowOptionsAvailable, Func<stri
 internal static class CaptureSourcePolicy
 {
     // Utility admission retains its Windows 11 policy; game routing checks its own capability.
-    internal static bool GameWindowOptionsAvailable => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
+    internal static bool GameWindowOptionsAvailable => SupportsAutomaticGameWindow(Environment.OSVersion.Version.Build);
+    internal static bool SupportsAutomaticGameWindow(int build) => build >= 22000;
     internal static bool SupportsExplicitGameWindow(int build) => build >= 19045;
     internal static bool SupportsMonitorWgc(int build) => build >= 18362;
     internal static bool SupportsWgcBorderConsent(int build) => build >= 20348;
@@ -126,9 +127,10 @@ internal static class CaptureSourcePolicy
         fallback == AutomaticObsFallback.GameWindow && windowAvailable;
 
     internal static string AutomaticSourceNote(bool windowOptionsAvailable) =>
+        "Automatic tries OBS game capture first. " +
         (windowOptionsAvailable
-            ? "With fallback enabled, Automatic tries the exact game window with Windows Graphics Capture (WGC, Windows border) before OBS game capture. "
-            : "Game-window WGC is unavailable on this Windows build. Automatic starts with OBS game capture. ") +
+            ? "If OBS is unavailable, permitted fallback tries the exact game window with Windows Graphics Capture (WGC, Windows border). "
+            : "WGC fallback is unavailable in Automatic on Windows 10. You can select WGC separately where supported. ") +
         "Stay off uses OBS alone. An individually allowed display (DXGI) is tried only when the Automatic fallback permits it. " +
         "Whole-display capture includes other visible content.";
 

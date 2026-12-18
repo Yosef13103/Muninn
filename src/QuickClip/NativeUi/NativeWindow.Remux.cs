@@ -10,20 +10,23 @@ public partial class NativeWindow
     private Button? galleryRemux;
     private CancellationTokenSource? remuxCountWork;
     private string? remuxCountKey;
-    private int? remuxEligibleCount;
-    private string RemuxActionLabel => remuxEligibleCount is int count ? $"Remux to MP4 ({count:N0})" : "Remux to MP4";
+    private int? remuxCandidateCount;
+    private string RemuxActionLabel => remuxCandidateCount is int count ? $"Remux to MP4 ({count:N0})" : "Remux to MP4";
+
+    private bool SelectedMkv(QuickClip.Web.ClipDto clip) =>
+        clip.IsMatroska && clip.IndexId.HasValue && selection.Contains(clip.Id);
 
     private void UpdateRemuxCount()
     {
         if (closed || !IsGallery || loading || !libraryReady || !PersonalLibrary.Enabled) return;
         if (libraryMutation || session.MutationActive) return;
-        Guid[]? ids = selectMode ? clips.Where(c=>selection.Contains(c.Id)&&c.IndexId.HasValue)
+        Guid[]? ids = selectMode ? clips.Where(SelectedMkv)
             .Select(c=>c.IndexId!.Value).Distinct().Order().ToArray() : null;
         string key = $"{session.Library.StorageEpoch}:{PersonalLibrary.Current.OrganizationRevision}:" +
             (ids == null ? "all" : string.Join(",",ids));
         if (key == remuxCountKey) return;
         remuxCountKey=key;
-        remuxEligibleCount=null;
+        remuxCandidateCount=null;
         remuxCountWork?.Cancel();
         var work=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         remuxCountWork=work;
@@ -35,17 +38,17 @@ public partial class NativeWindow
         try
         {
             await Task.Delay(350,work.Token);
-            var count=await session.CountRemuxEligibleAsync(ids,work.Token);
+            var count=await session.CountRemuxCandidatesAsync(ids,work.Token);
             if (!closed && !work.IsCancellationRequested && key == remuxCountKey)
             {
-                remuxEligibleCount=count;
+                remuxCandidateCount=count;
                 UpdateRemuxAction();
             }
         }
         catch (OperationCanceledException) when (work.IsCancellationRequested) { }
         catch (Exception)
         {
-            Log.Event(DiagnosticCategory.Library,"Remux eligibility count unavailable",DiagnosticSeverity.Warning);
+            Log.Event(DiagnosticCategory.Library,"Remux candidate count unavailable",DiagnosticSeverity.Warning);
             if(key==remuxCountKey)remuxCountKey=null;
         }
         finally
@@ -59,14 +62,14 @@ public partial class NativeWindow
     {
         if (galleryRemux == null) return;
         UpdateRemuxCount();
-        int? count=!loading&&libraryReady&&!libraryMutation&&!session.MutationActive?remuxEligibleCount:null;
+        int? count=!loading&&libraryReady&&!libraryMutation&&!session.MutationActive?remuxCandidateCount:null;
         SetGalleryCountBadge(galleryRemux,count,"RemuxEligibleBadge");
         AutomationProperties.SetName(galleryRemux,count is int n?$"Remux to MP4 ({n:N0})":"Remux to MP4");
-        AutomationProperties.SetItemStatus(galleryRemux,count is int eligible?$"{eligible:N0} eligible":"Eligibility not yet counted");
+        AutomationProperties.SetItemStatus(galleryRemux,count is int eligible?$"{eligible:N0} indexed MKV candidates":"Candidates not yet counted");
         galleryRemux.IsEnabled = RecoveryAvailable && !loading && PersonalLibrary.Enabled &&
-            (!selectMode || clips.Any(c => selection.Contains(c.Id) && c.IndexId.HasValue));
-        string scope = selectMode ? "selected indexed clips" : "all available indexed clips in configured library folders";
-        galleryRemux.ToolTip = "Check " + scope + " for lossless MP4 conversion. Originals are retained internally; eligibility is verified before confirmation.";
+            (selectMode ? clips.Any(SelectedMkv) : count != 0);
+        string scope = selectMode ? "selected indexed MKV clips" : "all available indexed clips in configured library folders";
+        galleryRemux.ToolTip = "Check " + scope + " for lossless MP4 conversion. Count shows indexed MKV candidates. Conversion eligibility is verified before confirmation. Originals are retained internally.";
         ToolTipService.SetShowOnDisabled(galleryRemux, true);
         AutomationProperties.SetHelpText(galleryRemux, galleryRemux.ToolTip.ToString()!);
     }
@@ -115,10 +118,10 @@ public partial class NativeWindow
     private async Task RemuxClipsAsync(bool selectedOnly=false)
     {
         if (!RecoveryAvailable || loading || !PersonalLibrary.Enabled) return;
-        Guid[]? ids = (selectedOnly || selectMode) ? clips.Where(c => selection.Contains(c.Id) && c.IndexId.HasValue)
+        Guid[]? ids = (selectedOnly || selectMode) ? clips.Where(SelectedMkv)
             .Select(c => c.IndexId!.Value).Distinct().ToArray() : null;
-        if (ids is { Length: 0 }) { Notify("Select indexed clips to remux."); return; }
-        string scope = ids == null ? "all available indexed clips" : "selected indexed clips";
+        if (ids is { Length: 0 }) { Notify("Select an indexed MKV clip to remux."); return; }
+        string scope = ids == null ? "all available indexed clips" : "selected indexed MKV clips";
         await RunGalleryRecoveryAsync("Checking MP4 compatibility", async token =>
         {
             var plan = await session.PlanRemuxAsync(ids, token);

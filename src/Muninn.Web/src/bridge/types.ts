@@ -17,7 +17,7 @@ export const RECORDING_MODES = [
 ] as const;
 export type RecordingMode = (typeof RECORDING_MODES)[number];
 
-export const OVERLAP_MODES = ['Separate', 'ExtendPrevious', 'CombineAfterRecording'] as const;
+export const OVERLAP_MODES = ['Separate', 'CombineAfterRecording'] as const;
 export type OverlapMode = (typeof OVERLAP_MODES)[number];
 
 export type SortOrder = 'newest' | 'oldest';

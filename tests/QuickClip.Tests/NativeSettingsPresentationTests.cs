@@ -377,6 +377,8 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.Equal(RecordingPresets.OutputSize(area.Width, area.Height, 1080), sample.Output);
         }
         Assert.Contains("centred 16:9", sample.Caption);
+        Assert.Contains("–", sample.Caption);
+        Assert.Contains("Mbps (target to peak)", sample.Caption);
 
         Assert.DoesNotContain(Walk(view), item => AutomationProperties.GetAutomationId(item) == "PointerSample:Pointer");
         Find<ToggleButton>(view, "Capturecursor").IsChecked = false;
@@ -440,8 +442,8 @@ public sealed partial class NativeSettingsPresentationTests
             ["notifications"] = ["SavedBannerSample", "PlayBannerSample", "PreviewSavedBanner"],
             ["audio"] = ["AudioRoutingMode", "AudioRouteChoice:Simple", "AudioRouteChoice:Exact", "AudioRefreshDevices", "AudioApplyRouting", "AudioDraftSummary"],
             ["hotkeys"] = ["HotkeyAssign:SaveClip", "HotkeyClear:ToggleMaster", "HotkeyReset:ToggleCameraVisibility", "OpenKeysWorkspace"],
-            ["storage"] = ["MeasureStorage", "StorageUsageCards", "StorageUsageResult", "Trashretention", "TrashretentionChoice:30"],
-            ["sharing"] = ["ShareProfileName", "ShareProfileLimit", "ShareProfileAdd", "ShareProfileOrder", "ShareProfileUp", "Motionblurwhensharing"],
+            ["storage"] = ["MeasureStorage", "ClipStorageLimitGB", "ClipStorageWarningPercent", "StorageUsageCards", "StorageUsageResult", "Trashretention", "TrashretentionChoice:30"],
+            ["sharing"] = ["ShareProfileName", "ShareProfileLimit", "ShareProfileNew", "ShareProfileOrder", "ShareProfileEdit", "ShareProfileDestination", "Motionblurwhensharing"],
             ["appearance"] = ["ImportThemeJson", "ExportThemeJson", "NewThemeJson", "CopyThemePrompt", "Theme:Onyx", "ThemeAdvancedJson",
                 "SavedCustomThemes", "ThemeColorHex", "SaveCustomTheme", "Denselayout", "Interfacescale:1"],
             ["general"] = ["Startintray", "Openmode:Watch", "Defaulteditormode", "DefaulteditormodeChoice:Advanced",
@@ -606,6 +608,40 @@ public sealed partial class NativeSettingsPresentationTests
     });
 
     [Fact]
+    public Task Theme_disclosures_and_share_rows_have_distinct_automation_ids() => WithSettings(settings =>
+    {
+        var previous = settings.ShareProfiles;
+        try
+        {
+            var first = new SharingProfile(Guid.NewGuid(), "First fixture", 10);
+            var second = new SharingProfile(Guid.NewGuid(), "Second fixture", 20);
+            settings.ShareProfiles = [first, second];
+            var view = View();
+            Find<RadioButton>(view, "SettingsCategory:appearance").IsChecked = true;
+            Arrange(view, 1212);
+            var disclosure = Find<Expander>(view, "ThemePromptDisclosure");
+            var toggle = Assert.IsType<ToggleButton>(disclosure.Template.FindName("DisclosureToggle", disclosure));
+            Assert.Equal("ThemePromptDisclosureToggle", AutomationProperties.GetAutomationId(toggle));
+            toggle.IsChecked = true;
+            Assert.True(disclosure.IsExpanded);
+
+            Find<RadioButton>(view, "SettingsCategory:sharing").IsChecked = true;
+            Arrange(view, 1212);
+            var list = Find<System.Windows.Controls.ListBox>(view, "ShareProfileOrder");
+            foreach (var profile in new[] { first, second })
+            {
+                var item = Assert.IsType<ListBoxItem>(list.ItemContainerGenerator.ContainerFromItem(profile));
+                Assert.Equal($"ShareProfileItem:{profile.Id:N}", AutomationProperties.GetAutomationId(item));
+                var surface = Assert.IsType<Border>(item.Template.FindName("Surface", item));
+                var presenter = Assert.IsType<ContentPresenter>(surface.Child);
+                var grip = Assert.IsType<NativeLiveReorder.Grip>(list.ItemTemplate.FindName("ReorderGrip", presenter));
+                Assert.Equal($"ShareProfileGrip:{profile.Id:N}", AutomationProperties.GetAutomationId(grip));
+            }
+        }
+        finally { settings.ShareProfiles = previous; }
+    });
+
+    [Fact]
     public Task Share_priority_migrates_saved_default_and_requires_explicit_default_change() => WithSettings(settings =>
     {
         var before=(settings.ShareProfiles,settings.DefaultShareProfile,settings.ShareSizeMB,settings.RecordingEnabled);
@@ -659,13 +695,19 @@ public sealed partial class NativeSettingsPresentationTests
             var list = Find<ListBox>(view, "ShareProfileOrder");
             var name = Find<TextBox>(view, "ShareProfileName");
             var cap = Find<TextBox>(view, "ShareProfileLimit");
+            Click(view, "ShareProfileNew");
+            var destination = Find<System.Windows.Controls.ComboBox>(view, "ShareProfileDestination");
+            destination.SelectedValue = QuickClip.Media.ShareDestination.Phone;
             name.Text = "First custom"; cap.Text = "40"; Click(view, "ShareProfileAdd");
             var first = Assert.IsType<SharingProfile>(list.SelectedItem);
             Assert.Equal("First custom", first.Name);
             Assert.Null(settings.DefaultShareProfile);
             Assert.Contains("No selected default", Find<TextBlock>(view, "ShareProfileDefaultStatus").Text);
             Assert.Equal(19, settings.ShareSizeMB);
-            name.Text = "Copy of first"; Click(view, "ShareProfileAdd");
+            Assert.Equal(QuickClip.Media.ShareDestination.Phone, SharingProfiles.Get(settings).Last().Destination);
+            Click(view, "ShareProfileNew");
+            Assert.Equal(QuickClip.Media.ShareDestination.Clipboard, destination.SelectedValue);
+            name.Text = "Copy of first"; cap.Text = "40"; Click(view, "ShareProfileAdd");
             var copy = Assert.IsType<SharingProfile>(list.SelectedItem);
             Assert.NotEqual(first.Id, copy.Id);
             Assert.Null(settings.DefaultShareProfile);
@@ -703,7 +745,7 @@ public sealed partial class NativeSettingsPresentationTests
             var view=View();
             var order=Find<System.Windows.Controls.ListBox>(view,"ShareProfileOrder");
             var name=Find<TextBox>(view,"ShareProfileName");var cap=Find<TextBox>(view,"ShareProfileLimit");
-            name.Text="New seventh";cap.Text="40";Click(view,"ShareProfileAdd");
+            Click(view,"ShareProfileNew");name.Text="New seventh";cap.Text="40";Click(view,"ShareProfileAdd");
             var created=SharingProfiles.Get(settings).Last();Assert.Equal("New seventh",created.Name);
             Assert.Equal(created.Id,((SharingProfile)order.SelectedItem).Id);
             name.Text="Profile 1";Click(view,"ShareProfileEdit");Assert.Equal("New seventh",SharingProfiles.Get(settings).Last().Name);
@@ -730,7 +772,10 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.False(Find<Button>(view,"ShareProfileDelete").IsEnabled);
             menu=window.BuildShareMenuItems(settings).OfType<MenuItem>().ToArray();
             Assert.DoesNotContain(menu,m=>AutomationProperties.GetAutomationId(m)=="ShareMoreProfiles");
-            Assert.Equal(2,menu.Length); // one real profile + custom action, no placeholders
+            Assert.Equal(3, menu.Length); // One real profile, Send to and custom size.
+            var send = menu.Single(m => AutomationProperties.GetAutomationId(m) == "ShareSendTo");
+            Assert.Equal(new[] { "Clipboard", "X / Twitter", "TikTok", "Instagram", "YouTube", "YouTube Shorts", "Phone" },
+                send.Items.OfType<MenuItem>().Select(AutomationProperties.GetName));
             var reopened=AppSettings.Parse(settings.ToJson());
             Assert.Equal(SharingProfiles.Get(settings),SharingProfiles.Get(reopened));
         }

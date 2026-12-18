@@ -144,6 +144,11 @@ internal sealed class NativeGalleryWatcher:IDisposable
     {
         // Do not even inspect managed markers on a root removed since startup.
         if(!authorized(root)||!Relevant(root,path,exclusions()))return;
+        if(LibraryFiles.EligibleFile(path)){Add(root,path);return;}
+        // A new game directory or archive shortcut must not trigger a scan of its parent.
+        // Deleted directories still need the parent scope to reconcile missing descendants.
+        if(LibraryFiles.InspectPath(path,directory:true)==ClipAvailability.Available){Add(root,path);return;}
+        if(LibraryFiles.InspectPath(path,directory:false)==ClipAvailability.Available)return;
         var parent=Path.GetDirectoryName(path);
         Add(root,parent!=null&&LibraryFiles.Within(parent,root)?parent:root);
     }

@@ -97,6 +97,55 @@ public sealed class JobStorageBannerTests(MediaFixture media)
     }
 
     [Fact]
+    public void Clip_limit_warns_once_without_hiding_disk_warnings_and_rearms_only_on_confirmed_recovery()
+    {
+        var settings = AppSettings.Parse(new AppSettings { ClipStorageLimitGB = 5 }.ToJson());
+        Assert.Equal(5, settings.ClipStorageLimitGB);
+        var history = new ShellActivityHistory();
+        var volume = new ShellVolumeCapacity("fixture", "disk", 10_000_000_000, 20, 20);
+        Assert.Equal(10, settings.ClipStorageWarningPercent);
+        bool Poll(long bytes, bool partial = false) => history.ObserveClipLimit(
+            new(volume, new(bytes, null, 1, partial), DateTimeOffset.UtcNow), settings.ClipStorageLimitGB, settings.ClipStorageWarningPercent);
+        Assert.False(Poll(4_499_999_999));
+        Assert.True(Poll(4_500_000_000));
+        Assert.True(Poll(5_000_000_000));
+        Assert.False(history.ObserveClipLimit(null, 5, 10));
+        Assert.True(Poll(1, partial: true));
+        Assert.True(Poll(5_000_000_001));
+        Assert.Single(history.Snapshot());
+        history.ObserveStorage(volume);
+        Assert.Equal(BannerKind.CriticalSpace, history.ActiveStorage!.Kind);
+        Assert.False(Poll(1));
+        Assert.True(Poll(5_000_000_001, partial: true));
+        Assert.Equal(3, history.Snapshot().Length);
+        Assert.False(history.ObserveClipLimit(null, 0, 10));
+    }
+
+    [Fact]
+    public void Storage_limit_counts_visible_media_and_pending_saves_but_never_the_temporary_output()
+    {
+        string root = Directory.CreateDirectory(media.Out("quota-root")).FullName;
+        string game = Directory.CreateDirectory(Path.Combine(root, "Game")).FullName;
+        string hidden = Directory.CreateDirectory(Path.Combine(root, "Excluded")).FullName;
+        string original = Path.Combine(game, "first.mp4");
+        File.WriteAllBytes(original, new byte[120]);
+        File.WriteAllBytes(Path.Combine(hidden, "other.mkv"), new byte[90]);
+        File.WriteAllBytes(Path.Combine(game, ".quickclip-tmp-in-progress.mkv"), new byte[100]);
+        File.WriteAllBytes(Path.Combine(game, "details.json"), new byte[100]);
+        foreach (int threshold in new[] { 5, 10, 15, 20, 25 })
+        {
+            var policy = new ClipStorageLimit(1, threshold);
+            Assert.Equal(1_000_000_000L, policy.Bytes);
+            Assert.Equal((100 - threshold) * 10_000_000L, policy.WarnAt);
+        }
+        var limit = new ClipStorageLimit(1, 10);
+        Assert.Equal(limit.Bytes, limit.CheckSave(root, ["Excluded"], limit.Bytes - 140, 20, default));
+        Assert.Throws<IOException>(() => limit.CheckSave(root, ["Excluded"], limit.Bytes - 139, 20, default));
+        Assert.Throws<IOException>(() => limit.CheckSave(root, [], limit.Bytes - 140, 20, default));
+        Assert.Equal(120, new FileInfo(original).Length);
+    }
+
+    [Fact]
     public void Storage_episodes_escalate_once_recover_and_respect_quota()
     {
         var h=new ShellActivityHistory();

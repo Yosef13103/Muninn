@@ -34,7 +34,7 @@ internal sealed class WebSettingsService(AppSettings settings, Func<bool> save,
                     if(settings.RecordingEnabled) await applyRecording();
                     break;
                 case "overlapMode":
-                    if(value.ValueKind!=JsonValueKind.String || value.GetString() is not ("Separate" or "ExtendPrevious" or "CombineAfterRecording")) throw Invalid();
+                    if(value.ValueKind!=JsonValueKind.String || value.GetString() is not ("Separate" or "CombineAfterRecording")) throw Invalid();
                     var overlap=Enum.Parse<ReplayOverlapMode>(value.GetString()!);
                     if(settings.OverlapMode==overlap) break;
                     var beforeMode=settings.OverlapMode;

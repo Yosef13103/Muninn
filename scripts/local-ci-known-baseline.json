@@ -1,0 +1,13 @@
+{
+  "schema": 2,
+  "note": "Python contract failures that are HISTORICAL MISSING EVIDENCE only (files under 7. Evidence / 5. Data\\Fixtures that no longer exist), re-verified 2026-12-15 with the hash-pinned project-local psutil (run p1-qual-2). They are reported as KNOWN_BASELINE, never as PASS; any other failing id fails the stage. Fixed since schema 1 and removed: audit_skips GATES for MUNINN_TEST_PHYSICAL_ARCHIVE{,_KILL,_RESUME,_VERIFY} (2 registry tests) and the psutil import failures (psutil is now pinned project-local). Remove an entry when its evidence is restored or the contract is retired by the owner.",
+  "knownFailures": [
+    {"id": "test_hands_on_contracts.Motion.test_old_first_failure_is_unchanged_and_rejected", "reason": "historical evidence qa-e2e-20261129/wave7-offscreen-01/result.json not present"},
+    {"id": "test_hands_on_contracts.ReviewedPin.test_old_wave6_rejected", "reason": "historical evidence qa-e2e-20261129/wave7-candidate-ff4c8100/candidate.json not present"},
+    {"id": "test_qa_contracts.Pin.test_default", "reason": "historical evidence qa-e2e-20261129/qa-containment-0d3a135 (candidate-default.json package) not present"},
+    {"id": "test_reviewed_regression.ReviewedRegression.setUpClass", "reason": "historical evidence x-fleet-integration-20261206/integrated-full-skip-audit.json not present"},
+    {"id": "test_wave9_c18_contracts.C18Contracts.test_child_stdout_bound_to_exact_failpoint_and_reopen", "reason": "historical evidence acceptance-wave-20261130/.../W04-QA-1250/service-03/owned/service-result.json not present"},
+    {"id": "test_wave9_c18_contracts.C18Contracts.test_donor_drift", "reason": "historical evidence library-games-20261129/wave8-source-pin.json not present"},
+    {"id": "test_wave9_c18_contracts.C18Contracts.test_historical_matrix", "reason": "historical evidence library-games-20261129/wave8-source-pin.json not present"}
+  ]
+}

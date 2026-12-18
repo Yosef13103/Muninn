@@ -68,7 +68,7 @@ internal sealed class AutomaticRemuxQueue<T> where T : struct
         _pending.Enqueue(item);
         return true;
     }
-    internal bool TryTake((long Capture, long Save)? idle, out T item)
+    internal bool TryTake((long Capture, long Save)? idle, out T item, Func<T, bool>? ready = null)
     {
         item = default;
         if (_pending.Count == 0 || idle == null || _idle != idle)
@@ -77,7 +77,13 @@ internal sealed class AutomaticRemuxQueue<T> where T : struct
             return false;
         }
         _idle = null;
-        return _pending.TryDequeue(out item);
+        for (int remaining = _pending.Count; remaining > 0; remaining--)
+        {
+            var candidate = _pending.Dequeue();
+            if (ready == null || ready(candidate)) { item = candidate; return true; }
+            _pending.Enqueue(candidate);
+        }
+        return false;
     }
     internal void Clear() { _pending.Clear(); _idle = null; }
 }
@@ -107,10 +113,10 @@ internal sealed class AutomaticRemuxScheduler
     }
 
     internal AutomaticRemuxAttempt? TryStart((long Capture, long Save)? idle,
-        out (ReplaySaveReceipt Receipt, long Queued) work)
+        out (ReplaySaveReceipt Receipt, long Queued) work, Func<Guid, bool>? ready = null)
     {
         work = default;
-        if (Active != null || !_queue.TryTake(idle, out work) || idle is not { } stamp) return null;
+        if (Active != null || !_queue.TryTake(idle, out work, entry => ready == null || ready(entry.Receipt.SessionId)) || idle is not { } stamp) return null;
         _running = work;
         return Active = new AutomaticRemuxAttempt(stamp);
     }

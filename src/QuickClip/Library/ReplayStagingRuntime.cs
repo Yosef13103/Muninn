@@ -1,0 +1,415 @@
+using System.Diagnostics;
+using QuickClip.Gallery;
+using QuickClip.Recording;
+using QuickClip.Media;
+
+namespace QuickClip.Library;
+
+internal enum ArchiveRetryState { None, Retryable, Running }
+internal enum ArchiveRetryOutcome { NothingPending, Started, AlreadyRunning }
+
+// One writer per profile. The durable receipts, not worker tasks, own pending
+// transfers. A blocked drive never holds the recorder or native snapshot gate.
+internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<ReplaySaveReceipt> archived,
+    Action<string?, IReadOnlyList<Guid?>> report, Action<ReplaySaveReceipt>? cleanupCompleted = null)
+{
+    // A null message clears a retry warning. A null job ID identifies a queue read with no verified job identity.
+    internal ReplayStagingRuntime(ReplayArchiveStore store, Action<ReplaySaveReceipt> archived, Action<string> attention)
+        : this(store, archived, (message, _) => { if (message != null) attention(message); }) { }
+    internal const string OptInVariable = "MUNINN_SSD_REPLAY_STAGING";
+    internal const string CleanupNotice =
+        "Clip saved to Gallery. The pending link could not be verified or removed. The SSD copy was kept. Check the recording folder before retrying.";
+    internal const string TransferPendingNotice =
+        "Saved on SSD. Gallery transfer pending; Muninn is retrying. Check the recording folder, available space and file access.";
+    internal const string RetriesStoppedNotice =
+        "Gallery transfer still pending. Automatic retries stopped; the clip is safe on the SSD. " +
+        "It transfers after your next clip is saved or when Muninn restarts.";
+    internal const string UnreadableReceiptNotice =
+        "A saved clip's transfer record can't be read, so that clip stays on the SSD and will not transfer automatically. " +
+        "Nothing was deleted: the record and its media remain in the ReplayStaging folder of the Muninn data folder.";
+    internal const string RetryUnfinishedNotice =
+        "Retry did not finish. The clip is still safe on the SSD. Check the recording folder, available space and file access, then try again.";
+    // Only a transfer that can still complete offers "Retry now"; an unreadable record never does.
+    internal static bool OffersRetry(string notice) => notice != UnreadableReceiptNotice;
+    private const long CapBytes = 8L << 30;
+    // Backoff step: 5 s, 10 s, 20 s, 40 s (about 75 s in all). Tests shorten it.
+    internal const int MaxRetries = 4;
+    internal static readonly TimeSpan DefaultRetryUnit = TimeSpan.FromSeconds(5);
+    internal static TimeSpan RetryDelay(TimeSpan unit, int retry) => unit * (1 << retry);
+    internal TimeSpan RetryUnit { get; init; } = DefaultRetryUnit;
+    // Narrow seams so Plan's route and pressure rules are testable without a real HDD, the native ring or the
+    // process-wide opt-in variable. Production defaults read exactly what Plan used to read inline.
+    internal Func<bool> OptedIn { get; init; } = () => Environment.GetEnvironmentVariable(OptInVariable) == "1";
+    internal Func<long> BufferBytes { get; init; } = () => CaptureEngine.GetStats().BufferBytes;
+    internal Func<string, long> FreeBytes { get; init; } = root => new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace;
+    private readonly object _gate = new();
+    private readonly CancellationTokenSource _shutdown = new();
+    private Task? _worker;
+    private readonly Dictionary<Guid, TaskCompletionSource<MediaSource?>> _placements = [];
+    private bool _again;
+    private bool _restore;
+    private bool _finishing;
+    private TaskCompletionSource? _retryWake;
+    private readonly object _probeGate = new();
+    private Task<bool> _probe = Task.FromResult(false);
+    private string? _probeRoot;
+    internal Func<string, CancellationToken, Task<RecordingDestinationMedia.BackingMedia>> Classify { get; init; } =
+        RecordingDestinationMedia.ClassifyAsync;
+    private int _unreadableSeen;
+    private bool _queueWasUnavailable;
+    private bool _recoverable; // guarded by _gate: the last attempt left a retryable transfer
+    private bool _manual;      // guarded by _gate: a user asked for the next attempt
+    private sealed record Route(string Root, string PhysicalRoot, string StagingVolume);
+    private volatile Route? _route;
+    private sealed record Destination(string Root, bool Hdd);
+    private volatile Destination? _destination;
+
+    internal static ReplayStagingRuntime Create(Action<ReplaySaveReceipt> archived, Action<string?, IReadOnlyList<Guid?>> attention,
+        Action<ReplaySaveReceipt> cleanupCompleted) =>
+        new(new(Path.Combine(AppProfile.LocalDirectory, "ReplayStaging"), ReplaySegmentCatalog.Current,
+            () => AppSettings.Current, path => PersonalLibrary.Current.IsReplayPathReserved(path)), archived, attention, cleanupCompleted);
+
+    internal void Start()
+    {
+        if (!AppProfile.IsPersonal) return;
+        _ = WarmUpAsync(AppSettings.Current.ClipsFolder);
+        // Opting out affects new saves only. Never discard an existing receipt.
+        // Direct saves can have outstanding work even without a staging directory.
+        _restore = true;
+        Wake();
+
+    }
+
+    // Never waits: an unknown destination reports false and is probed for the next save.
+    internal bool IsHdd(string root)
+    {
+        if (_destination is { } known && SavedRecordingFolders.Paths.Equals(known.Root, root)) return known.Hdd;
+        _ = WarmUpAsync(root);
+        return false;
+    }
+
+    // Test seam: the route a real HDD probe would have published.
+    internal void AssumeRoute(string root, string physicalRoot, string stagingVolume) => _route = new(root, physicalRoot, stagingVolume);
+
+    // The storage provider only admits one probe at a time. Share the settings probe and
+    // serialize a changed root behind it, without making a save wait for either disk.
+    internal Task<bool> WarmUpAsync(string root)
+    {
+        lock (_probeGate)
+        {
+            if (_shutdown.IsCancellationRequested) return Task.FromResult(false);
+            if (!_probe.IsCompleted && SavedRecordingFolders.Paths.Equals(_probeRoot, root)) return _probe;
+            _probeRoot = root;
+            var previous = _probe;
+            return _probe = Task.Run(async () =>
+            {
+                await previous.ConfigureAwait(false);
+                lock (_probeGate)
+                    if (!SavedRecordingFolders.Paths.Equals(_probeRoot, root) || _shutdown.IsCancellationRequested)
+                        return false;
+                return await ProbeAsync(root).ConfigureAwait(false);
+            });
+        }
+    }
+
+    private async Task<bool> ProbeAsync(string root)
+    {
+        bool hdd = false;
+        try
+        {
+            string? targetVolume = LibraryFiles.RootVolume(root);
+            if (targetVolume == null) return false;
+            var media = await Classify(root, _shutdown.Token).ConfigureAwait(false);
+            if (media == RecordingDestinationMedia.BackingMedia.Unknown || targetVolume != LibraryFiles.RootVolume(root)) return false;
+            hdd = media == RecordingDestinationMedia.BackingMedia.Hdd;
+            _destination = new(root, hdd);
+            if (!hdd || AppProfile.UsesDefaultDataRoot || !OptedIn()) return hdd;
+
+            string local = AppProfile.LocalDirectory;
+            string? sourceVolume = LibraryFiles.RootVolume(local);
+            if (sourceVolume != null && sourceVolume != targetVolume &&
+                await Classify(local, _shutdown.Token).ConfigureAwait(false) == RecordingDestinationMedia.BackingMedia.Ssd &&
+                sourceVolume == LibraryFiles.RootVolume(local) && targetVolume == LibraryFiles.RootVolume(root))
+            {
+                store.EnsureDirectories();
+                _route = new(root, ReplayArchiveStore.Physical(root), sourceVolume);
+            }
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.Structured(DiagnosticCategory.Library, "archive", new { stage = "probe-failed", code = ex.HResult });
+        }
+        return hdd;
+    }
+
+    internal ReplayArchiveStore? Plan(ReplayAdmissionOrder.Boundary boundary, out string? physicalRoot)
+    {
+        physicalRoot = null;
+        if ((!boundary.Combines && boundary.Mode != ReplayOverlapMode.Separate) || _shutdown.IsCancellationRequested ||
+            !OptedIn()) return null;
+        try
+        {
+            var route = _route;
+            if (route == null || !SavedRecordingFolders.Paths.Equals(route.Root, boundary.Root) ||
+                route.StagingVolume != LibraryFiles.RootVolume(store.MediaDirectory))
+            {
+                _ = WarmUpAsync(boundary.Root);
+                return null;
+            }
+            using var pin = LibraryFiles.OpenSafeDirectory(store.MediaDirectory);
+            var pending = new DirectoryInfo(store.MediaDirectory).EnumerateFiles().Take(ReplayOverlap.MaxClips).ToArray();
+            // Account for interrupted files too. Two snapshot slots share this
+            // soft budget with the direct path. Never evict a durable original.
+            long encodedBytes = BufferBytes();
+            long bytes = pending.Sum(file => file.Length);
+            long free = FreeBytes(store.Root);
+            if (pending.Length < ReplayOverlap.MaxClips && encodedBytes > 0 &&
+                encodedBytes <= CapBytes - bytes && free - encodedBytes >= CapBytes)
+            {
+                // The worker must re-pin this exact volume before touching the
+                // destination. No HDD access belongs on the snapshot path.
+                physicalRoot = route.PhysicalRoot;
+                return store;
+            }
+            Log.Structured(DiagnosticCategory.Library, "archive", new { stage = "direct-pressure", pending.Length, bytes, free });
+        }
+        catch (Exception ex) when (LibraryFiles.IsAccessError(ex) || ex is ArgumentException)
+        {
+            Log.Structured(DiagnosticCategory.Library, "archive", new { stage = "direct-unavailable", code = ex.HResult });
+        }
+        return null;
+    }
+
+    // Reserve the ordered auto-join slot before making the receipt visible.
+    // A transfer may complete out of sequence. Only its final, verified media
+    // may replace that slot. The queue never indexes a staging path.
+    internal Task<MediaSource?> TrackPlacement(Guid id, Action install)
+    {
+        lock (_gate)
+        {
+            if (_shutdown.IsCancellationRequested) throw new OperationCanceledException();
+            var pending = new TaskCompletionSource<MediaSource?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _placements.Add(id, pending);
+            try { install(); }
+            catch { _placements.Remove(id); throw; }
+            _again = true;
+            return pending.Task;
+        }
+    }
+
+    internal void Wake()
+    {
+        lock (_gate)
+        {
+            if (_shutdown.IsCancellationRequested) return;
+            _again = true;
+            _retryWake?.TrySetResult();
+            _worker ??= Task.Run(DrainAsync);
+        }
+    }
+
+    internal long PendingBytes(string root)
+    {
+        var jobs = store.Load(out int skipped);
+        if (skipped != 0) throw new IOException("Cannot verify pending transfers against the storage limit. Check Jobs.");
+        long pending = 0;
+        foreach (var job in jobs)
+        {
+            if (job.Committed || !SavedRecordingFolders.Paths.Equals(job.Root, root)) continue;
+            // An unrelated file can occupy the proposed name. Only the verified placement
+            // will already be accounted for by the public folder inventory.
+            if (!job.Unpublished && job.Destination is string path && job.VerifiedCopy is { } copy &&
+                LibraryFiles.InspectPath(path, false) == ClipAvailability.Available)
+            {
+                using var handle = LibraryFiles.OpenMedia(path);
+                if (copy.MatchesPublishedRename(LibraryFiles.ReadStamp(handle))) continue;
+            }
+            pending = checked(pending + job.Original.Stamp.Bytes);
+        }
+        return pending;
+    }
+
+    // What a "Retry now" control may honestly offer. None: nothing recoverable is waiting. Running: an attempt is
+    // in progress. Retryable: waiting out a delay, or retries have stopped.
+    internal ArchiveRetryState RetryState
+    {
+        get
+        {
+            lock (_gate)
+            {
+                if (_shutdown.IsCancellationRequested || !_recoverable) return ArchiveRetryState.None;
+                return _worker != null && _retryWake == null ? ArchiveRetryState.Running : ArchiveRetryState.Retryable;
+            }
+        }
+    }
+
+    // One attempt now, through the same single worker. Idempotent: it never starts a second worker, never
+    // runs while an attempt is already in progress, and does nothing when nothing recoverable is pending.
+    internal ArchiveRetryOutcome RetryNow()
+    {
+        lock (_gate)
+        {
+            if (_shutdown.IsCancellationRequested || !_recoverable) return ArchiveRetryOutcome.NothingPending;
+            if (_worker != null && _retryWake == null) return ArchiveRetryOutcome.AlreadyRunning;
+            _manual = true;
+            _again = true;
+            if (_worker == null) _worker = Task.Run(DrainAsync);
+            else _retryWake!.TrySetResult();
+            return ArchiveRetryOutcome.Started;
+        }
+    }
+
+    // Exit must not sit through the full retry schedule for a blocked drive.
+    // One more attempt runs, then the durable receipts wait for the next start.
+    internal void FinishRetries()
+    {
+        lock (_gate)
+        {
+            _finishing = true;
+            _retryWake?.TrySetResult();
+        }
+    }
+
+    internal Task StopAsync()
+    {
+        lock (_gate)
+        {
+            _shutdown.Cancel();
+            return _worker ?? Task.CompletedTask;
+        }
+    }
+
+    internal Task WhenIdle()
+    {
+        lock (_gate) return _worker ?? Task.CompletedTask;
+    }
+
+    private async Task DrainAsync()
+    {
+        var token = _shutdown.Token;
+        bool warned = false, stoppedReported = false;
+        int retry = 0;
+        bool first = true;
+        while (true)
+        {
+            bool manual;
+            lock (_gate)
+            {
+                if (!_again || token.IsCancellationRequested)
+                {
+                    // Permanent refusal or exhausted retries leave independent
+                    // durable clips. Never hold later sessions behind a dead slot.
+                    foreach (var pending in _placements.Values) pending.TrySetResult(null);
+                    _placements.Clear();
+                    _worker = null;
+                    return;
+                }
+                _again = false;
+                manual = _manual;
+                _manual = false;
+            }
+            // A user retry from a stopped state is one attempt, not a new 75 s schedule or a repeat of the old notices.
+            if (manual && first) { retry = MaxRetries; warned = stoppedReported = true; }
+            first = false;
+            bool cleanupPending = false;
+            try
+            {
+                List<ReplayArchiveJob> jobs;
+                int skipped, unreadable;
+                try { jobs = store.Load(out skipped, out unreadable); }
+                catch (Exception ex) when (LibraryFiles.IsAccessError(ex))
+                {
+                    // A temporarily inaccessible jobs directory is not an empty queue.
+                    Log.Structured(DiagnosticCategory.Library, "archive", new { stage = "queue-unavailable", code = ex.HResult });
+                    jobs = [];
+                    skipped = 1;
+                    unreadable = _unreadableSeen;
+                }
+                List<Guid?> failures = [];
+                if (skipped != 0) failures.Add(null);
+                else if (_queueWasUnavailable) report(null, [null]);
+                _queueWasUnavailable = skipped != 0;
+                // A corrupt receipt never recovers by retrying: say so once (again only if more appear), keep it, and do
+                // not turn every later save into a "pending, retrying" cycle.
+                if (unreadable > _unreadableSeen) report(UnreadableReceiptNotice, [null]);
+                _unreadableSeen = unreadable;
+                if (_restore && skipped == 0 && cleanupCompleted != null)
+                {
+                    _restore = false;
+                    try
+                    {
+                        await PersonalLibrary.Current.ReplayOverlaps.ResumeAsync(ReplayAutoConsolidation.Current,
+                            AppSettings.Current, jobs, id => TrackPlacement(id, () => { }), cleanupCompleted, token)
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+                    { Log.Failure(DiagnosticCategory.Library, "Automatic replay recovery deferred", ex); }
+                }
+                foreach (var job in jobs.OrderBy(j => j.Original.Stamp.Created))
+                {
+                    token.ThrowIfCancellationRequested();
+                    var clock = Stopwatch.StartNew();
+                    try
+                    {
+                        await ReplayDiskAdmission.Current.WaitForBackgroundAsync(store.MediaDirectory,
+                            "replay archive", token, deferUntilIdle: true).ConfigureAwait(false);
+                        await ReplayDiskAdmission.Current.WaitForBackgroundAsync(job.Directory,
+                            "replay archive", token, deferUntilIdle: true).ConfigureAwait(false);
+                        var (result, retained) = store.ArchiveWithCleanup(job, token);
+                        cleanupPending |= retained;
+                        Log.Structured(DiagnosticCategory.Library, "archive", new { stage = "archived",
+                            job.Id, job.Original.Stamp.Bytes, elapsedMs = clock.Elapsed.TotalMilliseconds });
+                        lock (_gate)
+                            if (_placements.Remove(job.Id, out var pending)) pending.TrySetResult(result.PublishedMedia);
+                        if (!job.CleanupOnly)
+                            archived(result with { ArchiveJobId = job.Id, ArchiveCleanupPending = retained });
+                        else if (!retained)
+                        {
+                            report(null, [job.Id]);
+                            cleanupCompleted?.Invoke(result with { ArchiveJobId = job.Id });
+                        }
+                        if (retained && (!job.CleanupOnly || manual)) report(CleanupNotice, [job.Id]);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+                    {
+                        failures.Add(job.Id);
+                        Log.Structured(DiagnosticCategory.Library, "archive", new { stage = "retained", job.Id,
+                            code = ex.HResult, elapsedMs = clock.Elapsed.TotalMilliseconds });
+                    }
+                }
+                lock (_gate) _recoverable = failures.Count != 0 || cleanupPending;
+                if (failures.Count != 0)
+                {
+                    if (manual) report(RetryUnfinishedNotice, failures);
+                    if (!warned) report(TransferPendingNotice, failures);
+                    warned = true;
+                    if (retry >= MaxRetries && !stoppedReported)
+                    {
+                        stoppedReported = true;
+                        report(RetriesStoppedNotice, failures);
+                    }
+                    // Retry the batch, never sleep between healthy jobs or hold a lock during delay.
+                    if (retry < MaxRetries)
+                    {
+                        Task wake;
+                        lock (_gate)
+                        {
+                            if (_again || (_finishing && retry > 0)) continue;
+                            _retryWake = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                            wake = _retryWake.Task;
+                        }
+                        try { await wake.WaitAsync(RetryDelay(RetryUnit, retry++), token).ConfigureAwait(false); }
+                        catch (TimeoutException) { }
+                        finally { lock (_gate) { _retryWake = null; _again = true; } }
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                if (!token.IsCancellationRequested)
+                    Log.Essential(DiagnosticCategory.Library, "Pending replay archive could not be read", ex);
+            }
+        }
+    }
+}

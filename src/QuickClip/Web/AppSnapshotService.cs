@@ -54,7 +54,7 @@ internal static class AppSnapshotMapping
     public const int MaxSummary = 512;
     public const int MaxGames = 2000;
     private static readonly string[] Modes = ["off", "armed", "gameTriggered", "manualDesktop", "unavailable", "recovering", "companion"];
-    private static readonly string[] OverlapModes = ["Separate", "ExtendPrevious", "CombineAfterRecording"];
+    private static readonly string[] OverlapModes = ["Separate", "CombineAfterRecording"];
 
     public static string CamelEnum(string name) =>
         name.Length == 0 ? name : char.ToLowerInvariant(name[0]) + name[1..];

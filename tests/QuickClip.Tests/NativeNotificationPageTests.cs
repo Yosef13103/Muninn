@@ -527,8 +527,10 @@ public sealed class NativeNotificationPageTests
         Click(view, "PreviewOnDisplay");
         Assert.Equal("event GameStarted", host.Calls[^1]);
         Assert.Equal(calls+1,host.Calls.Count);
-        var examples=Find<WrapPanel>(view,"JobStorageBannerPreviews");
-        Assert.Equal(6,examples.Children.Count);
+        var examples=Find<StackPanel>(view,"JobStorageBannerPreviews");
+        Assert.Equal(4, examples.Children.Count);
+        Assert.Equal(6, Walk(examples).OfType<StackPanel>().Count(p => AutomationProperties.GetAutomationId(p).StartsWith("NoticeExample:")));
+        Assert.All(examples.Children.Cast<DockPanel>(), row => Assert.Single(Walk(row).OfType<ToggleButton>()));
         Assert.All(Walk(examples).OfType<Button>(),b=>Assert.False(b.IsEnabled));
         Assert.Equal(calls+1,host.Calls.Count);
         Find<RadioButton>(view, "NotificationEvent:ReplayEnabled").IsChecked = true;
@@ -563,7 +565,7 @@ public sealed class NativeNotificationPageTests
             Find<RadioButton>(view, "NotificationEvent:" + value).IsChecked = true;
             Assert.Equal(value, actual.Banner!.Kind);
         }
-        Assert.NotNull(Find<WrapPanel>(view,"JobStorageBannerPreviews"));
+        Assert.NotNull(Find<StackPanel>(view,"JobStorageBannerPreviews"));
         Find<ToggleButton>(view, "Notifywhengamerecordingstarts").IsChecked = false;
         Find<RadioButton>(view, "NotificationEvent:GameStarted").IsChecked = true;
         Assert.Contains("notice is off", stage.Status);

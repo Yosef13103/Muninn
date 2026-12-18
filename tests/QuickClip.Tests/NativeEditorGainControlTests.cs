@@ -33,6 +33,37 @@ public sealed class NativeEditorGainControlTests
     }
 
     [Fact]
+    public Task Wide_inspector_tabs_fit_after_dragging_to_minimum_and_back()=>OnSta(()=>
+    {
+        using var edit=new NativeEditView(new EditSourceInfo(12,640,360,[]),
+            new EditSelection([new(0,12)],null,[],"mp4","high",null),null!,"synthetic",default);
+        var inspector=edit.Inspector;
+        foreach(var resource in new[]{"Design","EditorInspectorControls","EditorControls"})
+            inspector.Resources.MergedDictionaries.Add(new ResourceDictionary
+                {Source=new Uri($"/Muninn;component/NativeUi/{resource}.xaml",UriKind.Relative)});
+        edit.SetTier(EditorTier.Wide);
+        foreach(int width in new[]{316,260,420})
+        {
+            inspector.Measure(new Size(width,500));
+            inspector.Arrange(new Rect(0,0,width,500));
+            inspector.UpdateLayout();
+            var export=Find<RadioButton>(inspector,"InspectorTabExport");
+            var grid=(Grid)export.Parent;
+            grid.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            inspector.Measure(new Size(width,500));
+            inspector.Arrange(new Rect(0,0,width,500));
+            inspector.UpdateLayout();
+            foreach(var tab in grid.Children.OfType<RadioButton>())
+            {
+                Assert.True(tab.ActualWidth>0);
+                Assert.InRange(tab.TranslatePoint(new Point(tab.ActualWidth,0),inspector).X,0,width);
+                Assert.False(string.IsNullOrEmpty(AutomationProperties.GetName(tab)));
+            }
+            if(width==420)Assert.Equal(Visibility.Visible,Descendants<TextBlock>(export).Single(t=>t.Text=="Export").Visibility);
+        }
+    });
+
+    [Fact]
     public Task Header_keeps_share_mounted_left_of_export_and_reverses_without_recreation()=>OnSta(()=>
     {
         var share=new Button{Width=90,Height=32};
@@ -50,6 +81,9 @@ public sealed class NativeEditorGainControlTests
         Assert.True(X(share)<watchX);Assert.True(X(export)>=X(share)+share.ActualWidth);
         double editorX=X(share);
         strip.SetEditor(true,true);Layout();Assert.Equal(editorX,X(share));
+        export.Width=160;Layout();
+        Assert.Equal(198,strip.RevealWidth);
+        Assert.True(X(share)<editorX);
         export.Width=32;strip.SetEditor(true,true);Layout();
         Assert.Equal(70,strip.RevealWidth);Assert.True(X(share)>editorX);
         strip.SetEditor(false,false);Layout();Assert.Equal(watchX,X(share));
@@ -61,7 +95,7 @@ public sealed class NativeEditorGainControlTests
             Assert.True(X(export)>=X(share)+share.ActualWidth);
             strip.SetEditor(false,true);
         }
-        Layout();Assert.Equal(0,strip.RevealWidth);strip.Complete();
+        Layout();Assert.Equal(0,strip.RevealWidth);
     });
 
     [Fact]

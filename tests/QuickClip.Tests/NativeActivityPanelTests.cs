@@ -33,6 +33,105 @@ public sealed class NativeActivityPanelTests
         p.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/Muninn;component/NativeUi/Design.xaml",UriKind.Relative)});
         return p;
     }
+    private static NativeActivityPanel RetryPanel(ShellActivityHistory h,Func<ArchiveRetryState> state,Func<ArchiveRetryOutcome> retry)
+    {
+        var p=new NativeActivityPanel(h,_=>{},()=>{},()=>{},null,state,retry);
+        p.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/Muninn;component/NativeUi/Design.xaml",UriKind.Relative)});
+        return p;
+    }
+    private static Button? RetryButton(NativeActivityPanel p,long id)=>
+        Walk(p.Feed).OfType<Button>().SingleOrDefault(b=>AutomationProperties.GetAutomationId(b)=="ActivityRetry"+id);
+    private static string[] Statuses(NativeActivityPanel p)=>
+        Walk(p.Feed).OfType<TextBlock>().Where(t=>AutomationProperties.GetAutomationId(t).StartsWith("ActivityRetryStatus")).Select(t=>t.Text).ToArray();
+    [Fact]
+    public Task Retry_now_exists_only_on_a_pending_archive_row_and_only_while_a_recoverable_transfer_waits()=>Sta(()=>
+    {
+        var h=new ShellActivityHistory();
+        long plain=h.RecordRecorderEvent("Capture method changed","Detail",true);
+        long pending=h.RecordRecorderEvent("Clip archive pending","Gallery transfer pending",true,archiveRetry:true);
+        var state=ArchiveRetryState.None;
+        int calls=0;
+        var p=RetryPanel(h,()=>state,()=>{calls++;return ArchiveRetryOutcome.Started;});
+
+        // Nothing recoverable: no control, an honest note, never on other rows.
+        Assert.Null(RetryButton(p,pending));Assert.Null(RetryButton(p,plain));
+        Assert.Equal(new[]{"No transfer is waiting to be retried."},Statuses(p));
+
+        state=ArchiveRetryState.Retryable;p.Refresh();
+        var button=Assert.IsType<Button>(RetryButton(p,pending));
+        Assert.Null(RetryButton(p,plain));
+        Assert.Equal("Retry now",button.Content);Assert.Equal("Retry now",AutomationProperties.GetName(button));
+        Assert.True(button.IsEnabled);Assert.True(button.Focusable);Assert.True(button.IsTabStop);
+        Assert.Empty(Statuses(p));
+
+        // An attempt is running: the control is replaced by status, so a second click cannot exist.
+        state=ArchiveRetryState.Running;p.Refresh();
+        Assert.Null(RetryButton(p,pending));
+        Assert.Equal(new[]{"Checking pending Gallery transfers…"},Statuses(p));
+        Assert.Equal(0,calls);
+    });
+    [Fact]
+    public Task Retry_now_click_invokes_one_attempt_and_the_row_reflects_the_new_state()=>Sta(()=>
+    {
+        var h=new ShellActivityHistory();
+        long pending=h.RecordRecorderEvent("Clip archive pending","Gallery transfer pending",true,archiveRetry:true);
+        var state=ArchiveRetryState.Retryable;int calls=0,changes=0;
+        var p=new NativeActivityPanel(h,_=>{},()=>{},()=>changes++,null,()=>state,()=>
+        {
+            calls++;
+            // First click starts an attempt; the runtime reports the same state to any later caller.
+            var outcome=state==ArchiveRetryState.Retryable?ArchiveRetryOutcome.Started:ArchiveRetryOutcome.AlreadyRunning;
+            state=ArchiveRetryState.Running;return outcome;
+        });
+        p.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/Muninn;component/NativeUi/Design.xaml",UriKind.Relative)});
+        var button=Assert.IsType<Button>(RetryButton(p,pending));
+        Click(button);
+        Assert.Equal(1,calls);Assert.Equal(1,changes);
+        // The old control is gone; double activation of the stale element is the only way to call again.
+        Assert.Null(RetryButton(p,pending));
+        Assert.Equal(new[]{"Checking pending Gallery transfers…"},Statuses(p));
+        Assert.Single(h.Snapshot());           // retrying never adds rows or celebrations
+        Click(button);
+        Assert.Equal(2,calls);                 // the runtime, not the UI, is the idempotency guard (AlreadyRunning)
+        state=ArchiveRetryState.None;p.Refresh();
+        Assert.Equal(new[]{"No transfer is waiting to be retried."},Statuses(p));
+        Assert.Null(RetryButton(p,pending));
+        Assert.Single(h.Snapshot());
+    });
+    [Fact]
+    public Task A_newer_archive_notice_replaces_the_older_row_so_only_one_retry_control_exists()=>Sta(()=>
+    {
+        var h=new ShellActivityHistory();
+        h.RecordRecorderEvent("Clip archive pending","Gallery transfer pending",true,archiveRetry:true);
+        long second=h.RecordRecorderEvent("Clip archive pending","Retry did not finish.",true,archiveRetry:true);
+        h.RecordRecorderEvent("Capture method changed","Detail",true);
+        var rows=h.Snapshot().Where(e=>e.ArchiveRetry).ToArray();
+        Assert.Equal(second,Assert.Single(rows).Id);
+        var p=RetryPanel(h,()=>ArchiveRetryState.Retryable,()=>ArchiveRetryOutcome.Started);
+        Assert.Single(Walk(p.Feed).OfType<Button>().Where(b=>AutomationProperties.GetName(b)=="Retry now"));
+        // Dismissing the row removes only history, never the transfer.
+        Click(Walk(p.Feed).OfType<Button>().Single(b=>AutomationProperties.GetAutomationId(b)=="ActivityDismiss"+second));
+        Assert.DoesNotContain(h.Snapshot(),e=>e.ArchiveRetry);
+    });
+    [Fact]
+    public Task Resolving_one_cleanup_warning_keeps_the_other_retry_control_and_unreadable_receipt()=>Sta(()=>
+    {
+        var history=new ShellActivityHistory();
+        Guid first=Guid.NewGuid(),second=Guid.NewGuid();
+        long cleanup=history.RecordArchiveNotice(ReplayStagingRuntime.CleanupNotice,[first])!.Value;
+        long pending=history.RecordArchiveNotice(ReplayStagingRuntime.RetriesStoppedNotice,[second])!.Value;
+        long unreadable=history.RecordArchiveNotice(ReplayStagingRuntime.UnreadableReceiptNotice,[null])!.Value;
+        var panel=RetryPanel(history,()=>ArchiveRetryState.Retryable,()=>ArchiveRetryOutcome.Started);
+        Assert.NotNull(RetryButton(panel,cleanup));
+        history.RecordArchiveNotice(null,[first]);
+        panel.Refresh();
+        Assert.DoesNotContain(history.Snapshot(),e=>e.Id==cleanup);
+        Assert.Null(RetryButton(panel,cleanup));
+        Assert.NotNull(RetryButton(panel,pending));
+        Assert.Null(RetryButton(panel,unreadable));
+        Assert.Equal(2,history.Snapshot(ShellEventFilter.Failures).Length);
+    });
+
     [Fact]
     public Task Filter_clicks_keep_same_controls_and_never_close_feed()=>Sta(()=>
     {

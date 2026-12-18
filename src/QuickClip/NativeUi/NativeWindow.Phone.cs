@@ -9,11 +9,14 @@ namespace QuickClip.NativeUi;
 
 public partial class NativeWindow
 {
-    private async Task SendToPhoneAsync(string[] ids, LanShareSession.Selection[]? images=null)
+    private async Task SendToPhoneAsync(string[] ids, LanShareSession.Selection[]? images=null,
+        SharingProfile? profile=null, EditSelection? selection=null)
     {
-        if (closed || transition || modalDepth > 0 || ids.Length+(images?.Length??0) is < 1 or > 32 ||
+        if (closed || (transition && selection == null) || modalDepth > 0 || ids.Length+(images?.Length??0) is < 1 or > 32 ||
             ids.Distinct(StringComparer.Ordinal).Count() != ids.Length ||
             NativePreviewGate.Protected || Application.Current is not App { NativeProduction: true }) return;
+        var editor = profile == null ? session.Editor : MediaEditor;
+        profile ??= new SharingProfile(Guid.NewGuid(), "Phone", 4000, ShareDestination.Phone);
         var adapters = LanShareSession.Adapters();
         if (adapters.Count == 0) { Notify("No available private IPv4 network. Connect to your trusted LAN."); return; }
         LanShareSession? sessionTransfer = null;
@@ -28,7 +31,7 @@ public partial class NativeWindow
             {
                 var body = new StackPanel();
                 overlay.FixedHeader = T("Send to phone", 18, "Fg1", true);
-                var intro = T($"{ids.Length} selected saved clip(s), {images?.Length??0} screenshot(s). Muninn prepares phone-compatible MP4 copies without changing the originals. Choose a network interface.", 13, "Fg2");
+                var intro = T($"{ids.Length} {(selection == null ? "saved clip(s)" : "edited clip")}, {images?.Length??0} screenshot(s) · up to {profile.LimitMB:0.##} MB per video. Muninn prepares phone-compatible MP4 copies without changing the originals. Choose a network interface.", 13, "Fg2");
                 intro.TextWrapping = TextWrapping.Wrap;
                 intro.Margin = new Thickness(0, 12, 0, 12); body.Children.Add(intro);
                 var network = new ComboBox { ItemsSource = adapters.Select(a => $"{a.Name} · {a.Address}").ToArray(), MinHeight = 32 };
@@ -63,8 +66,15 @@ public partial class NativeWindow
                         {
                             status.Text = $"Preparing clip {i + 1} of {ids.Length}…";
                             // The ordinary verified saved-share job also flattens shared replay manifests.
-                            var job = await session.Editor.QueueSavedShareAsync(ids[i],
-                                new SharingProfile(Guid.NewGuid(), "Phone", 4000), cancel.Token, phoneCompatible: true);
+                            if (selection != null)
+                            {
+                                var edited = await editor.SubmitAsync(ids[i], selection, cancel.Token, share: true, shareProfile: profile);
+                                Guid id = Guid.ParseExact(edited.Id, "N");
+                                submitted.Add(id);
+                                var done = MediaJobs.Current.CompletionFor(id) ?? throw new ExportException("Phone share job unavailable.");
+                                return await done.WaitAsync(cancel.Token);
+                            }
+                            var job = await editor.QueueSavedShareAsync(ids[i], profile, cancel.Token, phoneCompatible: true);
                             submitted.Add(job.Id);
                             return await job.Completion.WaitAsync(cancel.Token);
                         }, selected => sessionTransfer = LanShareSession.Start(adapter, selected, true), cancel.Token);

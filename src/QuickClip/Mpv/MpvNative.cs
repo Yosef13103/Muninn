@@ -12,6 +12,7 @@ internal enum MpvFormat
     Double = 5,
     Node = 6,
     NodeMap = 8,
+    ByteArray = 9,
 }
 
 internal enum MpvEventId

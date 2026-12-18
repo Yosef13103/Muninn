@@ -20,11 +20,7 @@
                         <Border x:Name="Track" CornerRadius="10" Background="{DynamicResource Press}"/>
                         <Ellipse x:Name="Thumb" Width="14" Height="14" Margin="3,3,0,0"
                                  HorizontalAlignment="Left" VerticalAlignment="Top"
-                                 Fill="{DynamicResource Fg2}">
-                            <Ellipse.RenderTransform>
-                                <TranslateTransform/>
-                            </Ellipse.RenderTransform>
-                        </Ellipse>
+                                 Fill="{DynamicResource Fg2}"/>
                         <!-- Stands in for filter:brightness(1.12) without an Effect. -->
                         <Border x:Name="Hover" CornerRadius="10" Background="{DynamicResource OnAccent}"
                                 Opacity="0" IsHitTestVisible="False"/>
@@ -33,26 +29,7 @@
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="Track" Property="Background" Value="{DynamicResource Accent}"/>
                             <Setter TargetName="Thumb" Property="Fill" Value="{DynamicResource OnAccent}"/>
-                            <Trigger.EnterActions>
-                                <BeginStoryboard>
-                                    <Storyboard>
-                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Thumb"
-                                            Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)">
-                                            <SplineDoubleKeyFrame KeyTime="0:0:0.12" Value="16" KeySpline="0.25,0.1 0.25,1"/>
-                                        </DoubleAnimationUsingKeyFrames>
-                                    </Storyboard>
-                                </BeginStoryboard>
-                            </Trigger.EnterActions>
-                            <Trigger.ExitActions>
-                                <BeginStoryboard>
-                                    <Storyboard>
-                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Thumb"
-                                            Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)">
-                                            <SplineDoubleKeyFrame KeyTime="0:0:0.12" Value="0" KeySpline="0.25,0.1 0.25,1"/>
-                                        </DoubleAnimationUsingKeyFrames>
-                                    </Storyboard>
-                                </BeginStoryboard>
-                            </Trigger.ExitActions>
+                            <Setter TargetName="Thumb" Property="Margin" Value="19,3,0,0"/>
                         </Trigger>
                         <!-- Indeterminate (IsThreeState) must not read as off: centre the thumb. -->
                         <Trigger Property="IsChecked" Value="{x:Null}">

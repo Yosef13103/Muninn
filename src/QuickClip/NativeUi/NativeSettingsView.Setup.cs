@@ -446,7 +446,7 @@ internal sealed partial class NativeSettingsView
             string destination=settings.ClipsFolder;
             try
             {
-                bool confirmed=await QuickClip.Library.RecordingDestinationMedia.IsConfirmedHddAsync(destination,probe.Token);
+                bool confirmed=await Recorder.Instance.IsRecordingDestinationHddAsync(destination,probe.Token);
                 if(ReferenceEquals(diskProbe,probe)&&!probe.IsCancellationRequested&&wrapper.IsLoaded&&Admitted()&&
                     QuickClip.Library.SavedRecordingFolders.Paths.Equals(destination,settings.ClipsFolder))
                     diskWarning.Visibility=confirmed?Visibility.Visible:Visibility.Collapsed;
@@ -500,11 +500,13 @@ internal sealed partial class NativeSettingsView
                 : Task.FromResult<string?>(null),
             async folder =>
             {
-                keepConfirmed=keep.IsChecked==true;
+                bool requestedKeep=keep.IsChecked==true;
+                bool invalidPrevious=requestedKeep&&!QuickClip.Library.SavedRecordingFolders.CanRetainPrevious(settings);
+                keepConfirmed=requestedKeep&&!invalidPrevious;
                 return Admitted() && Window.GetWindow(this) is NativeWindow window &&
                     await window.ConfirmOperationOverlayAsync("Change recordings location?",
                         $"New clips will use this folder:\n{folder}\n\nExisting recordings stay in place. "+
-                        (keepConfirmed?"The previous folder remains a Gallery source.":"The previous folder will no longer appear in Gallery."),
+                        (invalidPrevious?"The previous folder is not a safe Gallery source and cannot be retained. Your media remains on disk.":keepConfirmed?"The previous folder remains a Gallery source.":"The previous folder will no longer appear in Gallery."),
                         keepConfirmed?"Change and keep old folder":"Change without old folder", warning:true,confirmId:"ConfirmRecordingFolderChange");
             },
             (expected,folder)=>host.RequestRecordingFolderAsync(expected,folder,keepConfirmed),

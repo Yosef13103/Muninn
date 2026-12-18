@@ -8,7 +8,10 @@ using QuickClip.Shell;
 
 namespace QuickClip.Recording;
 
-public sealed record SavedClip(string Path, string Folder, int Seconds);
+public sealed record SavedClip(string Path, string Folder, int Seconds)
+{
+    internal bool ArchivePending { get; init; }
+}
 
 /// <summary>What the recorder is currently doing, for the UI.</summary>
 public sealed record RecorderState(bool Running, string? Error, string Summary, IReadOnlyList<string> ChatApps, IReadOnlyList<string> MusicApps)
@@ -28,6 +31,25 @@ internal sealed partial class Recorder
 
     private readonly object _gate = new();
     private readonly ReplaySaveGate _saveGate = new();
+    private Library.ReplayStagingRuntime? _archive;
+
+    internal void StartReplayArchive(Action<string?, IReadOnlyList<Guid?>> attention, Action<ReplaySaveReceipt> cleanupCompleted)
+    {
+        _archive ??= Library.ReplayStagingRuntime.Create(receipt =>
+        {
+            var clip = new SavedClip(receipt.Path, receipt.Game, (int)(receipt.ActualVideoDuration?.TotalSeconds ?? 0));
+            NotifySaved((clip, receipt));
+        }, attention, cleanupCompleted);
+        _archive.Start();
+    }
+
+    internal Task StopReplayArchiveAsync() => _archive?.StopAsync() ?? Task.CompletedTask;
+    internal Library.ArchiveRetryState ArchiveRetryState => _archive?.RetryState ?? Library.ArchiveRetryState.None;
+    internal Library.ArchiveRetryOutcome RetryReplayArchive() => _archive?.RetryNow() ?? Library.ArchiveRetryOutcome.NothingPending;
+    internal void ResumePendingArchive()
+    {
+        if (_archive is { RetryState: Library.ArchiveRetryState.Retryable } archive) archive.Wake();
+    }
     private readonly Library.RecordingCollectionLookup _collectionLookup = new(TimeSpan.FromMilliseconds(150));
     private readonly ReplaySaveActivityTracker _saveActivity = new();
     private RecordingBufferStatus? _bufferStatus;
@@ -51,6 +73,9 @@ internal sealed partial class Recorder
     private long _replayGeneration;
     // Guarded by _gate: ordered, cheap enqueue only; admission runs on the queue worker.
     private readonly ReplayAdmissionOrder _admission = new(ReplayAutoConsolidation.Current);
+    // Exact completed native snapshots only; never a license to capture new media.
+    private readonly Dictionary<Guid, CompletedReplayPublication> _completedPublications = [];
+    private Guid _ordinaryStopSession;
     private int _replayBufferSeconds;
     private RecordingVideoOptions? _activeVideoOptions;
     private ImmutableArray<EndpointTrack> _runningEndpointPlan = [];
@@ -135,7 +160,7 @@ internal sealed partial class Recorder
         try
         {
             var lanes = ReadRunningEndpointAudio();
-            return new(lanes.Length == 0 ? null : AudioRestartGeneration, lanes);
+            return new(lanes.Length == 0 || !IsRunning ? null : _replayGeneration, lanes);
         }
         finally { Monitor.Exit(_gate); }
     }
@@ -201,6 +226,11 @@ internal sealed partial class Recorder
 
     internal ReadyCapture? Feedback => IsRunning && AppSettings.Current.RecordingEnabled ? Volatile.Read(ref _readyCapture) : null;
 
+    internal bool IsRecordingSession(Guid session)
+    {
+        lock (_gate) return session != Guid.Empty && session == _replaySession;
+    }
+
     internal bool TryWithAutomaticRemuxIdle(
         (long Capture, long Save)? expected,
         Func<(long Capture, long Save), bool> action)
@@ -210,11 +240,8 @@ internal sealed partial class Recorder
 
         try
         {
-            if (IsRunning || (AppSettings.Current.RecordingEnabled &&
-                (_observedGame != null || _minimizedStatus != null ||
-                 ProjectIdleMode(_lifecycle.Mode, true, false, _secondaryRecovering, Error) == RecordingMode.Recovering)))
-                return false;
-
+            // The scheduler excludes the owning session. A new capture generation or save
+            // still interrupts reversible work before publication.
             return _saveGate.TryWithRemuxIdleVersion(save =>
             {
                 var idle = (Capture: _replayGeneration, Save: save);
@@ -330,7 +357,7 @@ internal sealed partial class Recorder
             var settings = AppSettings.Current;
             if (!AppProfile.IsPersonal || AppSettings.SaveDisabled ||
                 (fallback != AutomaticObsFallback.None && (fallback == AutomaticObsFallback.Unknown ||
-                    CaptureSourcePolicy.ResolveAutomaticObsFallback(fallback, CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable) != fallback)))
+                    CaptureSourcePolicy.ResolveAutomaticObsFallback(fallback, CaptureSourcePolicy.GameWindowOptionsAvailable) != fallback)))
                 return false;
             if (settings.AutomaticObsFallback == fallback) return true;
             if (!settings.TrySave(automaticObsFallback: fallback)) return false;
@@ -482,20 +509,33 @@ internal sealed partial class Recorder
     internal static bool HasDecodableReplay(CaptureEngine.ReplayPosition? position, long sourceStartUs) =>
         position is { Session: > 0, Source: > 0 } p && sourceStartUs >= 0 && p.FrameUs > sourceStartUs;
 
-    internal Task FinishReplayAdmissionsAsync() =>
-        ReplayAutoConsolidation.Current.FinishAsync(_saveGate.WhenIdleAsync());
+    internal async Task CloseReplayIntakeAsync()
+    {
+        // The native ring retains two seconds beyond the configured buffer.
+        // Never keep capture running indefinitely for a hung filesystem.
+        try { await _saveGate.CloseIntake().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
+        catch (TimeoutException) { Log.Essential(DiagnosticCategory.Capture, "Snapshot drain timed out before stop"); }
+    }
+
+    internal Task FinishReplayAdmissionsAsync()
+    {
+        _archive?.FinishRetries();
+        return ReplayAutoConsolidation.Current.FinishAsync(_saveGate.WhenIdleAsync());
+    }
 
     public Task StopAsync() => Task.Run(() =>
     {
         lock (_gate)
         {
             lock (_cameraConsent) EndSettingsCameraLocked();
+            if (OrdinaryStopAllowed()) _ordinaryStopSession = _replaySession;
             _ownedFixture?.Revoke();
             _manualDisplay = null;
             _manualAuthorized.Clear();
             _observedGame = null;
             if (AppProfile.IsPersonal && !IsRunning) CaptureEngine.DrainAudioOnShutdown();
-            StopCore();
+            try { StopCore(); }
+            finally { _ordinaryStopSession = Guid.Empty; }
             Error = null;
         }
         StateChanged?.Invoke(State);
@@ -524,6 +564,8 @@ internal sealed partial class Recorder
                         !AppSettings.Current.TrySave(persistentDesktopDisplay: "")) return false;
                     _manualAppliedSequence = sequence;
                     if (_manualDisplay == null) return true;
+                    if (_lifecycle.Mode == RecordingMode.ManualDesktop && OrdinaryStopAllowed())
+                        _ordinaryStopSession = _replaySession;
                     _manualAuthorized.Clear();
                 }
                 else
@@ -546,7 +588,8 @@ internal sealed partial class Recorder
                 _persistentDesktopActive = false;
                 _manualDisplay = requested;
                 _gameHandoff.Reset();
-                ReconcilePersonal();
+                try { ReconcilePersonal(); }
+                finally { _ordinaryStopSession = Guid.Empty; }
             }
             StateChanged?.Invoke(State);
             return true;
@@ -733,7 +776,7 @@ internal sealed partial class Recorder
             }
         }
         else if (IsRunning && RetireStaleObsContent(s))
-            _lifecycle.InvalidateGraph(); // The frozen replay was reset; reconciliation starts same-window capture.
+            _lifecycle.InvalidateGraph(); // The frozen replay was reset; reconciliation tries the next permitted capture method.
         else if (IsRunning && Environment.TickCount64 - _captureStartedAt >= 15_000 && CaptureEngine.HasVideoOutput())
             _lifecycle.MarkHealthy();
         _lifecycle.Reconcile(s.RecordingEnabled, _manualDisplay, _observedGame,
@@ -848,7 +891,7 @@ internal sealed partial class Recorder
         }
         var source = CaptureSourcePolicy.EffectiveGameSource(s.AutomaticGameCaptureSource, Obs.ObsTrialSession.Requested);
         var fallbackChoice = s.AutomaticObsFallback;
-        var fallback = CaptureSourcePolicy.ResolveAutomaticObsFallback(fallbackChoice, CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable);
+        var fallback = CaptureSourcePolicy.ResolveAutomaticObsFallback(fallbackChoice, CaptureSourcePolicy.GameWindowOptionsAvailable);
         GameCaptureStart result;
         if (activation.GameOwner is null)
         {
@@ -863,7 +906,7 @@ internal sealed partial class Recorder
             string? ValidateAutomatic() => AppSettings.Current.AutomaticGameCaptureSource != AutomaticGameCaptureSource.Automatic ||
                 AppSettings.Current.AutomaticObsFallback != fallbackChoice || Obs.ObsTrialSession.Requested
                 ? "Automatic game capture selection changed." : Validate();
-            result = Obs.ObsAutomaticAdmission.Start(fallbackChoice, CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable, ValidateAutomatic,
+            result = Obs.ObsAutomaticAdmission.Start(fallbackChoice, CaptureSourcePolicy.GameWindowOptionsAvailable, ValidateAutomatic,
                 () => CaptureSourcePolicy.AutomaticDisplayRefusal(AppSettings.Current, activation.Display.Identity),
                 backend => ValidateAutomatic() is { } changed ? new(changed) : Start(backend),
                 () => CaptureSourcePolicy.AllowsRecordingDisplay(AppSettings.Current, activation.Display.Identity) ? null :
@@ -932,7 +975,7 @@ internal sealed partial class Recorder
             {
                 CaptureEngine.MonitorBackend.ObsGame => CaptureSourcePolicy.AutomaticDisplayRefusal(current, identity) == null,
                 CaptureEngine.MonitorBackend.GameWindowGraphics => source == AutomaticGameCaptureSource.Automatic &&
-                    CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable &&
+                    CaptureSourcePolicy.GameWindowOptionsAvailable &&
                     CaptureSourcePolicy.AllowsRecordingDisplay(current, identity),
                 CaptureEngine.MonitorBackend.MonitorOnlyDuplication => GameCaptureRouting.MayWiden(source, fallbackChoice) &&
                     CaptureSourcePolicy.HasExplicitDisplayPermission(current, identity),
@@ -941,7 +984,7 @@ internal sealed partial class Recorder
         }
         var key = new GameCaptureKey(owner, activation.GameId, activation.Display.Identity, activation.Display.Device, source,
             source == AutomaticGameCaptureSource.Automatic ? fallbackChoice : null);
-        var run = _gameRoutes.Run(key, CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable,
+        var run = _gameRoutes.Run(key, CaptureSourcePolicy.GameWindowOptionsAvailable,
             () => SettingsCurrent() && validate() == null, Authorized, start, _ => StopGraph());
         if (run.Error != null) return new(run.Error, HookRefusal: run.HookRefusal);
         if (GameCaptureRouting.NoticeText(run.Notice, run.Preferred, run.Adopted) is { } notice)
@@ -949,10 +992,13 @@ internal sealed partial class Recorder
             Volatile.Write(ref _captureNotice, notice);
             Log.Event(DiagnosticCategory.Capture, "Preferred capture method did not latch; a permitted alternative is recording");
         }
-        if (run.Adopted == CaptureEngine.MonitorBackend.ObsGame)
-            Log.Event(DiagnosticCategory.Capture, "OBS game capture adopted; frozen content is confirmed against the same game window when that capture method is permitted");
         return new(null, HookRefusal: run.HookRefusal,
-            AppliedObsFallback: run.Adopted == CaptureEngine.MonitorBackend.MonitorOnlyDuplication ? AutomaticObsFallback.WholeDisplay : null);
+            AppliedObsFallback: run.Adopted switch
+            {
+                CaptureEngine.MonitorBackend.GameWindowGraphics => AutomaticObsFallback.GameWindow,
+                CaptureEngine.MonitorBackend.MonitorOnlyDuplication => AutomaticObsFallback.WholeDisplay,
+                _ => null
+            });
     }
 
     /// <summary>A one-shot, nonmodal fallback notice for the shell; null when nothing new needs saying.</summary>
@@ -982,9 +1028,8 @@ internal sealed partial class Recorder
                 () => CaptureEngine.ReadObsContentHealth() is { } health ? (Environment.TickCount64 * 1000, health) : null,
                 target => CaptureEngine.ProbeWindowMotion(target, GameCaptureSessions.ContentProbeDurationMs)) is null)
             return false;
-        Volatile.Write(ref _captureNotice, "OBS game capture stopped updating the game picture. " +
-            "Recording continues with Windows Graphics Capture of the same game window.");
-        Log.Essential(DiagnosticCategory.Capture, "OBS game capture retired after confirmed stale content; starting same-window capture");
+        Volatile.Write(ref _captureNotice, "OBS game capture stopped updating the game picture. Trying the next permitted capture method.");
+        Log.Essential(DiagnosticCategory.Capture, "OBS game capture retired after confirmed stale content; trying the next permitted method");
         return true;
     }
 
@@ -1238,8 +1283,33 @@ internal sealed partial class Recorder
         else StopGraph();
     }
 
+    private bool OrdinaryStopAllowed()
+    {
+        if (!AppProfile.IsPersonal || !IsRunning || _ownedFixture != null || _utilityActive != null ||
+            _discordActive || !_completedPublications.Values.Any(p => p.Boundary.Session == _replaySession))
+            return false;
+        try
+        {
+            return MaySaveActiveDisplay(AppSettings.Current) && AppliedFallbackTargetCurrent() &&
+                (_sessionCollectionOwner is not { } owner || GameDetector.IsCurrent(owner)) &&
+                !CaptureEngine.VideoSourceLost();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.Essential(DiagnosticCategory.Capture, "Could not verify the retiring recording source", ex);
+            return false;
+        }
+    }
+
     private void StopGraph()
     {
+        // The ordinary-stop disposition applies only to the exact retiring graph.
+        // A disappeared OBS process is positively checked; unreadable/reused targets
+        // and all generic reconfiguration, loss or privacy revocation fail closed.
+        bool ordinaryStop = _ordinaryStopSession != Guid.Empty && _ordinaryStopSession == _replaySession ||
+            _sessionCollectionOwner is { } retiringGame && _observedGame?.Owner != retiringGame &&
+            _utilityActive == null && !_discordActive && GameProcessExited(retiringGame);
+        _ordinaryStopSession = Guid.Empty;
         _gameRoutes.Detach();
         _ownedFixture?.Revoke();
         // Before the recording (and its microphone stem) goes away: nothing more is heard or saved by voice.
@@ -1282,18 +1352,37 @@ internal sealed partial class Recorder
         }
         finally
         {
-            try { EndAdmission(endingSession, released); }
+            try { EndAdmission(endingSession, released, ordinaryStop); }
             finally { ClearGraphState(); }
         }
     }
 
     // A successful stop ends the session once; a stop that threw aborts it so no
     // group is combined from a graph whose native shutdown was not verified.
-    private void EndAdmission(Guid session, bool stopped)
+    private static bool GameProcessExited(WindowOwner owner)
     {
         try
         {
-            lock (_gate) _admission.Ended(session, stopped);
+            using var process = Process.GetProcessById(checked((int)owner.ProcessId));
+            return process.HasExited;
+        }
+        catch (ArgumentException) { return true; } // No running process with that PID.
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or OverflowException)
+        { return false; }
+    }
+
+    private void EndAdmission(Guid session, bool stopped, bool ordinary)
+    {
+        try
+        {
+            lock (_gate)
+            {
+                foreach (var pending in _completedPublications.Values.Where(p => p.Boundary.Session == session))
+                    pending.Retire(ordinary, stopped);
+                _admission.Ended(session, stopped, drainPending: ordinary);
+                Log.Structured(DiagnosticCategory.Capture, "save", new { stage = "publication-session-end",
+                    session, stopped, ordinary, pending = _completedPublications.Values.Count(p => p.Boundary.Session == session) });
+            }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -1474,6 +1563,8 @@ internal sealed partial class Recorder
         DateTimeOffset RequestedAt, long PositionAtTick, double SaveGateWaitMs);
 
     internal event Action<int>? SaveAccepted;
+    // Raised only for a direct save to a known hard drive, where the durable result takes a while.
+    internal event Action<int>? SaveProgress;
     internal event Action<ReplaySaveReceipt>? ReplayPublished;
 
     private async Task<(SavedClip Clip, ReplaySaveReceipt Receipt)?> SaveCoreAsync(int? requestedSeconds, CancellationToken cancellationToken, long? receivedTick = null)
@@ -1494,23 +1585,40 @@ internal sealed partial class Recorder
         bool requireReady = personal && requestedSeconds == null;
         if (ReplaySaveFailure.CheckRequest(state, personal, requireReady) is { } failure)
         {
+            Log.Structured(DiagnosticCategory.Capture, "save", new
+            {
+                stage = "request-rejected", graph = generation, reason = "capture-not-ready",
+                mode = state.Mode.ToString(), state.Running, readyEpoch = state.ReadyEpoch
+            });
             SaveFailed?.Invoke(failure);
             return null;
         }
 
         long? readyEpoch = requireReady ? state.ReadyEpoch : null;
         int seconds = requestedSeconds ?? Volatile.Read(ref _replayBufferSeconds);
-        var capturedBoundary = _admission.Capture(Guid.Empty, generation, settings, personal);
+        var capturedBoundary = _admission.Capture(Guid.Empty, generation, settings, personal) with
+        {
+            Topology = Volatile.Read(ref _displayTopologyRevision)
+        };
+        Log.Structured(DiagnosticCategory.Capture, "save", new
+        {
+            stage = "request-admission", saveId = capturedBoundary.DiagnosticId, graph = generation, seconds
+        });
         // The legacy capture path retains its immediate native position.
         var legacyPosition = personal ? null : CaptureEngine.GetReplayPosition();
         long gateRequestedAt = requestedAtTick.HasValue ? Stopwatch.GetTimestamp() : 0;
-        async Task<(SavedClip Clip, ReplaySaveReceipt Receipt)?> SaveRetained()
+        async Task<(SavedClip Clip, ReplaySaveReceipt Receipt)?> SaveRetained(ReplaySaveGate.SnapshotLease lease)
         {
             cancellationToken.ThrowIfCancellationRequested();
             double saveGateWaitMs = requestedAtTick.HasValue ? Stopwatch.GetElapsedTime(gateRequestedAt).TotalMilliseconds : 0;
             SaveRequest request;
             if (!Monitor.TryEnter(_gate, TimeSpan.FromMilliseconds(500)))
             {
+                Log.Structured(DiagnosticCategory.Capture, "save", new
+                {
+                    stage = "request-rejected", saveId = capturedBoundary.DiagnosticId, graph = generation,
+                    reason = "recorder-gate-expired", saveGateWaitMs
+                });
                 SaveFailed?.Invoke(new("The recording source is still busy; the replay request expired.", false));
                 return null;
             }
@@ -1519,7 +1627,7 @@ internal sealed partial class Recorder
                 var current = AppSettings.Current;
                 bool discord = _discordActive;
                 if (!IsRunning || generation != _replayGeneration ||
-                    !Library.SavedRecordingFolders.Paths.Equals(current.ClipsFolder, capturedBoundary.Root) ||
+                    !capturedBoundary.Current(current) ||
                     (personal && !(discord ? MaySaveDiscord(current, _discordEvidence.SaveGrant) : MaySaveActiveDisplay(current))))
                     throw new IOException("The recording session or permission changed.");
                 long sourceStart = 0;
@@ -1539,22 +1647,47 @@ internal sealed partial class Recorder
             }
             catch (IOException ex)
             {
+                Log.Structured(DiagnosticCategory.Capture, "save", new
+                {
+                    stage = "request-rejected", saveId = capturedBoundary.DiagnosticId, graph = generation,
+                    reason = "source-or-interval-unavailable", code = ex.HResult
+                });
                 SaveFailed?.Invoke(new(ex.Message, false));
                 return null;
             }
             finally { Monitor.Exit(_gate); }
             return await _saveActivity.RunAsync(request.Seconds,
-                () => SaveOnWorkerAsync(requestedSeconds, generation, readyEpoch, requestedAtTick, request, cancellationToken)).ConfigureAwait(false);
+                () => SaveOnWorkerAsync(requestedSeconds, generation, readyEpoch, requestedAtTick, request, cancellationToken, lease)).ConfigureAwait(false);
         }
         return await _saveGate.RunRetainedAsync(SaveRetained, cancellationToken, () =>
         {
             try { SaveAccepted?.Invoke(seconds); }
             catch (Exception ex) { Log.Failure(DiagnosticCategory.Capture, "Clip acceptance notification failed", ex); }
-        }, () => SaveFailed?.Invoke(new("The replay save queue is full or the retained request expired.", false))).ConfigureAwait(false);
+        }, reason =>
+        {
+            Log.Structured(DiagnosticCategory.Capture, "save", new
+            {
+                stage = "request-rejected", saveId = capturedBoundary.DiagnosticId, graph = generation,
+                reason = reason switch
+                {
+                    ReplaySaveGate.Rejection.Capacity => "snapshot-capacity",
+                    ReplaySaveGate.Rejection.ShuttingDown => "shutting-down",
+                    ReplaySaveGate.Rejection.StagingPressure => "staging-pressure",
+                    _ => "retention-expired"
+                }
+            });
+            SaveFailed?.Invoke(new(reason switch
+            {
+                ReplaySaveGate.Rejection.Capacity => "Two replay snapshots are already pending.",
+                ReplaySaveGate.Rejection.ShuttingDown => "Recording is stopping.",
+                ReplaySaveGate.Rejection.StagingPressure => "Pending clip storage is full; wait for earlier clips to finish writing.",
+                _ => "The earlier snapshot took too long; the requested replay interval expired."
+            }, false));
+        }).ConfigureAwait(false);
     }
 
     private async Task<(SavedClip Clip, ReplaySaveReceipt Receipt)?> SaveOnWorkerAsync(int? requestedSeconds, long generation,
-        long? readyEpoch, long? requestedAtTick, SaveRequest request, CancellationToken cancellationToken)
+        long? readyEpoch, long? requestedAtTick, SaveRequest request, CancellationToken cancellationToken, ReplaySaveGate.SnapshotLease lease)
     {
         long diagnosticStarted = Stopwatch.GetTimestamp();
         Log.Structured(DiagnosticCategory.Capture, "save", new { stage = "worker-start", saveId = request.Admission.DiagnosticId,
@@ -1563,6 +1696,7 @@ internal sealed partial class Recorder
             request.Seconds, request.SaveGateWaitMs, timingAvailable = requestedAtTick.HasValue });
         using var activity = QuickClip.Shell.BackgroundActivity.Begin("Saving clip");
         string? staged = null;
+        string? stagedIdentity = null;
         bool complete = false;
         bool proofCleanupTransferred = false;
         CaptureEngine.ProofOwnership proofOwnership = default;
@@ -1570,6 +1704,7 @@ internal sealed partial class Recorder
         ReplaySegmentCatalog? catalog = null;
         ReplayAdmissionOrder.Boundary? admission = request.Admission;
         bool admissionSettled = false;
+        CompletedReplayPublication? completedPublication = null;
         (SavedClip Clip, ReplaySaveReceipt Receipt)? durable = null;
         try
         {
@@ -1599,7 +1734,7 @@ internal sealed partial class Recorder
                 discordCapture = _discordActive;
                 discordGrant = discordCapture ? _discordEvidence.SaveGrant : null;
                 if (!IsRunning || generation != _replayGeneration || _replaySession != sessionId ||
-                    !Library.SavedRecordingFolders.Paths.Equals(s.ClipsFolder, request.Admission.Root) ||
+                    !request.Admission.Current(s) ||
                     (AppProfile.IsPersonal && !(discordCapture ? MaySaveDiscord(AppSettings.Current, discordGrant) :
                     MaySaveActiveDisplay(s))))
                     throw new IOException("The recording session has ended.");
@@ -1631,16 +1766,32 @@ internal sealed partial class Recorder
                 ? $"{folder} · {ReplaySaveReceipt.DescribeSource(desktopSource, false, gameWindowSource, utilityWindowSource, discordCapture, obsGameWindowSource)}"
                 : folder;
             string folderName = Library.RecordingCollections.DefaultSaveSubfolder(s, folder);
-            string dir = AppProfile.IsPersonal && gameTriggered
-                ? Library.RecordingCollections.SaveDirectory(s, gameId, folderName)
-                : Path.Combine(s.ClipsFolder, folderName);
+            // Replay API callers require an immediately stable public path. The
+            // SSD route admits ordinary hotkeys only, never owned capture.
+            var archive = _archive;
+            string? physicalRoot = null;
+            var store = AppProfile.IsPersonal && requestedSeconds == null && !discordCapture &&
+                !utilityWindowSource && _ownedFixture == null && archive != null
+                ? archive.Plan(request.Admission, out physicalRoot) : null;
+            string dir = AppProfile.IsPersonal
+                ? Library.RecordingCollections.SaveDirectory(s, gameTriggered ? gameId : null, folderName,
+                    request.Admission.Root, prepare: store == null)
+                : Path.Combine(request.Admission.Root, folderName);
             if (ClipLibrary.IsMomentsPath(dir)) throw new IOException("Choose a clips folder outside the Moments archive.");
             if (_ownedFixture is { } fixture && !fixture.SafeMediaPath(dir))
                 throw new IOException("Owned fixture output escaped its disposable media directory.");
-            Directory.CreateDirectory(dir);
-            using var diskSave = AppProfile.IsPersonal ? Library.ReplayDiskAdmission.Current.BeginSave(dir) : null;
+            if (!AppProfile.IsPersonal) Directory.CreateDirectory(dir);
+            string? archiveDirectory = physicalRoot == null ? null :
+                Path.Combine(physicalRoot, Path.GetRelativePath(request.Admission.Root, dir));
+            string snapshotDirectory = store?.MediaDirectory ?? dir;
+            using var diskSave = AppProfile.IsPersonal ? Library.ReplayDiskAdmission.Current.BeginSave(snapshotDirectory) : null;
             DateTimeOffset requestedAt = request.RequestedAt;
             if (AppProfile.IsPersonal) _ = SaveStem(s.ClipFilenameTemplate, folder, requestedAt);
+            if (store == null && archive?.IsHdd(request.Admission.Root) == true)
+            {
+                try { SaveProgress?.Invoke(seconds); }
+                catch (Exception ex) { Log.Failure(DiagnosticCategory.Capture, "Clip progress notification failed", ex); }
+            }
 
             long toUs = position.FrameUs;
             // An epoch can begin off the frame grid while older packets remain in the ring.
@@ -1652,7 +1803,8 @@ internal sealed partial class Recorder
                     var settings = AppSettings.Current;
                     if (!IsRunning || generation != _replayGeneration ||
                         _replaySession != sessionId || _discordActive != discordCapture ||
-                        !Library.SavedRecordingFolders.Paths.Equals(settings.ClipsFolder, request.Admission.Root))
+                        !request.Admission.Current(settings) ||
+                        request.Admission.Topology != Volatile.Read(ref _displayTopologyRevision))
                         return false;
                     // A durable Discord replay already passed the fresh-frame gate at public rename.
                     // Layout transitions can delay the next frame without changing the encoder epoch.
@@ -1668,6 +1820,7 @@ internal sealed partial class Recorder
                               current.Session == position.Session && current.Source == position.Source);
                     if (!sameEpoch) return false;
                     return discordCapture ? MaySaveDiscord(settings, discordGrant) :
+                        (!gameTriggered || _sessionCollectionOwner is not { } owner || GameDetector.IsCurrent(owner)) &&
                         MaySaveActiveDisplay(settings) && AppliedFallbackTargetCurrent() && !CaptureEngine.VideoSourceLost();
                 }
             }
@@ -1678,7 +1831,8 @@ internal sealed partial class Recorder
             // Preserve the original encoded Personal replay as Matroska; MP4 is
             // a deliberate export/share format, not a capture-time transcode.
             string extension = ReplayOriginalFormat.Extension(AppProfile.IsPersonal);
-            string stagingPath = staged = ClipNaming.ReserveStagingPath(dir, extension);
+            string stagingPath = staged = ClipNaming.ReserveStagingPath(snapshotDirectory, extension);
+            stagedIdentity = MediaSource.Capture(stagingPath).Stamp.Identity;
             CaptureEngine.ReplaySpan span = default;
             CaptureEngine.ReplayVideo video = default;
             if (AppProfile.IsPersonal)
@@ -1698,8 +1852,31 @@ internal sealed partial class Recorder
                 }
             }
             cancellationToken.ThrowIfCancellationRequested();
-            if (AppProfile.IsPersonal && !SourceAuthorized())
-                throw new IOException("The recording session has ended.");
+            // Register before native acquires its save lease. Stop may drain native
+            // and close the graph before this worker resumes. Registration alone
+            // never authorizes a failed, shortened or foreign-source result.
+            lock (_gate)
+            {
+                if (AppProfile.IsPersonal && !SourceAuthorized())
+                    throw new IOException("The recording session has ended.");
+                if (AppProfile.IsPersonal && _ownedFixture == null && !discordCapture && !utilityWindowSource &&
+                    admission != null)
+                {
+                    string? display = _obsTrial is { } obs
+                        ? ResolveObsSaveDisplay(Monitors.List(), Monitors.ForWindow(obs.Owner, out _,
+                            includeHidden: GameDetector.IsMinimizedOwner(obs.Owner)))?.CaptureIdentity
+                        : _captureDisplayIdentity;
+                    if (display != null && _lifecycle.Mode is RecordingMode.GameTriggered or RecordingMode.ManualDesktop)
+                    {
+                        completedPublication = new(admission, _lifecycle.Mode, display,
+                            explicitDisplay: _obsTrial != null || _appliedObsFallback != null || _gameFallbackReason != null ||
+                                _lifecycle.Mode == RecordingMode.ManualDesktop,
+                            obs: _obsTrial != null || Obs.ObsTrialSession.Requested);
+                        _completedPublications.Add(admission.DiagnosticId, completedPublication);
+                        _admission.RegisterPending(admission);
+                    }
+                }
+            }
             if (_ownedFixture is { } scoped && !scoped.SafeMediaPath(stagingPath))
                 throw new IOException("Owned fixture staging path is no longer contained.");
             long nativeStarted = requestedAtTick.HasValue ? Stopwatch.GetTimestamp() : 0;
@@ -1710,6 +1887,9 @@ internal sealed partial class Recorder
                 : CaptureEngine.SaveReplay(stagingPath, seconds, mediaTitle, position,
                     requestedSeconds.HasValue, anchors, out span, out video);
             long nativeFinished = requestedAtTick.HasValue ? Stopwatch.GetTimestamp() : 0;
+            var nativeMedia = error == null ? MediaSource.Capture(stagingPath) : null;
+            if (error == null && (stagedIdentity == null || nativeMedia!.Stamp.Identity != stagedIdentity))
+                throw new IOException("The reserved replay staging file changed.");
             if (requestedAtTick is long start)
             {
                 double nativeMs = Stopwatch.GetElapsedTime(nativeStarted, nativeFinished).TotalMilliseconds;
@@ -1732,7 +1912,8 @@ internal sealed partial class Recorder
                 SaveFailed?.Invoke(new(error, false));
                 return null;
             }
-            if (AppProfile.IsPersonal && (span.LastUs != toUs || span.FirstUs > fromUs))
+            if (AppProfile.IsPersonal && (span.LastUs != toUs || span.FirstUs > fromUs ||
+                span.FirstSource != position.Source || span.LastSource != position.Source))
                 throw new IOException("The exact requested replay interval has expired; no shortened replacement was published.");
             // The native save receipt already contains the encoded timing.
             // Do not launch FFprobe for every Personal MKV save during gameplay.
@@ -1749,10 +1930,47 @@ internal sealed partial class Recorder
             string stem = AppProfile.IsPersonal ? SaveStem(s.ClipFilenameTemplate, folder, requestedAt)
                 : $"{folder} {requestedAt:yyyy-MM-dd HH-mm-ss}";
             cancellationToken.ThrowIfCancellationRequested();
+            // Freeze publication authorization only after an exact native result and
+            // the original live grant are both verified, before potentially slow I/O.
+            bool CompletedStopAuthorized() => completedPublication?.CanPublishAfterStop(AppSettings.Current) == true &&
+                request.Admission.Topology == Volatile.Read(ref _displayTopologyRevision);
+            // The exact native interval is now muxed to its owned staging path.
+            // Free the replay slot before forced flush/catalog work; commit in order.
+            long stagedBytes = nativeMedia!.Stamp.Bytes;
+            long publicationQueued = Stopwatch.GetTimestamp();
+            Log.Structured(DiagnosticCategory.Capture, "save", new { stage = "snapshot-complete",
+                saveId = request.Admission.DiagnosticId, bytes = stagedBytes, firstUs = span.FirstUs, lastUs = span.LastUs,
+                request.SaveGateWaitMs, requestToSnapshotMs = requestedAtTick is long requestStart
+                    ? Stopwatch.GetElapsedTime(requestStart, nativeFinished).TotalMilliseconds : (double?)null });
+            Task turn = lease.BeginPublicationAsync(stagedBytes);
+            var pressure = _saveGate.Pressure;
+            Log.Structured(DiagnosticCategory.Capture, "save", new { stage = "publication-queued",
+                saveId = request.Admission.DiagnosticId, pressure.Pending, pressure.Bytes });
+            await turn.ConfigureAwait(false);
+            Log.Structured(DiagnosticCategory.Capture, "save", new { stage = "publication-start",
+                saveId = request.Admission.DiagnosticId, waitMs = Stopwatch.GetElapsedTime(publicationQueued).TotalMilliseconds });
+            cancellationToken.ThrowIfCancellationRequested();
+            long? clipBytes = null;
+            if (AppProfile.IsPersonal && s.ClipStorageLimitGB > 0)
+            {
+                var limit = new Library.ClipStorageLimit(s.ClipStorageLimitGB, s.ClipStorageWarningPercent);
+                clipBytes = limit.CheckSave(request.Admission.Root, [.. s.LibraryExclusions ?? []], stagedBytes,
+                    archive?.PendingBytes(request.Admission.Root) ?? 0, cancellationToken);
+            }
             bool MayPublish()
             {
-                bool authorized = !AppProfile.IsPersonal || SourceAuthorized(stagedComplete: true) &&
-                    span.FirstSource == position.Source && span.LastSource == position.Source;
+                // Both callers hold the publication gate. A process can exit
+                // between the exact native result and the next lifecycle poll.
+                // Retire that exact graph before consulting its stop disposition.
+                if (completedPublication != null && gameTriggered && AdmissionLive(request.Admission) &&
+                    _sessionCollectionOwner is { } owner && !GameDetector.IsCurrent(owner) &&
+                    GameProcessExited(owner))
+                {
+                    _ordinaryStopSession = sessionId;
+                    try { _lifecycle.InvalidateGraph(); }
+                    finally { _ordinaryStopSession = Guid.Empty; }
+                }
+                bool authorized = !AppProfile.IsPersonal || SourceAuthorized(stagedComplete: true) || CompletedStopAuthorized();
                 cancellationToken.ThrowIfCancellationRequested();
                 return authorized && (_ownedFixture is not { } scoped || scoped.SafeMediaPath(stagingPath));
             }
@@ -1762,7 +1980,12 @@ internal sealed partial class Recorder
                 ReplayMarkers.Time(span.FirstUs), ReplayMarkers.Time(span.LastUs), span.FirstSource, span.LastSource,
                 capturedAt, ReplayMarkers.Match(candidates, anchors, actual))
             {
+                FollowUp = request.Admission.Indexed && _ownedFixture == null
+                    ? new(request.Admission.DiagnosticId, request.Admission.Root,
+                        request.Admission.Combines ? request.Admission.Limit : 0, request.Admission.Desktop,
+                        span.FirstUs, ReplayPolicy.CurrentProcess) : null,
                 DesktopSource = desktopSource,
+                ClipBytesAfterSave = clipBytes,
                 GameWindowSource = gameWindowSource,
                 ObsGameWindowSource = obsGameWindowSource,
                 UtilityWindowSource = utilityWindowSource,
@@ -1774,6 +1997,75 @@ internal sealed partial class Recorder
                         ? (double)video.FpsNumerator / video.FpsDenominator : null)
                     : null,
             };
+            double collectionWaitMs = 0;
+            async Task<ClipDetails> BuildDetailsAsync()
+            {
+                var collectionId = collectionRoute.ExplicitFolder;
+                if (collectionRoute.RelatedTitleId != null)
+                {
+                    long lookupStarted = requestedAtTick.HasValue ? Stopwatch.GetTimestamp() : 0;
+                    collectionId = await _collectionLookup.ResolveAsync(token =>
+                        Library.RecordingCollections.ResolveCapturedRouteAsync(collectionRoute, token)).ConfigureAwait(false);
+                    if (requestedAtTick.HasValue) collectionWaitMs = Stopwatch.GetElapsedTime(lookupStarted).TotalMilliseconds;
+                }
+                return new ClipDetails(capture, folder)
+                {
+                    GameId = gameId,
+                    RecordedCollectionId = collectionId,
+                    RecordingSessionId = sessionId == Guid.Empty ? null : sessionId,
+                    RecordedDurationSeconds = actual?.TotalSeconds,
+                    InitialAudioMix = initialAudioMix,
+                    Bookmarks = receipt.Markers.Select(mark => new ClipBookmark(mark.Offset.TotalSeconds, mark.Marker.Label ?? "Marker")
+                    { SessionId = mark.Marker.SessionId }).ToArray(),
+                };
+            }
+
+            int displaySeconds = actual.HasValue ? (int)actual.Value.TotalSeconds : seconds;
+            if (store != null)
+            {
+                MediaSource? privateProof = null;
+                if (stagedProofPath != null && proofOwnership.Created && catalog?.IsPrivateProof(stagedProofPath) == true)
+                {
+                    using var owned = StandardReplayPublication.OpenOwnedProof(stagedProofPath, proofOwnership, requireComplete: true);
+                    if (owned != null && StandardReplayPublication.ProofShapeValid(owned, proofOwnership.Bytes))
+                        privateProof = new(stagedProofPath, Library.LibraryFiles.ReadStamp(owned));
+                }
+                var details = await BuildDetailsAsync().ConfigureAwait(false);
+                Task<MediaSource?>? placement = null;
+                var job = store.Stage(receipt, details, request.Admission.Root, dir, stem, privateProof, (id, install) =>
+                {
+                    lock (_gate)
+                    {
+                        if (!MayPublish()) throw new IOException("Recording permission changed before staging.");
+                        if (request.Admission.Combines && privateProof != null)
+                            placement = archive!.TrackPlacement(id, install);
+                        else install();
+                    }
+                }, archiveDirectory);
+                complete = true;
+                proofCleanupTransferred = privateProof != null;
+                receipt = job.Receipt with { ArchivePending = true, ArchiveJobId = job.Id };
+                var pending = new SavedClip(receipt.Path, folder, displaySeconds) { ArchivePending = true };
+                durable = (pending, receipt);
+                try { ReplayPublished?.Invoke(receipt); }
+                catch (Exception ex) { Log.Failure(DiagnosticCategory.Capture, "Staged replay notification failed", ex); }
+                archive!.Wake();
+                Log.Structured(DiagnosticCategory.Capture, "save", new { stage = "durable-ssd",
+                    saveId = request.Admission.DiagnosticId, job.Id, job.Original.Stamp.Bytes,
+                    elapsedMs = Stopwatch.GetElapsedTime(diagnosticStarted).TotalMilliseconds,
+                    requestToFeedbackMs = requestedAtTick is long feedbackStart
+                        ? Stopwatch.GetElapsedTime(feedbackStart).TotalMilliseconds : (double?)null });
+                lock (_gate)
+                {
+                    bool live = AdmissionLive(request.Admission) && SourceAuthorized(afterPublication: request.Admission.Combines)
+                        || CompletedStopAuthorized();
+                    _admission.Saved(request.Admission, live, placement == null ? null : job.Original, details, placement);
+                    admissionSettled = true;
+                    if (IsRunning && _replaySession == sessionId && CaptureEngine.GetReplayPosition() is { } active)
+                        _replayMarkers.AddSavedClip(position, active, sessionId, folder, mediaTitle);
+                }
+                return durable;
+            }
             string path;
             var publicationTiming = requestedAtTick.HasValue && AppProfile.IsPersonal ? new StandardReplayPublication.Timing() : null;
             if (AppProfile.IsPersonal)
@@ -1790,33 +2082,14 @@ internal sealed partial class Recorder
             // Standard publication returns after optional catalog work. Keep the
             // actual public rename distinct from completion of that work.
             long durableRenameAtTick = publicationTiming?.DurableRenameAtTick ?? publishedAtTick;
-            int displaySeconds = requestedSeconds.HasValue ? (int)(actual?.TotalSeconds ?? 0) : seconds;
             var clip = new SavedClip(path, folder, displaySeconds);
             durable = (clip, receipt);
             try { ReplayPublished?.Invoke(receipt); }
             catch (Exception ex) { Log.Failure(DiagnosticCategory.Capture, "Durable replay notification failed", ex); }
             long feedbackQueuedAtTick = requestedAtTick.HasValue ? Stopwatch.GetTimestamp() : 0;
-            double collectionWaitMs = 0;
             if (AppProfile.IsPersonal)
             {
-                var collectionId = collectionRoute.ExplicitFolder;
-                if (collectionRoute.RelatedTitleId != null)
-                {
-                    long lookupStarted = requestedAtTick.HasValue ? Stopwatch.GetTimestamp() : 0;
-                    collectionId = await _collectionLookup.ResolveAsync(token =>
-                        Library.RecordingCollections.ResolveCapturedRouteAsync(collectionRoute, token)).ConfigureAwait(false);
-                    if (requestedAtTick.HasValue) collectionWaitMs = Stopwatch.GetElapsedTime(lookupStarted).TotalMilliseconds;
-                }
-                var details = new ClipDetails(capture, folder)
-                {
-                    GameId = gameId,
-                    RecordedCollectionId = collectionId,
-                    RecordingSessionId = sessionId == Guid.Empty ? null : sessionId,
-                    RecordedDurationSeconds = actual?.TotalSeconds,
-                    InitialAudioMix = initialAudioMix,
-                    Bookmarks = receipt.Markers.Select(mark => new ClipBookmark(mark.Offset.TotalSeconds, mark.Marker.Label ?? "Marker")
-                    { SessionId = mark.Marker.SessionId }).ToArray(),
-                };
+                var details = await BuildDetailsAsync().ConfigureAwait(false);
                 // The media is durable now. Optional metadata/admission failures only keep it
                 // independent; they never turn this save into a reported failure.
                 MediaSource? admitted = null;
@@ -1824,6 +2097,12 @@ internal sealed partial class Recorder
                 if (WriteDetails(path, details) && VerifyAdmission(path, sessionId) is { } published)
                 {
                     receipt = receipt with { PublishedMedia = published, PublishedDetails = details };
+                    if (receipt.FollowUp != null)
+                    {
+                        try { ReplaySegmentCatalog.Current.Remember(receipt); }
+                        catch (Exception ex) when (ex is not OutOfMemoryException)
+                        { Log.Failure(DiagnosticCategory.Library, "Could not persist automatic replay work", ex); }
+                    }
                     if (admission is { Combines: true } boundary && boundary.Session == sessionId)
                         admitted = published;
                 }
@@ -1833,7 +2112,7 @@ internal sealed partial class Recorder
                 {
                     if (admission != null)
                     {
-                        bool live = AdmissionLive(admission) && SourceAuthorized(afterPublication: admission.Combines);
+                        bool live = AdmissionLive(admission) && SourceAuthorized(afterPublication: admission.Combines) || CompletedStopAuthorized();
                         _admission.Saved(admission, live, admitted, admitted == null ? null : details);
                         admissionSettled = true;
                     }
@@ -1874,7 +2153,7 @@ internal sealed partial class Recorder
         {
             if (durable is { } published)
             {
-                NotifyDurableWithoutMetadata(published);
+                if (!published.Receipt.ArchivePending) NotifySaved(published);
                 return published;
             }
             complete = false;
@@ -1887,7 +2166,7 @@ internal sealed partial class Recorder
             if (durable is { } published)
             {
                 Log.Failure(DiagnosticCategory.Library, "Replay saved, but metadata/admission did not complete", ex);
-                NotifyDurableWithoutMetadata(published);
+                if (!published.Receipt.ArchivePending) NotifySaved(published);
                 return published;
             }
             Log.Essential(DiagnosticCategory.Capture, "Saving a clip failed", ex);
@@ -1896,6 +2175,9 @@ internal sealed partial class Recorder
         }
         finally
         {
+            // Settle earlier publications before breaking their overlap chain.
+            // Idempotent when the snapshot already entered publication.
+            await lease.BeginPublicationAsync().ConfigureAwait(false);
             Log.Structured(DiagnosticCategory.Capture, "save", new { stage = "worker-finished", saveId = request.Admission.DiagnosticId,
                 session = request.SessionId, graph = generation,
                 outcome = complete ? "durable" : cancellationToken.IsCancellationRequested ? "cancelled" : "failed-or-refused",
@@ -1905,16 +2187,44 @@ internal sealed partial class Recorder
             {
                 try
                 {
-                    lock (_gate) _admission.Refused(admission, AdmissionLive(admission));
+                    lock (_gate) _admission.Refused(admission, AdmissionLive(admission) ||
+                        completedPublication?.CanPublishAfterStop(AppSettings.Current) == true);
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
                     Log.Failure(DiagnosticCategory.Library, "Automatic replay combination left clips separate", ex);
                 }
             }
+            if (completedPublication != null)
+            {
+                try
+                {
+                    lock (_gate)
+                    {
+                        _completedPublications.Remove(completedPublication.Boundary.DiagnosticId);
+                        _admission.SettlePending(completedPublication.Boundary);
+                    }
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    Log.Failure(DiagnosticCategory.Library, "Deferred replay admission could not settle", ex);
+                }
+            }
             if (!complete && staged != null)
             {
-                try { File.Delete(staged); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                try
+                {
+                    if (stagedIdentity != null && Library.LibraryFiles.InspectPath(staged, false) == Library.ClipAvailability.Available)
+                    {
+                        var current = MediaSource.Capture(staged);
+                        if (current.Stamp.Identity == stagedIdentity)
+                            Library.LibraryFiles.TryDeleteVerified(staged, current.Stamp, requireSingleLink: true);
+                    }
+                }
+                catch (Exception ex) when (Library.LibraryFiles.IsAccessError(ex) || ex is ExportException)
+                {
+                    Log.Essential(DiagnosticCategory.Capture, "Could not remove an unpublished replay", ex);
+                }
             }
             // Until publication takes over, remove only the exact proof native created.
             if (!proofCleanupTransferred && stagedProofPath != null && proofOwnership.Owned)
@@ -1930,7 +2240,7 @@ internal sealed partial class Recorder
         }
     }
 
-    private void NotifyDurableWithoutMetadata((SavedClip Clip, ReplaySaveReceipt Receipt) published)
+    private void NotifySaved((SavedClip Clip, ReplaySaveReceipt Receipt) published)
     {
         try { ClipSaved?.Invoke(published.Clip); }
         catch (Exception ex) { Log.Failure(DiagnosticCategory.Capture, "Clip saved notification failed", ex); }
@@ -1991,7 +2301,7 @@ internal sealed partial class Recorder
     private bool MayContinueAppliedObsFallback(AppSettings settings) =>
         _appliedObsFallback is not { } applied ||
         CaptureSourcePolicy.MayContinueAutomaticObsFallback(settings, _captureDisplayIdentity, applied,
-            CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable, Obs.ObsTrialSession.Requested);
+            CaptureSourcePolicy.GameWindowOptionsAvailable, Obs.ObsTrialSession.Requested);
 
     // Check the current game and physical display at save and publication, including between polls.
     private bool AppliedFallbackTargetCurrent()

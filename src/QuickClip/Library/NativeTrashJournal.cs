@@ -87,7 +87,9 @@ internal sealed partial class NativeTrashJournal(string directory,Func<string,st
             using var stream=new FileStream(handle,FileAccess.Read);
             if(stream.Length>1024*1024)return null;
             var r=JsonSerializer.Deserialize<Receipt>(stream);
-            return r?.Id==id&&Valid(r)?r:null;
+            if(r?.Id!=id||!Valid(r))return null;
+            // Optional metadata can contain explicit JSON nulls even in a valid receipt.
+            return r with{Details=r.Details.Normalize()};
         }
         catch(Exception ex)when(LibraryFiles.IsAccessError(ex)||ex is JsonException or ArgumentException or NotSupportedException)
         {return null;}
@@ -304,7 +306,7 @@ internal sealed partial class NativeTrashJournal(string directory,Func<string,st
             {
                 ExpiresAt=expiry,ExpiryDue=expiry is {} due&&due<=(now??DateTimeOffset.UtcNow),
                 CanPurge=purgeBlock==null,PurgeBlockReason=purgeBlock,
-                Game=r.Details.Game,Favorite=r.Details.IsFavorite,Tags=r.Details.Tags.ToArray(),DurationSeconds=r.Details.RecordedDurationSeconds,
+                Game=r.Details.Game,Favorite=r.Details.IsFavorite,Tags=r.Details.Tags,DurationSeconds=r.Details.RecordedDurationSeconds,
                 AccountingSource=eligible&&retained is {} verified?new MediaSource(r.Retained,verified):null,
                 CanPlay=eligible&&retained!=null&&!Marked(r,"purging")&&!Marked(r,"restoring")&&RetainedStorageValid(r)&&
                     (r.ReplayId==null?!SharedReplayManifest.IsManifest(r.Original):CanPreviewRetainedReplay(r.Id,allowed,token))

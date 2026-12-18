@@ -50,7 +50,7 @@ internal sealed partial class NativeSettingsView
         var actions = new WrapPanel();
         foreach (var button in new[] { test, finish, cancel }) actions.Children.Add(button);
         AutomationProperties.SetAutomationId(body, "SettingsMicrophoneCheck");
-        var heading = new DockPanel();
+        var heading = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
         var help = new NativeSettingsInfoButton("SettingsMicHelp", "About microphone testing",
             "Activity shows audio already received by the recorder. Testing explicitly opens only the chosen microphone, records up to five seconds and plays it on the Windows default output. Nothing is saved. Testing is available while no recording graph is active, even with Instant Replay armed. A new recording cancels the test.");
         DockPanel.SetDock(help, Dock.Right);

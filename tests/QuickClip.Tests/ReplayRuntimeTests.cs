@@ -283,22 +283,182 @@ public sealed class ReplayRuntimeTests
     {
         var gate = new ReplaySaveGate();
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        int accepted = 0, rejected = 0;
+        int accepted = 0;
+        var rejected = new List<ReplaySaveGate.Rejection>();
         var first = gate.RunRetainedAsync<int>(async () => { await release.Task; return 17; },
-            CancellationToken.None, () => accepted++, () => rejected++);
+            CancellationToken.None, () => accepted++, rejected.Add);
         int endpoint = 42;
         var retained = endpoint;
         var second = gate.RunRetainedAsync<int>(() => Task.FromResult<int?>(retained),
-            CancellationToken.None, () => accepted++, () => rejected++);
+            CancellationToken.None, () => accepted++, rejected.Add);
         endpoint = 99;
         Assert.Equal(2, accepted);
         Assert.Null(await gate.RunRetainedAsync<int>(() => throw new InvalidOperationException(),
-            CancellationToken.None, () => accepted++, () => rejected++));
-        Assert.Equal(1, rejected);
+            CancellationToken.None, () => accepted++, rejected.Add));
+        Assert.Equal(ReplaySaveGate.Rejection.Capacity, Assert.Single(rejected));
         release.SetResult();
         Assert.Equal(17, await first);
         Assert.Equal(42, await second);
         await gate.WhenIdleAsync();
+    }
+
+    [Fact]
+    public async Task Retained_gate_reports_retention_expiry_separately_from_capacity()
+    {
+        var gate = new ReplaySaveGate();
+        var release = new TaskCompletionSource<int?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = gate.RunRetainedAsync<int>(() => release.Task, default, () => { }, _ => { });
+        try
+        {
+            ReplaySaveGate.Rejection? rejection = null;
+            var second = gate.RunRetainedAsync<int>(() => throw new InvalidOperationException("Expired save executed"),
+                default, () => { }, reason => rejection = reason);
+            Assert.Null(await second.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(ReplaySaveGate.Rejection.RetentionExpired, rejection);
+        }
+        finally { release.TrySetResult(17); }
+        Assert.Equal(17, await first);
+        await gate.WhenIdleAsync();
+    }
+
+    [Fact]
+    public async Task Slow_publication_does_not_hold_snapshot_gate_and_commits_in_order()
+    {
+        var gate = new ReplaySaveGate();
+        var firstStaged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStaged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thirdStaged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var order = new System.Collections.Concurrent.ConcurrentQueue<int>();
+        Task<int?> Save(int id, TaskCompletionSource staged) => gate.RunRetainedAsync<int>(async lease =>
+        {
+            var publication = lease.BeginPublicationAsync(200L << 20);
+            staged.TrySetResult();
+            await publication;
+            if (id == 1) await release.Task;
+            order.Enqueue(id);
+            return id;
+        }, default, () => { }, reason => throw new InvalidOperationException(reason.ToString()));
+        var first = Save(1, firstStaged);
+        try
+        {
+            await firstStaged.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var second = Save(2, secondStaged);
+            await secondStaged.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var third = Save(3, thirdStaged);
+            await thirdStaged.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Empty(order);
+            Assert.False(second.IsCompleted);
+            Assert.False(third.IsCompleted);
+            Assert.False(gate.WhenIdleAsync().IsCompleted);
+            Assert.False(gate.TryWithRemuxIdleVersion(_ => true));
+            release.TrySetResult();
+            Assert.Equal(new int?[] { 1, 2, 3 }, await Task.WhenAll(first, second, third).WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(new[] { 1, 2, 3 }, order.ToArray());
+            await gate.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(gate.TryWithRemuxIdleVersion(_ => true));
+        }
+        finally { release.TrySetResult(); }
+    }
+
+    [Fact]
+    public async Task Duplicate_release_and_dispose_charge_and_release_one_lease()
+    {
+        var gate = new ReplaySaveGate();
+        for (int attempt = 0; attempt < 32; attempt++)
+        {
+            Assert.Equal(1, await gate.RunRetainedAsync<int>(async lease =>
+            {
+                await Task.WhenAll(Task.Run(() => lease.BeginPublicationAsync(2L << 20)),
+                    Task.Run(async () => await lease.DisposeAsync()), Task.Run(async () => await lease.DisposeAsync()));
+                return 1;
+            }, default, () => { }, _ => throw new InvalidOperationException()));
+            Assert.Equal((0, 0L), gate.Pressure);
+        }
+        await gate.CloseIntake().WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public async Task Staged_byte_pressure_is_distinct_and_releases_when_publication_settles()
+    {
+        var gate = new ReplaySaveGate(maxStagedBytes: 2L << 20);
+        var staged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = gate.RunRetainedAsync<int>(async lease =>
+        {
+            await lease.BeginPublicationAsync(2L << 20);
+            staged.TrySetResult();
+            await release.Task;
+            return 1;
+        }, default, () => { }, _ => throw new InvalidOperationException());
+        try
+        {
+            await staged.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            ReplaySaveGate.Rejection? reason = null;
+            Assert.Null(await gate.RunRetainedAsync<int>(_ => throw new InvalidOperationException("Pressure admitted"),
+                default, () => { }, value => reason = value));
+            Assert.Equal(ReplaySaveGate.Rejection.StagingPressure, reason);
+        }
+        finally { release.TrySetResult(); }
+        Assert.Equal(1, await first.WaitAsync(TimeSpan.FromSeconds(5)));
+        await gate.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(2, await gate.RunRetainedAsync<int>(() => Task.FromResult<int?>(2),
+            default, () => { }, _ => throw new InvalidOperationException()));
+    }
+
+    [Fact]
+    public async Task Quit_closes_intake_while_publication_and_idle_wait_for_the_last_lease()
+    {
+        var gate = new ReplaySaveGate(maxOutstanding: 1);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var save = gate.RunRetainedAsync<int>(async lease =>
+        {
+            await lease.BeginPublicationAsync(1);
+            started.SetResult();
+            await release.Task;
+            await lease.DisposeAsync();
+            return 1;
+        }, default, () => { }, _ => Assert.Fail());
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            Assert.Null(await gate.RunRetainedAsync<int>(() => throw new InvalidOperationException(),
+                default, () => Assert.Fail(), reason => Assert.Equal(ReplaySaveGate.Rejection.StagingPressure, reason)));
+            await gate.CloseIntake().WaitAsync(TimeSpan.FromSeconds(1));
+            Assert.False(gate.WhenIdleAsync().IsCompleted);
+            Assert.Null(await gate.RunRetainedAsync<int>(() => throw new InvalidOperationException(),
+                default, () => Assert.Fail(), reason => Assert.Equal(ReplaySaveGate.Rejection.ShuttingDown, reason)));
+        }
+        finally { release.SetResult(); }
+        Assert.Equal(1, await save);
+        await gate.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal((0, 0L), gate.Pressure);
+    }
+
+    [Fact]
+    public async Task Failed_publication_does_not_strand_later_snapshot()
+    {
+        var gate = new ReplaySaveGate();
+        var staged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fail = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = gate.RunRetainedAsync<int>(async lease =>
+        {
+            await lease.BeginPublicationAsync(1024);
+            staged.TrySetResult();
+            await fail.Task;
+            throw new IOException("injected publication failure");
+        }, default, () => { }, _ => throw new InvalidOperationException());
+        await staged.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var second = gate.RunRetainedAsync<int>(async lease =>
+        {
+            await lease.BeginPublicationAsync(1024);
+            return 2;
+        }, default, () => { }, _ => throw new InvalidOperationException());
+        fail.TrySetResult();
+        await Assert.ThrowsAsync<IOException>(() => first);
+        Assert.Equal(2, await second.WaitAsync(TimeSpan.FromSeconds(5)));
+        await gate.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
     }
 
     private const long Second = 1_000_000;

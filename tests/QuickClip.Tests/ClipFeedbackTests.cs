@@ -76,8 +76,8 @@ public sealed class ClipFeedbackTests
         Assert.Equal((true, true), AppHost.RetainFeedbackOverlays(settings, ClipEvent.Saved, false));
         settings.ClipEvents = new(Saved: false);
         Assert.Equal((false, true), AppHost.RetainFeedbackOverlays(settings, ClipEvent.Saved, false));
-        Assert.True(ClipFeedback.From(settings, ClipEvent.SaveAccepted, "").Sound);
-        Assert.False(ClipFeedback.From(settings, ClipEvent.Saved, "").Sound);
+        Assert.False(ClipFeedback.From(settings, ClipEvent.SaveAccepted, "").Sound);
+        Assert.True(ClipFeedback.From(settings, ClipEvent.Saved, "").Sound);
         Assert.Equal((true, true), AppHost.RetainFeedbackOverlays(settings, ClipEvent.GameStarted, false));
         settings.ClipNotificationsEnabled = false;
         Assert.Equal((false, false), AppHost.RetainFeedbackOverlays(settings, ClipEvent.Saved, false));
@@ -97,8 +97,8 @@ public sealed class ClipFeedbackTests
         var feedback = ClipFeedback.From(settings, true, "Fixture");
         Assert.Equal(!AppProfile.IsPersonal, feedback.Windows);
         Assert.False(feedback.Overlay);
-        Assert.Equal(!AppProfile.IsPersonal,feedback.Sound);
-        Assert.Equal(AppProfile.IsPersonal,ClipFeedback.From(settings,ClipEvent.SaveAccepted,"").Sound);
+        Assert.True(feedback.Sound);
+        Assert.False(ClipFeedback.From(settings,ClipEvent.SaveAccepted,"").Sound);
     }
 
     [Fact]
@@ -408,9 +408,9 @@ public sealed class ClipFeedbackTests
     public void Failure_never_plays_the_saved_sound(bool success, bool configured, bool sound)
     {
         var feedback = ClipFeedback.From(new AppSettings { ClipSound = configured, ClipWindowsNotification = false }, success, "Fixture");
-        Assert.Equal(!AppProfile.IsPersonal && sound, feedback.Sound);
+        Assert.Equal(sound, feedback.Sound);
         Assert.False(feedback.Windows);
-        Assert.Equal(success ? "Clip saved" : "Clip not saved", feedback.Title);
+        Assert.Equal(success ? "Clip Saved" : "Clip not saved", feedback.Title);
     }
 
     [Fact]
@@ -420,11 +420,13 @@ public sealed class ClipFeedbackTests
             ClipOverlay = new() { Enabled = true, ImageOnly = true, ImagePath = "test.gif" } };
         var accepted = ClipFeedback.From(settings, ClipEvent.SaveAccepted, "Request accepted");
         Assert.Equal("Saving clip", accepted.Title);
-        Assert.Equal(AppProfile.IsPersonal, accepted.Sound);
-        Assert.Equal(AppProfile.IsPersonal, accepted.ImageOverlay != null);
+        Assert.False(accepted.Success);
+        Assert.False(accepted.Sound);
+        Assert.False(accepted.Windows);
+        Assert.Null(accepted.ImageOverlay);
         var durable=ClipFeedback.From(settings,ClipEvent.Saved,"Saved");
-        Assert.Equal(!AppProfile.IsPersonal,durable.Sound);
-        Assert.Null(durable.ImageOverlay);
+        Assert.True(durable.Sound);
+        Assert.Equal(AppProfile.IsPersonal, durable.ImageOverlay != null);
         Assert.False(ClipFeedback.From(settings,ClipEvent.Failed,"Failed").Sound);
         Assert.NotNull(accepted.BannerOverlay);
         settings.ClipOverlay = settings.ClipOverlay with { HideSavedBannerFromCapture = true };
@@ -471,7 +473,7 @@ public sealed class ClipFeedbackTests
         var celebration = settings.ClipOverlay.ImageForEvent(ClipEvent.Saved);
         Assert.Equal(banners, banner != null);
         Assert.Equal(image, celebration != null);
-        var feedback = ClipFeedback.From(settings, ClipEvent.SaveAccepted, "accepted");
+        var feedback = ClipFeedback.From(settings, ClipEvent.Saved, "saved");
         Assert.Equal(AppProfile.IsPersonal && expected, feedback.Overlay);
         Assert.Equal(AppProfile.IsPersonal && banners, feedback.BannerOverlay != null);
         Assert.Equal(AppProfile.IsPersonal && image, feedback.ImageOverlay != null);
@@ -534,13 +536,13 @@ public sealed class ClipFeedbackTests
                     Style = OverlayStyle.Detailed, ImageAppearance = new() },
             }.ToJson());
             var saved = ClipFeedback.From(settings, ClipEvent.Saved, "Fixture");
-            Assert.Equal(!AppProfile.IsPersonal && sound, saved.Sound);
+            Assert.Equal(sound, saved.Sound);
             var accepted=ClipFeedback.From(settings,ClipEvent.SaveAccepted,"Accepted");
-            Assert.Equal(AppProfile.IsPersonal && sound,accepted.Sound);
+            Assert.False(accepted.Sound);
             Assert.Equal(!AppProfile.IsPersonal || master && text, saved.Windows);
             Assert.Equal(AppProfile.IsPersonal && master && text, saved.BannerOverlay != null);
-            Assert.Null(saved.ImageOverlay);
-            Assert.Equal(AppProfile.IsPersonal && master && image, accepted.ImageOverlay != null);
+            Assert.Equal(AppProfile.IsPersonal && master && image, saved.ImageOverlay != null);
+            Assert.Null(accepted.ImageOverlay);
             Assert.Equal(saved.BannerOverlay != null || saved.ImageOverlay != null, saved.Overlay);
             var started = ClipFeedback.From(settings, ClipEvent.GameStarted, "Fixture");
             Assert.False(started.Sound);

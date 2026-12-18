@@ -294,7 +294,7 @@ internal sealed partial class NativeSettingsView
         var area = RecordingPresets.Area(width, height, settings.RecordAspect ?? "");
         var (outputWidth, outputHeight) = RecordingPresets.OutputSize(area.Width, area.Height, settings.RecordResolution);
         return (area, outputWidth, outputHeight,
-            RecordingPresets.VideoKbps(settings.RecordQuality, outputWidth, outputHeight, settings.RecordFps, "h264"));
+            RecordingPresets.VideoKbps(settings.RecordQuality, outputWidth, outputHeight, settings.RecordFps, QuickClip.Media.VideoEncoders.Find(settings.RecordEncoder)?.Family ?? "h264"));
     }
 
     internal static string LengthEstimate(AppSettings settings, int seconds)
@@ -305,7 +305,7 @@ internal sealed partial class NativeSettingsView
         int tracks = Math.Clamp(RecordingPresets.AudioTrackCount(settings), 0, 17);
         string? family = QuickClip.Media.VideoEncoders.Find(settings.RecordEncoder)?.Family;
         string codec = family ?? "h264";
-        int kbps = RecordingPresets.VideoKbps(settings.RecordQuality, output.Width, output.Height, settings.RecordFps, codec);
+        int kbps = output.Kbps;
         long bytes = RecordingPresets.EstimateRamBytes(kbps, tracks, seconds);
         return $"Estimate: about {Fmt.Size(bytes)} encoded replay RAM for a 1920 x 1080 reference source, {output.Width} x {output.Height} output, {settings.RecordFps} fps, {codec.ToUpperInvariant()} {(family == null ? "reference codec" : "saved encoder")}, {tracks} planned audio track(s). Actual usage varies.";
     }
@@ -657,9 +657,15 @@ internal sealed class NativeRecordingAreaSample : NativeSettingsSample
             Area.Width / (double)display.Width, Area.Height / (double)display.Height));
         bool whole = Area.Width == display.Width && Area.Height == display.Height;
         areaLabel.Text = $"{Area.Width} × {Area.Height}";
+        // Engine::OpenEncoder requests a target and 1.5 times that rate for peaks.
+        string codec = QuickClip.Media.VideoEncoders.Find(settings.RecordEncoder)?.Family switch
+        {
+            "hevc" => "HEVC", "av1" => "AV1", "h264" => "H.264", _ => "H.264 reference"
+        };
+        double target = reference.Kbps / 1000d;
         Caption = (whole ? "Records the whole example display" : $"Records the centred {settings.RecordAspect} area") +
             $" and saves {Output.Width} × {Output.Height} at {settings.RecordFps} fps. " +
-            $"Estimate: about {reference.Kbps / 1000.0:0.#} Mbps with H.264.";
+            $"{codec} estimate: {target:0.#}–{target * 1.5:0.#} Mbps (target to peak). Fast motion can use more bits. Actual rates vary by scene and encoder.";
     }
 }
 

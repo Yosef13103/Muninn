@@ -104,7 +104,7 @@ public sealed class NativeGalleryOutputFirstPassTests
             foreach(var pair in new[]{(a,"red"),(b,"blue")})
                 await MediaFixture.Run(["-f","lavfi","-i",$"color=c={pair.Item2}:s=160x90:r=10","-t","1","-an","-c:v","libx264","-threads","1",pair.Item1]);
             ClipDetailsStore.Write(a,new ClipDetails(DateTimeOffset.UtcNow,"Fixture","Red"));
-            ClipDetailsStore.Write(b,new ClipDetails(DateTimeOffset.UtcNow,"Fixture","Blue"));
+            ClipDetailsStore.Write(b,new ClipDetails(DateTimeOffset.UtcNow.AddDays(-2),"Fixture","Blue"));
             var originals=new[]{a,b}.ToDictionary(p=>p,p=>(MediaSource.Capture(p),SHA256.HashData(File.ReadAllBytes(p))));
             settings.ClipsFolder=root;settings.AdditionalClipSources=[];settings.LibraryExclusions=[];settings.EnableLibraryIndex=true;
             await NativeOverlayTests.Sta(async()=>{
@@ -120,6 +120,15 @@ public sealed class NativeGalleryOutputFirstPassTests
                     await Invoke("RefreshAsync",true,false,false);
                     var session=Get<NativeLibrarySession>("session");
                     var clips=Get<ClipDto[]>("clips");Assert.Equal(2,clips.Length);
+                    using(var reopened=new NativeLibrarySession())
+                    {
+                        var cached=await reopened.ReadStartupGalleryAsync(CancellationToken.None);
+                        Assert.Equal(clips.Select(c=>c.IndexId),cached.Items.Select(c=>c.IndexId));
+                        Assert.Equal(new[]{0,1},cached.Dates.Select(d=>d.Start));
+                        Assert.True(cached.Dates[0].Day>cached.Dates[1].Day);
+                        Assert.All(cached.Items,c=>Assert.False(c.IsMatroska));
+                    }
+                    Assert.Equal(Visibility.Visible,((Slider)window.FindName("GalleryDates")).Visibility);
                     var red=clips.Single(c=>c.Title=="Red");var blue=clips.Single(c=>c.Title=="Blue");
                     Get<HashSet<string>>("selection").UnionWith(clips.Select(c=>c.Id));
                     typeof(NativeWindow).GetMethod("BuildSelection",flags)!.Invoke(window,null);Layout();

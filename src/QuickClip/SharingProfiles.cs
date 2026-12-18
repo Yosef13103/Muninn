@@ -7,8 +7,10 @@ namespace QuickClip;
 
 internal sealed record SharingProfile(Guid Id, string Name, double LimitMB, ShareDestination Destination = ShareDestination.Local)
 {
+    [JsonIgnore] internal string? PostText { get; init; }
     [JsonIgnore] internal ShareFraming Framing {get;init;}
-    public override string ToString() => $"{Name} · {LimitMB:0.######} MB{(Destination==ShareDestination.Local?"":" - "+ShareDestinations.Label(Destination))}";
+    [JsonIgnore] public string Description => $"{ShareDestinations.Label(Destination)} · {ShareDestinations.Limit(this):0.######} MB";
+    public override string ToString() => $"{Name} · {Description}";
 }
 
 internal static class SharingProfiles

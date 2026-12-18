@@ -14,6 +14,14 @@ public partial class NativeWindow
         if(activityPopup?.IsOpen==true)activityPanel?.Refresh();
     }
 
+    private void ShowNavigationToast(string text)
+    {
+        Notify(text);
+        ToastText.Text=text;
+        Toast.Visibility=Visibility.Visible;
+        toastTimer.Start();
+    }
+
     private void HideToast()
     {
         toastTimer.Stop();Toast.Visibility=Visibility.Collapsed;

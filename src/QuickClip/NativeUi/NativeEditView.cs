@@ -839,7 +839,7 @@ internal sealed class NativeEditView : IDisposable
         var dock=new DockPanel();card.Child=dock;
         var strip=new Border{Padding=new Thickness(5),BorderThickness=new Thickness(0,0,0,1)};strip.SetResourceReference(Border.BorderBrushProperty,"Line");DockPanel.SetDock(strip,Dock.Top);
         // .insp-tabs button{flex:1}: equal shares, but never narrower than the tab's own content.
-        var tabGrid=new Grid();strip.Child=tabGrid;var tabList=new List<RadioButton>();
+        var tabGrid=new Grid();strip.Child=tabGrid;var tabList=new List<(RadioButton Tab,TextBlock Label)>();
         var panels=new (string Name,string Icon,Func<FrameworkElement> Body)[]{("Clip","info",ClipTab),("Part","split",PartTab),("Audio","wave",AudioTab),("Crop","crop",CropTab),("Export","export",ExportTab)};
         foreach(var (name,icon,build) in panels)
         {
@@ -848,11 +848,28 @@ internal sealed class NativeEditView : IDisposable
             var tab=new RadioButton{GroupName="InspectorTabs"+GetHashCode(),Content=Row(Ink(new VIcon(icon,14)),label),ToolTip=name};tab.SetResourceReference(FrameworkElement.StyleProperty,"MuninnInspectorTab");
             AutomationProperties.SetAutomationId(tab,"InspectorTab"+name);AutomationProperties.SetName(tab,name+" inspector");
             tab.Checked+=(_,_)=>tabBody.Content=body;
-            tabs[name]=tab;tabGrid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});Grid.SetColumn(tab,tabList.Count);tabGrid.Children.Add(tab);tabList.Add(tab);
-            tierRules.Add(t=>label.Visibility=t==EditorTier.Wide?Visibility.Visible:Visibility.Collapsed);
+            tabs[name]=tab;tabGrid.ColumnDefinitions.Add(new ColumnDefinition());Grid.SetColumn(tab,tabList.Count);tabGrid.Children.Add(tab);tabList.Add((tab,label));
         }
-        void FitTabs(){for(int i=0;i<tabList.Count;i++){tabList[i].Measure(new Size(double.PositiveInfinity,28));tabGrid.ColumnDefinitions[i].MinWidth=tabList[i].DesiredSize.Width;}}
+        void FitTabs()
+        {
+            // A wide window can still have a narrow inspector after dragging its divider.
+            double available=strip.ActualWidth-strip.Padding.Left-strip.Padding.Right;
+            double required=0;
+            foreach(var (tab,label) in tabList)
+            {
+                label.Visibility=tier==EditorTier.Wide?Visibility.Visible:Visibility.Collapsed;
+                tab.Measure(new Size(double.PositiveInfinity,28));
+                required+=Math.Ceiling(tab.DesiredSize.Width);
+            }
+            bool showLabels=tier==EditorTier.Wide&&required<=available;
+            foreach(var (tab,label) in tabList)
+            {
+                if(!showLabels)label.Visibility=Visibility.Collapsed;
+                tabGrid.ColumnDefinitions[Grid.GetColumn(tab)].MinWidth=showLabels?Math.Ceiling(tab.DesiredSize.Width):0;
+            }
+        }
         tierRules.Add(_=>FitTabs());tabGrid.Loaded+=(_,_)=>FitTabs();
+        strip.SizeChanged+=(_,e)=>{if(e.WidthChanged)FitTabs();};
         dock.Children.Add(strip);
         var scroll=new ScrollViewer{Content=tabBody,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false,Padding=new Thickness(14,12,14,16)};
         dock.Children.Add(scroll);
@@ -1307,6 +1324,7 @@ internal sealed class NativeEditView : IDisposable
         if(from.Count==0)return;FlushGesture();if(from.Count==0)return;
         var next=from.Pop();to.Push(selection);restoring=true;try{Commit(next);}finally{restoring=false;}HistoryChanged?.Invoke();
     }
+    internal void ApplyCropPlan(EditSelection planned)=>Commit(planned);
     internal bool SetCrop(EditCrop? crop)
     {
         if(crop!=null&&!NativeCropMath.Valid(crop,source.Width,source.Height))return false;

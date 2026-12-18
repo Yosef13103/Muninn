@@ -77,10 +77,24 @@ public partial class NativeWindow
         bool showHeader=target=="Recently Deleted";
         GalleryHeader.Visibility=showHeader?Visibility.Visible:Visibility.Collapsed;
         Grid.SetRow(OtherWorkspace,showHeader?1:0);Grid.SetRowSpan(OtherWorkspace,showHeader?1:2);
-        GalleryList.ItemsSource=null;GalleryList.Visibility=Visibility.Collapsed;
+        GalleryList.Visibility=Visibility.Collapsed;
         SelectionBar.Visibility=Visibility.Collapsed;OtherWorkspace.Visibility=Visibility.Visible;
         Heading.Children.Clear();GalleryActions.Children.Clear();Append(Heading,T(target,16,"Fg1",true));
-        if(target=="Settings")
+        if(target=="Editor")
+        {
+            var content=new StackPanel
+            {
+                HorizontalAlignment=HorizontalAlignment.Center,
+                VerticalAlignment=VerticalAlignment.Center
+            };
+            content.Children.Add(T("Open a clip to edit",20,"Fg1",true));
+            var open=Btn("Open file",async()=>await OpenFileAsync(),"folder","StandardButton",32,"OpenStandaloneFile");
+            open.HorizontalAlignment=HorizontalAlignment.Center;
+            open.Margin=new Thickness(0,12,0,0);
+            content.Children.Add(open);
+            OtherWorkspace.Content=content;
+        }
+        else if(target=="Settings")
         {
             if (LiveRecorderAllowed && setupGuide == null)
             {

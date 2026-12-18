@@ -5,7 +5,7 @@ using QuickClip.Discovery;
 
 namespace QuickClip;
 
-internal enum ReplayOverlapMode { Separate, ExtendPrevious, CombineAfterRecording }
+internal enum ReplayOverlapMode { Separate = 0, CombineAfterRecording = 2 }
 
 /// <summary>User preferences persisted in the active application profile.</summary>
 internal sealed class AppSettings
@@ -60,12 +60,27 @@ internal sealed class AppSettings
         set => _nativeDefaultExportAction = value == ReplaceOriginalExport ? ReplaceOriginalExport : NewClipExport;
     }
     public bool GalleryEditorAutoplay { get; set; } = AppProfile.IsPersonal;
+    // Playback-only: enlarge the picture by removing verified baked-in bars when that fills the viewport better. Never alters media, edits or export.
+    public bool AutoFitPlayback { get; set; }
+    // With auto-fit: keep overlay pixels found in verified bars (HUD, chat overlay, logo, burned-in text) visible by cropping around
+    // them or not at all. Off (default): sparse localized overlays in otherwise verified bars do not prevent or undo the crop.
+    public bool AutoFitPreserveOverlays { get; set; }
     public string? LastFolder { get; set; }
     public string? SoundFolder { get; set; }                     // where the editor last added a sound from
 
     // Recording (instant replay)
     private volatile bool _recordingEnabled = !AppProfile.IsPersonal;
     private int _recordingDisableRevision;
+    private long _publicationRevision;
+    internal long PublicationRevision => Interlocked.Read(ref _publicationRevision);
+
+    // A temporary revocation or destination change also invalidates in-flight saves.
+    private void SetPublicationPolicy<T>(ref T target, T value)
+    {
+        if (EqualityComparer<T>.Default.Equals(target, value)) return;
+        Interlocked.Increment(ref _publicationRevision);
+        target = value;
+    }
 
     public bool RecordingEnabled
     {
@@ -111,12 +126,12 @@ internal sealed class AppSettings
     public int RecordResolution { get; set; }                   // short side; 0 = native
     public RecordingQuality RecordQuality { get; set; } = RecordingQuality.High;
     public string RecordEncoder { get; set; } = "";             // empty = newest GPU codec available
-    public CaptureEngine.MonitorBackend CaptureBackend { get; set; }
-    public AutomaticGameCaptureSource AutomaticGameCaptureSource { get; set; }
+    public CaptureEngine.MonitorBackend CaptureBackend { get; set => SetPublicationPolicy(ref field, value); }
+    public AutomaticGameCaptureSource AutomaticGameCaptureSource { get; set => SetPublicationPolicy(ref field, value); }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [JsonConverter(typeof(AutomaticObsFallbackConverter))]
-    public AutomaticObsFallback? AutomaticObsFallback { get; set; }
-    public string? Windows10GameDisplayIdentity { get; set; }
+    public AutomaticObsFallback? AutomaticObsFallback { get; set => SetPublicationPolicy(ref field, value); }
+    public string? Windows10GameDisplayIdentity { get; set => SetPublicationPolicy(ref field, value); }
     public CaptureEngine.NvencSpeed NvencPreset { get; set; } = AppProfile.IsPersonal
         ? CaptureEngine.NvencSpeed.FastestP2 : CaptureEngine.NvencSpeed.BalancedP4;
     public bool RecordingDiagnostics { get; set; }
@@ -214,9 +229,9 @@ internal sealed class AppSettings
     // Preserve the original physical-display grant without broadening it on upgrade.
     // New Personal profiles require explicit per-display consent. Existing serialized
     // defaults and legacy whitelists retain their previous permission decisions.
-    public bool AllowRecordingDisplaysByDefault { get; set; } = false;
-    public string[] AllowedRecordingDisplays { get; set; } = [];
-    public string[] ExcludedGameDisplays { get; set; } = [];
+    public bool AllowRecordingDisplaysByDefault { get; set => SetPublicationPolicy(ref field, value); } = false;
+    public string[] AllowedRecordingDisplays { get; set => SetPublicationPolicy(ref field, value); } = [];
+    public string[] ExcludedGameDisplays { get; set => SetPublicationPolicy(ref field, value); } = [];
     public bool SplitChatAudio { get; set; } = true;
     public bool SplitMusicAudio { get; set; } = true;
     public bool RecordMic { get; set; } = !AppProfile.IsPersonal;
@@ -278,8 +293,10 @@ internal sealed class AppSettings
     [JsonConverter(typeof(SharingProfiles.IdConverter))]
     public string? DefaultShareProfile { get; set; }
     public int MediaJobConcurrency { get; set; } = 1;
+    public int ClipStorageLimitGB { get; set; }
+    public int ClipStorageWarningPercent { get; set; } = 10;
     public bool ShareMotionBlur { get; set; } = true;             // sharing a 120 fps clip blends it into 60 fps motion blur
-    public string ClipsFolder { get; set; } = AppProfile.ClipsDirectory;
+    public string ClipsFolder { get; set => SetPublicationPolicy(ref field, value); } = AppProfile.ClipsDirectory;
     public int ReplayCombinationLimitSeconds { get; set; } = Recording.ReplayOverlap.DefaultLimitSeconds;
     public string[] AdditionalClipSources { get; set; } = [];
     public string ClipFilenameTemplate { get; set; } = Gallery.ClipNaming.DefaultTemplate;
@@ -370,6 +387,8 @@ internal sealed class AppSettings
         settings.Camera = (settings.Camera ?? new()).Normalized();
         settings.ClipOverlay = (settings.ClipOverlay ?? new()).Migrate();
         settings.ClipEvents ??= new();
+        if (settings.ClipStorageWarningPercent is not (5 or 10 or 15 or 20 or 25)) settings.ClipStorageWarningPercent = 10;
+        if (settings.ClipStorageLimitGB < 0) settings.ClipStorageLimitGB = 0;
         settings.ClipSoundVolume = Math.Clamp(settings.ClipSoundVolume, 0, 100);
         if (AppProfile.IsPersonal)
         {
@@ -456,13 +475,14 @@ internal sealed class AppSettings
             if (reader.TokenType == JsonTokenType.String)
             {
                 string? name = reader.GetString();
+                if (string.Equals(name, "ExtendPrevious", StringComparison.OrdinalIgnoreCase))
+                    return ReplayOverlapMode.CombineAfterRecording;
                 if (Enum.TryParse(name, ignoreCase: true, out ReplayOverlapMode mode) &&
                     string.Equals(name, Enum.GetName(mode), StringComparison.OrdinalIgnoreCase))
                     return mode;
             }
-            if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int number) &&
-                Enum.IsDefined((ReplayOverlapMode)number))
-                return (ReplayOverlapMode)number;
+            if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int number))
+                return number is 1 or 2 ? ReplayOverlapMode.CombineAfterRecording : ReplayOverlapMode.Separate;
 
             // An unrecognized policy must not opt in or discard the rest of the profile.
             reader.Skip();

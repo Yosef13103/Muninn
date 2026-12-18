@@ -25,9 +25,9 @@ internal static class GameCaptureRouting
     internal static bool MayWiden(AutomaticGameCaptureSource source, AutomaticObsFallback? fallback) =>
         source == AutomaticGameCaptureSource.Automatic && (fallback is null or AutomaticObsFallback.WholeDisplay);
 
-    /// <summary>Ordered candidate routes. Automatic prefers the proven same-window WGC route because OBS hook content
-    /// health cannot yet be verified in production (frozen and legitimately static content are indistinguishable without
-    /// an independent probe). A saved "no fallback" keeps its OBS-only meaning; an invalid saved value plans nothing.
+    /// <summary>Automatic tries OBS first. Only a permitted same-window probe can distinguish frozen hook
+    /// content from a static scene. Windows 10 excludes WGC from Automatic, including those probes.
+    /// A saved "no fallback" keeps its OBS-only meaning; an invalid saved value plans nothing.
     /// Explicit OBS ignores the saved Automatic fallback and attempts OBS alone.</summary>
     internal static CaptureEngine.MonitorBackend[] Plan(AutomaticGameCaptureSource source, AutomaticObsFallback? fallback, bool windowAvailable)
     {
@@ -41,8 +41,8 @@ internal static class GameCaptureRouting
             return R();
         if (fallback == AutomaticObsFallback.None) return R(obs);
         bool widen = MayWiden(source, fallback);
-        return windowAvailable ? widen ? R(window, obs, display) : R(window, obs)
-            : widen ? R(obs, display) : R(obs);
+        if (!windowAvailable) return widen ? R(obs, display) : R(obs);
+        return widen ? R(obs, window, display) : R(obs, window);
     }
 
     internal static string? NoticeText(CaptureFallbackNotice notice, CaptureEngine.MonitorBackend preferred, CaptureEngine.MonitorBackend? adopted) =>
@@ -128,6 +128,8 @@ internal sealed class GameCaptureSessions(
             a.Step != CaptureAttemptStep.Adopted).Error;
         if (outcome.Status == CaptureAttemptStatus.Adopted)
         {
+            if (outcome.Active == CaptureEngine.MonitorBackend.ObsGame)
+                Log.Event(DiagnosticCategory.Capture, "OBS game capture adopted");
             Graph++;
             _lossSince = -1;
             var notice = _noticeShown ? CaptureFallbackNotice.None : outcome.Notice;
@@ -176,7 +178,8 @@ internal sealed class GameCaptureSessions(
             return route;
         }
         // Never retire the last permitted method; recording continues and the HUD keeps showing missing frames.
-        if (!_attempt.Plan.Any(r => r != route && _attempt.FailureOf(r) is null && !_retired.Contains(r))) return null;
+        if (!_attempt.Plan.Any(r => r != route && _attempt.FailureOf(r) is null && !_retired.Contains(r) && _authorized(r)))
+            return null;
         var outcome = _attempt.Retire(route, CaptureDeliveryVerdict.SustainedDeliveryFailure);
         _lossSince = -1;
         if (outcome.Status is not (CaptureAttemptStatus.Retired or CaptureAttemptStatus.ReleaseUnconfirmed)) return null;
@@ -221,7 +224,7 @@ internal sealed class GameCaptureSessions(
                 var outcome = attempt.Retire(route, CaptureDeliveryVerdict.ConfirmedStaleContent);
                 if (outcome.Status is not (CaptureAttemptStatus.Retired or CaptureAttemptStatus.ReleaseUnconfirmed)) return null;
                 _retired.Add(route);
-                _noticeShown = true; // The caller states the specific reason.
+                // The caller states the specific reason. A later switch to an entire display still needs a notice.
                 return route;
             }
             _contentProbeAfterMs = nowMs + _contentBackoffMs;

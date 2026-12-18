@@ -460,7 +460,7 @@ public partial class SettingsView : UserControl
                 : needsDisplayChoice ? "Your saved game-window mode is unavailable on this Windows version. Choose Automatic to use its configured fallback."
                 : settings.AutomaticGameCaptureSource switch
                 {
-                    AutomaticGameCaptureSource.Automatic => CaptureSourcePolicy.AutomaticSourceNote(gameWgcAvailable),
+                    AutomaticGameCaptureSource.Automatic => CaptureSourcePolicy.AutomaticSourceNote(CaptureSourcePolicy.GameWindowOptionsAvailable),
                     AutomaticGameCaptureSource.ObsGameHook => "Uses bundled OBS Game Capture only. The game's display must be individually allowed.",
                     AutomaticGameCaptureSource.DisplayDuplication => "Uses Desktop Duplication on the game's individually allowed display, including other visible content.",
                     AutomaticGameCaptureSource.GameWindowOnly => "Windows Graphics Capture records the game window on an allowed display and shows the Windows capture border. Capture stops if the window is covered, minimized, hidden, or unavailable.",

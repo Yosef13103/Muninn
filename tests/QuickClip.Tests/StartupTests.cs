@@ -8,6 +8,30 @@ public sealed class StartupTests
     [Fact]
     public void Startup_entry_is_quoted_and_uses_only_the_personal_value()
     {
+        const string installed = @"C:\Applications\QuickClip Personal\QuickClip.exe";
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["QuickClip"] = "upstream",
+            ["OtherApp"] = "other"
+        };
+        void Set(string path, bool enabled) => Startup.SetPersonalEntry(path, enabled,
+            (name, value) => values[name] = value, name => values.Remove(name));
+
+        Set(installed, true);
+        Assert.Throws<InvalidOperationException>(() => Set("QuickClip.exe", true));
+        Assert.Equal($"\"{installed}\" --windows-startup", values["Muninn"]);
+        Assert.Equal(3, values.Count);
+
+        Set(installed, false);
+        Assert.False(values.ContainsKey("Muninn"));
+        Assert.Equal(2, values.Count);
+        Assert.Equal("upstream", values["QuickClip"]);
+        Assert.Equal("other", values["OtherApp"]);
+    }
+
+    [OptInFact("QUICKCLIP_TEST_STARTUP_REGISTRY")]
+    public void Startup_registry_adapter_round_trips_a_disposable_key()
+    {
         // Use a disposable registry key outside the actual Windows Run and install locations.
         string path = @"Software\QuickClip.Tests." + Guid.NewGuid().ToString("N");
         try

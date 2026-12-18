@@ -134,19 +134,26 @@ internal static partial class Program
         Need(invalid,"Duplicate selection accepted");
         var group=(await workflow.FindAsync(ids,default)).Single();
         Need(group.Clips.Select(c=>c.Media.Path).SequenceEqual(originals),"Positive proof group order");
-        bool limit=false;try{await workflow.CombineAsync(group,29,default);}catch(ArgumentOutOfRangeException){limit=true;}
+        var jobs=new MediaJobs(new MediaOwnership(),()=>1);
+        bool limit=false;try{await workflow.CombineAsync(group,29,jobs,default);}catch(ArgumentOutOfRangeException){limit=true;}
         Need(limit,"Invalid union limit accepted");
         bool busy=false;using(MediaOwnership.Current.TryReserveVisibility([MediaSource.Capture(originals[0])])){
-            try{await workflow.CombineAsync(group,60,default);}catch(LibraryConflictException){busy=true;}
+            var rejected=await workflow.CombineAsync(group,60,jobs,default);
+            busy=rejected.Job.State==MediaJobState.Failed&&rejected.ResultId==null&&
+                rejected.Job.Message=="Close the selected clips and let any media jobs finish before combining.";
         }
         Need(busy,"Busy union accepted");
-        Guid combined=await workflow.CombineAsync(group,60,default);
+        var firstResult=await workflow.CombineAsync(group,60,jobs,default);
+        Need(firstResult.Job.State==MediaJobState.Completed,"Combine job failed");
+        Guid combined=firstResult.ResultId??throw new InvalidOperationException("Missing combined ID");
         var row=(await index.ReadGalleryAsync(rootId,null)).Single(x=>x.Details.IndexId==combined);
         Need(row.IsCombined&&File.Exists(row.Path),"Combined row missing");
         string retained=Path.Combine(dir,"combined-proof.mp4");File.Copy(row.Path,retained,false);
         Need(Hash(retained)==Hash(row.Path),"Combined evidence bytes changed");
         var otherGroup=(await workflow.FindAsync(await CardIds(other),default)).Single();
-        var otherId=await workflow.CombineAsync(otherGroup,60,default);
+        var otherResult=await workflow.CombineAsync(otherGroup,60,jobs,default);
+        Need(otherResult.Job.State==MediaJobState.Completed,"Second combine job failed");
+        var otherId=otherResult.ResultId??throw new InvalidOperationException("Missing second combined ID");
         var otherRow=(await index.ReadGalleryAsync(rootId,null)).Single(x=>x.Details.IndexId==otherId);
         var second=Capture(otherRow.Path);
         var nativeId=(await CardIds([row.Path])).Single();
@@ -154,7 +161,20 @@ internal static partial class Program
         var remaining=await index.ReadGalleryAsync(rootId,null);
         Need(remaining.Any(x=>x.Details.IndexId==otherId&&x.IsCombined)&&!remaining.Any(x=>x.Details.IndexId==combined),"Targeted Undo affected wrong result");
         Need(originals.All(p=>remaining.Any(x=>x.Path==p&&x.Details.IndexId==originalIds[p])),"Original indexed IDs not restored");
-        foreach(var i in items)Unchanged(i);Unchanged(second);
-        Persist(Path.Combine(dir,"result.json"),new{phase="overlap",passed=true,pid=Environment.ProcessId,root,database=db,master,masterHash=Hash(master),originals=items,originalIds,combined,combinedPath=row.Path,retained,retainedHash=Hash(retained),otherId,second,firstUs=group.FirstUs,lastUs=group.LastUs,invalid,busy,limit});
+        // Undo restores the selected group. The other active union still owns its originals.
+        var storage=await index.ReplayStorageDirectoryAsync(otherId,default);
+        var retainedItems=Directory.GetFiles(storage,"*.mkv").Select(Capture).ToArray();
+        Need(retainedItems.Length==other.Length,"Retained member count differs");
+        foreach(var item in items)
+        {
+            if(originals.Contains(item.Path))Unchanged(item);
+            else
+            {
+                Need(!File.Exists(item.Path),"Active member left visible");
+                Need(retainedItems.Count(i=>i.Stamp==item.Stamp&&i.Hash==item.Hash)==1,"Retained original changed");
+            }
+        }
+        Unchanged(second);
+        Persist(Path.Combine(dir,"result.json"),new{phase="overlap",passed=true,pid=Environment.ProcessId,root,database=db,master,masterHash=Hash(master),originals=items,retainedItems,originalIds,combined,combinedPath=row.Path,retained,retainedHash=Hash(retained),otherId,second,firstUs=group.FirstUs,lastUs=group.LastUs,invalid,busy,limit});
     }
 }

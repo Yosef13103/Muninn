@@ -65,6 +65,21 @@ internal static class MultiRangeExportGraph
     public static bool JoinsRanges(ExportRequest r) =>
         r.Ranges != null && ResolveOrSelf(r).Ranges is { Count: > 1 };
 
+    // Shared by automatic crop previews and the final ordered export.
+    internal static string PartFilters(VideoStreamInfo video, EditCrop? crop, (int W, int H) canvas)
+    {
+        string filters = crop is { } c ? $",crop={c.W}:{c.H}:{c.X}:{c.Y}" : "";
+        int w = crop?.W ?? video.Width, h = crop?.H ?? video.Height;
+        double scale = Math.Min(canvas.W / (double)w, canvas.H / (double)h);
+        int fw = Math.Clamp((int)Math.Floor(w * scale + 1e-6) / 2 * 2, 2, canvas.W);
+        int fh = Math.Clamp((int)Math.Floor(h * scale + 1e-6) / 2 * 2, 2, canvas.H);
+        if (fw != w || fh != h) filters += $",scale={fw}:{fh}:flags=lanczos";
+        // Align chroma to even offsets; the difference is at most one pixel.
+        if (fw != canvas.W || fh != canvas.H)
+            filters += $",pad={canvas.W}:{canvas.H}:{(canvas.W-fw)/4*2}:{(canvas.H-fh)/4*2}:black";
+        return filters + ",setsar=1";
+    }
+
     /// <summary>
     /// Adds the trim/concat stage for a resolved multi-range request. The input is opened at
     /// <see cref="ExportRequest.Start"/> for the full outer span, so range times are relative to it.
@@ -91,18 +106,7 @@ internal static class MultiRangeExportGraph
             {
                 string filters="";
                 if(r.OrderedPartCrops is {} crops&&r.PartCanvas is {} canvas)
-                {
-                    if(crops[k] is {} c)filters+=$",crop={c.W}:{c.H}:{c.X}:{c.Y}";
-                    int w=crops[k]?.W??video.Width,h=crops[k]?.H??video.Height;
-                    double scale=Math.Min(canvas.W/(double)w,canvas.H/(double)h);
-                    int fw=Math.Clamp((int)Math.Floor(w*scale+1e-6)/2*2,2,canvas.W);
-                    int fh=Math.Clamp((int)Math.Floor(h*scale+1e-6)/2*2,2,canvas.H);
-                    if(fw!=w||fh!=h)filters+=$",scale={fw}:{fh}:flags=lanczos";
-                    // Align chroma to even offsets; the difference is at most one pixel.
-                    if(fw!=canvas.W||fh!=canvas.H)
-                        filters+=$",pad={canvas.W}:{canvas.H}:{(canvas.W-fw)/4*2}:{(canvas.H-fh)/4*2}:black";
-                    filters+=",setsar=1";
-                }
+                    filters = PartFilters(video, crops[k], canvas);
                 graph.Add($"[mv{k}]trim={Bounds(ranges[k])},setpts=PTS-STARTPTS{filters}[mvs{k}]");
             }
         }

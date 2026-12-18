@@ -458,6 +458,17 @@ public sealed class NativeOverlapReviewTests
             Assert.Equal(2, All(root, "OverlapSeparate").Length);
             Assert.All(All(root, "OverlapSeparate"), row => Assert.Contains("not combined", AutomationProperties.GetName(row)));
             var apply = Find<Button>(root, "ConfirmOverlap");
+            var outputName = Find<TextBox>(root, "OverlapOutputName");
+            Assert.Equal("third__Combined", outputName.Text);
+            outputName.Text = @"..\escape";
+            Assert.False(apply.IsEnabled);
+            outputName.Text = "Final play";
+            Assert.True(apply.IsEnabled);
+            SelectRendered(distantGroup);
+            Assert.NotEqual("Final play", outputName.Text);
+            SelectRendered(mainGroup);
+            Assert.Equal("Final play", outputName.Text);
+            Arrange(root, 1440, 900);
             Assert.Equal("Combine 3 clips", AutomationProperties.GetName(apply));
             Assert.Contains("Recorded packet proofs", Text(root, "OverlapProof"));
             Assert.Contains("frees no space", AutomationProperties.GetName(Find<Border>(root, "OverlapRetention")));
@@ -582,6 +593,8 @@ public sealed class NativeOverlapReviewTests
             await window.RefreshOverlapContextAsync();
             Assert.Equal(5, Clips().Length);
             var combined = Assert.Single(Clips(), c => c.Combined);
+            Assert.Equal("Final play", combined.Title);
+            Assert.True(File.Exists(Path.Combine(directory, "Final play.mp4")));
 
             var notice = Assert.Single(Rows(), r => r.Kind == "overlap-combined");
             Assert.StartsWith("Clips combined. 3 saves from Fixture became 1 clip", notice.Label);
@@ -758,6 +771,10 @@ public sealed class NativeOverlapReviewTests
             var blockedClip = ((ClipDto[])Field(window, "clips")!).Single(clip => clip.IndexId == blockedIndexId);
             Set(window, "selectMode", true);
             var selected = (HashSet<string>)Field(window, "selection")!;
+            selected.Clear();
+            selected.Add(((ClipDto[])Field(window, "clips")!).Single(clip => clip.IndexId == id).Id);
+            Call(window, "UpdateGallerySelection");
+            Assert.False(remux.IsEnabled);
             selected.Clear(); selected.Add(blockedClip.Id);
             Call(window, "UpdateGallerySelection");
             Click((Panel)window.FindName("GalleryActions"), "RemuxClips");

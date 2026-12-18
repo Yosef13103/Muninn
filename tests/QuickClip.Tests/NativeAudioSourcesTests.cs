@@ -86,7 +86,7 @@ public sealed class NativeAudioSourcesTests
             var panel = view.CreateAudioRoutingPanel(settings,
                 () => { enumerations++; return enumFails ? Task.FromException<IReadOnlyList<AudioEndpoint>>(new IOException("fixture enumeration failure"))
                     : Task.FromResult<IReadOnlyList<AudioEndpoint>>(devices); },
-                (baseline, candidate, confirmedGeneration) => Task.FromResult(!AudioRoutingPreferences.Read(settings).Equivalent(baseline)
+                (baseline, candidate) => Task.FromResult(!AudioRoutingPreferences.Read(settings).Equivalent(baseline)
                     ? AudioRoutingApplyResult.StaleDraft
                     : Recorder.ApplyAudioRouting(settings, candidate,
                         next => { saves++; return settings.TrySave(audioRouting: next); }, false, false,
@@ -207,23 +207,18 @@ public sealed class NativeAudioSourcesTests
             Assert.True(AppSettings.SaveDisabled);
             var settings = new AppSettings { UseAudioEndpoints = false, RecordMic = false, MicDeviceIds = [""] };
             var view = View();
-            bool companion = true, oldAvailable = true;
+            bool oldAvailable = true;
             int restarts = 0, saves = 0;
-            var panel = view.CreateAudioRoutingPanel(settings, null, (baseline, candidate, confirmedGeneration) =>
+            var panel = view.CreateAudioRoutingPanel(settings, null, (baseline, candidate) =>
                 Task.FromResult(!AudioRoutingPreferences.Read(settings).Equivalent(baseline) ? AudioRoutingApplyResult.StaleDraft
                     : Recorder.ApplyAudioRouting(settings, candidate, next =>
-                    { saves++; return settings.TrySave(audioRouting: next); }, true, companion,
+                    { saves++; return settings.TrySave(audioRouting: next); }, true, false,
                         () => { restarts++; return !settings.UseAudioEndpoints && oldAvailable; },
-                        () => throw new InvalidOperationException("restore should save"), confirmedGeneration: 1, activeGeneration: 1)));
+                        () => throw new InvalidOperationException("restore should save"))));
             Assert.False(Find<Button>(panel, "AudioRefreshDevices").IsEnabled);
             Click(panel, "AudioRefreshDevices");
             Mode(panel, true);
             Assert.Contains("video only", Summary(panel));
-            Click(panel, "AudioApplyRouting");
-            Assert.Contains("Stop the active Discord", Status(panel));
-            Assert.Equal(0, saves);
-            Assert.Equal(0, restarts);
-            companion = false;
             Click(panel, "AudioApplyRouting");
             Assert.Contains("Previous audio routing restored", Status(panel));
             Assert.Equal(2, saves);
@@ -251,8 +246,7 @@ public sealed class NativeAudioSourcesTests
     {
         internal int Saves, Restarts;
         internal bool Active, Companion, SaveFails, RestartFails;
-        internal long Generation = 1;
-        internal Task<AudioRoutingApplyResult> Apply(AudioRoutingPreferences baseline, AudioRoutingPreferences candidate, long? confirmedGeneration) =>
+        internal Task<AudioRoutingApplyResult> Apply(AudioRoutingPreferences baseline, AudioRoutingPreferences candidate) =>
             Task.FromResult(!AudioRoutingPreferences.Read(settings).Equivalent(baseline) ? AudioRoutingApplyResult.StaleDraft
                 : Recorder.ApplyAudioRouting(settings, candidate, next =>
                 {
@@ -260,7 +254,7 @@ public sealed class NativeAudioSourcesTests
                     Saves++;
                     return settings.TrySave(audioRouting: next);
                 }, Active, Companion, () => { Restarts++; return !RestartFails || Restarts % 2 == 0; },
-                    () => throw new InvalidOperationException("must not stop"), confirmedGeneration, Generation));
+                    () => throw new InvalidOperationException("must not stop")));
     }
 
     private static string[] Offered(DependencyObject root, string picker) =>
@@ -466,7 +460,7 @@ public sealed class NativeAudioSourcesTests
             var route = new DirectRoute(settings);
             var panel = View().CreateAudioRoutingPanel(settings, () => Task.FromResult<IReadOnlyList<AudioEndpoint>>(
                 [.. Devices(), new(EndpointFlow.Playback, "render-b", "Repeated id", false), new(EndpointFlow.Playback, " ", "No id", false)]),
-                route.Apply, direct: true, captureGeneration: () => route.Active ? route.Generation : null);
+                route.Apply, direct: true);
             Assert.Equal(0, route.Saves);
             Assert.False(DecisionShown(panel));
             Assert.Empty(Offered(panel, "AudioEndpointPicker"));
@@ -526,8 +520,27 @@ public sealed class NativeAudioSourcesTests
         });
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Active_routing_edit_automatically_restarts_once_without_a_reset_prompt(bool discord)
+    {
+        await Sta(() =>
+        {
+            var settings = new AppSettings { UseAudioEndpoints = true,
+                EndpointTracks = [new(EndpointFlow.Playback, "render-a", "Speakers")] };
+            var route = new DirectRoute(settings) { Active = true, Companion = discord };
+            var panel = View().CreateAudioRoutingPanel(settings, null, route.Apply, direct: true);
+            Find<ToggleButton>(panel, "AudioTrackEnabled:0").IsChecked = false;
+            Assert.Equal((1, 1), (route.Saves, route.Restarts));
+            Assert.False(DecisionShown(panel));
+            Assert.False(settings.EndpointTracks[0].Enabled);
+            Assert.Contains(discord ? "authorization" : "restarted", Status(panel));
+        });
+    }
+
     [Fact]
-    public async Task Direct_change_never_restarts_active_replay_without_apply_and_failures_roll_back()
+    public async Task Direct_mix_preserves_replay_and_failed_graph_changes_roll_back()
     {
         await Sta(() =>
         {
@@ -535,7 +548,7 @@ public sealed class NativeAudioSourcesTests
             var settings = new AppSettings { UseAudioEndpoints = true,
                 EndpointTracks = [new(EndpointFlow.Playback, "render-a", "Speakers")] };
             var route = new DirectRoute(settings) { Active = true };
-            var panel = View().CreateAudioRoutingPanel(settings, null, route.Apply, direct: true, captureGeneration: () => route.Active ? route.Generation : null);
+            var panel = View().CreateAudioRoutingPanel(settings, null, route.Apply, direct: true);
 
             // Mix defaults leave the running graph alone.
             Find<Slider>(panel, "AudioTrackMix:0").Value = 65;
@@ -543,31 +556,9 @@ public sealed class NativeAudioSourcesTests
             Assert.Equal((1, 0), (route.Saves, route.Restarts));
             Assert.Contains("without restarting", Status(panel));
 
-            // A graph change waits, and taking it back needs no decision.
-            Find<ToggleButton>(panel, "AudioTrackEnabled:0").IsChecked = false;
-            Assert.Contains("This will reset the current recording buffer", Status(panel));
-            Assert.True(DecisionShown(panel));
-            Assert.True(settings.EndpointTracks[0].Enabled);
-            Find<ToggleButton>(panel, "AudioTrackEnabled:0").IsChecked = true;
-            Assert.False(DecisionShown(panel));
-            Assert.DoesNotContain("Not saved yet", Status(panel));
-            Find<ToggleButton>(panel, "AudioTrackEnabled:0").IsChecked = false;
-            Click(panel, "AudioDiscardRouting");
-            Assert.True(Find<ToggleButton>(panel, "AudioTrackEnabled:0").IsChecked);
-            Assert.Equal((1, 0), (route.Saves, route.Restarts));
-
-            // Discord capture refuses the graph change and keeps the selection.
-            Find<ToggleButton>(panel, "AudioTrackEnabled:0").IsChecked = false;
-            route.Companion = true;
-            Click(panel, "AudioApplyRouting");
-            Assert.Contains("Stop the active Discord", Status(panel));
-            Assert.True(DecisionShown(panel));
-            Assert.Equal((1, 0), (route.Saves, route.Restarts));
-
-            // A deliberate apply that cannot restart restores the saved route and its control.
-            route.Companion = false;
+            // A failed automatic restart restores both the preferences and the control.
             route.RestartFails = true;
-            Click(panel, "AudioApplyRouting");
+            Find<ToggleButton>(panel, "AudioTrackEnabled:0").IsChecked = false;
             Assert.Contains("Previous audio routing restored", Status(panel));
             Assert.True(settings.EndpointTracks[0].Enabled);
             Assert.True(Find<ToggleButton>(panel, "AudioTrackEnabled:0").IsChecked);
@@ -575,7 +566,6 @@ public sealed class NativeAudioSourcesTests
 
             route.RestartFails = false;
             Find<ToggleButton>(panel, "AudioTrackEnabled:0").IsChecked = false;
-            Click(panel, "AudioApplyRouting");
             Assert.False(settings.EndpointTracks[0].Enabled);
             Assert.Equal(3, route.Restarts);
 
@@ -603,30 +593,20 @@ public sealed class NativeAudioSourcesTests
     }
 
     [Fact]
-    public async Task Direct_idle_to_active_race_and_stale_restart_confirmation_keep_draft_without_saving()
+    public async Task Direct_idle_to_active_race_uses_current_graph_and_restarts_once()
     {
         await Sta(() =>
         {
             var settings = new AppSettings { UseAudioEndpoints = true,
                 EndpointTracks = [new(EndpointFlow.Playback, "render-a", "Speakers")] };
             var route = new DirectRoute(settings);
-            var panel = View().CreateAudioRoutingPanel(settings, null, (baseline, candidate, consent) =>
+            var panel = View().CreateAudioRoutingPanel(settings, null, (baseline, candidate) =>
             {
                 // Recorder begins after the UI observed an idle graph.
                 route.Active = true;
-                return route.Apply(baseline, candidate, consent);
-            }, direct: true, captureGeneration: () => route.Active ? route.Generation : null);
+                return route.Apply(baseline, candidate);
+            }, direct: true);
             Find<ToggleButton>(panel, "AudioTrackEnabled:0").IsChecked = false;
-            Assert.Equal((0, 0), (route.Saves, route.Restarts));
-            Assert.True(settings.EndpointTracks[0].Enabled);
-            Assert.False(Find<ToggleButton>(panel, "AudioTrackEnabled:0").IsChecked);
-            Assert.True(DecisionShown(panel));
-            route.Generation++;
-            Click(panel, "AudioApplyRouting");
-            Assert.Equal((0, 0), (route.Saves, route.Restarts));
-            Assert.True(DecisionShown(panel));
-            Assert.Contains("This will reset the current recording buffer", Status(panel));
-            Click(panel, "AudioApplyRouting");
             Assert.Equal((1, 1), (route.Saves, route.Restarts));
             Assert.False(settings.EndpointTracks[0].Enabled);
             Assert.False(DecisionShown(panel));
@@ -642,7 +622,7 @@ public sealed class NativeAudioSourcesTests
             var calls = new List<AudioRoutingPreferences>();
             // Continuations run inline on this thread; no dispatcher is needed to observe ordering.
             var first = new TaskCompletionSource<AudioRoutingApplyResult>();
-            var panel = View().CreateAudioRoutingPanel(settings, null, (baseline, candidate, confirmedGeneration) =>
+            var panel = View().CreateAudioRoutingPanel(settings, null, (baseline, candidate) =>
             {
                 Assert.True(AudioRoutingPreferences.Read(settings).Equivalent(baseline));
                 calls.Add(candidate.Copy());
@@ -674,7 +654,7 @@ public sealed class NativeAudioSourcesTests
             int enumerations = 0;
             var panel = View().CreateAudioRoutingPanel(settings,
                 () => { enumerations++; return Task.FromResult<IReadOnlyList<AudioEndpoint>>([]); },
-                (_, _, _) => throw new InvalidOperationException("Listing must not save"), direct: true);
+                (_, _) => throw new InvalidOperationException("Listing must not save"), direct: true);
             var page = new Grid();
             page.Children.Add(panel);
             panel.Visibility = Visibility.Collapsed;

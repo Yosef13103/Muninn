@@ -83,14 +83,11 @@ internal sealed class JobStorageBannerDelivery
         current=null;elapsed=0;wasVisible=false;
     }
     internal JobStorageNotice? Update(IReadOnlyList<MediaJobView> jobs, IReadOnlyList<ShellEvent> history,
-        ClipEventOptions options,bool enabled,bool visible,long now,JobStorageNotice? storage=null,ReplaySaveActivity? save=null)
+        ClipEventOptions options,bool enabled,bool visible,long now,JobStorageNotice? storage=null)
     {
         var notices=history.Where(e=>e.Source==ShellEventSource.Job&&e.Banner.HasValue).Reverse().Select(e=>JobStorageNotice.FromEvent(e,jobs))
             .Concat(jobs.Where(j=>j.Active).Select(JobStorageNotice.Active)).ToList();
         if(storage!=null)notices.Add(storage);
-        if(save?.Stage==ReplaySaveStage.Saving)
-            notices.Add(new("save:"+save.Sequence,BannerKind.JobProgress,"Saving clip",
-                $"Requested {save.RequestedSeconds} seconds. Waiting for the recorder.",ShellActivityTarget.Recording,Working:true));
         seen.RemoveWhere(key=>!notices.Any(n=>n.Key==key)&&!history.Any(e=>"event:"+e.Id==key));
         foreach(var n in notices)if(!enabled||!n.Enabled(options))seen.Add(n.Key);
         var eligible=notices.Where(n=>!seen.Contains(n.Key)).ToArray();
@@ -132,6 +129,8 @@ internal sealed class JobStorageBannerCard : System.Windows.Controls.Border
             percent=new TextBlock{FontSize=11,Margin=new Thickness(0,5,0,3)};
             percent.SetResourceReference(TextBlock.ForegroundProperty,"Fg2");
             progress=new System.Windows.Controls.ProgressBar{Height=4,Maximum=1};
+            AutomationProperties.SetAutomationId(progress,"JobStorageProgress:"+notice.Key);
+            AutomationProperties.SetName(progress,notice.Title+" progress");
             NativeWindow.StyleJobProgress(progress);
             banner.AddContent(percent);banner.AddContent(progress);
             UpdateProgress(notice);

@@ -95,6 +95,5 @@ export function swatch(name: string): string {
 
 export const OVERLAP_LABELS: Record<OverlapMode, string> = {
   Separate: 'Keep separate',
-  ExtendPrevious: 'Extend previous',
-  CombineAfterRecording: 'Combine after recording',
+  CombineAfterRecording: 'After session',
 };

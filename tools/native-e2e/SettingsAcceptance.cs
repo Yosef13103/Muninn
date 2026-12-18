@@ -20,7 +20,7 @@ internal static class SettingsAcceptance
         ("appearance",["Denselayout"])
     ];
     private static readonly (string Category,string[] Controls)[] Choices=[
-        ("recording",["Overlapmode:Separate","Overlapmode:ExtendPrevious","Overlapmode:CombineAfterRecording"]),
+        ("recording",["Overlapmode:Separate","Overlapmode:CombineAfterRecording"]),
         ("quality",["Framerate:30","Framerate:60","Framerate:90","Framerate:120","Framerate:144","Framerate:165","Framerate:240"]),
         ("general",["Openmode:Watch","Openmode:Quick Edit","Openmode:Advanced"]),
         ("general",["Whenyouclosethewindow:True","Whenyouclosethewindow:False"]),
@@ -96,15 +96,18 @@ internal static class SettingsAcceptance
         using var disk = JsonDocument.Parse(File.ReadAllText(settings));
 
         // Mirrors CaptureSourcePolicy.SupportsExplicitGameWindow: explicit game-window WGC
-        // from Windows 10 22H2. A missing choice resolves to Automatic (window, then display).
-        bool windowWgc = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19045);
+        // from Windows 10 22H2. A missing choice resolves to Automatic (window, then display
+        // on Windows 11).
+        // Automatic has a stricter policy than explicit selection. Windows 10
+        // skips WGC and can only fall back to an individually allowed display.
+        bool windowWgc = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
         (string Name, bool Enabled)[] choices =
         [
             ("Automatic (recommended)", false),
             ("Unrecognized choice (stay off)", false),
             ("Stay off", true),
             (windowWgc ? "Game-window WGC" : "Game-window WGC (unavailable)", windowWgc),
-            ("Window, then allowed display", true)
+            (windowWgc ? "Window, then allowed display" : "Allowed display (DXGI)", true)
         ];
         int savedIndex = 0;
         if (disk.RootElement.TryGetProperty(id, out var saved))
@@ -143,7 +146,7 @@ internal static class SettingsAcceptance
             Check.That(item != null && item.Properties.ProcessId.Value == pid,
                 "Automatic fallback choice missing or PID mismatch: " + expected.Name);
             var actual = (Name: item!.Properties.Name.Value, Enabled: item.Properties.IsEnabled.Value);
-            Check.That(actual == expected, "Unexpected Automatic fallback choice or enabled state: " + expected.Name);
+            Check.That(actual == expected, $"Automatic fallback expected {expected}, found {actual}");
             observed.Add(actual);
             previous = item;
         }
@@ -222,7 +225,10 @@ internal static class SettingsAcceptance
         }
         foreach(var (category,controls) in Choices)
         {
-            Open(p,category);string before=controls.Single(id=>Selected(p,id));
+            Open(p,category);
+            if(category=="recording")
+                Check.That(p.Find("Overlapmode:ExtendPrevious")==null,"Retired live combine choice is still present");
+            string before=controls.Single(id=>Selected(p,id));
             foreach(var id in controls)
             {
                 p.SelectEvenIfScrolled(id);Check.Wait(()=>Selected(p,id),id+" selected");

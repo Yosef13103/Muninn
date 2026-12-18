@@ -3,6 +3,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Controls.Primitives;
+using QuickClip.Library;
 using QuickClip.Media;
 using QuickClip.Recording;
 
@@ -20,6 +21,9 @@ internal sealed class NativeActivityPanel : Border
     private readonly Dictionary<string,(JobStorageNotice Notice,JobStorageBannerCard Card)> active = [];
     private readonly HashSet<string> dismissedActive = [];
     private readonly Func<JobStorageNotice,string,string?>? jobAction;
+    private readonly Func<ArchiveRetryState>? archiveState;
+    private readonly Func<ArchiveRetryOutcome>? archiveRetry;
+    private ArchiveRetryState renderedRetry;
     private MediaJobView[] jobs = [];
     private readonly ToggleButton pin;
     internal bool IsPinned => pin.IsChecked == true;
@@ -33,9 +37,11 @@ internal sealed class NativeActivityPanel : Border
     internal Button DismissMatching => dismiss;
 
     internal NativeActivityPanel(ShellActivityHistory history, Action<ShellActivityTarget> navigate,
-        Action close, Action changed, Func<JobStorageNotice,string,string?>? jobAction=null)
+        Action close, Action changed, Func<JobStorageNotice,string,string?>? jobAction=null,
+        Func<ArchiveRetryState>? archiveState=null, Func<ArchiveRetryOutcome>? archiveRetry=null)
     {
         this.history=history;this.navigate=navigate;this.close=close;this.changed=changed;this.jobAction=jobAction;
+        this.archiveState=archiveState;this.archiveRetry=archiveRetry;
         Width=340;MaxWidth=340;Padding=new Thickness(11);CornerRadius=new CornerRadius(14);
         BorderThickness=new Thickness(1);
         SetResourceReference(BackgroundProperty,"Raised");SetResourceReference(BorderBrushProperty,"Line");
@@ -107,10 +113,12 @@ internal sealed class NativeActivityPanel : Border
     {
         jobs=current;Refresh();
     }
+    private (bool Enabled, QuickClip.Shell.ClipEventOptions Events)? renderedOptions;
     private void RefreshActive()
     {
         var notices=jobs.Where(j=>j.Active).Select(JobStorageNotice.Active).ToList();
         if(history.ActiveStorage is {} storage)notices.Add(storage);
+        notices.RemoveAll(n => !AppSettings.Current.ClipNotificationsEnabled || !n.Enabled(AppSettings.Current.ClipEvents));
         dismissedActive.RemoveWhere(key=>!notices.Any(n=>n.Key==key));
         var shown=notices.Where(n=>!dismissedActive.Contains(n.Key)&&
             (Filter==ShellEventFilter.All || (Filter==ShellEventFilter.Jobs&&n.Target==ShellActivityTarget.Jobs) ||
@@ -150,8 +158,11 @@ internal sealed class NativeActivityPanel : Border
         dismiss.Content=Filter==ShellEventFilter.All?"Dismiss all":"Dismiss all matching";
         AutomationProperties.SetName(dismiss,(string)dismiss.Content);
         dismiss.IsEnabled=shown.Length>0;
-        if(rendered!=null&&renderedFilter==Filter&&rendered.SequenceEqual(shown))return;
-        rendered=shown;renderedFilter=Filter;
+        var retry=archiveState?.Invoke()??ArchiveRetryState.None;
+        var options = (AppSettings.Current.ClipNotificationsEnabled, AppSettings.Current.ClipEvents);
+        if(renderedOptions == options && rendered!=null&&renderedFilter==Filter&&renderedRetry==retry&&rendered.SequenceEqual(shown))return;
+        renderedOptions = options;
+        rendered=shown;renderedFilter=Filter;renderedRetry=retry;
         feed.Children.Clear();
         if(shown.Length==0)
         {
@@ -163,9 +174,9 @@ internal sealed class NativeActivityPanel : Border
     }
     private FrameworkElement Row(ShellEvent entry)
     {
-        if(entry.Banner.HasValue)
+        if (entry.Banner.HasValue && AppSettings.Current.ClipNotificationsEnabled &&
+            JobStorageNotice.FromEvent(entry,jobs) is { } notice && notice.Enabled(AppSettings.Current.ClipEvents))
         {
-            var notice=JobStorageNotice.FromEvent(entry,jobs);
             var card=new JobStorageBannerCard(notice,key=>
             {
                 if(key=="dismiss"){history.Dismiss(entry.Id);Refresh();changed();return null;}
@@ -186,6 +197,17 @@ internal sealed class NativeActivityPanel : Border
         var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
         if(entry.Target!=ShellActivityTarget.None)
             actions.Children.Add(ActionButton(entry.Target==ShellActivityTarget.Storage?"Storage settings":entry.Target==ShellActivityTarget.Jobs?"Open Jobs":"Open","ActivityOpen"+entry.Id,()=>{close();navigate(entry.Target);},25));
+        string? retryStatus=null;
+        if(entry.ArchiveRetry)
+        {
+            if(renderedRetry==ArchiveRetryState.Retryable)
+                actions.Children.Add(ActionButton("Retry now","ActivityRetry"+entry.Id,()=>
+                {
+                    // Honest and idempotent: the runtime starts at most one attempt and says when nothing is waiting.
+                    archiveRetry?.Invoke();Refresh();changed();Reveal(entry.Id);
+                },25));
+            else retryStatus=renderedRetry==ArchiveRetryState.Running?"Checking pending Gallery transfers…":"No transfer is waiting to be retried.";
+        }
         var remove=ActionButton("Dismiss","ActivityDismiss"+entry.Id,()=>
         {
             history.Dismiss(entry.Id);Refresh();changed();FocusFilter();
@@ -199,6 +221,11 @@ internal sealed class NativeActivityPanel : Border
         {
             var detail=Label(entry.Detail,12,"Fg2");detail.TextWrapping=TextWrapping.Wrap;
             detail.Margin=new Thickness(0,3,0,0);text.Children.Add(detail);
+        }
+        if(retryStatus!=null)
+        {
+            var status=Label(retryStatus,12,"Fg2");status.TextWrapping=TextWrapping.Wrap;
+            status.Margin=new Thickness(0,3,0,0);Auto(status,"ActivityRetryStatus"+entry.Id,retryStatus);text.Children.Add(status);
         }
         text.Children.Add(Label(entry.At.ToLocalTime().ToString("t"),11,"Fg3"));
         row.Children.Add(text);

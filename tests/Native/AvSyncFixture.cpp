@@ -24,6 +24,8 @@
 #include <dxgi1_5.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#include <timeapi.h>
+#pragma comment(lib, "winmm.lib")
 #include <wrl/client.h>
 #include <algorithm>
 #include <atomic>
@@ -335,6 +337,9 @@ namespace
 
     int RunAv(int width, int height, int fps, int seconds, int periodMs, double amplitude, const std::wstring& title, const std::wstring& logPath)
     {
+        // sleep_until paces Present. Without a 1 ms timer the default 15.6 ms granularity caps this process near
+        // 64-97 fps in bursts, so the generated source could not exceed the recorder's 60 fps slots reliably.
+        timeBeginPeriod(1);
         JsonLog journal(logPath);
         SetProcessDPIAware();
         HINSTANCE instance = GetModuleHandleW(nullptr);
@@ -358,10 +363,14 @@ namespace
         Stem stem(0, amplitude, journal);
         std::atomic<bool> stop{ false }, failed{ false };
         std::thread audio([&] { stem.Run(stop, failed); });
-        const uint32_t periodFrames = static_cast<uint32_t>(std::max(1, fps * periodMs / 1000));
-        const uint32_t firstMarker = static_cast<uint32_t>(fps * 2);
         using Clock = std::chrono::steady_clock;
         const auto start = Clock::now();
+        // The audio-only sources use fixed sample clocks. Pace Game markers on
+        // elapsed time as well, even when Present misses the requested frame rate.
+        // Use a shared QPC phase across processes. D3D startup can lag the tone
+        // processes by an entire burst interval and invalidate energy isolation.
+        const auto phase = (Qpc100ns() / 10'000) % periodMs;
+        auto nextMarker = start + std::chrono::seconds(2) + std::chrono::milliseconds(periodMs - phase);
         auto next = start;
         uint32_t id = 0;
         bool done = false;
@@ -385,7 +394,12 @@ namespace
                 video.Frame(++id);
                 const int64_t presented = Qpc100ns();
                 journal.Line("{\"kind\":\"present\",\"id\":%u,\"t\":%lld}", id, static_cast<long long>(presented));
-                if (id >= firstMarker && (id - firstMarker) % periodFrames == 0) stem.RequestForFrame(id);
+                const auto shown = Clock::now();
+            if (shown >= nextMarker)
+            {
+                stem.RequestForFrame(id);
+                do { nextMarker += std::chrono::milliseconds(periodMs); } while (nextMarker <= shown);
+            }
                 next += std::chrono::nanoseconds(1'000'000'000LL / fps);
                 const auto now = Clock::now();
                 if (next < now) next = now;
@@ -414,7 +428,9 @@ namespace
             stemIndex, GetCurrentProcessId(), periodMs, phaseMs, amplitude, Rate, BurstSeconds, static_cast<long long>(Qpc100ns()));
         std::cout << "ready pid=" << GetCurrentProcessId() << std::endl;
         Stem stem(stemIndex, amplitude, journal);
-        stem.ScheduleFixed(static_cast<int64_t>(phaseMs) * Rate / 1000, static_cast<int64_t>(periodMs) * Rate / 1000,
+        const auto phase = (Qpc100ns() / 10'000) % periodMs;
+        const auto firstMs = periodMs + (phaseMs + periodMs - phase) % periodMs;
+        stem.ScheduleFixed(firstMs * Rate / 1000, static_cast<int64_t>(periodMs) * Rate / 1000,
             static_cast<int64_t>(seconds) * Rate);
         std::atomic<bool> stop{ false }, failed{ false };
         std::thread audio([&] { stem.Run(stop, failed); });

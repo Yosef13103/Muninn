@@ -119,6 +119,8 @@ internal sealed record ClipDto(string Id, string Title, string Game, string Capt
     [System.Text.Json.Serialization.JsonIgnore]
     internal bool NewSeen { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
+    internal bool IsMatroska { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
     internal bool RequiresDragPreparation { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     internal IReadOnlyList<LibraryTagDefinition> TagDefinitions { get; init; } = [];
@@ -134,6 +136,18 @@ internal sealed record NativeGalleryWindow(LibrarySnapshot Snapshot, LibraryPage
     IReadOnlyList<string> Roots, ClipItem[] Ordered, int Scanned, ClipDto[] Items)
 {
     internal int Total => Ordered.Length;
+    internal (DateTime Day,int Start)[] Dates { get; init; } = [];
+
+    internal static (DateTime Day,int Start)[] DateStops(ClipItem[] ordered)
+    {
+        var dates=new List<(DateTime Day,int Start)>();
+        for(int i=0;i<ordered.Length;i++)
+        {
+            var day=ordered[i].Details.CapturedAt.LocalDateTime.Date;
+            if(dates.Count==0||dates[^1].Day!=day)dates.Add((day,i));
+        }
+        return dates.ToArray();
+    }
     internal bool Matches(LibrarySnapshot snapshot, LibraryPageQuery query, IReadOnlyList<string> roots)
     {
         if (!ReferenceEquals(Snapshot, snapshot) ||
@@ -756,7 +770,10 @@ internal sealed class LibraryPageService
                 token.ThrowIfCancellationRequested();
                 if(Map(ordered[i]) is {} dto)items.Add(dto);
             }
-            return new NativeGalleryWindow(snapshot,query,roots,ordered,end,[..items]);
+            return new NativeGalleryWindow(snapshot,query,roots,ordered,end,[..items])
+            {
+                Dates=reuse?previous!.Dates:NativeGalleryWindow.DateStops(ordered)
+            };
         },token).ConfigureAwait(false);
     }
 
@@ -873,6 +890,7 @@ internal sealed class LibraryPageService
         {
             FileCreatedAtUtc = clip.FileCreatedAt, CaptureInstant = clip.Details.CapturedAt, IndexId = clip.Details.IndexId, GameId = clip.Details.GameId, NewSeen = clip.NewSeen,
             TagDefinitions = clip.Details.TagDefinitions, FolderDefinition = clip.Details.Collection,
+            IsMatroska = System.IO.Path.GetExtension(clip.Path).Equals(".mkv",StringComparison.OrdinalIgnoreCase),
             RequiresDragPreparation = QuickClip.Recording.SharedReplayManifest.IsManifest(clip.Path)
         };
     }
@@ -945,7 +963,7 @@ internal sealed class LibraryPageService
                     // The index checks the entire ancestor chain and handles a
                     // missing retry directory itself. Never widen that retry.
                     if (relative.All(path => path != "." && !ClipLibrary.IsExcluded(path, exclusions) &&
-                        (retry?.Scopes.ContainsKey(Path.Combine(folder, path)) == true ||
+                        (LibraryFiles.EligibleFile(path) || retry?.Scopes.ContainsKey(Path.Combine(folder, path)) == true ||
                          LibraryFiles.InspectPath(Path.Combine(folder, path), directory: true) == ClipAvailability.Available)))
                         scopes = relative;
                 }
@@ -1017,6 +1035,7 @@ internal sealed class LibraryPageService
     {
         string root = settings.ClipsFolder;
         if (!PersonalLibrary.Enabled || string.IsNullOrEmpty(root) || ClipLibrary.IsMomentsPath(root)) return null;
+        SavedRecordingFolders.EnsureDefaultDestination(settings);
         return SavedRecordingFolders.Additional(settings).Prepend(root)
             .Where(folder => !ClipLibrary.IsMomentsPath(folder) && Directory.Exists(folder))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();

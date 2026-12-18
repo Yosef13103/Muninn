@@ -168,7 +168,7 @@ internal sealed record BannerStyle(SolidColorBrush Colour, FeedbackIcons.Icon Ic
     /// complete sets produced by ClipFeedback.From, the capture alerts and the settings previews.</summary>
     internal static BannerKind KindFor(string title, bool success) => title switch
     {
-        "Clip saved" or "Clip saved (preview)" => BannerKind.Saved,
+        "Clip Saved" or "Clip Saved (preview)" or "Clip saved" or "Clip saved (preview)" => BannerKind.Saved,
         "Saving clip" => BannerKind.SaveAccepted,
         "Instant replay enabled" => BannerKind.ReplayEnabled,
         "Game recording started" => BannerKind.GameStarted,
@@ -287,6 +287,12 @@ internal sealed class NotificationBanner : Grid
             var summary = Segments(lines, options.ShowHotkey ? details.Hotkey : null);
             summary.MaxHeight = 51;
             words.Children.Add(summary);
+        }
+        if (kind == BannerKind.Saved && details?.StorageWarning is { } warning)
+        {
+            var message = Meta(warning);
+            message.Foreground = FeedbackPalette.Warn;
+            words.Children.Add(message);
         }
 
         _timer.Height = 2;

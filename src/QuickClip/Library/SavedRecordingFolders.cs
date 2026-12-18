@@ -8,6 +8,28 @@ internal static class SavedRecordingFolders
 
     internal static string[] Additional(AppSettings settings) => Additional(settings.ClipsFolder, settings.AdditionalClipSources);
 
+    internal static bool CanRetainPrevious(AppSettings settings) => Normalize(settings.ClipsFolder) != null;
+
+    /// <summary>
+    /// A fresh profile has no clips folder yet. Create the profile's own default (and only that) so the
+    /// Gallery opens empty. Any other configured folder that is missing (removed drive, deleted share) stays
+    /// unavailable instead of being recreated behind the owner's back; a failure leaves it unavailable too.
+    /// </summary>
+    internal static void EnsureDefaultDestination(AppSettings settings)
+    {
+        // Hot path (called per Gallery read and per clip): one cheap existence check when nothing is missing.
+        if (string.IsNullOrWhiteSpace(settings.ClipsFolder) || Directory.Exists(settings.ClipsFolder)) return;
+        try
+        {
+            if (Normalize(settings.ClipsFolder) is { } root && Paths.Equals(root, Normalize(AppProfile.ClipsDirectory)))
+                Directory.CreateDirectory(root);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            Log.Failure(DiagnosticCategory.Library, "Default clips folder could not be created", ex);
+        }
+    }
+
     internal static string[] Additional(string destination, IEnumerable<string>? sources)
     {
         var result = new List<string>();

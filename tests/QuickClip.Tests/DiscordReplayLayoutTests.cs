@@ -11,7 +11,7 @@ namespace QuickClip.Tests;
 public sealed class DiscordReplayLayoutTests
 {
     [Fact]
-    public async Task Discord_layout_saves_with_native_proofs_combine_during_the_same_recording()
+    public async Task Discord_layout_saves_with_native_proofs_only_combine_after_the_session_ends()
     {
         if (!AppProfile.IsPersonal) return;
         Assert.True(CaptureEngine.IsAvailable);
@@ -32,7 +32,7 @@ public sealed class DiscordReplayLayoutTests
             string folder = Directory.CreateDirectory(Path.Combine(root, "Discord")).FullName;
             var index = new LibraryIndex(Path.Combine(scratch.FullName, "library.sqlite3"));
             var catalog = new ReplaySegmentCatalog(Path.Combine(scratch.FullName, "catalog.sqlite3"));
-            var settings = new AppSettings { ClipsFolder = root, EnableLibraryIndex = true, OverlapMode = ReplayOverlapMode.ExtendPrevious };
+            var settings = new AppSettings { ClipsFolder = root, EnableLibraryIndex = true, OverlapMode = ReplayOverlapMode.CombineAfterRecording };
             var service = new ReplayOverlapService(index, catalog);
             var queue = new ReplayAutoConsolidation(() => service, () => settings);
             var order = new ReplayAdmissionOrder(queue);
@@ -73,6 +73,12 @@ public sealed class DiscordReplayLayoutTests
                 await queue.WhenIdle();
             }
 
+            Assert.Empty(results);
+            Assert.Equal(originals.Select(clip => clip.Path).Order(),
+                (await index.ReadGalleryAsync(null, null)).Select(row => row.Path).Order());
+            foreach (var original in originals) original.Verify();
+            order.Ended(session, stopped: true);
+            await queue.WhenIdle();
             var output = Assert.Single(results);
             var row = Assert.Single(await index.ReadGalleryAsync(null, null));
             Assert.Equal(output, row.Path);

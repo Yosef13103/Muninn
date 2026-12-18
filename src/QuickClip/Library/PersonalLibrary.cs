@@ -25,9 +25,8 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
         () => GalleryReadScope.ForSettings(AppSettings.Current, () => AppSettings.Current)));
     internal Task<LibraryIndex.RemuxPlan> PlanRemuxAsync(IReadOnlyCollection<Guid>? selection, CancellationToken token) =>
         _index.Value.PlanRemuxAsync(Recording.ReplaySegmentCatalog.Current, () => AppSettings.Current, selection, token);
-    internal async Task<int> CountRemuxEligibleAsync(Guid[]? ids,CancellationToken token) =>
-        (await _index.Value.PlanRemuxAsync(Recording.ReplaySegmentCatalog.Current,()=>AppSettings.Current,ids,token,countOnly:true)
-            .ConfigureAwait(false)).Eligible.Length;
+    internal Task<int> CountRemuxCandidatesAsync(Guid[]? ids, CancellationToken token) =>
+        _index.Value.CountRemuxCandidatesAsync(() => AppSettings.Current, ids, token);
 
     internal async IAsyncEnumerable<LibraryIndex.RemuxResult> RemuxBatchAsync(LibraryIndex.RemuxPlan plan,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
@@ -63,6 +62,7 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
         return result;
     }
 
+    internal bool IsReplayPathReserved(string path) => _index.Value.IsReplayPathReserved(path);
     internal Recording.ReplayOverlapService ReplayOverlaps => new(_index.Value, Recording.ReplaySegmentCatalog.Current);
     internal Task<bool> UndoReplayUnionAsync(Guid resultId, CancellationToken token) => _index.Value.UndoReplayUnionAsync(AppSettings.Current, token, resultId);
     internal Task<LibraryIndex.OriginalCleanup> PurgeCombinedOriginalsAsync(Guid id, CancellationToken token) =>
@@ -100,14 +100,29 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
             progress?.Invoke("Indexing Gallery", null);
             Action<int, int>? report = progress == null ? null : (visited, indexed) =>
                 progress($"Indexing · {indexed:N0} clips found, {visited:N0} entries checked", null);
-            scan = await index.ReconcileAsync(id, new(RelativeDirectory: scopes is { Length: > 0 } ? scopes[0] : null), token, report);
+            bool IsFileScope(string relative)
+            {
+                var path = Path.Combine(root, LibraryFiles.RelativePath(relative));
+                return LibraryFiles.EligibleFile(path) && !LibraryFiles.IsExcluded(root, path, [.. exclusions]) &&
+                    LibraryFiles.InspectPath(path, directory: true) != ClipAvailability.Available;
+            }
+            LibraryScanOptions Scope(string path) => IsFileScope(path)
+                ? new(RelativeFiles: [path]) : new(RelativeDirectory: path);
+            if (scopes is { Length: > 0 and <= 16 } && scopes.All(IsFileScope))
+            {
+                scan = await index.ReconcileAsync(id, new(RelativeFiles: scopes), token, report);
+                NoteRecordedRepairs(scan);
+                foreach (var path in scopes) scanned?.Invoke(Path.Combine(root, path), scan);
+                return (id, scan);
+            }
+            scan = await index.ReconcileAsync(id, scopes is { Length: > 0 } ? Scope(scopes[0]) : new(), token, report);
             NoteRecordedRepairs(scan);
             scanned?.Invoke(scopes is { Length: > 0 } ? Path.Combine(root, scopes[0]) : root, scan);
             if (scopes != null)
                 foreach (string scope in scopes.Skip(1))
                 {
                     await ReplayDiskAdmission.Current.WaitForBackgroundAsync(root, "library indexing", token).ConfigureAwait(false);
-                    var next = await index.ReconcileAsync(id, new(RelativeDirectory: scope), token, report);
+                    var next = await index.ReconcileAsync(id, Scope(scope), token, report);
                     NoteRecordedRepairs(next);
                     scanned?.Invoke(Path.Combine(root, scope), next);
                     if (!next.Complete) scan = next;

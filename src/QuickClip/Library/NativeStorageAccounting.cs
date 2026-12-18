@@ -12,6 +12,7 @@ internal sealed record NativeStorageUsage(long IndexedBytes,long PoolBytes,long 
     internal bool Partial=>UnavailableEntries!=0||Truncated||UnverifiedBytes!=0;
     // Separate logical retained file lengths; not unique or reclaimed bytes.
     internal long TrashRetainedBytes { get; init; }
+    internal long PrimaryBytes { get; init; }
     internal long? IndexedAllocationBytes { get; init; }
     internal BetaDiskUsage? Disk { get; init; }
 }
@@ -24,7 +25,7 @@ internal static class NativeStorageAccounting
         var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var identities=new HashSet<(string,long)>();
         var categoryIdentities=new HashSet<(bool,string,long)>();
-        long indexBytes=0,poolBytes=0,unique=0,unknown=0;
+        long indexBytes=0,poolBytes=0,unique=0,unknown=0,primaryBytes=0;
         int clips=0,poolFiles=0,unavailable=0,visited=0;
         bool truncated=false;
         long? allocated=publicOnly?0:null;
@@ -57,6 +58,9 @@ internal static class NativeStorageAccounting
                 var stamp=LibraryFiles.ReadStamp(handle);
                 if(requiredVolume!=null&&(stamp.Identity==null||!stamp.Identity.StartsWith(requiredVolume+":",StringComparison.OrdinalIgnoreCase))){unavailable++;return;}
                 if(pool)poolFiles++;else clips++;
+                // Match the limit's logical size per public filename, even for hard links.
+                if (publicOnly && roots.Count != 0 && LibraryFiles.Within(path, roots[0]))
+                    primaryBytes = checked(primaryBytes + stamp.Bytes);
                 if(stamp.Identity is not {} id){unknown+=stamp.Bytes;return;}
                 if(categoryIdentities.Add((pool,id,stamp.Created)))
                 {
@@ -135,6 +139,6 @@ internal static class NativeStorageAccounting
         BetaDiskUsage? disk=current==null?null:
             current.Identity!=volume?.Identity?new(current,0,0,0,true):
             new(current,allocation[0],allocation[1],allocation[2],allocationPartial||unavailable!=0||truncated||unknown!=0);
-        return new(indexBytes,poolBytes,unique,unknown,clips,poolFiles,unavailable,truncated,recoveryBytes()){IndexedAllocationBytes=allocated,Disk=disk};
+        return new(indexBytes,poolBytes,unique,unknown,clips,poolFiles,unavailable,truncated,recoveryBytes()){PrimaryBytes=primaryBytes,IndexedAllocationBytes=allocated,Disk=disk};
     }
 }

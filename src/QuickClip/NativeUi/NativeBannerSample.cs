@@ -74,7 +74,7 @@ internal sealed class NativeBannerSample : Border
         new("Example game", "Example clip", "Game capture", "00:30", "1920 × 1080", "60 fps", "Alt+F10");
 
     /// <summary>Draws one banner design with the configured size, opacity and details.</summary>
-    internal void Update(ClipOverlayOptions requested, BannerKind kind = BannerKind.Saved, string title = "Clip saved",
+    internal void Update(ClipOverlayOptions requested, BannerKind kind = BannerKind.Saved, string title = "Clip Saved",
         ClipNotificationDetails? details = null, string? message = null)
     {
         Stop();

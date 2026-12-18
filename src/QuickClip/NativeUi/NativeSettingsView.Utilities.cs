@@ -35,12 +35,18 @@ internal sealed partial class NativeSettingsView
                 "Utility capture configuration is disabled in preview.");
             return;
         }
+        BuildUtilityList(group, settings);
+    }
+
+    private void BuildUtilityList(GroupUi group, AppSettings settings)
+    {
         var expected = UtilityRecordingPolicy.Get(settings);
         var draft = expected.ToList();
         bool busy=false;
         var panel = new StackPanel();
-        var list = new ListBox { MaxHeight = 300, Padding = new Thickness(4), BorderThickness = new Thickness(1) };
-        list.SetResourceReference(BackgroundProperty,"Sunken");list.SetResourceReference(BorderBrushProperty,"Line");list.SetResourceReference(ForegroundProperty,"Fg1");
+        var list = new ListBox { MaxHeight = 300, BorderThickness = new Thickness(0),
+            Background = System.Windows.Media.Brushes.Transparent, Margin = new Thickness(0, 6, 0, 6) };
+        list.SetResourceReference(ForegroundProperty,"Fg1");
         AutomationProperties.SetAutomationId(list,"UtilityPriority");
         AutomationProperties.SetName(list,"Utility recording priority, highest first");
         var enabled = new CheckBox { Content = "Allow selected application recording" };
@@ -58,13 +64,13 @@ internal sealed partial class NativeSettingsView
         var down = NativeLiveReorder.IconAction(ActionButton("Move down","UtilityDown"), "↓", "Move selected application down");
 
         var buttons = new WrapPanel();
-        add.HorizontalAlignment = HorizontalAlignment.Stretch;
+        add.HorizontalAlignment = HorizontalAlignment.Left;
         add.Margin = new Thickness(0, 4, 0, 4);
         foreach (var button in new[] { up, down, remove }) buttons.Children.Add(button);
         var frame = new FrameworkElementFactory(typeof(Border), "Card");
         frame.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
         frame.SetValue(Border.MarginProperty, new Thickness(0, 2, 0, 2));
-        frame.SetValue(Border.PaddingProperty, new Thickness(8, 2, 4, 2));
+        frame.SetValue(Border.PaddingProperty, new Thickness(12, 8, 8, 8));
         frame.SetValue(Border.BackgroundProperty, new DynamicResourceExtension("Raised"));
         frame.SetValue(Border.BorderBrushProperty, new DynamicResourceExtension("Line2"));
         frame.SetValue(Border.BorderThicknessProperty, new Thickness(1));
@@ -74,7 +80,7 @@ internal sealed partial class NativeSettingsView
         hover.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension("Raised2"), "Card"));
         cardTemplate.Triggers.Add(hover);
         var selected = new Trigger { Property = ListBoxItem.IsSelectedProperty, Value = true };
-        selected.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension("AccentFg"), "Card"));
+        selected.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension("AccentLine"), "Card"));
         selected.Setters.Add(new Setter(Border.BackgroundProperty,new DynamicResourceExtension("AccentTint"),"Card"));
         cardTemplate.Triggers.Add(selected);
         list.ItemContainerStyle = new Style(typeof(ListBoxItem));
@@ -95,6 +101,7 @@ internal sealed partial class NativeSettingsView
                 enabled.IsChecked = ordinary && rule!.Enabled;
                 condition.SelectedIndex = ordinary ? (int)rule!.Condition : -1;
                 executable.Text = ordinary ? rule!.Executable : "Discord uses its separate companion settings.";
+                up.Visibility = down.Visibility = draft.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
                 up.IsEnabled = index > 0;
                 down.IsEnabled = index >= 0 && index < draft.Count-1;
                 add.IsEnabled = draft.Count < UtilityRecordingPolicy.MaxRules;
@@ -189,7 +196,7 @@ internal sealed partial class NativeSettingsView
         };
 
         var rowTemplate=new FrameworkElementFactory(typeof(DockPanel));
-        var grip=new FrameworkElementFactory(typeof(NativeLiveReorder.Grip));
+        var grip=new FrameworkElementFactory(typeof(NativeLiveReorder.Grip),"ReorderGrip");
         grip.SetValue(DockPanel.DockProperty,Dock.Right);
         rowTemplate.AppendChild(grip);
         var icon=new FrameworkElementFactory(typeof(System.Windows.Shapes.Path),"AppIcon");
@@ -214,6 +221,7 @@ internal sealed partial class NativeSettingsView
         detail.SetResourceReference(TextBlock.ForegroundProperty,"Fg2");
         words.AppendChild(detail);rowTemplate.AppendChild(words);
         var itemTemplate=new DataTemplate{VisualTree=rowTemplate};
+        HideSingleGrip(itemTemplate);
         var companion=new DataTrigger{Binding=new System.Windows.Data.Binding("Id"),Value=Guid.Empty};
         companion.Setters.Add(new Setter(TextBlock.TextProperty,"Companion recording policy","Policy"));
         companion.Setters.Add(new Setter(System.Windows.Shapes.Path.DataProperty,
@@ -225,11 +233,13 @@ internal sealed partial class NativeSettingsView
         NativeLiveReorder.Attach(list,()=>{},Move,_=>{},()=>!busy&&NativeWindow.LiveRecorderAllowed,installTemplate:false);
         NativeLiveReorder.KeyboardMove(list,delta=>Move(list.SelectedIndex,list.SelectedIndex+delta));
 
-        panel.Children.Add(Note("Highest priority first. Changes save immediately. Drag a handle or use the arrows; newly added apps start disabled."));
+        panel.Children.Add(Note("Highest priority first. Drag to reorder. New apps start disabled."));
         panel.Children.Add(list);
-        buttons.HorizontalAlignment=HorizontalAlignment.Right;
-        panel.Children.Add(buttons);
-        panel.Children.Add(add);
+        var actions = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        DockPanel.SetDock(buttons, Dock.Right);
+        actions.Children.Add(buttons);
+        actions.Children.Add(add);
+        panel.Children.Add(actions);
         panel.Children.Add(executable);
         panel.Children.Add(enabled);
         panel.Children.Add(condition);

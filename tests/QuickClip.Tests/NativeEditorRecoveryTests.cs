@@ -56,7 +56,8 @@ public sealed class NativeEditorRecoveryTests
         }
         public string? Get(string name)=>properties.GetValueOrDefault(name);
         public bool Set(string name,string value){properties[name]=value;return true;}
-        public void Stop(){reads?.Dispose();reads=null;}
+        internal int? StopThread;
+        public void Stop(){StopThread??=Environment.CurrentManagedThreadId;reads?.Dispose();reads=null;}
         public void Dispose(){Stop();Disposed=true;}
     }
 
@@ -66,6 +67,7 @@ public sealed class NativeEditorRecoveryTests
         internal readonly List<Decoder> Decoders=[];
         internal Decoder Engine=>Decoders[^1];
         internal readonly NativeLibrarySession.StandaloneMedia Source;
+        internal string InputPath { get; }
         internal bool DenyNextRead;
         internal bool Headless;
         internal StoredClipDraft? Stored;
@@ -74,6 +76,7 @@ public sealed class NativeEditorRecoveryTests
         internal int Writes;
         internal Fixture(string path,double duration)
         {
+            InputPath=path;
             var date=DateTimeOffset.UtcNow;
             var item=new ClipItem(new FileInfo(path),new ClipDetails(date,"Fixture","Generated"),new ClipHeader(duration,date));
             var pin=MediaSource.Capture(path);
@@ -124,6 +127,27 @@ public sealed class NativeEditorRecoveryTests
             Call("DisposeWindow");Window.Close();
         }
     }
+
+    [Fact]
+    public Task Empty_gallery_notifies_for_player_and_opens_editor_for_external_files() =>
+        WithClip(async fixture=>{
+            fixture.Call("Navigate","Player");
+            Assert.True(fixture.Window.IsGallery);
+            Assert.Equal(System.Windows.Visibility.Visible,fixture.Window.Toast.Visibility);
+            Assert.Equal("Nothing to play",fixture.Window.ToastText.Text);
+            fixture.Call("Navigate","Editor");
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            Assert.Equal("Editor",fixture.Get("page"));
+            Assert.Null(fixture.Get("activeClip"));
+            var panel=Assert.IsType<System.Windows.Controls.StackPanel>(fixture.Window.OtherWorkspace.Content);
+            var button=Assert.IsType<System.Windows.Controls.Button>(panel.Children[1]);
+            Assert.Equal("OpenStandaloneFile",System.Windows.Automation.AutomationProperties.GetAutomationId(button));
+
+            fixture.Set("libraryReady",true);
+            await fixture.Window.OpenSelectedFileAsync(fixture.InputPath);
+            Assert.NotNull(fixture.Get("activeClip"));
+            Assert.Equal("Editor",fixture.Get("page"));
+        });
 
     private static async Task WithClip(Func<Fixture,Task> test)
     {
@@ -235,6 +259,25 @@ public sealed class NativeEditorRecoveryTests
         await Dispatcher.Yield(DispatcherPriority.Background);
         Assert.Null(f.Get("edit"));Assert.Null(f.Get("player"));Assert.Null(f.Get("activeClip"));
         Assert.Equal(0,f.Writes);
+    });
+
+    [Fact]
+    public Task Opening_editor_keeps_synchronous_draft_storage_off_the_dispatcher()=>WithClip(async f=>{
+        bool? onDispatcher=null;
+        f.Read=()=>{
+            onDispatcher=f.Window.Dispatcher.CheckAccess();
+            return Task.FromResult<StoredClipDraft?>(null);
+        };
+        await f.Open("Quick Edit");
+        Assert.False(onDispatcher);
+        Assert.NotNull(f.Editor);
+        await f.Ready();
+        var decoder=f.Engine;
+        int uiThread=Environment.CurrentManagedThreadId;
+        Assert.True(await (Task<bool>)f.Call("LeaveMediaAsync",false)!);
+        Assert.True(decoder.Disposed);
+        Assert.NotNull(decoder.StopThread);
+        Assert.NotEqual(uiThread,decoder.StopThread.Value);
     });
 
     [Fact]

@@ -160,7 +160,8 @@ def overlap(case,ff,fp):
     r=load(case/"result.json")
     require(r["phase"]=="overlap" and r["passed"] is True and all(r[k] is True for k in ("invalid","busy","limit")),"Overlap negative controls missing")
     root=pin.contained(Path(r["root"]),case)
-    originals=[item_path(x,case) for x in r["originals"]];require(len(set(originals))==5,"Original fixtures incomplete")
+    originals=[pin.contained(Path(x["Path"]),root,False) for x in r["originals"]]
+    require(len(originals)==len(set(originals))==5,"Original fixtures incomplete")
     second=item_path(r["second"],case)
     master=pin.contained(Path(r["master"]),case);retained=pin.contained(Path(r["retained"]),case)
     require(pin.sha(master)==r["masterHash"] and pin.sha(retained)==r["retainedHash"],"Overlap evidence bytes drift")
@@ -171,6 +172,17 @@ def overlap(case,ff,fp):
     require(set(map(Path,r["originalIds"]))==set(originals),"Original identity inventory differs")
     with sqlite3.connect(Path(r["database"]).as_uri()+"?mode=ro",uri=True,timeout=4) as c:
         active={canonical(id):value for id,value in c.execute("SELECT clip_id,active FROM replay_unions")}
+        stored={}
+        if "retainedItems" in r:
+            stored={canonical(i):pin.contained(Path(p),root) for i,p in c.execute(
+                "SELECT m.clip_id,t.retained_path FROM replay_union_members m JOIN replay_retained_media t ON m.clip_id=t.clip_id WHERE m.union_id=?",
+                (canonical(r["otherId"]),))}
+            require(len(stored)==len(r["retainedItems"])==len(set(stored.values()))==2 and set(stored.values())=={item_path(x,case) for x in r["retainedItems"]},"Active union storage differs")
+    for item,path in zip(r["originals"],originals):
+        member=stored.get(canonical(r["originalIds"][str(path)]))
+        if member is not None:
+            require(not path.exists() and any(x==dict(item,Path=str(member)) for x in r["retainedItems"]),"Retained original changed")
+        else:item_path(item,case)
     require(active.get(canonical(r["combined"]))==0 and active.get(canonical(r["otherId"]))==1,"Targeted Undo did not preserve other union")
     require(any(Path(x[1])==second and canonical(x[0])==canonical(r["otherId"]) for x in rows),"Other union index absent")
     start=round(r["firstUs"]*30/1_000_000);end=round(r["lastUs"]*30/1_000_000)

@@ -414,7 +414,10 @@ public partial class WatchView : UserControl
             Canvas.SetLeft(mk,a);Canvas.SetTop(mk,(markers.ActualHeight-5)/2);
         }
     }
-    internal void SetVideoAspect(int width,int height){Fit.Aspect=width>0&&height>0?(double)width/height:0;}
+    private double videoAspect;
+    internal void SetVideoAspect(int width,int height){videoAspect=width>0&&height>0?(double)width/height:0;Fit.Aspect=videoAspect;}
+    /// <summary>Playback auto-fit shapes the slot to the fitted picture; null restores the source aspect.</summary>
+    internal void SetFittedAspect(double? aspect){Fit.Aspect=aspect is double a&&a>0&&videoAspect>0?a:videoAspect;}
     private FrameworkElement BuildSpeedSegment(string prefix,Dictionary<double,RadioButton> buttons)
     {
         var host=new Border{Margin=new Thickness(8,0,0,0)};host.SetResourceReference(StyleProperty,"EdSegHost");var seg=new StackPanel{Orientation=Orientation.Horizontal};host.Child=seg;
@@ -487,7 +490,15 @@ public partial class WatchView : UserControl
     internal void ShowInspector(){if(inspectorOpen)return;inspectorOpen=true;Apply(true);}
     internal bool InspectorVisible=>currentMode=="Advanced"&&inspectorOpen;
     // Width changes and fullscreen must never create a second editor or restart the player.
-    internal void SetFullscreen(bool value){videoFullscreen=value;trimButton.Visibility=value?Visibility.Collapsed:Visibility.Visible;Apply(false);}
+    internal void SetFullscreen(bool value)
+    {
+        videoFullscreen=value;
+        string label=value?"Exit full screen (Esc)":"Full screen (F)";
+        AutomationProperties.SetName(fullscreen,label);
+        fullscreen.ToolTip=label;
+        trimButton.Visibility=value?Visibility.Collapsed:Visibility.Visible;
+        Apply(false);
+    }
     /// <summary>Finishes any running workspace transition at its target (teardown, fullscreen).</summary>
     internal void CompleteMotion()=>motion.Complete();
     internal void ReleaseMediaSession()

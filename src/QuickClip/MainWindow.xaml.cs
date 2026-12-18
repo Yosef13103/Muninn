@@ -203,6 +203,7 @@ public partial class MainWindow : Window
             _settings = new SettingsView { Visibility = Visibility.Collapsed };
             _settings.RecordingFoldersChanged += () =>
             {
+                Recorder.Instance.RecordingFolderChanged();
                 CancelGalleryOpen();
                 Gallery.RefreshConfiguredSources();
             };

@@ -12,7 +12,8 @@ public sealed class ReplayAdmissionOrderTests
         internal List<string> Calls { get; } = [];
         public long Version { get; set; } = 7;
         public void SavedStandard(Guid session, MediaSource media, ClipDetails details, ReplayOverlapMode mode,
-            int limit, string root, long version, CancellationToken cancellation, bool desktop, Guid diagnosticId) =>
+            int limit, string root, long version, CancellationToken cancellation, bool desktop, Guid diagnosticId,
+            Task<MediaSource?>? placement) =>
             Calls.Add($"save:{session}:{Path.GetFileName(media.Path)}:{mode}:{limit}:{version}:{cancellation.CanBeCanceled}");
         public void Break(Guid session, long version) => Calls.Add($"break:{session}:{version}");
         public void End(Guid session) => Calls.Add($"end:{session}");
@@ -64,7 +65,7 @@ public sealed class ReplayAdmissionOrderTests
         var session = Guid.NewGuid();
         Assert.False(order.Saved(Boundary(session, mode: ReplayOverlapMode.Separate), true, null, Details(session)));
         Assert.False(order.Saved(Boundary(session, indexed: false), true, Media("a.mkv"), Details(session)));
-        Assert.False(order.Saved(Boundary(session, mode: ReplayOverlapMode.ExtendPrevious, indexed: false), true, Media("b.mkv"), Details(session)));
+        Assert.False(order.Saved(Boundary(session, mode: ReplayOverlapMode.CombineAfterRecording, indexed: false), true, Media("b.mkv"), Details(session)));
         order.Refused(Boundary(session), true);
         order.Ended(session, stopped: true);
         Assert.Empty(queue.Calls);
@@ -151,6 +152,65 @@ public sealed class ReplayAdmissionOrderTests
     }
 
     [Fact]
+    public void Ordinary_stop_drains_only_registered_exact_snapshot_ids_before_end()
+    {
+        var queue = new FakeQueue();
+        var order = new ReplayAdmissionOrder(queue);
+        var session = Guid.NewGuid();
+        var first = Boundary(session);
+        var pending = Boundary(session);
+        var refused = Boundary(session);
+        Assert.True(order.Saved(first, true, Media("a.mkv"), Details(session)));
+        order.RegisterPending(pending);
+        order.RegisterPending(refused);
+        order.Ended(session, stopped: true, drainPending: true);
+        Assert.Single(queue.Calls);
+        Assert.False(order.Saved(Boundary(session), true, Media("foreign.mkv"), Details(session)));
+        Assert.True(order.Saved(pending, true, Media("b.mkv"), Details(session)));
+        order.SettlePending(pending);
+        Assert.Equal(2, queue.Calls.Count);
+        order.Refused(refused, true);
+        order.SettlePending(refused);
+        Assert.Equal(new[] {
+            $"save:{session}:a.mkv:CombineAfterRecording:120:7:False",
+            $"save:{session}:b.mkv:CombineAfterRecording:120:7:False",
+            $"break:{session}:7", $"end:{session}" }, queue.Calls);
+        Assert.False(order.Saved(pending, true, Media("late.mkv"), Details(session)));
+    }
+
+    [Fact]
+    public void Failed_stop_never_drains_pending_snapshots_into_automatic_combination()
+    {
+        var queue = new FakeQueue();
+        var order = new ReplayAdmissionOrder(queue);
+        var session = Guid.NewGuid();
+        var pending = Boundary(session);
+        Assert.True(order.Saved(Boundary(session), true, Media("a.mkv"), Details(session)));
+        order.RegisterPending(pending);
+        order.Ended(session, stopped: false, drainPending: true);
+        Assert.False(order.Saved(pending, true, Media("b.mkv"), Details(session)));
+        order.SettlePending(pending);
+        Assert.Equal($"abort:{session}", queue.Calls[^1]);
+        Assert.Equal(2, queue.Calls.Count);
+    }
+
+    [Fact]
+    public async Task Shutdown_auto_join_deadline_does_not_abandon_pending_core_save()
+    {
+        var queue = new ReplayAutoConsolidation(
+            () => throw new InvalidOperationException("service"), () => throw new InvalidOperationException("settings"));
+        var save = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = queue.FinishAsync(save.Task);
+        try
+        {
+            await Task.Delay(3200);
+            Assert.False(finish.IsCompleted);
+        }
+        finally { save.TrySetResult(); }
+        await finish.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
     public async Task Queue_abort_and_end_for_idle_sessions_never_touch_service_or_settings()
     {
         var queue = new ReplayAutoConsolidation(
@@ -168,19 +228,17 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
 {
     private static int _runId;
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Rapid_saves_publish_one_verified_union_and_Undo_restores_originals(bool defer)
+    [Fact]
+    public async Task Rapid_saves_publish_one_verified_union_and_Undo_restores_originals()
     {
-        var run = await NewRunAsync(defer ? ReplayOverlapMode.CombineAfterRecording : ReplayOverlapMode.ExtendPrevious);
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
         var a = run.Save(0, 2);
         var b = run.Save(1, 3);
         var c = run.Save(2, 4);
         var draft = new ClipEditDraft(0, 1, 0.5, false, [], null);
         var playback = SharedReplayManifest.Read(a.Media.Path).OpenMpvEdl(a.Media.Path, run.Settings);
         using var originalLease = playback.Sources;
-        IDisposable? priorLease = null;
+
         var results = new List<string>();
         var releases = new List<Task>();
         int flushes = 0;
@@ -192,57 +250,39 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
                 await run.Index.SaveEditDraftAsync(a.Media.Path, a.Media.Stamp, null, draft, token);
                 releases.Add(ReleaseAsync(originalLease));
             }
-            else
-            {
-                Assert.Contains(clips, clip => clip.Path == Assert.Single(results));
-                releases.Add(ReleaseAsync(priorLease!));
-            }
+
             return true;
         };
-        run.Queue.Combined += path =>
-        {
-            results.Add(path);
-            if (!defer && results.Count == 1)
-                priorLease = SharedReplayManifest.Read(path).OpenMpvEdl(path, run.Settings).Sources;
-        };
-        try
-        {
-            run.Send(a);
-            run.Send(b);
-            run.Send(c);
-            if (defer)
-            {
-                await run.Queue.WhenIdle();
-                Assert.Equal(3, (await run.Index.ReadGalleryAsync(null, null)).Count);
-                Assert.Empty(results);
-                run.Queue.End(run.Session);
-            }
-            await run.Queue.WhenIdle();
-            await Task.WhenAll(releases);
-            Assert.Equal(defer ? 1 : 2, results.Count);
-            Assert.Equal(results.Count, flushes);
-            var union = Assert.Single(await run.Index.ReadGalleryAsync(null, null));
-            Assert.Equal(results[^1], union.Path);
-            Assert.Equal(3.96, union.Duration);
-            var packed = SharedReplayManifest.Read(union.Path).ResolveSources(union.Path, run.Settings).Single();
-            await fixture.AssertPackedContinuityAsync(packed.Path, run.Master, 3_960_000);
+        run.Queue.Combined += results.Add;
+        run.Send(a);
+        run.Send(b);
+        run.Send(c);
 
-            var originalRows = await run.Index.ReadReplayRowsAsync([a.Media.Path, b.Media.Path, c.Media.Path], default);
-            var reopened = new LibraryIndex(run.Database);
-            Assert.Equal(union.Details.IndexId, Assert.Single(await reopened.ReadGalleryAsync(null, null)).Details.IndexId);
-            Assert.True(await reopened.UndoReplayUnionAsync(run.Settings, default));
-            if (!defer)
-            {
-                Assert.Equal(new[] { results[0], c.Media.Path }.Order(),
-                    (await reopened.ReadGalleryAsync(null, null)).Select(row => row.Path).Order());
-                Assert.True(await reopened.UndoReplayUnionAsync(run.Settings, default));
-            }
-            Assert.Equal(originalRows.Values.Select(row => row.Details.IndexId).Order(),
-                (await reopened.ReadGalleryAsync(null, null)).Select(row => row.Details.IndexId).Order());
-            Assert.Equal(draft.Serialize(), (await reopened.ReadEditDraftAsync(a.Media.Path, a.Media.Stamp))?.Payload);
-            foreach (var original in new[] { a, b, c }) original.Media.Verify();
-        }
-        finally { priorLease?.Dispose(); }
+        await run.Queue.WhenIdle();
+        Assert.Equal(3, (await run.Index.ReadGalleryAsync(null, null)).Count);
+        Assert.Empty(results);
+        run.Queue.End(run.Session);
+
+        await run.Queue.WhenIdle();
+        await Task.WhenAll(releases);
+        Assert.Single(results);
+        Assert.Equal(results.Count, flushes);
+        var union = Assert.Single(await run.Index.ReadGalleryAsync(null, null));
+        Assert.Equal(results[^1], union.Path);
+        Assert.Equal(3.96, union.Duration);
+        var packed = SharedReplayManifest.Read(union.Path).ResolveSources(union.Path, run.Settings).Single();
+        await fixture.AssertPackedContinuityAsync(packed.Path, run.Master, 3_960_000);
+
+        var originalRows = await run.Index.ReadReplayRowsAsync([a.Media.Path, b.Media.Path, c.Media.Path], default);
+        var reopened = new LibraryIndex(run.Database);
+        Assert.Equal(union.Details.IndexId, Assert.Single(await reopened.ReadGalleryAsync(null, null)).Details.IndexId);
+        Assert.True(await reopened.UndoReplayUnionAsync(run.Settings, default));
+
+        Assert.Equal(originalRows.Values.Select(row => row.Details.IndexId).Order(),
+            (await reopened.ReadGalleryAsync(null, null)).Select(row => row.Details.IndexId).Order());
+        Assert.Equal(draft.Serialize(), (await reopened.ReadEditDraftAsync(a.Media.Path, a.Media.Stamp))?.Payload);
+        foreach (var original in new[] { a, b, c }) original.Media.Verify();
+
 
         static async Task ReleaseAsync(IDisposable lease)
         {
@@ -267,7 +307,7 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
     public async Task Unsafe_previous_clip_leaves_new_save_independent(string scenario)
     {
         bool diskChecked = false;
-        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious, scenario == "low disk" ?
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording, scenario == "low disk" ?
             (_, _) =>
             {
                 diskChecked = true;
@@ -303,8 +343,14 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         var nextSources = missingHistory ?
             next.Manifest.VerifiedPaths(run.Settings.ClipsFolder).Select(MediaSource.Capture).ToArray() : [];
         var queue = scenario == "restart" ? run.NewQueue() : run.Queue;
+        int separated = 0;
+        queue.LeftSeparate += () => separated++;
         queue.Saved(next with { Cancellation = cancellation.Token }, queue.Version);
+        queue.End(run.Session);
         await queue.WhenIdle();
+        // A real failure is announced once; a refused viewer or cancelled save is a deferral, not a failure.
+        if (scenario == "low disk") Assert.Equal(1, separated);
+        if (scenario is "viewer refused" or "save cancelled") Assert.Equal(0, separated);
         var rows = await run.Index.ReadGalleryAsync(null, null);
         Assert.Contains(rows, row => row.Path == next.Media.Path);
         Assert.DoesNotContain(rows, row => SharedReplayManifest.IsCombinedPath(row.Path));
@@ -326,9 +372,41 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
     }
 
     [Fact]
+    public async Task A_failure_with_no_earlier_clip_to_join_is_not_announced_as_clips_left_separate()
+    {
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
+        var lone = run.Save(0, 2);
+        int attempts = 0, separated = 0;
+        var queue = new ReplayAutoConsolidation(() => { attempts++; throw new IOException("Synthetic index failure."); }, () => run.Settings);
+        queue.LeftSeparate += () => separated++;
+        queue.Saved(lone, queue.Version);
+        await queue.WhenIdle();
+        Assert.True(attempts > 0);
+        Assert.Equal(0, separated);
+    }
+
+    [Fact]
+    public async Task A_failure_while_an_earlier_clip_waits_to_join_is_announced_once()
+    {
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
+        var first = run.Save(0, 2);
+        var second = run.Save(1, 3);
+        bool fail = false;
+        var queue = new ReplayAutoConsolidation(() => fail ? throw new IOException("Synthetic index failure.") : run.Service, () => run.Settings);
+        int separated = 0;
+        queue.LeftSeparate += () => separated++;
+        queue.Saved(first, queue.Version);
+        await queue.WhenIdle();
+        fail = true;
+        queue.Saved(second, queue.Version);
+        await queue.WhenIdle();
+        Assert.Equal(1, separated);
+    }
+
+    [Fact]
     public async Task Delete_during_viewer_flush_fences_publication_even_when_the_file_is_restored()
     {
-        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious);
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
         var a = run.Save(0, 2);
         var b = run.Save(1, 3);
         var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -341,6 +419,7 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         };
         run.Send(a);
         run.Send(b);
+        run.Queue.End(run.Session);
         await asked.Task.WaitAsync(TimeSpan.FromSeconds(10));
         run.Queue.Invalidate([a.Media.Path]);
         continueAfterDelete.SetResult();
@@ -353,16 +432,14 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
     [Fact]
     public async Task Extension_keeps_the_current_union_metadata_and_Undo_restores_its_card()
     {
-        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious);
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
         var a = run.Save(0, 2);
         var b = run.Save(1, 3);
         await run.IndexRecordedAsync(a with
         {
             Details = a.Details with { Tags = ["Removed"], Bookmarks = [new(1, "Removed")], IsFavorite = true }
         });
-        run.Send(a);
-        run.Send(b);
-        await run.Queue.WhenIdle();
+        var predecessor = await run.PublishHistoricalAsync([a, b]);
         var prior = Assert.Single(await run.Index.ReadGalleryAsync(null, null));
         Assert.Equal("Removed", Assert.Single(prior.Details.Tags));
         Assert.Equal("Removed", Assert.Single(prior.Details.Bookmarks).Label);
@@ -378,8 +455,7 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         prior = Assert.Single(await run.Index.ReadGalleryAsync(null, null));
 
         var c = run.Save(2, 4);
-        run.Send(c with { Details = c.Details with { Bookmarks = [new(0.25, "Overlap"), new(1.25, "New coverage")] } });
-        await run.Queue.WhenIdle();
+        await run.PublishHistoricalAsync([a, b, c with { Details = c.Details with { Bookmarks = [new(0.25, "Overlap"), new(1.25, "New coverage")] } }], predecessor);
         var result = Assert.Single(await run.Index.ReadGalleryAsync(null, null));
         Assert.NotEqual(prior.Path, result.Path);
         CheckMetadata(result);
@@ -413,11 +489,12 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
     [Fact]
     public async Task Undo_skips_an_unavailable_newer_union_and_keeps_it_eligible_after_recovery()
     {
-        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious);
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
         var a = run.Save(0, 2);
         var b = run.Save(1, 3);
         run.Send(a);
         run.Send(b);
+        run.Queue.End(run.Session);
         await run.Queue.WhenIdle();
         var older = Assert.Single(await run.Index.ReadGalleryAsync(null, null));
         var session = Guid.NewGuid();
@@ -425,6 +502,7 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         var d = run.Save(1, 3, alternateSession: session);
         run.Send(c);
         run.Send(d);
+        run.Queue.End(session);
         await run.Queue.WhenIdle();
         var newer = Assert.Single(await run.Index.ReadGalleryAsync(null, null), row => row.Path != older.Path);
 
@@ -448,7 +526,7 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
     [InlineData(false)]
     public async Task Copied_Project_preview_releases_or_leaves_the_new_save_separate(bool release)
     {
-        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious);
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
         var first = run.Save(0, 2);
         var next = run.Save(1, 3);
         var project = ProjectLibrary.Create(run.Settings.ClipsFolder, "Copy fixture");
@@ -467,6 +545,7 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         };
         run.Send(first);
         run.Send(next);
+        run.Queue.End(run.Session);
         await run.Queue.WhenIdle();
         var rows = await run.Index.ReadGalleryAsync(null, null);
         if (release) Assert.True(SharedReplayManifest.IsCombinedPath(Assert.Single(rows).Path));
@@ -477,9 +556,10 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
     [Fact]
     public async Task Extending_a_combined_clip_with_its_own_draft_keeps_both_visible()
     {
-        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious);
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
         run.Send(run.Save(0, 2));
         run.Send(run.Save(1, 3));
+        run.Queue.End(run.Session);
         await run.Queue.WhenIdle();
         var prior = Assert.Single(await run.Index.ReadGalleryAsync(null, null));
         Assert.True(SharedReplayManifest.IsCombinedPath(prior.Path));
@@ -506,16 +586,146 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         Assert.Empty(save.Manifest.Slices);
         // No manifest is invented beside the standard save.
         Assert.False(SharedReplayManifest.IsManifest(media.Path));
-        Assert.Empty(Directory.EnumerateFiles(run.Settings.ClipsFolder, "*", SearchOption.AllDirectories)
-            .Where(SharedReplayManifest.IsManifest));
+        Assert.DoesNotContain(Directory.EnumerateFiles(run.Settings.ClipsFolder, "*", SearchOption.AllDirectories),
+            SharedReplayManifest.IsManifest);
 
         Assert.Null(run.Admit(media, run.Details(0), ReplayOverlapMode.Separate));
-        Assert.NotNull(run.Admit(media, run.Details(0), ReplayOverlapMode.ExtendPrevious));
+        Assert.NotNull(run.Admit(media, run.Details(0), ReplayOverlapMode.CombineAfterRecording));
         Assert.Null(run.Admit(media, new ClipDetails(DateTimeOffset.UnixEpoch, "Fixture") { RecordingSessionId = Guid.NewGuid() }));
         Assert.Null(run.Admit(media, new ClipDetails(DateTimeOffset.UnixEpoch, "Fixture")));
         var (unregistered, refused) = run.Standard(1, 3, register: false);
         Assert.True(File.Exists(unregistered.Path));
         Assert.Null(refused);
+    }
+
+    [Theory]
+    [InlineData("combine")]
+
+    [InlineData("missing")]
+    [InlineData("abort")]
+    [InlineData("exit")]
+    public async Task Placement_completion_cannot_overtake_an_earlier_save_or_stop(string outcome)
+    {
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
+        var order = new ReplayAdmissionOrder(run.Queue);
+        var pending = new TaskCompletionSource<MediaSource?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = run.Standard(0, 2).Media;
+        var second = run.Standard(1, 3).Media;
+        Assert.True(order.Saved(order.Capture(run.Session, 1, run.Settings, true), true,
+            first with { Path = "never-index-staging" }, run.Details(0), pending.Task));
+        Assert.True(order.Saved(order.Capture(run.Session, 1, run.Settings, true), true, second, run.Details(1)));
+        order.Ended(run.Session, stopped: outcome != "abort");
+        var draining = run.Queue.FinishAsync(Task.CompletedTask);
+        Assert.True(run.Queue.BlocksRemux);
+        Assert.False(draining.IsCompleted);
+        if (outcome == "exit") run.Queue.CancelForExplicitExit();
+        else pending.SetResult(outcome == "missing" ? null : first);
+        await draining.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(run.Queue.BlocksRemux);
+        if (outcome is "combine")
+        {
+            Assert.Single(await run.Index.ReadGalleryAsync(null, null));
+            run.AssertRetained(first);
+            run.AssertRetained(second);
+        }
+        else
+        {
+            first.Verify();
+            second.Verify();
+            Assert.Equal(2, run.PublicMedia().Length);
+        }
+    }
+
+    [Fact]
+    public async Task Restart_replays_only_exact_receipts_and_a_committed_union_is_terminal()
+    {
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
+        var originals = new[] { run.Standard(0, 2).Save!, run.Standard(1, 3).Save! };
+        foreach (var save in originals)
+        {
+            ClipDetailsStore.Write(save.Media.Path, save.Details, default, durable: true);
+            var receipt = new ReplaySaveReceipt(save.Media.Path, "Fixture", run.Session, 2, null,
+                default, default, default, 17, 17, null, [])
+            {
+                FollowUp = new(Guid.NewGuid(), save.Root, save.Limit, false),
+                PublishedMedia = save.Media, PublishedDetails = save.Details
+            };
+            run.Catalog.Remember(receipt);
+            run.Catalog.Remember(receipt);
+        }
+        var reopened = new ReplaySegmentCatalog(Path.Combine(Path.GetDirectoryName(run.Database)!, "sources.sqlite3"));
+        Assert.Equal(2, reopened.PendingReplays().Count);
+        var service = new ReplayOverlapService(new LibraryIndex(run.Database), reopened);
+        var queue = new ReplayAutoConsolidation(() => service, () => run.Settings);
+        List<ReplaySaveReceipt> offered = [];
+        await service.ResumeAsync(queue, run.Settings, [], _ => throw new InvalidOperationException(), offered.Add, default);
+        await queue.WhenIdle();
+        Assert.Equal(2, offered.Count);
+        Assert.Empty(reopened.PendingReplays());
+        Assert.True(Assert.Single(await run.Index.ReadGalleryAsync(null, null)).IsCombined);
+        foreach (var receipt in offered) reopened.Remember(receipt);
+        await service.ResumeAsync(queue, run.Settings, [], _ => throw new InvalidOperationException(), offered.Add, default);
+        await queue.WhenIdle();
+        Assert.Equal(2, offered.Count);
+        Assert.Empty(reopened.PendingReplays());
+        foreach (var save in originals) run.AssertRetained(save.Media);
+    }
+
+    [Fact]
+    public async Task Slow_placement_in_a_different_session_does_not_hold_game_end()
+    {
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
+        var other = Guid.NewGuid();
+        var pending = new TaskCompletionSource<MediaSource?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        run.Queue.Combined += _ => finished.TrySetResult();
+        var a = run.Standard(0, 2).Save!;
+        var b = run.Standard(1, 3).Save!;
+        run.Queue.SavedStandard(other, a.Media, a.Details with { RecordingSessionId = other },
+            a.Mode, a.Limit, a.Root, run.Queue.Version, placement: pending.Task);
+        run.Send(a);
+        run.Send(b);
+        run.Queue.End(run.Session);
+        await finished.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.True(run.Queue.BlocksSession(other));
+        pending.SetResult(null);
+        run.Queue.End(other);
+        await run.Queue.WhenIdle();
+        Assert.False(run.Queue.BlocksRemux);
+        Assert.True(Assert.Single(await run.Index.ReadGalleryAsync(null, null)).IsCombined);
+    }
+
+    [Fact]
+    public async Task Manual_union_consumes_viewer_deferred_inputs_before_automatic_retry_and_remux()
+    {
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
+        var saves = new[] { run.Standard(0, 2).Save!, run.Standard(1, 3).Save!,
+            run.Standard(2, 4).Save!, run.Standard(0, 4).Save! };
+        int errors = 0;
+        run.Queue.LeftSeparate += () => errors++;
+        run.Queue.ReleaseViewersAsync = (_, _) => Task.FromResult(false);
+        foreach (var save in saves) run.Send(save);
+        run.Queue.End(run.Session);
+        await run.Queue.WhenIdle();
+        Assert.True(run.Queue.BlocksRemux);
+        var group = await run.ReadRecordedAsync(saves);
+        await run.Service.CombineAsync(group, run.Settings, 600, default);
+        run.Queue.NotifyViewerReleased();
+        await run.Queue.WhenIdle();
+        Assert.Equal(0, errors);
+        Assert.False(run.Queue.BlocksRemux);
+        foreach (var save in saves)
+        {
+            run.AssertRetained(save.Media);
+            // Reproduce the old unconditional OpenVerified failure, then exercise
+            // both the late receipt and the index-level race guard on the same input.
+            var stale = Assert.Throws<ExportException>(() => { using var handle = save.Media.OpenVerified(); });
+            Assert.Equal(-2146233088, stale.HResult);
+            Assert.Null(await run.Index.RemuxFreshRecordingAsync(save.Media, save.Details,
+                run.Catalog, () => run.Settings, MediaJobs.Current, default));
+            Assert.False(await run.Index.IndexFreshRecordingForRemuxAsync(Guid.Empty, save.Media, save.Details, default));
+        }
+        Assert.EndsWith(".mp4", Assert.Single(await run.Index.ReadGalleryAsync(null, null)).Path);
     }
 
     [Fact]
@@ -566,7 +776,7 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
     }
 
     [Fact]
-    public async Task Deferred_saves_keep_captured_policy_when_switching_to_live_extension()
+    public async Task Deferred_saves_partition_epochs_before_session_end()
     {
         var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
         var a = run.Standard(0, 2).Save!;
@@ -577,19 +787,19 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         run.Send(b);
         await run.Queue.WhenIdle();
         Assert.Empty(results);
-        run.Settings.OverlapMode = ReplayOverlapMode.ExtendPrevious;
+        run.Settings.OverlapMode = ReplayOverlapMode.CombineAfterRecording;
         var c = run.Standard(0, 2, epoch: 18).Save!;
         var d = run.Standard(1, 4, epoch: 18).Save!;
         run.Send(c);
         run.Send(d);
         await run.Queue.WhenIdle();
-        var live = Assert.Single(results);
-        Assert.Equal(3, (await run.Index.ReadGalleryAsync(null, null)).Count);
+        Assert.Empty(results);
+        Assert.Equal(4, (await run.Index.ReadGalleryAsync(null, null)).Count);
         run.Queue.End(run.Session);
         await run.Queue.WhenIdle();
         Assert.Equal(2, results.Count);
         Assert.Equal(results.Order(), (await run.Index.ReadGalleryAsync(null, null)).Select(row => row.Path).Order());
-        await fixture.AssertPackedContinuityAsync(live, run.Master, 3_960_000);
+        await fixture.AssertPackedContinuityAsync(results[0], run.Master, 3_960_000);
         await fixture.AssertPackedContinuityAsync(results[1], run.Master, 3_960_000);
         foreach (var save in new[] { a, b, c, d }) run.AssertRetained(save.Media);
     }
@@ -604,7 +814,7 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         var b = run.Standard(1, 3).Save!;
         var results = new List<string>();
         run.Queue.Combined += results.Add;
-        run.Settings.OverlapMode = combines ? ReplayOverlapMode.ExtendPrevious : ReplayOverlapMode.Separate;
+        run.Settings.OverlapMode = combines ? ReplayOverlapMode.CombineAfterRecording : ReplayOverlapMode.Separate;
         run.Send(a);
         run.Send(b);
         await run.Queue.WhenIdle();
@@ -619,6 +829,28 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         }
     }
 
+
+    [Fact]
+    public async Task Writer_busy_beyond_first_timeout_retries_exact_admission_before_end()
+    {
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
+        var first = run.Standard(0, 2).Save!;
+        var second = run.Standard(1, 3).Save!;
+        using var db = new LibraryDatabase(run.Database).Open();
+        using (var blocker = db.BeginTransaction(deferred: false))
+        {
+            run.Send(first);
+            run.Send(second);
+            run.Queue.End(run.Session);
+            await Task.Delay(TimeSpan.FromSeconds(6));
+            blocker.Rollback();
+        }
+        await run.Queue.WhenIdle().WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Single(await run.Index.ReadGalleryAsync(null, null));
+        run.AssertRetained(first.Media);
+        run.AssertRetained(second.Media);
+        Assert.Equal("ok", LibraryDatabase.Scalar(db, null, "PRAGMA quick_check;"));
+    }
 
     [Fact]
     public async Task Recorder_admission_is_ordered_before_immediate_session_End()
@@ -662,9 +894,9 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
     }
 
     [Fact]
-    public async Task Standard_rapid_saves_extend_before_End_and_Undo_restores_exact_predecessor()
+    public async Task Standard_rapid_saves_wait_for_End_and_Undo_restores_exact_originals()
     {
-        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious);
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
         var a = run.Standard(0, 2).Media;
         var b = run.Standard(1, 3).Media;
         var c = run.Standard(2, 4).Media;
@@ -674,31 +906,32 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         foreach (var (source, first) in new[] { (a, 0), (b, 1), (c, 2) })
             Assert.True(order.Saved(order.Capture(run.Session, 1, run.Settings, personal: true), true, source, run.Details(first)));
         await run.Queue.WhenIdle();
-        Assert.Equal(2, results.Count);
+        Assert.Empty(results);
+        order.Ended(run.Session, stopped: true);
+        await run.Queue.WhenIdle();
+        Assert.Single(results);
         var union = Assert.Single(await run.Index.ReadGalleryAsync(null, null));
-        Assert.Equal(results[1], union.Path);
+        Assert.Equal(results[0], union.Path);
         Assert.Equal(3.96, union.Duration);
         Assert.Equal([union.Path], run.PublicMedia());
         foreach (var source in new[] { a, b, c }) run.AssertRetained(source);
         await fixture.AssertPackedContinuityAsync(union.Path, run.Master, 3_960_000);
         var reopened = new LibraryIndex(run.Database);
         Assert.True(await reopened.UndoReplayUnionAsync(run.Settings, default));
-        Assert.Equal(new[] { results[0], c.Path }.Order(), (await reopened.ReadGalleryAsync(null, null)).Select(row => row.Path).Order());
-        Assert.Equal(new[] { results[0], c.Path }.Order(), run.PublicMedia());
-        Assert.True(await reopened.UndoReplayUnionAsync(run.Settings, default));
+
         Assert.Equal(new[] { a.Path, b.Path, c.Path }.Order(), (await reopened.ReadGalleryAsync(null, null)).Select(row => row.Path).Order());
         Assert.Equal(new[] { a.Path, b.Path, c.Path }.Order(), run.PublicMedia());
         order.Ended(run.Session, stopped: true);
         await run.Queue.WhenIdle();
-        Assert.Equal(2, results.Count);
+        Assert.Single(results);
         foreach (var source in new[] { a, b, c }) source.Verify();
     }
 
     [Fact]
-    public async Task Startup_ExtendPrevious_desktop_nested_same_start_partial_buffers_combine_into_one_union()
+    public async Task Startup_AfterSession_desktop_nested_same_start_partial_buffers_combine_into_one_union()
     {
         // Owner repro shape: two partial-buffer saves share the capture start, then overlapping full-buffer saves.
-        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious);
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
         var saves = new[] { (run.Standard(0, 1).Media, 0), (run.Standard(0, 2).Media, 0), (run.Standard(1, 3).Media, 1), (run.Standard(2, 4).Media, 2) };
         var results = new List<string>();
         run.Queue.Combined += results.Add;
@@ -708,7 +941,10 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
             Assert.True(order.Saved(order.Capture(run.Session, 1, run.Settings, personal: true) with { Desktop = true }, true, source, run.Details(first)));
             await run.Queue.WhenIdle();
         }
-        Assert.Equal(3, results.Count);
+        Assert.Empty(results);
+        order.Ended(run.Session, stopped: true);
+        await run.Queue.WhenIdle();
+        Assert.Single(results);
         var union = Assert.Single(await run.Index.ReadGalleryAsync(null, null));
         Assert.True(union.IsCombined);
         Assert.Equal(3.96, union.Duration);
@@ -721,14 +957,11 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         foreach (var (source, _) in saves) run.AssertRetained(source);
     }
 
-    [Theory]
-    [InlineData("new save")]
-    [InlineData("session end")]
-    [InlineData("viewer release after session end")]
-    public async Task Viewer_refusal_keeps_an_existing_combined_clip_playable_until_a_retry(string retry)
+    [Fact]
+    public async Task Viewer_refusal_keeps_all_originals_playable_until_release()
     {
         int packAttempts = 0;
-        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious, (_, _) => packAttempts++);
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording, (_, _) => packAttempts++);
         var a = run.Standard(0, 2).Media;
         var b = run.Standard(1, 3).Media;
         var c = run.Standard(2, 4).Media;
@@ -739,7 +972,8 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         Save(a, 0);
         Save(b, 1);
         await run.Queue.WhenIdle();
-        var prior = MediaSource.Capture(Assert.Single(await run.Index.ReadGalleryAsync(null, null)).Path);
+        Assert.Equal(2, (await run.Index.ReadGalleryAsync(null, null)).Count);
+        var prior = a;
         int packedBeforeRefusal = packAttempts;
         int retries = 0;
         bool playing = true;
@@ -753,52 +987,39 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         };
         Save(c, 2);
         await run.Queue.WhenIdle();
+        Assert.Equal(0, retries);
+        order.Ended(run.Session, stopped: true);
+        await run.Queue.WhenIdle();
         Assert.Equal(1, retries);
         Assert.Equal(packedBeforeRefusal, packAttempts);
         prior.Verify();
         c.Verify();
-        Assert.Equal(new[] { prior.Path, c.Path }.Order(), run.PublicMedia());
-
-        if (retry == "viewer release after session end")
-        {
-            order.Ended(run.Session, stopped: true);
-            await run.Queue.WhenIdle();
-            Assert.Equal(2, retries);
-            Assert.Equal(packedBeforeRefusal, packAttempts);
-            prior.Verify();
-            c.Verify();
-        }
+        Assert.Equal(new[] { prior.Path, b.Path, c.Path }.Order(), run.PublicMedia());
         playing = false;
         viewer.Dispose();
-        MediaSource? d = null;
-        if (retry == "new save")
-        {
-            d = run.Standard(3, 4).Media;
-            Save(d, 3);
-        }
-        else if (retry == "session end") order.Ended(run.Session, stopped: true);
-        else run.Queue.NotifyViewerReleased();
+        run.Queue.NotifyViewerReleased();
         await run.Queue.WhenIdle();
-        Assert.Equal(retry == "viewer release after session end" ? 3 : 2, retries);
+        Assert.Equal(2, retries);
         var result = Assert.Single(await run.Index.ReadGalleryAsync(null, null));
         Assert.NotEqual(prior.Path, result.Path);
         Assert.Equal(3.96, result.Duration);
-        if (d != null) run.AssertRetained(d);
+        run.AssertRetained(b);
         Assert.True(await run.Index.UndoReplayUnionAsync(run.Settings, default));
         prior.Verify();
         c.Verify();
-        d?.Verify();
+        b.Verify();
     }
 
     [Fact]
     public async Task Standard_combined_result_trash_restore_and_undo_are_independent()
     {
-        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious);
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
         var a = run.Standard(0, 2).Media;
         var b = run.Standard(1, 3).Media;
         var order = new ReplayAdmissionOrder(run.Queue);
         foreach (var (source, first) in new[] { (a, 0), (b, 1) })
             Assert.True(order.Saved(order.Capture(run.Session, 1, run.Settings, personal: true), true, source, run.Details(first)));
+        run.Queue.End(run.Session);
         await run.Queue.WhenIdle();
         var union = Assert.Single(await run.Index.ReadGalleryAsync(null, null));
         var journal = new NativeTrashJournal(Path.Combine(run.Settings.ClipsFolder, "trash-journal"), _ => run.Settings.ClipsFolder);
@@ -825,13 +1046,13 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
     [InlineData("epoch changed")]
     [InlineData("restart")]
     [InlineData("unregistered")]
-    public async Task Standard_live_union_refusal_keeps_durable_originals(string scenario)
+    public async Task Standard_union_refusal_keeps_durable_originals(string scenario)
     {
         Run? run = null;
         MediaSource? a = null;
         using var cancellation = new CancellationTokenSource();
         bool packAttempted = false;
-        run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious, (_, _) =>
+        run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording, (_, _) =>
         {
             packAttempted = true;
             if (scenario == "delete at pack") run!.Queue.Invalidate([a!.Path]);
@@ -853,6 +1074,7 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         }
         run.Queue.SavedStandard(run.Session, b, run.Details(1), run.Settings.OverlapMode,
             run.Settings.MaximumCombinedReplaySeconds, run.Settings.ClipsFolder, run.Queue.Version, cancellation.Token);
+        run.Queue.End(run.Session);
         await run.Queue.WhenIdle();
         Assert.Empty(results);
         Assert.Empty(Directory.EnumerateFiles(run.Settings.ClipsFolder, "*.mp4", SearchOption.AllDirectories));
@@ -870,10 +1092,11 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
     [InlineData("invalidate MP4")]
     public async Task Standard_extension_does_not_hide_a_changed_predecessor(string change)
     {
-        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious);
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
         var a = run.Standard(0, 2).Save!;
         var b = run.Standard(1, 3).Save!;
         run.Send(a); run.Send(b);
+        run.Queue.End(run.Session);
         await run.Queue.WhenIdle();
         var prior = Assert.Single(await run.Index.ReadGalleryAsync(null, null));
         var priorMedia = MediaSource.Capture(prior.Path);
@@ -891,26 +1114,13 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         c.Media.Verify();
     }
 
-    [Theory]
-    [InlineData(30, 16_000_000, true)]
-    [InlineData(30, 25_600_000, true)]
-    [InlineData(60, 16_000_000, true)]
-    public void Live_media_preflight_at_realistic_target_bitrates(int seconds, long videoBitsPerSecond, bool expected)
-    {
-        // Two full saved clips, two 160-kbit audio tracks. Estimates, not actual encoder output.
-        long bytes = seconds * (videoBitsPerSecond + 320_000) / 8;
-        Assert.Equal(expected, ReplayOverlapService.LiveStandardDeadline([bytes, bytes]).HasValue);
-        Assert.False(ReplayOverlapService.LiveStandardDeadline([long.MaxValue, long.MaxValue]).HasValue);
-        Assert.False(ReplayOverlapService.LiveStandardDeadline([0, 1]).HasValue);
-        Assert.True(ReplayOverlapService.LiveStandardDeadline([185L * 1024 * 1024, 185L * 1024 * 1024]).HasValue);
-        Assert.False(ReplayOverlapService.LiveStandardDeadline([1]).HasValue);
-    }
+
 
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task Real_thirty_second_encoded_saves_combine_live_for_game_and_desktop(bool desktop, bool abort)
+    public async Task Real_thirty_second_encoded_saves_combine_after_end_for_game_and_desktop(bool desktop, bool abort)
     {
         var root = Directory.CreateDirectory(Path.Combine(fixture.DirectoryPath, $"r{Interlocked.Increment(ref _runId)}")).FullName;
         var master = Path.Combine(root, "master.mp4");
@@ -921,7 +1131,7 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
             "-c:v", "libx264", "-preset", "ultrafast", "-threads:v", "2", "-g", "30", "-bf", "0",
             "-b:v", "20M", "-minrate", "20M", "-maxrate", "20M", "-bufsize", "20M",
             "-x264-params", "nal-hrd=cbr:force-cfr=1", "-c:a", "aac", "-b:a", "160k", master]);
-        var run = new Run(root, master, ReplayOverlapMode.ExtendPrevious, null);
+        var run = new Run(root, master, ReplayOverlapMode.CombineAfterRecording, null);
         var a = run.Standard(0, 30, sourceEndUs: 35_960_000, width: 640, height: 360, fps: 30).Save!;
         var b = run.Standard(5, 35, sourceEndUs: 35_960_000, width: 640, height: 360, fps: 30).Save!;
         Assert.True(a.Media.Stamp.Bytes + b.Media.Stamp.Bytes > 128L * 1024 * 1024,
@@ -930,18 +1140,20 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         run.Queue.ReleaseViewersAsync = (_, _) => { releases++; return Task.FromResult(true); };
         run.Send(a with { Desktop = desktop }); run.Send(b with { Desktop = desktop });
         await run.Queue.WhenIdle();
-        Assert.True(Assert.Single(await run.Index.ReadGalleryAsync(null, null)).IsCombined);
-        Assert.Equal(1, releases);
-        run.AssertRetained(a.Media); run.AssertRetained(b.Media);
+        Assert.Equal(2, (await run.Index.ReadGalleryAsync(null, null)).Count);
+        Assert.Equal(0, releases);
         if (abort) run.Queue.Abort(run.Session); else run.Queue.End(run.Session);
         await run.Queue.WhenIdle();
+        if (abort) { a.Media.Verify(); b.Media.Verify(); Assert.Equal(0, releases); return; }
+        Assert.Equal(1, releases);
+        run.AssertRetained(a.Media); run.AssertRetained(b.Media);
         Assert.True(Assert.Single(await run.Index.ReadGalleryAsync(null, null)).IsCombined);
         Assert.True(await run.Index.UndoReplayUnionAsync(run.Settings, default));
         a.Media.Verify(); b.Media.Verify();
     }
 
     [Fact]
-    public async Task Sixty_second_high_payload_measures_publication_and_live_budget()
+    public async Task Sixty_second_high_payload_measures_publication_and_after_session_union()
     {
         var root = Directory.CreateDirectory(Path.Combine(fixture.DirectoryPath, $"r{Interlocked.Increment(ref _runId)}")).FullName;
         var master = Path.Combine(root, "master.mp4");
@@ -952,17 +1164,19 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
             "-c:v", "libx264", "-preset", "ultrafast", "-threads:v", "2", "-g", "60", "-bf", "0",
             "-b:v", "24M", "-minrate", "24M", "-maxrate", "24M", "-bufsize", "24M",
             "-x264-params", "nal-hrd=cbr:force-cfr=1", "-c:a", "aac", "-b:a", "160k", master]);
-        var run = new Run(root, master, ReplayOverlapMode.ExtendPrevious, null);
+        var run = new Run(root, master, ReplayOverlapMode.CombineAfterRecording, null);
         var timings = new List<string>();
         var a = run.Standard(0,60,sourceEndUs:65_980_000,width:640,height:360,fps:60,timings:timings).Save!;
         var b = run.Standard(5,65,sourceEndUs:65_980_000,width:640,height:360,fps:60,timings:timings).Save!;
         foreach (string timing in timings) evidence.WriteLine(timing);
-        evidence.WriteLine($"Saved bytes: {a.Media.Stamp.Bytes} + {b.Media.Stamp.Bytes}; deadline {ReplayOverlapService.LiveStandardDeadline([a.Media.Stamp.Bytes,b.Media.Stamp.Bytes])}");
-        Assert.True(ReplayOverlapService.LiveStandardDeadline([a.Media.Stamp.Bytes,b.Media.Stamp.Bytes]).HasValue);
+        evidence.WriteLine($"Saved bytes: {a.Media.Stamp.Bytes} + {b.Media.Stamp.Bytes}");
         var elapsed=System.Diagnostics.Stopwatch.StartNew();
         run.Send(a); run.Send(b);
         await run.Queue.WhenIdle();
         evidence.WriteLine($"Live queue settlement: {elapsed.Elapsed.TotalMilliseconds:F0} ms");
+        Assert.Equal(2, (await run.Index.ReadGalleryAsync(null, null)).Count);
+        run.Queue.End(run.Session);
+        await run.Queue.WhenIdle();
         Assert.True(Assert.Single(await run.Index.ReadGalleryAsync(null,null)).IsCombined);
         run.AssertRetained(a.Media); run.AssertRetained(b.Media);
         Assert.True(await run.Index.UndoReplayUnionAsync(run.Settings, default));
@@ -974,22 +1188,21 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Standard_live_timeout_preserves_inputs_and_only_normal_end_retries(bool abort)
+    public async Task Slow_post_session_work_preserves_inputs_and_only_normal_end_retries(bool abort)
     {
         int attempts = 0;
         TimeSpan slow = TimeSpan.Zero;
-        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious, (_, _) =>
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording, (_, _) =>
         {
             if (Interlocked.Increment(ref attempts) == 1)
                 Thread.Sleep(slow);
         });
         var a = run.Standard(0, 2).Save!;
         var b = run.Standard(1, 3).Save!;
-        slow = ReplayOverlapService.LiveStandardDeadline([a.Media.Stamp.Bytes, b.Media.Stamp.Bytes])!.Value
-            + TimeSpan.FromSeconds(1);
+        slow = TimeSpan.FromMilliseconds(200);
         run.Send(a); run.Send(b);
         await run.Queue.WhenIdle().WaitAsync(slow + TimeSpan.FromSeconds(20));
-        Assert.Equal(1, attempts);
+        Assert.Equal(0, attempts);
         Assert.Equal(2, (await run.Index.ReadGalleryAsync(null, null)).Count());
         a.Media.Verify(); b.Media.Verify();
 
@@ -999,55 +1212,32 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         var gallery = await run.Index.ReadGalleryAsync(null, null);
         if (abort)
         {
-            Assert.Equal(1, attempts);
+            Assert.Equal(0, attempts);
             Assert.Equal(2, gallery.Count());
             a.Media.Verify(); b.Media.Verify();
             return;
         }
-        Assert.Equal(2, attempts);
+        Assert.Equal(1, attempts);
         Assert.True(Assert.Single(gallery).IsCombined);
         Assert.True(await run.Index.UndoReplayUnionAsync(run.Settings, default));
         a.Media.Verify(); b.Media.Verify();
     }
 
-    [Fact]
-    public async Task Standard_live_budget_counts_covered_inputs_and_proofs()
-    {
-        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious);
-        var a = run.Standard(0, 3).Save!;
-        var b = run.Standard(1, 2).Save!;
-        Assert.True(await run.IndexRecordedAsync(a));
-        Assert.True(await run.IndexRecordedAsync(b));
-        var group = await run.ReadRecordedAsync([a, b]);
-        Assert.Single(group.Covered);
-        Assert.True(ReplayOverlapService.WithinLiveStandardBudget(group));
-        var covered = group.Covered[0];
-        var packet = Assert.Single(covered.PacketSources);
-        var excessive = packet with { PacketCount = (int)ReplayOverlapService.MaxLiveStandardPackets };
-        var tooMany = new ReplayOverlap.Group(group.Clips.Select(c => c == covered ? c with { PacketSources = [excessive] } : c).ToArray());
-        Assert.False(ReplayOverlapService.WithinLiveStandardBudget(tooMany));
-        Assert.Equal("live-packet-limit", ReplayOverlapService.LiveStandardBudgetReason(tooMany));
-        var hugeProof = packet.Proof with { Stamp = packet.Proof.Stamp with { Bytes = ReplayOverlapService.MaxLiveProofBytes + 1 } };
-        var tooLarge = new ReplayOverlap.Group(group.Clips.Select(c => c == covered ? c with { PacketSources = [packet with { Proof = hugeProof }] } : c).ToArray());
-        Assert.False(ReplayOverlapService.WithinLiveStandardBudget(tooLarge));
-        Assert.Equal("live-proof-byte-limit", ReplayOverlapService.LiveStandardBudgetReason(tooLarge));
-        Assert.False(ReplayOverlapService.WithinLiveStandardBudget(new(Enumerable.Repeat(group.Clips[0], ReplayOverlapService.MaxLiveStandardClips + 1).ToArray())));
-    }
+
 
     [Fact]
-    public async Task Standard_live_extension_preserves_the_visible_predecessor_metadata()
+    public async Task Historical_extension_preserves_the_visible_predecessor_metadata()
     {
-        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious);
-        run.Send(run.Standard(0, 2).Save!);
-        run.Send(run.Standard(1, 3).Save!);
-        await run.Queue.WhenIdle();
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
+        var a = run.Standard(0, 2).Save!;
+        var b = run.Standard(1, 3).Save!;
+        var predecessor = await run.PublishHistoricalAsync([a,b]);
         var prior = Assert.Single(await run.Index.ReadGalleryAsync(null, null));
         var priorMedia = MediaSource.Capture(prior.Path);
         await run.Index.SaveGalleryDetailsAsync(new(prior.Path, prior.Stamp, prior.Details) { Source = priorMedia.Stamp },
             prior.Details with { Title = "Edited union", IsFavorite = true, Tags = ["Retained"], Bookmarks = [new(.5, "Keep")] }, default);
         var next = run.Standard(2, 4).Save!;
-        run.Send(next with { Details = next.Details with { Bookmarks = [new(1.25, "New")] } });
-        await run.Queue.WhenIdle();
+        await run.PublishHistoricalAsync([a,b,next with { Details = next.Details with { Bookmarks = [new(1.25, "New")] } }], predecessor);
         var result = Assert.Single(await run.Index.ReadGalleryAsync(null, null));
         Assert.Equal("Edited union", result.Details.Title);
         Assert.True(result.Details.IsFavorite);
@@ -1063,14 +1253,12 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
     [Fact]
     public async Task Original_cleanup_requires_confirmation_respects_links_and_survives_interruption()
     {
-        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious);
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
         var a = run.Standard(0, 2).Save!;
         var b = run.Standard(1, 3).Save!;
-        run.Send(a); run.Send(b);
-        await run.Queue.WhenIdle();
+        var predecessor = await run.PublishHistoricalAsync([a,b]);
         var first = Assert.Single(await run.Index.ReadCombinedSummariesAsync(default));
-        run.Send(run.Standard(2, 4).Save!);
-        await run.Queue.WhenIdle();
+        await run.PublishHistoricalAsync([a,b,run.Standard(2, 4).Save!], predecessor);
         var combined = Assert.Single(await run.Index.ReadCombinedSummariesAsync(default));
         Assert.NotEqual(first.ResultId, combined.ResultId);
         var retained = await run.Index.ReadRetainedReplayInputsAsync(combined.ResultId, default);
@@ -1131,11 +1319,12 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
     [InlineData(30)]
     public async Task Retention_clock_starts_at_publication_and_never_pauses(int days)
     {
-        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious);
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
         Assert.Equal(-1, run.Settings.CombinedOriginalRetentionDays);
         run.Settings.CombinedOriginalRetentionDays = days;
         run.Send(run.Standard(0, 2).Save!);
         run.Send(run.Standard(1, 3).Save!);
+        run.Queue.End(run.Session);
         await run.Queue.WhenIdle();
         var combined = Assert.Single(await run.Index.ReadCombinedSummariesAsync(default));
         var retained = await run.Index.ReadRetainedReplayInputsAsync(combined.ResultId, default);
@@ -1153,15 +1342,15 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
     }
 
     [Fact]
-    public async Task Immediate_retention_preserves_live_extension_until_successful_stop()
+    public async Task Immediate_retention_preserves_inputs_until_successful_stop()
     {
-        var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious);
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
         run.Settings.CombinedOriginalRetentionDays = 0;
         run.Send(run.Standard(0, 2).Save!);
         run.Send(run.Standard(1, 3).Save!);
         await run.Queue.WhenIdle();
-        var combined = Assert.Single(await run.Index.ReadCombinedSummariesAsync(default));
-        Assert.True(combined.UndoAvailable);
+        Assert.Empty(await run.Index.ReadCombinedSummariesAsync(default));
+        Assert.Equal(2, run.PublicMedia().Length);
         run.Queue.End(run.Session);
         await run.Queue.WhenIdle();
         var result = Assert.Single(await run.Index.ReadCombinedSummariesAsync(default));
@@ -1170,7 +1359,7 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
     }
 
     [Fact]
-    public async Task Diagnostics_correlate_startup_ExtendPrevious_desktop_proof_admission_union_timing_and_epoch_refusal()
+    public async Task Diagnostics_correlate_startup_AfterSession_desktop_proof_admission_union_timing_and_epoch_refusal()
     {
         bool prior = Log.Enabled;
         Log.SetEnabled(true);
@@ -1179,7 +1368,7 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
             () => Log.ReadIncremental(ref cursor));
         try
         {
-            var run = await NewRunAsync(ReplayOverlapMode.ExtendPrevious);
+            var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
             history.Start();
             Guid aId = Guid.NewGuid(), bId = Guid.NewGuid(), cId = Guid.NewGuid();
             var a = run.Standard(0, 2).Media;
@@ -1190,10 +1379,11 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
             await run.Queue.WhenIdle();
             run.Queue.SavedStandard(run.Session, b, run.Details(1), run.Settings.OverlapMode,
                 run.Settings.MaximumCombinedReplaySeconds, run.Settings.ClipsFolder, run.Queue.Version, desktop: true, diagnosticId: bId);
-            await run.Queue.WhenIdle(); Assert.Single(results);
+            await run.Queue.WhenIdle(); Assert.Empty(results);
             var changedEpoch = run.Standard(0, 2, epoch: 19).Media;
             run.Queue.SavedStandard(run.Session, changedEpoch, run.Details(0), run.Settings.OverlapMode,
                 run.Settings.MaximumCombinedReplaySeconds, run.Settings.ClipsFolder, run.Queue.Version, desktop: true, diagnosticId: cId);
+            run.Queue.End(run.Session);
             await run.Queue.WhenIdle(); Assert.Single(results);
             await history.StopAsync();
             string bundle = Path.Combine(Path.GetDirectoryName(run.Master)!, "diagnostic-fixture.zip"); await history.ExportAsync(bundle);
@@ -1259,7 +1449,18 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
             Queue = NewQueue();
         }
 
+        internal ReplaySegmentCatalog Catalog => _catalog;
+        internal ReplayOverlapService Service => _service;
         internal ReplayAutoConsolidation NewQueue() => new(() => _service, () => Settings);
+        internal async Task<ReplayOverlapService.Published> PublishHistoricalAsync(
+            ReplayAutoConsolidation.Save[] saves, ReplayOverlapService.Published? prior = null)
+        {
+            foreach (var save in prior == null ? saves : saves[^1..])
+                Assert.True(await IndexRecordedAsync(save));
+            var group = await Service.ReadRecordedAsync(saves, default, prior);
+            return await Service.CombineRecordedAsync(group, prior, Settings, 600, publish => publish(), default);
+        }
+
         internal void Send(ReplayAutoConsolidation.Save save) => Queue.Saved(save, Queue.Version);
 
         internal string[] PublicMedia() => Directory.EnumerateFiles(Settings.ClipsFolder, "*", SearchOption.AllDirectories)

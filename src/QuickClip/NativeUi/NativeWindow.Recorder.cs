@@ -294,7 +294,7 @@ public partial class NativeWindow
         drawnReplayMark=null;
     }
     internal static void QueueRecorderPublication(GalleryDiskChanges changes,string path)=>
-        changes.Add(System.IO.Path.GetDirectoryName(path));
+        changes.Add(path);
     // AppHost owns the durable save event even when no window exists.
     // Queue the existing scoped refresh only after exact metadata repair.
     internal void QueueRecordedLibraryPublication(string path)
@@ -311,6 +311,10 @@ public partial class NativeWindow
         RequestSourceReconciliation();
     }
     internal void OpenRecordingSettings()=>Navigate("Settings");
+    // AppHost already records the durable "Saved ..." / "Saved on SSD" Activity row (and the one toast) for every
+    // successful save, so the on-screen button must not add a second row. Only a missing receipt needs words here.
+    internal static string? OnScreenSaveNotice(SavedClip? saved)=>
+        saved!=null?null:"Clip was not saved. See recording feedback.";
     private async Task<bool> SaveRecordingAsync()
     {
         if(!LiveRecorderAllowed||savingRecording||captureSave?.IsEnabled!=true)return false;
@@ -318,7 +322,7 @@ public partial class NativeWindow
         try
         {
             var saved=await App.Host!.RequestSaveClipAsync();
-            if(!closed)Notify(saved!=null?"Clip saved.":"Clip was not saved. See recording feedback.");
+            if(!closed&&OnScreenSaveNotice(saved) is {} notice)Notify(notice);
             return saved != null;
         }
         catch(Exception ex){Log.Failure(DiagnosticCategory.General,"Native save clip failed",ex);if(!closed)Notify("Clip could not be saved.");return false;}

@@ -79,7 +79,7 @@ public partial class NativeWindow
             overlay.FixedActions=actions;return body;
         })==true;
     }
-    internal async Task<string?> PromptTextOverlayAsync(string title,string initial,string accept,int maximum=256)
+    internal async Task<string?> PromptTextOverlayAsync(string title,string initial,string accept,int maximum=256,bool allowEmpty=false)
     {
         string? result=null;
         var accepted=await ShowInWindowOverlayAsync(title,420,overlay=>{
@@ -91,7 +91,7 @@ public partial class NativeWindow
             void Save()
             {
                 var value=input.Text.Trim();
-                if(string.IsNullOrWhiteSpace(value)||value.Length>maximum)
+                if((!allowEmpty && string.IsNullOrWhiteSpace(value))||value.Length>maximum)
                 {feedback.Text=$"Enter a name of 1 to {maximum} characters.";return;}
                 result=value;overlay.Complete();
             }

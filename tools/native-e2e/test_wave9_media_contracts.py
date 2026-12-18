@@ -1,5 +1,5 @@
 """Negative controls: synthetic schema plus actual decoder tools on pinned test media only."""
-import copy,json,tempfile,unittest,subprocess,sqlite3
+import copy,hashlib,json,tempfile,unittest,subprocess,sqlite3
 from contextlib import closing
 from pathlib import Path
 import candidate_pin as pin
@@ -246,38 +246,31 @@ class FixturePersistenceRecords(unittest.TestCase):
 class ActualFixtureMedia(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        p=pin.EVIDENCE/"editor-media-20261129/p0-continuity-overlay-01"
-        _,cls.package,info=pin.load(p/"candidate.json")
-        assert info["sourceKind"]=="dirty-editor-overlay"
-        manifest=m.load(p/"manifest.json")
-        # Only independent oracle controls may reuse these binaries, not a
-        # candidate runtime. Verify the entire historical FFmpeg payload.
-        decoder=pin.contained(pin.ROOT/"4. Shared/Dependencies/ffmpeg",pin.ROOT)
-        expected={}
-        for f in manifest["files"]:
-            path=f["path"].replace("\\","/")
-            if path.startswith("ffmpeg/"):
-                name=path[len("ffmpeg/"):]
-                if not name or "/" in name or name in expected:
-                    raise ValueError("Invalid historical decoder inventory")
-                expected[name]=f
-        if set(expected)!={x.name for x in decoder.iterdir()}:
+        # Check the recipe and all nine runtime files (including DLLs) before executing either tool.
+        shared=pin.ROOT/"4. Shared"
+        recipe=pin.contained(pin.HERE.parents[1]/"scripts/get-deps.ps1",pin.ROOT)
+        if pin.sha(recipe)!=pin.contained(shared/"dependency-recipe.sha256",pin.ROOT).read_text().strip().upper():
+            raise ValueError("Shared dependency recipe differs")
+        decoder=pin.contained(shared/"Dependencies/ffmpeg",pin.ROOT)
+        inventory="\n".join(f"{p.name}:{pin.sha(pin.contained(p,decoder))}" for p in sorted(decoder.iterdir()))
+        # FFmpeg n9.0.2-48-gd4070a14ce, shared GPL payload verified against Replay DEV 1216.
+        if hashlib.sha256(inventory.encode()).hexdigest()!="7cbbfd00b9cdee4e1969ff0576eaa69b099bd258f85d4d83202e9c31bce242f4":
             raise ValueError("Shared decoder inventory differs")
-        for name,f in expected.items():
-            actual=pin.contained(decoder/name,decoder)
-            if not actual.is_file() or actual.stat().st_size!=f["bytes"] or pin.sha(actual)!=f["sha256"]:
-                raise ValueError("Shared decoder differs from historical pin: "+name)
         cls.ff=decoder/"ffmpeg.exe";cls.fp=decoder/"ffprobe.exe"
-        cls.source=p/"fixtures/fixture-a.mp4"
-        cls.sha=next(f["sha256"] for f in manifest["fixtures"] if f["path"]=="fixture-a.mp4")
-        assert pin.sha(cls.source)==cls.sha
+        root=pin.contained(pin.ROOT/"5. Data/Fixtures",pin.ROOT)
+        folder=cls.enterClassContext(tempfile.TemporaryDirectory(prefix="qa-wave9-source-",dir=root))
+        cls.source=Path(folder)/"motion.mp4"
+        subprocess.check_call([str(cls.ff),"-v","error","-nostdin","-n","-f","lavfi","-i",
+                               "testsrc2=size=1280x720:rate=20:duration=1,hue=H=PI*t",
+                               "-c:v","libx264","-threads","1","-preset","ultrafast",str(cls.source)],timeout=30)
+        cls.sha=pin.sha(cls.source)
         cls.size,cls.duration,cls.pts=m.source_pts(cls.fp,cls.source)
+        if cls.size!=(1280,720) or cls.pts!=[i/20 for i in range(20)]:
+            raise ValueError("Generated motion fixture geometry or PTS differs")
     def setUp(self):
         # Keep all scratch under Muninn evidence; these are independent decoder
         # controls, not product-produced frames or runtime qualification.
-        self.temp=tempfile.TemporaryDirectory(prefix="qa-wave9-media-",dir=pin.contained(Path(tempfile.gettempdir()),pin.ROOT))
-        self.folder=Path(self.temp.name)
-    def tearDown(self):self.temp.cleanup()
+        self.folder=Path(self.enterContext(tempfile.TemporaryDirectory(prefix="frames-",dir=self.source.parent)))
     def png(self,path,index,scale=None):
         vf=f"select=eq(n\\,{index})"
         if scale:vf+=","+scale
@@ -290,7 +283,9 @@ class ActualFixtureMedia(unittest.TestCase):
             f["decoderPts"]=self.pts[index];f["sourceSha256"]=self.sha
             path=self.folder/f["file"];self.png(path,index);f["sha256"]=pin.sha(path)
         return c
-    def check(self,c):return m.verify_frame_files(self.ff,self.fp,self.source,self.folder,c,self.sha,self.pts,self.duration,set(),{})
+    def check(self,c):
+        self.assertEqual(pin.sha(self.source),self.sha)
+        return m.verify_frame_files(self.ff,self.fp,self.source,self.folder,c,self.sha,self.pts,self.duration,set(),{})
     def test_actual_positive_and_wrong_geometry(self):
         c=self.build();self.assertEqual(len(self.check(c)),3)
         f=c["frames"][1];p=self.folder/"scaled.png";self.png(p,14,"scale=640:360")
@@ -304,6 +299,6 @@ class ActualFixtureMedia(unittest.TestCase):
     def test_stale_actual_content_with_fresh_hash(self):
         c=self.build();f=c["frames"][-1];p=self.folder/"stale.png";self.png(p,4)
         f.update(file=p.name,sha256=pin.sha(p))
-        with self.assertRaises(ValueError):self.check(c)
+        with self.assertRaisesRegex(ValueError,"Decoder frame differs from independently selected source PTS"):self.check(c)
 
 if __name__=="__main__":unittest.main()

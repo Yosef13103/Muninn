@@ -173,6 +173,8 @@ internal sealed record ClipOverlayOptions
 internal sealed record ClipNotificationDetails(string? Game, string? Title, string? Source, string? Duration,
     string? Resolution = null, string? Fps = null, string? Hotkey = null)
 {
+    internal string? StorageWarning { get; init; }
+
     internal string[] Lines(ClipOverlayOptions options) =>
         new[] { options.ShowTitle ? Title : null, options.ShowGame ? Game : null,
             options.ShowSource ? Source : null, options.ShowDuration ? Duration : null,
@@ -196,11 +198,11 @@ internal sealed record ClipFeedback(bool Success, bool Sound, bool Windows, bool
         bool visualMaster = !AppProfile.IsPersonal || settings.ClipNotificationsEnabled;
         bool status = allowed && visualMaster;
         var banner = AppProfile.IsPersonal && status ? settings.ClipOverlay?.ForEvent(kind) : null;
-        var image = AppProfile.IsPersonal && visualMaster && kind == ClipEvent.SaveAccepted
-            ? settings.ClipOverlay?.ImageForEvent(ClipEvent.Saved) : null;
-        return new(kind is not (ClipEvent.Failed or ClipEvent.Inactive),
-            kind == (AppProfile.IsPersonal ? ClipEvent.SaveAccepted : ClipEvent.Saved) && settings.ClipSound,
-            status && settings.ClipWindowsNotification,
+        // Sound and celebration belong to the durable save. Saving is progress, never success.
+        var image = AppProfile.IsPersonal && visualMaster ? settings.ClipOverlay?.ImageForEvent(kind) : null;
+        return new(kind is not (ClipEvent.Failed or ClipEvent.Inactive or ClipEvent.SaveAccepted),
+            kind == ClipEvent.Saved && settings.ClipSound,
+            status && settings.ClipWindowsNotification && kind != ClipEvent.SaveAccepted,
             banner != null || image != null,
             kind switch
             {
@@ -208,7 +210,7 @@ internal sealed record ClipFeedback(bool Success, bool Sound, bool Windows, bool
                 ClipEvent.GameStarted => "Game recording started",
                 ClipEvent.DesktopStarted => "Desktop recording started",
                 ClipEvent.DesktopStopped => "Desktop recording stopped",
-                ClipEvent.Saved => "Clip saved",
+                ClipEvent.Saved => "Clip Saved",
                 ClipEvent.SaveAccepted => "Saving clip",
                 ClipEvent.Inactive => "No active recording",
                 _ => "Clip not saved",

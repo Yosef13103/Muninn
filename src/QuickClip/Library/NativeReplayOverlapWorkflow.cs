@@ -55,7 +55,7 @@ internal sealed class NativeReplayOverlapWorkflow(LibraryPageService library,
         ReplayOverlap.Group offer, int limitSeconds, MediaJobs jobs, CancellationToken token)
     {
         if(limitSeconds is <30 or >3600)throw new ArgumentOutOfRangeException(nameof(limitSeconds));
-        var group=ReplayOverlap.Select(offer.Clips,limitSeconds);
+        var group=ReplayOverlap.Select(offer.Clips,limitSeconds) with { CustomName = offer.CustomName };
         if(group.Clips.Select(c=>c.Media.Path).Distinct(SavedRecordingFolders.Paths).Count()!=group.Clips.Length||
             group.Clips.Any(c=>c.Row.Details.IndexId==null||c.Row.Details.IsHidden||!library.CanEditPath(c.Media.Path)))
             throw new LibraryConflictException("The selected clips are no longer eligible.");

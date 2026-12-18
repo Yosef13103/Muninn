@@ -2,6 +2,20 @@ namespace QuickClip.Tests;
 
 public sealed class ReplayOverlapSettingsTests
 {
+    [Theory]
+    [InlineData("\"ExtendPrevious\"")]
+    [InlineData("\"extendprevious\"")]
+    [InlineData("1")]
+    [InlineData("2")]
+    public void Legacy_policy_migrates_to_after_session(string token)
+    {
+        var settings = AppSettings.Parse($$"""{"OverlapMode":{{token}},"BufferSeconds":90}""");
+        Assert.Equal(ReplayOverlapMode.CombineAfterRecording, settings.OverlapMode);
+        Assert.Equal(90, settings.BufferSeconds);
+        Assert.DoesNotContain("ExtendPrevious", settings.ToJson());
+        Assert.Equal(["Separate", "CombineAfterRecording"], Enum.GetNames<ReplayOverlapMode>());
+    }
+
     [Fact]
     public void New_and_legacy_profiles_default_to_separate_clips_and_ten_minutes()
     {
@@ -19,7 +33,6 @@ public sealed class ReplayOverlapSettingsTests
 
     [Theory]
     [InlineData("Separate")]
-    [InlineData("ExtendPrevious")]
     [InlineData("CombineAfterRecording")]
     public void Replay_policy_round_trips_with_stable_names_and_exact_seconds(string name)
     {

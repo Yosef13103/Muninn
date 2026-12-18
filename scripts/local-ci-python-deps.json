@@ -1,0 +1,7 @@
+{
+  "schema": "muninn-local-ci-python-deps/1",
+  "note": "Pins the project-local site dir (4. Shared\\Dependencies\\python-e2e\\site) used by run_e2e.py. Created by scripts/get-python-e2e-deps.ps1 from scripts/python-e2e-requirements.txt (pip --require-hashes). Contract tests keep running python -I (stdlib only).",
+  "python": "3.12",
+  "packages": [ { "name": "psutil", "version": "5.9.8", "wheel": "psutil-5.9.8-cp37-abi3-win_amd64.whl", "wheelSha256": "8db4c1b57507eef143a15a6884ca10f7c73876cdf5d51e713151c1236a0e68cf" } ],
+  "siteTreeSha256": "1eb60e81ce2ca7d66f7053ca4d293671923698e96be86aeba5ff074c490ddd2e"
+}

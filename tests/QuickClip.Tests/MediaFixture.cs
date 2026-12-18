@@ -50,6 +50,24 @@ public sealed class MediaFixture : IAsyncLifetime
 
     public string Out(string name) => Path.Combine(Dir, name);
 
+    internal static async Task WriteMixerTonesAsync(string source, bool hybrid)
+    {
+        var args = new List<string> {
+            "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25",
+            "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000",
+            "-f", "lavfi", "-i", "sine=frequency=2000:sample_rate=48000",
+            "-f", "lavfi", "-i", "sine=frequency=5000:sample_rate=48000",
+            "-t", "24", "-map", "0:v"
+        };
+        if (hybrid) args.AddRange(["-map", "3:a"]);
+        args.AddRange(["-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-preset", "ultrafast",
+            "-c:a", "pcm_s16le", "-ac", "2"]);
+        if (hybrid) args.AddRange(["-metadata:s:a:0", "title=" + Media.ExportBuilder.FullMixTitle,
+            "-disposition:a:0", "default", "-disposition:a:1", "0", "-disposition:a:2", "0"]);
+        args.Add(source);
+        await Run(args);
+    }
+
     internal static Task WriteRemuxMkvAsync(string path) => Run([
         "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30",
         "-f", "lavfi", "-i", $"sine=frequency={MicHz}:sample_rate=48000",

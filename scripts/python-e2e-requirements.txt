@@ -1,0 +1,5 @@
+# Project-local Python dependencies for tools/native-e2e (run_e2e.py imports psutil at module load).
+# Installed ONLY by scripts/get-python-e2e-deps.ps1 into 4. Shared\Dependencies\python-e2e\site with --require-hashes;
+# never into the global or user site. Hash = official PyPI digest of the cp37-abi3 win_amd64 wheel (checked against
+# https://pypi.org/pypi/psutil/5.9.8/json on 2026-12-15). Upgrades need a new hash here and a new lock in local-ci-python-deps.json.
+psutil==5.9.8 --hash=sha256:8db4c1b57507eef143a15a6884ca10f7c73876cdf5d51e713151c1236a0e68cf

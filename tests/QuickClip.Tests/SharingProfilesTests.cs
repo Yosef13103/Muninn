@@ -5,6 +5,16 @@ namespace QuickClip.Tests;
 public sealed class SharingProfilesTests
 {
     [Fact]
+    public void Legacy_discord_is_clipboard_and_phone_has_no_external_browser()
+    {
+        Assert.Equal(QuickClip.Media.ShareDestination.Clipboard, (QuickClip.Media.ShareDestination)1);
+        Assert.Null(QuickClip.Media.ShareDestinations.Get(QuickClip.Media.ShareDestination.Clipboard));
+        Assert.Null(QuickClip.Media.ShareDestinations.Get(QuickClip.Media.ShareDestination.Phone));
+        Assert.Equal("https://twitter.com/intent/tweet?text=gg%20%26%20wp%21",
+            QuickClip.Media.ShareDestinations.BrowserUrl(QuickClip.Media.ShareDestination.X, "gg & wp!"));
+    }
+
+    [Fact]
     public void Legacy_limit_gets_a_stable_default_and_round_trips()
     {
         var settings = AppSettings.Parse("""{"ShareSizeMB":64.5,"ShareMotionBlur":false}""");

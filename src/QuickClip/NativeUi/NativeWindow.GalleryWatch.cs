@@ -13,6 +13,20 @@ public partial class NativeWindow
     private CancellationTokenSource? galleryDrain;
     private long galleryDue;
     private int watcherGeneration;
+    private int repairRoot;
+    private readonly DispatcherTimer galleryRepairTimer = new() { Interval = TimeSpan.FromMinutes(30) };
+
+    private void RepairMissedChanges(object? sender, EventArgs args)
+    {
+        if (closed || !IsGallery || !IsVisible || GalleryChangesBusy || pendingDiskChanges.Pending ||
+            Recording.Recorder.Instance.IsRunning || !AppSettings.Current.EnableLibraryIndex) return;
+        var settings = AppSettings.Current;
+        var roots = (settings.AdditionalClipSources ?? []).Prepend(settings.ClipsFolder).ToArray();
+        repairRoot %= roots.Length;
+        pendingDiskChanges.Add(roots[repairRoot++]);
+        ScheduleGalleryChanges();
+    }
+
     private void StartGalleryWatcher()
     {
         if(closed||galleryWatcher!=null)return;
@@ -20,9 +34,13 @@ public partial class NativeWindow
         diskChangeTimer.Tick-=DrainGalleryChanges;
         diskChangeTimer.Tick+=DrainGalleryChanges;
         if(!LiveRecorderAllowed&&!NativePreviewGate.Allowed())return;
+        galleryRepairTimer.Tick -= RepairMissedChanges;
+        galleryRepairTimer.Tick += RepairMissedChanges;
+        galleryRepairTimer.Start();
         try
         {
             var settings=AppSettings.Current;
+            QuickClip.Library.SavedRecordingFolders.EnsureDefaultDestination(settings); // a fresh profile's first save must be watched
             int generation=watcherGeneration;
             galleryWatcher=new NativeGalleryWatcher(settings.ClipsFolder,()=>settings.LibraryExclusions??[],scopes=>
                 Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>{
@@ -95,6 +113,8 @@ public partial class NativeWindow
     private void StopGalleryWatcher()
     {
         watcherGeneration++;
+        galleryRepairTimer.Stop();
+        galleryRepairTimer.Tick -= RepairMissedChanges;
         PauseGalleryChanges();galleryWatcher?.Dispose();galleryWatcher=null;pendingDiskChanges.Drain();
     }
 }

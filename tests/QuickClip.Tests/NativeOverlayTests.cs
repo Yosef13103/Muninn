@@ -155,7 +155,7 @@ public sealed class NativeOverlayTests
         finally{typeof(NativeWindow).GetMethod("DisposeWindow",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null);}
     });
 
-    internal static async Task Sta(Func<Task> action)
+    internal static async Task Sta(Func<Task> action, int timeoutSeconds = 25)
     {
         var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread=new Thread(()=>{
@@ -168,6 +168,6 @@ public sealed class NativeOverlayTests
             Dispatcher.Run();
         }){IsBackground=true};
         thread.SetApartmentState(ApartmentState.STA);thread.Start();
-        await done.Task.WaitAsync(TimeSpan.FromSeconds(25));
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(timeoutSeconds));
     }
 }

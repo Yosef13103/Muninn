@@ -46,7 +46,7 @@ public sealed class LibrarySourceIsolationTests
             File.Copy(seed,Path.Combine(ignored,"private.mp4"));
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var batch=await events.Reader.ReadAsync(timeout.Token);
-            Assert.Equal(game,Assert.Single(batch!));
+            Assert.Equal(new[]{original,renamed}.Order(),batch!.Order());
             await library.RefreshFromDiskAsync(batch,timeout.Token);
             var after=Assert.Single((await library.PageAsync(new(0,100,"renamed",true,false),0,timeout.Token)).Items);
             Assert.Equal(before.IndexId,after.IndexId);

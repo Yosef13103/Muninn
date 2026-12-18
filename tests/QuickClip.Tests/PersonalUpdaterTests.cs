@@ -14,6 +14,34 @@ public sealed class PersonalUpdaterTests : IDisposable
     private readonly string _scratch = Directory.CreateTempSubdirectory("quickclip-personal-update-").FullName;
     private static readonly IProgress<double> Progress = new Sink();
 
+    [Fact]
+    public void Shipped_personal_132_requires_a_newer_legacy_bridge_on_the_original_feed()
+    {
+        var old = new AppVersion(1, 3, 2, null);
+        string Feed(string repo, string tag, string stem) => JsonSerializer.Serialize(new[] { new
+        {
+            tag_name = tag, draft = false, prerelease = false,
+            html_url = $"https://github.com/{repo}/releases/tag/{tag}",
+            assets = new[] { "-setup.exe", "-win-x64.zip" }.Select(suffix => new
+            {
+                name = stem + suffix, size = 4096, digest = "sha256:" + new string('A', 64),
+                browser_download_url = $"https://github.com/{repo}/releases/download/{tag}/{stem}{suffix}"
+            })
+        }});
+        const string repo = "Yosef13103/QuickClip";
+        Assert.Null(Updater.PickPersonalUpdate(Feed(repo, "personal-v1.3.2", "QuickClip-Personal-1.3.2"), old));
+        Assert.Null(Updater.PickPersonalUpdate(Feed(MuninnReleaseFeed.Repository, "v2.0.0", "Muninn-2.0.0"), old));
+        var wrong = Updater.PickPersonalUpdate(Feed(MuninnReleaseFeed.Repository, "personal-v1.3.3", "QuickClip-Personal-1.3.3"), old);
+        Assert.NotNull(wrong);
+        Assert.Null(wrong.Setup);
+        Assert.Null(wrong.Portable);
+        string bridge = Feed(repo, "personal-v1.3.3", "QuickClip-Personal-1.3.3");
+        var candidate = Updater.PickPersonalUpdate(bridge, old);
+        Assert.NotNull(candidate?.Setup);
+        Assert.NotNull(candidate.Portable);
+        Assert.Null(MuninnReleaseFeed.Pick(bridge, old));
+    }
+
     [Theory]
     [InlineData("missing digest")]
     [InlineData("wrong digest")]

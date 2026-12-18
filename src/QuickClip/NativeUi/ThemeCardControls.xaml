@@ -212,7 +212,8 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Expander">
                     <StackPanel>
-                        <ToggleButton Style="{StaticResource ThemeCardDisclosure}" Content="{TemplateBinding Header}"
+                        <ToggleButton x:Name="DisclosureToggle" Style="{StaticResource ThemeCardDisclosure}" Content="{TemplateBinding Header}"
+                                      AutomationProperties.AutomationId="{Binding Path=(AutomationProperties.AutomationId), RelativeSource={RelativeSource TemplatedParent}, StringFormat='{}{0}Toggle'}"
                                       IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
                         <ContentPresenter x:Name="Body" ContentSource="Content" Visibility="Collapsed"/>
                     </StackPanel>

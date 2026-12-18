@@ -49,6 +49,35 @@ internal sealed partial class LibraryIndex
     }
     internal bool RemuxRecoveryPending => NewReplayJournal().Pending;
 
+    // The toolbar is an inventory hint. Only an explicit conversion needs to open
+    // media, prove ownership, resolve destinations, probe tracks and hash bytes.
+    internal Task<int> CountRemuxCandidatesAsync(Func<AppSettings> settings, Guid[]? selection, CancellationToken token) =>
+        Run(token, cancellation =>
+        {
+            var scope = GalleryReadScope.ForSettings(settings(), settings);
+            using var db = _database.Open();
+            using var command = Command(db, null, """
+                SELECT r.path,c.path FROM clips c JOIN roots r ON r.id=c.root_id
+                WHERE r.availability=0 AND c.availability=0 AND c.hidden=0 AND c.path LIKE '%.mkv'
+                  AND r.path_key IN (SELECT value FROM json_each($scope))
+                  AND ($ids IS NULL OR c.id IN (SELECT value FROM json_each($ids)))
+                  AND NOT EXISTS(SELECT 1 FROM replay_retained_media k WHERE k.clip_id=c.id)
+                  AND NOT EXISTS(SELECT 1 FROM replay_union_members m JOIN replay_unions u ON u.clip_id=m.union_id
+                      WHERE u.active=1 AND m.clip_id=c.id AND m.file_id=c.file_id AND m.created_ticks=c.created_ticks
+                        AND m.modified_ticks=c.modified_ticks AND m.bytes=c.bytes);
+                """, ("$scope", JsonSerializer.Serialize(scope.RootKeys)),
+                ("$ids", selection == null ? null : JsonSerializer.Serialize(selection.Select(Id))));
+            int count = 0;
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if (scope.AllowsPublic(reader.GetString(0), reader.GetString(1))) count++;
+            }
+            scope.RequireCurrent();
+            return count;
+        });
+
     internal async Task<RemuxPlan> PlanRemuxAsync(ReplaySegmentCatalog catalog, Func<AppSettings> settings,
         IReadOnlyCollection<Guid>? selection, CancellationToken token, MediaSource? exactSource = null, bool countOnly = false, bool deferUntilIdle = false)
     {
@@ -150,6 +179,8 @@ internal sealed partial class LibraryIndex
                 result = new(item.ClipId, item.Media.Source.Path, null, ex.Message)
                 { Destination = item.Media.Destination, Status = ex is LibraryConflictException ? RemuxStatus.Blocked : RemuxStatus.Failed };
             }
+            if (result.Status == RemuxStatus.Completed)
+                catalog.CompleteAutomatic([item.Media.Source]);
             result = result with { RecoveryPending = RemuxRecoveryPending };
             yield return result;
             if (result.RecoveryPending) stopped = "Storage recovery is pending; this conversion was not started.";
@@ -168,6 +199,13 @@ internal sealed partial class LibraryIndex
             !NativePreviewGate.PermitsPath(media.Path, false))
             return null;
 
+        // A completed manual or automatic union already supplied its MP4. Resolve late
+        // receipts before registering the root, opening the old path or planning work.
+        if (await HasConsumedReplayAsync([media], token, includeRemux: true).ConfigureAwait(false))
+        {
+            catalog.CompleteAutomatic([media]);
+            return null;
+        }
         var root = await RegisterRootAsync(current.ClipsFolder, exclusions: current.LibraryExclusions,
             cancellationToken: token).ConfigureAwait(false);
         if (!await IndexFreshRecordingForRemuxAsync(root, media, details, token).ConfigureAwait(false))
@@ -206,6 +244,8 @@ internal sealed partial class LibraryIndex
         if (source.Stamp.Identity == null || !Path.GetExtension(source.Path).Equals(".mkv", StringComparison.OrdinalIgnoreCase) ||
             !scope.AllowsPublic(source.Path) || !NativePreviewGate.PermitsPath(source.Path, false))
             throw new LibraryConflictException("The clip is no longer in an authorized recording folder.");
+        if (catalog.ArchivePending(source))
+            throw new LibraryConflictException("Wait for archive cleanup before converting this recording.");
         var stamp = source.Stamp;
         string? root = Scalar(db, tx, """
             SELECT c.root_id FROM clips c JOIN roots r ON r.id=c.root_id

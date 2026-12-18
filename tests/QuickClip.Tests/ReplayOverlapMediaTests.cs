@@ -10,9 +10,468 @@ using QuickClip.Recording;
 namespace QuickClip.Tests;
 
 [Collection("media")]
-public sealed class ReplayOverlapMediaTests(MediaFixture media)
+public sealed partial class ReplayOverlapMediaTests(MediaFixture media)
 {
     private static readonly string[] HybridRoles = ["QuickClip Full Mix", "Game", "Chat", "Mic"];
+
+    [Theory]
+    [InlineData("cancel")]
+    [InlineData("locked")]
+    [InlineData("changed")]
+    [InlineData("replaced")]
+    [InlineData("excluded")]
+    [InlineData("old-root")]
+    [InlineData("invalid-json")]
+    [InlineData("volume")]
+    public void Unsafe_archive_preserves_staging_and_never_adopts_an_unverified_file(string fault)
+    {
+        string root = Directory.CreateDirectory(media.Out($"negative-{fault}")).FullName;
+        string dir = Directory.CreateDirectory(Path.Combine(root, "Game")).FullName;
+        var settings = new AppSettings { ClipsFolder = root };
+        var store = new ReplayArchiveStore(media.Out($"spool-{fault}"),
+            new ReplaySegmentCatalog(media.Out($"negative-{fault}.sqlite3")), () => settings, _ => false);
+        store.EnsureDirectories();
+        string temp = ClipNaming.ReserveStagingPath(store.MediaDirectory, ".mkv");
+        File.WriteAllBytes(temp, [1, 2, 3, 4]);
+        var receipt = new ReplaySaveReceipt(temp, "Game", Guid.NewGuid(), 1, TimeSpan.FromSeconds(1),
+            TimeSpan.FromSeconds(1), TimeSpan.Zero, TimeSpan.FromSeconds(1), 1, 1, DateTimeOffset.UnixEpoch, []);
+        var job = store.Stage(receipt, new ClipDetails(DateTimeOffset.UnixEpoch, "Game")
+            { RecordingSessionId = receipt.SessionId }, root, dir, "Game", null, (_, publish) => publish());
+        string path = Path.Combine(dir, "Game.mkv");
+        switch (fault)
+        {
+            case "cancel":
+                Assert.Throws<OperationCanceledException>(() => store.Archive(job, new CancellationToken(true)));
+                break;
+            case "locked":
+                using (File.OpenRead(job.Original.Path))
+                    Assert.Throws<IOException>(() => store.Archive(job, default));
+                Assert.True(Assert.Single(store.Load(out _)).Committed);
+                break;
+            case "changed":
+                File.AppendAllText(job.Original.Path, "changed");
+                Assert.Throws<ExportException>(() => store.Archive(job, default));
+                break;
+            case "replaced":
+                int step = 0;
+                Assert.Throws<IOException>(() => store.Archive(job, default, _ =>
+                {
+                    if (++step != 2) return;
+                    File.Move(path, path + ".held");
+                    File.WriteAllBytes(path, [1, 2, 3, 4]);
+                }));
+                break;
+            case "excluded": settings.LibraryExclusions = ["Game"]; break;
+            case "old-root":
+                settings.AdditionalClipSources = [root];
+                settings.ClipsFolder = media.Out("other-root");
+                break;
+            case "invalid-json":
+                File.WriteAllText(Assert.Single(Directory.GetFiles(Path.Combine(store.Root, "jobs"))), "{");
+                break;
+            case "volume":
+                Assert.Throws<IOException>(() => store.Archive(job with { PhysicalDirectory = "changed" }, default));
+                break;
+        }
+        if (fault is "excluded" or "old-root" or "invalid-json")
+        {
+            Assert.Empty(store.Load(out int skipped));
+            Assert.Equal(1, skipped);
+        }
+        Assert.True(File.Exists(job.Original.Path));
+        if (fault is not ("locked" or "replaced")) Assert.False(File.Exists(path));
+        if (fault == "locked")
+        {
+            Assert.Equal(path, store.Archive(Assert.Single(store.Load(out _)), default).Path);
+            Assert.False(File.Exists(job.Original.Path));
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task Interrupted_archive_reopens_exact_proof_and_audio_after_collision(int interrupt)
+    {
+        string root = Directory.CreateDirectory(media.Out($"archive-{interrupt}-gallery")).FullName;
+        string directory = Directory.CreateDirectory(Path.Combine(root, "Fixture")).FullName;
+        var settings = new AppSettings { ClipsFolder = root };
+        var catalog = new ReplaySegmentCatalog(media.Out($"archive-{interrupt}-sources.sqlite3"));
+        string spool = media.Out($"archive-{interrupt}-private");
+        ReplayArchiveStore Reopen() => new(spool, catalog, () => settings, path => path.EndsWith("(2).mkv", StringComparison.Ordinal));
+        var store = Reopen();
+        store.EnsureDirectories();
+        var (master, _) = await GenerateAsync($"archive-{interrupt}-master", audio: true);
+        string temp = ClipNaming.ReserveStagingPath(store.MediaDirectory, ".mkv");
+        string proof = catalog.ReserveProofPath();
+        var span = Snapshot(master, temp, 1, 4_043_000, proofPath: proof);
+        var expected = SHA256.HashData(File.ReadAllBytes(temp));
+        Guid session = Guid.NewGuid();
+        var receipt = new ReplaySaveReceipt(temp, "Fixture", session, 15, null, TimeSpan.Zero,
+            TimeSpan.FromTicks(span.First * 10), TimeSpan.FromTicks(span.Last * 10), 17, 17,
+            DateTimeOffset.UnixEpoch.AddTicks(span.First * 10), []) { VideoOutput = new(96, 64, 30) };
+        var details = new ClipDetails(DateTimeOffset.UnixEpoch, "Fixture")
+        {
+            RecordingSessionId = session, RecordedCollectionId = Guid.NewGuid(), Bookmarks = [new(1, "First")]
+        };
+        string occupied = Path.Combine(directory, "Game.mkv");
+        File.WriteAllText(occupied, "foreign");
+        var job = store.Stage(receipt, details, root, directory, "Game", MediaSource.Capture(proof), (_, publish) => publish());
+        if (interrupt != 0)
+        {
+            int step = 0;
+            Assert.Throws<OperationCanceledException>(() => store.Archive(job, default, _ =>
+            {
+                if (++step == interrupt) throw new OperationCanceledException();
+            }));
+        }
+        Assert.True(File.Exists(job.Original.Path));
+        store = Reopen();
+        var recovered = Assert.Single(store.Load(out int skipped));
+        Assert.Equal(0, skipped);
+        if (interrupt == 3)
+        {
+            File.Move(proof, proof + ".held");
+            try
+            {
+                Assert.Throws<IOException>(() => store.Archive(recovered, default));
+                Assert.True(File.Exists(job.Original.Path));
+                Assert.True(Assert.Single(store.Load(out _)).Committed);
+            }
+            finally { File.Move(proof + ".held", proof); }
+        }
+        var archived = store.Archive(recovered, default);
+        Assert.Equal("foreign", File.ReadAllText(occupied));
+        Assert.Equal(Path.Combine(directory, "Game (3).mkv"), archived.Path);
+        Assert.Equal(expected, SHA256.HashData(File.ReadAllBytes(archived.Path)));
+        Assert.False(File.Exists(job.Original.Path));
+        Assert.Empty(store.Load(out _));
+        Assert.Equal(archived.PublishedMedia, Recorder.VerifyAdmission(archived.Path, session));
+        var stored = ClipDetailsStore.Read(new FileInfo(archived.Path), "", null);
+        Assert.Equal(details.RecordedCollectionId, stored.RecordedCollectionId);
+        Assert.Equal("First", Assert.Single(stored.Bookmarks).Label);
+        var registered = catalog.ReadStandardUnionSources([archived.Path], default)[archived.Path];
+        Assert.True(registered.Packets.HasAudio);
+        Assert.Equal(proof, registered.Packets.Proof.Path);
+        Assert.Equal(span.First, registered.Packets.Source.FirstUs);
+        Assert.Equal(span.Last, registered.LastFrameUs);
+    }
+
+    [Theory]
+    [InlineData("prefix")]
+    [InlineData("damaged")]
+    [InlineData("replaced")]
+    [InlineData("receipt")]
+    public void Interrupted_copy_only_resumes_an_exact_owned_prefix(string fault)
+    {
+        string root = Directory.CreateDirectory(media.Out($"prefix-{fault}")).FullName;
+        string dir = Directory.CreateDirectory(Path.Combine(root, "Game")).FullName;
+        var settings = new AppSettings { ClipsFolder = root };
+        var store = new ReplayArchiveStore(media.Out($"prefix-private-{fault}"),
+            new ReplaySegmentCatalog(media.Out($"prefix-{fault}.sqlite3")), () => settings, _ => false);
+        store.EnsureDirectories();
+        string temp = ClipNaming.ReserveStagingPath(store.MediaDirectory, ".mkv");
+        byte[] bytes = [1, 2, 3, 4, 5, 6];
+        File.WriteAllBytes(temp, bytes);
+        var receipt = new ReplaySaveReceipt(temp, "Game", Guid.NewGuid(), 1, TimeSpan.FromSeconds(1),
+            TimeSpan.FromSeconds(1), TimeSpan.Zero, TimeSpan.FromSeconds(1), 1, 1, DateTimeOffset.UnixEpoch, []);
+        var job = store.Stage(receipt, new ClipDetails(DateTimeOffset.UnixEpoch, "Game")
+            { RecordingSessionId = receipt.SessionId }, root, dir, "Game", null, (_, publish) => publish());
+        var copy = Guid.NewGuid();
+        string partial = Path.Combine(dir, $".muninn-{copy:N}.partial");
+        File.WriteAllBytes(partial, []);
+        var owner = MediaSource.Capture(partial).Stamp;
+        string manifest = Assert.Single(Directory.GetFiles(Path.Combine(store.Root, "jobs")));
+        File.WriteAllBytes(manifest, JsonSerializer.SerializeToUtf8Bytes(job with { CopyId = copy, Writing = owner }));
+        if (fault == "replaced") File.Move(partial, partial + ".held");
+        File.WriteAllBytes(partial, fault == "damaged" ? [3, 2, 1] : bytes[..3]);
+        var recovered = Assert.Single(store.Load(out _));
+        if (fault == "receipt") File.WriteAllText(manifest, "{}");
+        if (fault == "prefix")
+        {
+            var archived = store.Archive(recovered, default);
+            Assert.Equal(bytes, File.ReadAllBytes(archived.Path));
+            Assert.Equal(owner.Identity, MediaSource.Capture(archived.Path).Stamp.Identity);
+            Assert.False(File.Exists(partial));
+        }
+        else
+        {
+            Assert.Throws<IOException>(() => store.Archive(recovered, default));
+            Assert.Equal(3, new FileInfo(partial).Length);
+            Assert.Equal(bytes, File.ReadAllBytes(job.Original.Path));
+            Assert.False(File.Exists(Path.Combine(dir, "Game.mkv")));
+        }
+    }
+
+    [Fact]
+    public async Task Blocked_archive_keeps_three_exact_snapshots_then_combines_and_undo_restores_identity()
+    {
+        var (master, _) = await GenerateAsync("archive-chain-master", audio: true, roles: HybridRoles);
+        await CombineArchivedChainAsync("archive-chain", Directory.CreateDirectory(media.Out("archive-chain-gallery")).FullName,
+            master, new(96, 64, 30), 270, [(1_000_000, 4_000_000), (3_000_000, 6_000_000), (5_000_000, 8_500_000)],
+            TimeSpan.FromSeconds(15), ".chain.json");
+    }
+
+    private async Task CombineArchivedChainAsync(string name, string root, string master, ReplayVideoOutput video, int frames,
+        (long First, long Last)[] windows, TimeSpan limit, string metrics)
+    {
+        string directory = Path.Combine(root, "Fixture");
+        var settings = new AppSettings { ClipsFolder = root, EnableLibraryIndex = true,
+            OverlapMode = ReplayOverlapMode.CombineAfterRecording, MaximumCombinedReplaySeconds = 60 };
+        var catalog = new ReplaySegmentCatalog(media.Out($"{name}-sources.sqlite3"));
+        var index = new LibraryIndex(media.Out($"{name}-library.sqlite3"),
+            Path.Combine(AppProfile.LocalDirectory, "clip-details"));
+        var rootId = await index.RegisterRootAsync(root);
+        var service = new ReplayOverlapService(index, catalog);
+        var queue = new ReplayAutoConsolidation(() => service, () => settings);
+        var store = new ReplayArchiveStore(media.Out($"{name}-private"), catalog, () => settings, _ => false);
+        store.EnsureDirectories();
+        var session = Guid.NewGuid();
+        List<ReplaySaveReceipt> results = [];
+        List<string> warnings = [];
+        var worker = new ReplayStagingRuntime(store, results.Add, warnings.Add);
+        var order = new ReplayAdmissionOrder(queue);
+        Dictionary<TimeSpan, byte[]> expected = [];
+        string physical = ReplayArchiveStore.Physical(root);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        List<double> staged = [];
+        using (ReplayDiskAdmission.Current.BeginSave(store.MediaDirectory))
+        {
+            foreach (var (first, last) in windows)
+            {
+                string temp = ClipNaming.ReserveStagingPath(store.MediaDirectory, ".mkv");
+                string proof = catalog.ReserveProofPath();
+                var start = clock.Elapsed;
+                var span = Snapshot(master, temp, first, last, audioEndUs: last, proofPath: proof);
+                var receipt = new ReplaySaveReceipt(temp, "Fixture", session, 15, null, TimeSpan.Zero,
+                    TimeSpan.FromTicks(span.First * 10), TimeSpan.FromTicks(span.Last * 10), 17, 17,
+                    DateTimeOffset.UnixEpoch.AddTicks(span.First * 10), []) { VideoOutput = video };
+                var details = new ClipDetails(receipt.CapturedAt!.Value, receipt.Game) { RecordingSessionId = session };
+                Task<MediaSource?>? placement = null;
+                var job = store.Stage(receipt, details, root, directory, "replay", MediaSource.Capture(proof),
+                    (id, publish) => placement = worker.TrackPlacement(id, publish), Path.Combine(physical, "Fixture"));
+                Assert.NotNull(placement);
+                Assert.True(order.Saved(order.Capture(session, 1, settings, true), true, job.Original, details, placement));
+                staged.Add((clock.Elapsed - start).TotalMilliseconds);
+                expected.Add(receipt.FirstFrameTime, SHA256.HashData(File.ReadAllBytes(job.Original.Path)));
+                worker.Wake();
+                await index.ReconcileAsync(rootId);
+                Assert.Empty(await index.ReadGalleryAsync(rootId, null));
+            }
+            Assert.Equal(3, store.Load(out int skipped).Count);
+            Assert.Equal(0, skipped);
+            Assert.False(Directory.Exists(directory));
+            Assert.False(worker.WhenIdle().IsCompleted);
+        }
+        Assert.True(queue.BlocksRemux);
+        var transfer = clock.Elapsed;
+        await worker.WhenIdle().WaitAsync(limit);
+        var archiveMs = (clock.Elapsed - transfer).TotalMilliseconds;
+        Assert.Empty(warnings);
+        Assert.Empty(store.Load(out _));
+        Assert.Equal(3, results.Count);
+        await index.ReconcileAsync(rootId);
+        var originals = await index.ReadGalleryAsync(rootId, null);
+        Assert.Equal(3, originals.Count);
+        foreach (var item in results.OrderBy(item => item.FirstFrameTime))
+        {
+            Assert.Equal(expected[item.FirstFrameTime], SHA256.HashData(File.ReadAllBytes(item.Path)));
+        }
+        await queue.WhenIdle();
+        Assert.Equal(3, (await index.ReadGalleryAsync(rootId, null)).Count);
+        var group = Assert.Single(await service.FindAsync(results.Select(item => item.Path).ToArray(), default));
+        Assert.Equal((windows[0].First, windows[^1].Last), (group.FirstUs, group.LastUs));
+        var stop = clock.Elapsed;
+        order.Ended(session, stopped: true);
+        await queue.WhenIdle();
+        Assert.False(queue.BlocksRemux);
+        var joinMs = (clock.Elapsed - stop).TotalMilliseconds;
+        var combined = Assert.Single(await index.ReadGalleryAsync(rootId, null));
+        await MatchDecodedAsync(master, combined.Path, group.LastUs, group.FirstUs, titles: HybridRoles, pendingAudio: true,
+            fps: (int)video.AverageFps!.Value, frameCount: frames);
+        Assert.True(await index.UndoReplayUnionAsync(settings, default));
+        await index.ReconcileAsync(rootId);
+        var restored = await index.ReadGalleryAsync(rootId, null);
+        Assert.Equal(originals.Select(row => (row.Path, row.Details.IndexId)).Order(),
+            restored.Select(row => (row.Path, row.Details.IndexId)).Order());
+        foreach (var item in results)
+            Assert.Equal(expected[item.FirstFrameTime], SHA256.HashData(File.ReadAllBytes(item.Path)));
+        await worker.StopAsync();
+        WriteMetrics(metrics, [JsonSerializer.Serialize(new { staged, archiveMs, joinMs })]);
+    }
+
+    [Fact]
+    public async Task Real_MKV_stages_while_the_destination_is_missing_and_recovers_when_it_returns()
+    {
+        bool profile = MetricsPath != null;
+        int seconds = profile ? 60 : 2;
+        string root = Directory.CreateDirectory(media.Out("unavailable-archive")).FullName;
+        string directory = Path.Combine(root, "Game");
+        var settings = new AppSettings { ClipsFolder = root };
+        var catalog = new ReplaySegmentCatalog(media.Out("offline-originals.sqlite3"));
+        var store = new ReplayArchiveStore(media.Out("offline-staging"), catalog, () => settings, _ => false);
+        store.EnsureDirectories();
+        string physicalDirectory = Path.Combine(ReplayArchiveStore.Physical(root), "Game");
+        string input = media.Out("offline-source.mp4");
+        await MediaFixture.Run(["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=60",
+            "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000", "-t", seconds.ToString(),
+            "-c:v", "libx264", "-threads", "6", "-preset", "ultrafast", "-g", "120", "-bf", "0",
+            "-pix_fmt", "yuv420p", "-b:v", "22M", "-minrate", "22M", "-maxrate", "22M", "-bufsize", "44M",
+            "-x264-params", "nal-hrd=cbr", "-c:a", "aac", "-b:a", "128k", input]);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var gate = new ReplaySaveGate();
+        Directory.Move(root, root + "-offline");
+        List<ReplayArchiveJob> pending = [];
+        List<object> timings = [];
+        int count = profile ? 10 : 1;
+        for (int i = 0; i < count; i++)
+        {
+            var requested = clock.Elapsed;
+            double admission = 0;
+            Assert.Equal(1, await gate.RunRetainedAsync<int>(async lease =>
+            {
+                string temp = ClipNaming.ReserveStagingPath(store.MediaDirectory, ".mkv");
+                string proof = catalog.ReserveProofPath();
+                var span = Snapshot(input, temp, 0, seconds * 1_000_000L - 16_667, proofPath: proof);
+                double snapshot = (clock.Elapsed - requested).TotalMilliseconds;
+                await lease.BeginPublicationAsync(new FileInfo(temp).Length);
+                var receipt = new ReplaySaveReceipt(temp, "Game", Guid.NewGuid(), seconds, null, TimeSpan.Zero,
+                    TimeSpan.FromTicks(span.First * 10), TimeSpan.FromTicks(span.Last * 10), 17, 17,
+                    DateTimeOffset.UnixEpoch, []) { VideoOutput = new(1920, 1080, 60) };
+                var job = store.Stage(receipt, new ClipDetails(DateTimeOffset.UnixEpoch, "Game")
+                    { RecordingSessionId = receipt.SessionId }, root, directory, $"save-{i}",
+                    MediaSource.Capture(proof), (_, install) => install(), physicalDirectory);
+                double durable = (clock.Elapsed - requested).TotalMilliseconds;
+                pending.Add(job);
+                timings.Add(new { admission, snapshot, durable, job.Original.Stamp.Bytes, span.First, span.Last });
+                return 1;
+            }, default, () => admission = (clock.Elapsed - requested).TotalMilliseconds,
+                _ => throw new InvalidOperationException("Unexpected admission refusal.")));
+        }
+        Assert.Throws<IOException>(() => store.Archive(pending[0], default));
+        Assert.False(Directory.Exists(root));
+        Assert.Equal(count, store.Load(out _).Count);
+        Directory.Move(root + "-offline", root);
+        var transfers = new List<double>();
+        foreach (var job in pending)
+        {
+            var start = clock.Elapsed;
+            var saved = store.Archive(job, default);
+            transfers.Add((clock.Elapsed - start).TotalMilliseconds);
+            Assert.Equal(job.Original.Stamp.Bytes, new FileInfo(saved.Path).Length);
+            Assert.False(File.Exists(job.Original.Path));
+            Assert.Equal(saved.PublishedMedia, Recorder.VerifyAdmission(saved.Path, saved.SessionId));
+        }
+        Assert.Empty(store.Load(out _));
+        if (profile)
+            WriteMetrics(".storage.json", [JsonSerializer.Serialize(new { timings, transfers })]);
+    }
+
+    [Fact]
+    public async Task Exit_stops_retrying_a_missing_destination_and_the_next_start_places_the_clip()
+    {
+        string root = Directory.CreateDirectory(media.Out("exit-archive")).FullName;
+        string directory = Path.Combine(root, "Game");
+        var settings = new AppSettings { ClipsFolder = root };
+        var catalog = new ReplaySegmentCatalog(media.Out("exit-originals.sqlite3"));
+        var store = new ReplayArchiveStore(media.Out("exit-staging"), catalog, () => settings, _ => false);
+        store.EnsureDirectories();
+        string physicalDirectory = Path.Combine(ReplayArchiveStore.Physical(root), "Game");
+        var (input, _) = await GenerateAsync("exit-source", audio: true, roles: HybridRoles);
+        Directory.Move(root, root + "-offline");
+
+        var archived = new System.Collections.Concurrent.ConcurrentQueue<ReplaySaveReceipt>();
+        var warned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int warnings = 0;
+        var worker = new ReplayStagingRuntime(store, archived.Enqueue, _ =>
+        {
+            Interlocked.Increment(ref warnings);
+            warned.TrySetResult();
+        });
+        string temp = ClipNaming.ReserveStagingPath(store.MediaDirectory, ".mkv");
+        string proof = catalog.ReserveProofPath();
+        var span = Snapshot(input, temp, 0, 8_000_000, proofPath: proof);
+        var receipt = new ReplaySaveReceipt(temp, "Game", Guid.NewGuid(), 8, null, TimeSpan.Zero,
+            TimeSpan.FromTicks(span.First * 10), TimeSpan.FromTicks(span.Last * 10), 17, 17,
+            DateTimeOffset.UnixEpoch, []) { VideoOutput = new(96, 64, 30) };
+        Task<MediaSource?>? placement = null;
+        var job = store.Stage(receipt, new ClipDetails(DateTimeOffset.UnixEpoch, "Game")
+            { RecordingSessionId = receipt.SessionId }, root, directory, "exit-save", MediaSource.Capture(proof),
+            (id, install) => placement = worker.TrackPlacement(id, install), physicalDirectory);
+        byte[] expected = SHA256.HashData(File.ReadAllBytes(job.Original.Path));
+        worker.Wake();
+        await warned.Task.WaitAsync(TimeSpan.FromSeconds(20));
+
+        worker.FinishRetries();
+        // The full schedule is 75 seconds. Exit allows one prompt last attempt.
+        await worker.WhenIdle().WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Null(await placement!.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(1, warnings);
+        Assert.Empty(archived);
+        Assert.Single(store.Load(out _));
+        Assert.Equal(expected, SHA256.HashData(File.ReadAllBytes(job.Original.Path)));
+        await worker.StopAsync();
+
+        Directory.Move(root + "-offline", root);
+        var next = new ReplayStagingRuntime(store, archived.Enqueue, message => Assert.Fail(message));
+        next.Wake();
+        await next.WhenIdle().WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.True(archived.TryDequeue(out var placed));
+        Assert.Empty(archived);
+        Assert.Equal(receipt.SessionId, placed!.SessionId);
+        Assert.Equal(expected, SHA256.HashData(File.ReadAllBytes(placed.Path)));
+        Assert.Empty(store.Load(out _));
+        await next.StopAsync();
+        await MatchDecodedAsync(input, placed.Path, 8_000_000, standalone: true);
+    }
+
+    [Fact]
+    public async Task Repeated_native_publications_keep_exact_clock_and_private_proof()
+    {
+        string directory = Directory.CreateDirectory(media.Out("repeat-gallery")).FullName;
+        var catalog = new ReplaySegmentCatalog(media.Out("repeat-sources.sqlite3"));
+        var (master, _) = await GenerateAsync("repeat-master", audio: true);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var lines = new List<string> { "iteration,bytes,snapshot_ms,flush_ms,rename_ms,register_ms,total_ms" };
+        for (int i = 0; i < 25; i++)
+        {
+            clock.Restart();
+            string staged = ClipNaming.ReserveStagingPath(directory, ".mkv");
+            string proof = catalog.ReserveProofPath();
+            var span = Snapshot(master, staged, 1, 4_043_000, proofPath: proof);
+            double snapshot = clock.Elapsed.TotalMilliseconds;
+            var ownership = FixtureProofOwnership(staged, proof);
+            var receipt = new ReplaySaveReceipt(staged, "Fixture", Guid.NewGuid(), 15, null, TimeSpan.Zero,
+                TimeSpan.FromTicks(span.First * 10), TimeSpan.FromTicks(span.Last * 10), 17, 17,
+                DateTimeOffset.UnixEpoch.AddTicks(span.First * 10), []) { VideoOutput = new(96, 64, 30) };
+            var timing = new StandardReplayPublication.Timing();
+            var path = StandardReplayPublication.Publish(receipt, directory, $"Snapshot {i}", () => true,
+                new object(), catalog, ownership, proof, timing);
+            clock.Stop();
+            var registered = catalog.ReadStandardUnionSources([path], default)[path];
+            Assert.Equal(span.First, registered.Packets.Source.FirstUs);
+            Assert.Equal(span.Last, registered.LastFrameUs);
+            Assert.Equal(proof, registered.Packets.Proof.Path);
+            lines.Add(FormattableString.Invariant($"{i},{new FileInfo(path).Length},{snapshot:F3},{timing.StagingFlushMs:F3},{timing.RenameMs:F3},{timing.ProofRegistrationMs:F3},{clock.Elapsed.TotalMilliseconds:F3}"));
+        }
+        WriteMetrics("", lines);
+    }
+
+    private static string? MetricsPath =>
+        Environment.GetEnvironmentVariable("MUNINN_REPAIR_METRICS") is { Length: > 0 } path ? path : null;
+
+    private static void WriteMetrics(string suffix, IEnumerable<string> lines)
+    {
+        if (MetricsPath is not { } output) return;
+        string evidence = Path.GetFullPath(output + suffix);
+        if (!Path.IsPathFullyQualified(output) ||
+            !LibraryFiles.Within(evidence, @"F:\Projects\Codes\Muninn\7. Evidence\save-reliability-1214") ||
+            LibraryFiles.InspectPath(Path.GetDirectoryName(evidence)!, true) != ClipAvailability.Available)
+            throw new IOException("Expected a contained metrics path.");
+        using var file = new StreamWriter(new FileStream(evidence, FileMode.CreateNew, FileAccess.Write));
+        foreach (string line in lines) file.WriteLine(line);
+    }
 
     [Fact]
     public async Task Native_generated_private_proof_is_bound_to_the_published_original_without_a_sidecar()
@@ -119,6 +578,8 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
         var id = await service.CombineAsync(group, settings, 60, default);
         var combined = (await index.ReadGalleryAsync(rootId, null)).Single(row => row.Details.IndexId == id);
         Assert.EndsWith(".mp4", combined.Path);
+        Assert.Equal(Path.GetFileNameWithoutExtension(c) + "__Combined.mp4", Path.GetFileName(combined.Path));
+        Assert.Equal(Path.GetFileNameWithoutExtension(combined.Path), combined.Details.Title);
         Assert.True(combined.IsCombined);
         Assert.True(Assert.Single(PersonalLibrary.MaterializeIndexedClips([combined], default, null, null, null)).IsCombined);
         Assert.Equal(DateTimeOffset.UnixEpoch, combined.Details.CapturedAt);
@@ -259,7 +720,7 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
             Assert.Equal([root], SavedRecordingFolders.Additional(settings));
         }
         var service = new ReplayOverlapService(index, catalog);
-        string[] Combined() => Directory.EnumerateFiles(directory, "Combined replay*.mp4").ToArray();
+        string[] Combined() => Directory.EnumerateFiles(directory, "*__Combined*.mp4").ToArray();
         string[] PublicMedia() => Directory.EnumerateFiles(directory).Where(ClipLibrary.IsClipFile).Order().ToArray();
         string storage = Path.Combine(root, ManagedLibraryArea.PreferredName, ReplayStorageJournal.Folder);
         string[] Retained() => Directory.Exists(storage) ? Directory.GetFiles(storage, "*.mkv") : [];
@@ -1184,12 +1645,13 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
     }
 
     private async Task MatchDecodedAsync(string reference, string result, long endUs, long startUs = 0, int channels = 1,
-        string[]? titles = null, bool pendingAudio = false)
+        string[]? titles = null, bool pendingAudio = false, int fps = 30, int frameCount = 270, bool standalone = false,
+        string[]? frames = null)
     {
-        var frames = await FrameHashesAsync(reference);
-        Assert.Equal(270, frames.Length);
-        int startFrame = (int)Math.Round(startUs * 30 / 1_000_000d);
-        int endFrame = (int)Math.Round(endUs * 30 / 1_000_000d);
+        frames ??= await FrameHashesAsync(reference);
+        Assert.Equal(frameCount, frames.Length);
+        int startFrame = (int)Math.Round(startUs * fps / 1_000_000d);
+        int endFrame = (int)Math.Round(endUs * fps / 1_000_000d);
         Assert.Equal(frames[startFrame..(endFrame + 1)], await FrameHashesAsync(result));
         var info = await MediaInfo.ProbeAsync(result);
         Assert.Equal(0, info.StartTime);
@@ -1198,6 +1660,17 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
         // A pending final AAC frame was never in the originals, so it is absent.
         long packets = endUs * 48_000 / (1_000_000L * frameSamples) + (pendingAudio ? 0 : 1);
         long startSample = (long)Math.Round(startUs * 48_000 / 1_000_000d);
+        if (standalone)
+        {
+            // A single native clip starts at the first whole AAC packet in its window. That
+            // packet only primes the decoder, so exact sound starts one packet later. Joined
+            // output carries a pre-roll packet instead and must match from its first sample.
+            long requested = startSample;
+            startSample = (requested + frameSamples - 1) / frameSamples * frameSamples + frameSamples;
+            double firstSound = Math.Round((startSample - requested) / 48d) / 1000;
+            for (int i = 0; i < info.Audio.Count; i++)
+                Assert.Equal(firstSound, await FirstAudioFrameAsync(result, i), 6);
+        }
         int offset = checked((int)(startSample * channels * sizeof(int)));
         int bytes = checked((int)((packets * frameSamples - startSample) * channels * sizeof(int)));
         for (int i = 0; i < info.Audio.Count; i++)
@@ -1211,6 +1684,16 @@ public sealed class ReplayOverlapMediaTests(MediaFixture media)
             Assert.Equal(bytes, actual.Length);
             Assert.True(expected.AsSpan(offset, bytes).SequenceEqual(actual), $"Track {i} PCM differs from the continuous source.");
         }
+    }
+
+    private static async Task<double> FirstAudioFrameAsync(string path, int track)
+    {
+        using var frames = JsonDocument.Parse(await WaveBContinuityFixture.RunAsync("ffprobe.exe", [
+            "-v", "error", "-select_streams", $"a:{track}", "-read_intervals", "%+#2",
+            "-show_entries", "frame=pts_time", "-of", "json", path
+        ]));
+        return double.Parse(frames.RootElement.GetProperty("frames")[0].GetProperty("pts_time").GetString()!,
+            System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private static async Task<string[]> FrameHashesAsync(string path)

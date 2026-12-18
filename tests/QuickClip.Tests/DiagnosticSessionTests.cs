@@ -56,6 +56,84 @@ public sealed class DiagnosticSessionTests(Xunit.Abstractions.ITestOutputHelper 
     }
 
     [Fact]
+    public async Task Failed_history_start_releases_detailed_logging()
+    {
+        await using var session = new DiagnosticSession(() => Task.FromResult<object>(0));
+        bool prior = Log.Enabled;
+        try
+        {
+            Log.SetEnabled(false);
+            Assert.Throws<ArgumentOutOfRangeException>(() => session.Start(7));
+            Assert.False(Log.Enabled);
+        }
+        finally { Log.SetEnabled(prior); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Overlapping_history_sessions_preserve_the_latest_independent_opt_in(bool keepManual)
+    {
+        bool prior = Log.IndependentlyEnabled;
+        await using var first = new DiagnosticSession(() => Task.FromResult<object>(0));
+        await using var second = new DiagnosticSession(() => Task.FromResult<object>(0));
+        try
+        {
+            Log.SetEnabled(false);
+            first.Start(); first.Start(); second.Start();
+            Log.SetEnabled(true);
+            if (!keepManual) Log.SetEnabled(false);
+            await first.StopAsync();
+            Assert.True(Log.Enabled);
+            Assert.Equal(keepManual, Log.IndependentlyEnabled);
+            await second.DisposeAsync();
+            Assert.Throws<ObjectDisposedException>(() => second.Start());
+            Assert.Equal(keepManual, Log.Enabled);
+        }
+        finally { await first.StopAsync(); await second.StopAsync(); Log.SetEnabled(prior); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task History_releases_only_its_logging_after_the_final_sample(bool independentlyEnabled)
+    {
+        var scratch = Directory.CreateTempSubdirectory("qc-history-owner-");
+        var clock = new Clock();
+        int samples = 0;
+        await using var session = new DiagnosticSession(() =>
+        {
+            if (++samples == 2) Log.Event(DiagnosticCategory.General, "Synthetic final sample");
+            return Task.FromResult<object>(samples);
+        }, time: clock);
+        bool prior = Log.Enabled;
+        try
+        {
+            Log.SetEnabled(independentlyEnabled);
+            session.Start(64);
+            await Until(() => { lock (clock.Timers) return clock.Timers.Count == 1; });
+            await session.StopAsync();
+            Assert.Equal(independentlyEnabled, Log.Enabled);
+            Guid retained = session.SessionId;
+            Assert.Throws<ArgumentOutOfRangeException>(() => session.Start(7));
+            Assert.Equal(retained, session.SessionId);
+            Assert.Equal(independentlyEnabled, Log.Enabled);
+            Log.Event(DiagnosticCategory.General, "Synthetic after stop");
+            DiagnosticCursor cursor = default;
+            var batch = Log.Read(ref cursor);
+            if (independentlyEnabled) Assert.Contains(batch!.Entries, e => e.Message == "Synthetic after stop");
+            else Assert.Null(batch);
+            string path = Path.Combine(scratch.FullName, "retained.zip");
+            await session.ExportAsync(path);
+            var bundle = ReadBundle(path);
+            Assert.Contains("Synthetic final sample", bundle["events.jsonl"]);
+            Assert.DoesNotContain("Synthetic after stop", bundle["events.jsonl"]);
+            Assert.Contains("\"purpose\":\"final\"", bundle["recording-audio-resources.jsonl"]);
+        }
+        finally { await session.StopAsync(); Log.SetEnabled(prior); scratch.Delete(true); }
+    }
+
+    [Fact]
     public async Task Fake_clock_lifecycle_samples_without_a_view_stops_finally_and_restarts_cleanly()
     {
         var scratch = Directory.CreateTempSubdirectory("qc-history-");

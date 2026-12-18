@@ -40,6 +40,22 @@ public sealed class SavedRecordingFoldersTests : IDisposable
     }
 
     [Fact]
+    public void Invalid_previous_root_can_be_left_on_disk_after_explicit_opt_out()
+    {
+        string old = MakeFolder("Projects"), next = MakeFolder("recovery");
+        string media = Path.Combine(old, "clip.mp4");
+        File.WriteAllText(media, "fixture");
+        var settings = new AppSettings { ClipsFolder = old };
+        Assert.False(SavedRecordingFolders.CanRetainPrevious(settings));
+        Assert.Throws<ArgumentException>(() => SavedRecordingFolders.PlanChange(settings, next));
+        var plan = SavedRecordingFolders.PlanChange(settings, next, keepPrevious: false);
+        Assert.Equal(next, plan.Destination);
+        Assert.Empty(plan.Sources);
+        Assert.Equal("fixture", File.ReadAllText(media));
+        Assert.Equal(old, settings.ClipsFolder);
+    }
+
+    [Fact]
     public void Opt_out_and_remove_additional_source_change_scope_only_and_rollback_refusal()
     {
         var old=MakeFolder("old");var next=MakeFolder("next");var extra=MakeFolder("extra");

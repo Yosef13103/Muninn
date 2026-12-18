@@ -8,7 +8,7 @@
 
 Instant replay, a clip library, and a video editor for Windows.
 
-[Getting started](#getting-started) ? [Features](#features) ? [Contributing](CONTRIBUTING.md) ? [License](LICENSE)
+[Getting started](#getting-started) · [Features](#features) · [Contributing](CONTRIBUTING.md) · [License](LICENSE)
 
 </div>
 
@@ -19,6 +19,8 @@ Muninn keeps the moments that matter without asking you to record every minute o
 The name comes from one of Odin's ravens, traditionally associated with memory.
 
 ## Getting started
+
+For the source preview, follow [Building Muninn](BUILD.md) first. From the checkout root, run `.\scripts\dev.ps1 -NoDevelopmentDiagnostics` to launch `bin\quickclip-personal\dev\Muninn.exe` with its development profile. Starting the executable directly can open your normal profile.
 
 1. Follow Guided Setup to choose recording quality, audio, clip folders and permitted displays.
 2. Enable Instant Replay when you are ready.
@@ -39,7 +41,9 @@ Installer and portable download links will appear here after the first approved 
 
 ## Compatibility
 
-Windows 10 22H2 and Windows 11, x64. Hardware capabilities vary. OBS and expanded WGC capture routes are undergoing separate qualification; isolated application-audio capture is deferred. Performance claims will be based on reproducible measurements, not synthetic estimates.
+Muninn targets Windows 10 22H2 and Windows 11 on x64. Hardware and game compatibility vary. Automatic game capture tries OBS Game Capture first for authorized games. If fallback is permitted, Windows 10 skips Windows Graphics Capture (WGC). Windows 11 can try the game window with WGC. Desktop Duplication (DXGI) requires permission for that individual display and captures other visible content too.
+
+Explicit game capture methods stay on the selected method. Explicit window WGC on Windows 10 shows the system capture border. A generated-window WGC check covers only that route. Gameplay, OBS and display fallback still need hardware qualification. Isolated application-audio capture is deferred.
 
 ## Privacy
 

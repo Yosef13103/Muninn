@@ -11,9 +11,21 @@ internal sealed partial class Recorder
         lock (_gate)
         {
             if (!AppProfile.IsPersonal || AppSettings.SaveDisabled) return false;
-            return TryChangeRecordingFolder(AppSettings.Current, folder, s => s.TrySave(), expected, keepPrevious);
+            if (!TryChangeRecordingFolder(AppSettings.Current, folder, s => s.TrySave(), expected, keepPrevious)) return false;
+            RecordingFolderChanged();
+            return true;
         }
     });
+
+    internal void RecordingFolderChanged()
+    {
+        if (_archive is not { } archive) return;
+        _ = archive.WarmUpAsync(AppSettings.Current.ClipsFolder);
+        if (!AppProfile.UsesDefaultDataRoot) archive.Wake();
+    }
+
+    internal Task<bool> IsRecordingDestinationHddAsync(string destination, CancellationToken token) =>
+        _archive?.WarmUpAsync(destination).WaitAsync(token) ?? RecordingDestinationMedia.IsConfirmedHddAsync(destination, token);
 
     internal static bool TryChangeRecordingFolder(AppSettings settings, string folder, Func<AppSettings, bool> save,
         string? expected = null, bool keepPrevious = true)

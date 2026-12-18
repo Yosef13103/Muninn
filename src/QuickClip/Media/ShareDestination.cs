@@ -1,6 +1,7 @@
 namespace QuickClip.Media;
 
-internal enum ShareDestination { Local, Discord, X, TikTok, Instagram, YouTube, Shorts }
+// Numeric profile values persist on disk. Existing Discord entries now copy the file.
+internal enum ShareDestination { Local = 0, Clipboard = 1, X = 2, TikTok = 3, Instagram = 4, YouTube = 5, Shorts = 6, Phone = 7 }
 
 internal enum ShareFraming { Original, CenterCrop, FitPad }
 
@@ -12,8 +13,7 @@ internal static class ShareDestinations
         int MinDimension, double MaxRatio, string Url);
     internal static Rule? Get(ShareDestination value) => value switch
     {
-        ShareDestination.Discord => new(20, double.PositiveInfinity, 4096, 4096, 60, 2, double.PositiveInfinity, "https://discord.com/channels/@me"),
-        ShareDestination.X => new(512, 140, 1900, 1200, 40, 32, 2.39, "https://x.com/compose/post"),
+        ShareDestination.X => new(512, 140, 1900, 1200, 40, 32, 2.39, "https://twitter.com/intent/tweet"),
         ShareDestination.TikTok => new(4000, 180, 4096, 4096, 60, 360, double.PositiveInfinity, "https://www.tiktok.com/upload"),
         ShareDestination.Instagram => new(1000, 90, 1920, 1080, 60, 2, 1.91, "https://www.instagram.com/"),
         ShareDestination.YouTube => new(4000, 900, 3840, 2160, 60, 2, double.PositiveInfinity, "https://studio.youtube.com/"),
@@ -22,11 +22,18 @@ internal static class ShareDestinations
     };
     internal static string Label(ShareDestination value) => value switch
     {
-        ShareDestination.Local => "Local / copy",
+        ShareDestination.Local => "Local file",
         ShareDestination.X => "X / Twitter",
         ShareDestination.Shorts => "YouTube Shorts",
         _ => value.ToString()
     };
+    internal static string? BrowserUrl(ShareDestination destination, string? postText = null)
+    {
+        string? url = Get(destination)?.Url;
+        return destination == ShareDestination.X && !string.IsNullOrWhiteSpace(postText)
+            ? url + "?text=" + Uri.EscapeDataString(postText.Trim()) : url;
+    }
+
     internal static double Limit(SharingProfile profile) => Math.Min(profile.LimitMB, Get(profile.Destination)?.MaxMB ?? profile.LimitMB);
     internal static bool OffersVertical(ShareDestination value)=>value is ShareDestination.TikTok or ShareDestination.Instagram or ShareDestination.Shorts;
     internal static ExportRequest Constrain(ExportRequest plan, SharingProfile profile)

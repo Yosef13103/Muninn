@@ -460,6 +460,12 @@ internal sealed partial class NativeLibrarySession : IDisposable
         ReadAsync(()=>Library.GameStatisticsAsync(game,AppSettings.Current,byGameId,ct,legacyOnly),ct);
     internal Task<LibraryGameStatistics> DiskFolderStatisticsAsync(string id,string kind,CancellationToken ct)=>
         ReadAsync(()=>Library.DiskFolderStatisticsAsync(id,kind,AppSettings.Current,ct),ct);
+    // Use the persisted catalog before discovery. Reuse the session registry so
+    // unchanged path + stamp pairs retain their capability when indexing finishes.
+    internal Task<NativeGalleryWindow> ReadStartupGalleryAsync(CancellationToken ct) =>
+        ReadAsync(() => LibraryPageService.ForPersonalLibrary(registry).NativeWindowAsync(
+            CreatePageQuery(0,"",true,false,"all",""),LibraryPageQuery.MaxLimit,null,ct),ct);
+
     internal Task<LibrarySummaryDto> SummaryAsync(CancellationToken ct)=>ReadAsync(()=>Library.SummaryAsync(ct),ct);
     internal Task<LibraryPageDto> PageAsync(int offset,string query,bool newest,bool favorite,string filter,string value,CancellationToken ct)
     {

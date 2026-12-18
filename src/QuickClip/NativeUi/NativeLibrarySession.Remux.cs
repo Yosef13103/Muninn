@@ -8,8 +8,8 @@ internal sealed partial class NativeLibrarySession
     internal Task<LibraryIndex.RemuxPlan> PlanRemuxAsync(Guid[]? ids, CancellationToken token) =>
         ReadAsync(() => Task.Run(() => PersonalLibrary.Current.PlanRemuxAsync(ids, token), token), token);
 
-    internal Task<int> CountRemuxEligibleAsync(Guid[]? ids,CancellationToken token) =>
-        ReadAsync(()=>Task.Run(()=>PersonalLibrary.Current.CountRemuxEligibleAsync(ids,token),token),token);
+    internal Task<int> CountRemuxCandidatesAsync(Guid[]? ids,CancellationToken token) =>
+        ReadAsync(()=>Task.Run(()=>PersonalLibrary.Current.CountRemuxCandidatesAsync(ids,token),token),token);
 
     internal Task<LibraryIndex.RemuxRetained[]> RemuxInventoryAsync(CancellationToken token) =>
         ReadAsync(()=>PersonalLibrary.Current.RemuxInventoryAsync(token),token);

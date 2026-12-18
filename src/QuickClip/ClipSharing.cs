@@ -45,6 +45,7 @@ internal static class ClipSharing
         ExportRequest? edits, MediaJobs jobs, MediaSource? expected = null, Func<bool>? allowed = null, IReadOnlyList<MediaSource>? expectedSources = null, IReadOnlyList<MediaSource>? expectedSounds = null,
         bool phoneCompatible = false)
     {
+        phoneCompatible |= profile.Destination == ShareDestination.Phone;
         double limit = ShareDestinations.Limit(profile);
         bool motionBlur = AppSettings.Current.ShareMotionBlur;
             var physicalSources = MediaProcessing.Sources(clip, expectedSounds==null?edits?.Tracks:null);
@@ -97,13 +98,18 @@ internal static class ClipSharing
                                     encoder, limit, allowCopy: true, motionBlur);
                             double effectiveLimit=profile.Destination==ShareDestination.X?Math.Min(limit,plan.Duration*24/8):limit;
                             if(effectiveLimit<limit)plan=TargetSizeExport.Plan(plan,effectiveLimit,adaptive:true);
-                            plan=ShareDestinations.Constrain(plan,profile);if(profile.Destination!=ShareDestination.Local)plan=TargetSizeExport.Plan(plan,effectiveLimit,adaptive:true);
+                            bool browser = ShareDestinations.Get(profile.Destination) != null;
+                            if (browser)
+                            {
+                                plan = ShareDestinations.Constrain(plan, profile);
+                                plan = TargetSizeExport.Plan(plan, effectiveLimit, adaptive:true);
+                            }
                             long ceiling = TargetSizeExport.Ceiling(plan, effectiveLimit);
                             MediaProcessing.CheckFreeSpace(dir, ceiling);
                             await TargetSizeExport.RunAsync(plan, ceiling, "libx264",
                                 new ProgressCallback<(int Attempt, double Progress)>(p => job.Progress(p.Attempt, p.Progress)),
                                 job.Validating, ct, job);
-                            if(profile.Destination!=ShareDestination.Local)ShareDestinations.Verify(await MediaInfo.ProbeAsync(staging,ct,localOnly:true),profile);
+                            if (browser) ShareDestinations.Verify(await MediaInfo.ProbeAsync(staging,ct,localOnly:true),profile);
                         }, ct);
                         RecordRetention(published, publishedByJob: true);
                         return published;
@@ -144,7 +150,9 @@ internal static class ClipSharing
         return copied;
     }
 
-    internal static async Task<bool> CopyVerifiedShareAsync(string path)
+    internal static Func<bool> BeginClipboardCopy() => ClipboardOwner.Begin();
+
+    internal static async Task<bool> CopyVerifiedShareAsync(string path, Func<bool>? stillRequested = null)
     {
         try
         {
@@ -158,7 +166,7 @@ internal static class ClipSharing
                 !string.Equals(previous.Path, path, StringComparison.OrdinalIgnoreCase)) return false;
             var source = new MediaSource(path, previous.Stamp);
             using var hold = source.OpenVerified();
-            return await CopyAgainAsync(path);
+            return stillRequested == null ? await CopyAgainAsync(path) : await TryCopyAsync(path, stillRequested);
         }
         catch (Exception ex) when (LibraryFiles.IsAccessError(ex) || ex is JsonException or ArgumentException or ExportException)
         { return false; }

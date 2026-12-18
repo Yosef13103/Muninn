@@ -148,9 +148,11 @@ public partial class NativeWindow : Window
             SetGalleryKeyboardInput(false);
             if(activeGalleryMenu==null||!ReferenceEquals(Ancestor<ContextMenu>(e.OriginalSource as DependencyObject),activeGalleryMenu))CloseGalleryMenu();
         }),true);
+        InitializeDateRail();
         GalleryList.PreviewMouseWheel+=GalleryWheel;
         GalleryList.PreviewMouseDown+=(_,e)=>{if(!IsCurrentHoverFavorite(e.OriginalSource as DependencyObject,e.ChangedButton))SuppressGalleryHover();StopGalleryScroll(true);};
         GalleryList.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((_,e)=>{
+            if(e.VerticalChange!=0)SyncDateRail();
             if(e.VerticalChange!=0||e.HorizontalChange!=0){CloseGalleryMenu();SuppressGalleryHover();}
             if(e.VerticalChange>0||e.ExtentHeightChange!=0||e.ViewportHeightChange!=0)QueueGalleryContinuation();
         }));
@@ -565,7 +567,11 @@ public partial class NativeWindow : Window
             await OpenClipAsync(clips.FirstOrDefault(c=>c.Id==resume.Clip.Id)??resume.Clip,resume.Mode??AppSettings.Current.NativeDefaultEditorMode,resume);return;
         }
         if(clips.FirstOrDefault() is { } first)await OpenClipAsync(first,target=="Editor"?AppSettings.Current.NativeDefaultEditorMode:"Watch");
-        else Notify("Select a clip in the Library.");
+        else if(target=="Editor")
+        {
+            if(page!="Editor")await ChangeNativeWorkspaceAsync("Editor");
+        }
+        else ShowNavigationToast("Nothing to play");
     }
     private void SetScale(double s){interfaceScale=s;Root.LayoutTransform=s==1?Transform.Identity:new ScaleTransform(s,s);ApplyViewport();}
     private void ApplyViewport(bool resizeEvent=false)
@@ -593,7 +599,7 @@ public partial class NativeWindow : Window
             galleryDrawer.Focus();
         if(!resizeEvent)SearchLane.Visibility=IsGallery?Visibility.Visible:Visibility.Collapsed;
         TitleBar.InvalidateMeasure();UpdateCaptionHeight();
-        GalleryList.Margin=new Thickness(dense?14:20,0,0,0);GalleryHeader.Margin=new Thickness(dense?14:20,0,16,0);
+        UpdateDateRail();GalleryHeader.Margin=new Thickness(dense?14:20,0,16,0);
         // Gallery owns the variable-height row only while it is active. Keep
         // the native media/fullscreen and other workspace row contracts intact.
         if(fullscreen==null)
@@ -615,7 +621,7 @@ public partial class NativeWindow : Window
             if(!resizeEvent||oldRow==null||oldRow.Columns!=columns||Math.Abs(oldRow.Width-cardWidth)>.1||
                 priorViewport is not {} before||before.Dense!=dense||before.DpiX!=next.DpiX||before.DpiY!=next.DpiY||before.Scale!=interfaceScale)
             {
-                var anchor=resizeEvent?CaptureGalleryAnchor():null;BuildRows(false);RestoreGalleryAnchor(anchor);
+                var anchor=resizeEvent?CaptureGalleryAnchor():null;BuildRowsCore(false,true);RestoreGalleryAnchor(anchor);
             }
         }
         else{if(watch!=null&&activeClip!=null){watch.SetTier(TierFor());edit?.SetTier(TierFor());BuildMediaHeader();}UpdateMediaLayout();}
@@ -691,12 +697,12 @@ public partial class NativeWindow : Window
         },DispatcherPriority.Background);
     }
 
-    private async Task LoadMoreGalleryAsync()
+    private async Task LoadMoreGalleryAsync(int? dateStart=null)
     {
         if(closed||!IsGallery||!GalleryList.IsVisible||loading||backgroundGalleryRefresh||galleryAppending||
             libraryMutation||session.MutationActive||galleryZoomPending||!HasOlderGalleryClips)return;
         galleryAppendFailed=false;
-        offset=(int)Math.Min((long)total-1,(long)offset+LibraryPageQuery.MaxLimit);
+        offset=dateStart??(int)Math.Min((long)total-1,(long)offset+LibraryPageQuery.MaxLimit);
         galleryAppending=true;
         try{await RefreshGalleryWindowAsync(false,preserveScroll:true,background:true,append:true);}
         finally{galleryAppending=false;if(!closed&&IsGallery){BuildHeader();QueueGalleryContinuation();}}
@@ -758,11 +764,13 @@ public partial class NativeWindow : Window
             if(watcher==watcherGeneration)
                 galleryRetry=ex is LibraryPageService.IncompleteScanException?session.Library.PendingGalleryRetry:null;
             Log.Failure(DiagnosticCategory.Library,"Native library read failed",ex);
-            if(append&&galleryWindow!=null)
+            if(append&&galleryWindow!=null&&CurrentGalleryScope(galleryWindow))
             {
                 offset=Math.Max(0,galleryWindow.Scanned-LibraryPageQuery.MaxLimit);
                 galleryAppendFailed=true; // Keep the already visible clips; explicit retry remains available.
             }
+            else if(ex is LibraryPageService.IncompleteScanException&&galleryWindow!=null&&CurrentGalleryScope(galleryWindow)&&clips.Length>0)
+                Notify("Indexing incomplete. Showing the last verified clips.");
             else{galleryWindow=null;clips=[];total=0;error="Library unavailable. Refresh to retry.";if(Environment.GetCommandLineArgs().Contains("--native-preview-test"))error=ex.ToString();}
         }
         finally
@@ -795,6 +803,8 @@ public partial class NativeWindow : Window
         try{await Task.Delay(200,token);}
         catch(OperationCanceledException){return;}
         if(token.IsCancellationRequested||closed||!IsGallery||!loading||gallerySkeletonVisible||generation!=queryGeneration)return;
+        // Keep the interactive row mounted while a keyboard user waits for the query.
+        if(clips.Length!=0||FocusedGalleryAction()!=null){BuildHeader();return;}
         gallerySkeletonVisible=true;BuildHeader();BuildRows(true);
     }
     private async void SelectFilter(string f,string v,string label){filter=f;filterValue=v;filterLabel=label;offset=0;selection.Clear();if(width<=1100){drawer=false;ApplyViewport();}await RefreshAsync(false);}
@@ -953,6 +963,7 @@ public partial class NativeWindow : Window
             panel.Children.Insert(i,children[i]);
         }
     }
+    private static string GalleryClipCount(int count)=>count==1?"1 clip":$"{count:N0} clips";
     private void BuildHeader()
     {
         if(!IsGallery)return;
@@ -978,7 +989,7 @@ public partial class NativeWindow : Window
             }
             seg.Child=h;gallerySizeSelector=seg;Append(GalleryActions,seg,5);
             gallerySelect=Btn("Select",()=>{selectMode=!selectMode;if(!selectMode)selection.Clear();UpdateGallerySelection();},"select","SmallTextActionButton",26,"SelectMode");Append(GalleryActions,gallerySelect,7);
-            galleryNext=Btn("Load more",async()=>await LoadMoreGalleryAsync(),null,"SmallTextActionButton",26,"LoadMoreGallery");Append(GalleryActions,galleryNext,4);
+            galleryNext=Btn("Retry loading",async()=>await LoadMoreGalleryAsync(),null,"SmallTextActionButton",26,"LoadMoreGallery");Append(GalleryActions,galleryNext,4);
             Append(GalleryActions,CreateGalleryTagFilterButton(),4);Append(GalleryActions,Btn("Screenshots",async()=>await ShowScreenshotsAsync(),null,"StandardButton",28,"ScreenshotsView"),4);
             AddRecoveryCancelAction();
             galleryHeadingChildren=Heading.Children.Cast<UIElement>().ToArray();
@@ -990,8 +1001,8 @@ public partial class NativeWindow : Window
         UpdateGalleryTagFilterButton();
         galleryTitle!.Text=filterLabel;galleryTitle.ToolTip=GameStatisticsText()??filterLabel;
         galleryCount!.Text=loading?"Loading…":galleryAppending&&!galleryAppendFailed?"Loading clips…":backgroundGalleryRefresh?"Refreshing…":
-            galleryWindow is { } window&&window.Scanned<total?$"{clips.Length:N0} / {total:N0} clips":
-            clips.Length<total?$"{clips.Length:N0} / {total:N0} available":$"{total:N0} clips";
+            galleryWindow is { } window&&window.Scanned<total?$"{clips.Length:N0} / {GalleryClipCount(total)}":
+            clips.Length<total?$"{clips.Length:N0} / {total:N0} available":GalleryClipCount(total);
         galleryCount.ToolTip=galleryCount.Text;
         AutomationProperties.SetName(galleryTitle,filterLabel);
         AutomationProperties.SetName(galleryCount,galleryCount.Text);
@@ -1011,12 +1022,9 @@ public partial class NativeWindow : Window
             if(key==size&&customGalleryWidth==null)Res(b,Control.BackgroundProperty,"Raised2");else b.ClearValue(Control.BackgroundProperty);
             AutomationProperties.SetItemStatus(b,key==size&&customGalleryWidth==null?"Selected":"");
         }
-        galleryNext!.Visibility=HasOlderGalleryClips?Visibility.Visible:Visibility.Collapsed;
+        galleryNext!.Visibility=galleryAppendFailed&&HasOlderGalleryClips?Visibility.Visible:Visibility.Collapsed;
         galleryNext.IsEnabled=HasOlderGalleryClips&&!galleryAppending&&!loading&&!backgroundGalleryRefresh&&!libraryMutation&&!session.MutationActive;
-        var moreLabel=((StackPanel)galleryNext.Content).Children.OfType<TextBlock>().Single();
-        moreLabel.Text=galleryAppendFailed?"Retry loading":galleryAppending?"Loading…":"Load more";
-        AutomationProperties.SetName(galleryNext,moreLabel.Text);
-        galleryNext.ToolTip=galleryAppendFailed?"Couldn't load older clips. Retry without losing the current list.":"Scroll near the bottom to load more clips automatically.";
+        galleryNext.ToolTip="Couldn't load older clips. Retry without losing the current list.";
         // The destination, not discovery teardown, owns workspace geometry.
         if(page is "Player" or "Editor"){Grid.SetRow(OtherWorkspace,1);Grid.SetRowSpan(OtherWorkspace,1);}
         GalleryHeader.InvalidateMeasure();
@@ -1091,7 +1099,7 @@ public partial class NativeWindow : Window
         var anchor=IsGallery?CaptureGalleryAnchor():null;StopGalleryZoom(false);
         if(!NativeSettingCommit.Change(()=>AppSettings.Current.GalleryThumbnailWidth,v=>AppSettings.Current.GalleryThumbnailWidth=v,value=="S"?220:value=="M"?440:660)){Notify("Could not save Gallery size.");return;}
         customGalleryWidth=null;size=value;
-        if(IsGallery){BuildHeader();BuildRows(false);RestoreGalleryAnchor(anchor);}
+        if(IsGallery){BuildHeader();BuildRowsCore(false,true);RestoreGalleryAnchor(anchor);}
     }
     private static string ClipSize(ClipDto clip)=>clip.SizeBytes==0&&clip.Combined?"Shared media":Bytes(clip.SizeBytes);
     private static string Bytes(long b)=>b>=1024L*1024*1024?$"{b/1073741824.0:0.0} GB":$"{b/1048576.0:0.#} MB";
@@ -1102,16 +1110,57 @@ public partial class NativeWindow : Window
     {for(int i=0;i<VisualTreeHelper.GetChildrenCount(d);i++){var x=VisualTreeHelper.GetChild(d,i);if(x is T t)yield return t;foreach(var c in Descendants<T>(x))yield return c;}}
     private (int Columns,double Width) CurrentGalleryDimensions()
     {
-        double inner=Math.Max(1,width-RailColumn.Width.Value-SidebarColumn.Width.Value-(dense?28:40)-1);
+        double inner=Math.Max(1,width-RailColumn.Width.Value-SidebarColumn.Width.Value-(dense?28:40)-DateRailWidth-1);
         double preferred=size switch {"S"=>190,"L"=>330,_=>250};
         return GalleryDimensions(inner,dense?10:16,preferred,customGalleryWidth);
     }
     private void BuildRows(bool reset)=>BuildRowsCore(reset,false);
+    private sealed record GalleryAction(string ClipId,Guid? IndexId,string Action)
+    {
+        internal bool Matches(ClipDto clip)=>clip.Id==ClipId||(IndexId.HasValue&&clip.IndexId==IndexId);
+    }
+    private GalleryAction? galleryLaunchCard;
+    private UIElement? WindowFocus=>(IsActive?Keyboard.FocusedElement:FocusManager.GetFocusedElement(this)) as UIElement;
+    private void FocusInWindow(UIElement target)
+    {
+        if(IsActive)target.Focus();
+        else FocusManager.SetFocusedElement(this,target);
+    }
+    private GalleryAction? FocusedGalleryAction()
+    {
+        if(WindowFocus is not Button {DataContext:NativeGalleryRow {Kind:"cards"} row} button||
+            !GalleryList.IsAncestorOf(button))return null;
+        string id=AutomationProperties.GetAutomationId(button);
+        foreach(var clip in row.Clips)
+            if(id.EndsWith(clip.Id,StringComparison.Ordinal))
+                return new(clip.Id,clip.IndexId,id[..^clip.Id.Length]);
+        return null;
+    }
+    private void RestoreGalleryAction(GalleryAction action)
+    {
+        if(FocusedGalleryAction()==action)return;
+        var row=GalleryList.Items.Cast<NativeGalleryRow>().FirstOrDefault(r=>r.Kind=="cards"&&r.Clips.Any(action.Matches));
+        if(row!=null)
+        {
+            var id=action.Action+row.Clips.First(action.Matches).Id;
+            if(GalleryList.ItemContainerGenerator.ContainerFromItem(row)==null)
+            {
+                ++galleryAnchorGeneration;
+                GalleryList.ScrollIntoView(row);
+                GalleryList.UpdateLayout();
+            }
+            if(GalleryList.ItemContainerGenerator.ContainerFromItem(row) is ListBoxItem container&&
+                Descendants<Button>(container).FirstOrDefault(b=>AutomationProperties.GetAutomationId(b)==id) is {IsEnabled:true,IsVisible:true} button)
+            {FocusInWindow(button);return;}
+        }
+        FocusInWindow(Search);
+    }
     private void BuildRowsCore(bool reset,bool reuseUnchanged)
     {
         if(!IsGallery)return;
 
         double rowGap=dense?14:22;
+        UpdateDateRail();
         var (columns,w)=CurrentGalleryDimensions();displayedGalleryWidth=w;
         double h=w*9/16+(dense?48:74);
         var rows=new List<NativeGalleryRow>();
@@ -1133,7 +1182,7 @@ public partial class NativeWindow : Window
             foreach(var g in clips.GroupBy(c=>LocalDate(c).Date))
             {
                 string label=g.Key==DateTime.Today?"Today · "+g.Key.ToString("dddd d MMMM"):g.Key==DateTime.Today.AddDays(-1)?"Yesterday · "+g.Key.ToString("dddd d MMMM"):g.Key==DateTime.MinValue?"Unknown date":g.Key.ToString("dddd d MMMM yyyy");
-                var a=g.ToArray();rows.Add(new(this,"heading",label,$"{a.Length} clips · {Time(a.Sum(c=>c.DurationSeconds??0))} · {BetaLibraryPresentation.DateGames(a)}",a,w,50,columns));
+                var a=g.ToArray();rows.Add(new(this,"heading",label,$"{GalleryClipCount(a.Length)} · {Time(a.Sum(c=>c.DurationSeconds??0))} · {BetaLibraryPresentation.DateGames(a)}",a,w,50,columns));
                 AddOverlapOfferRow(rows,a,w,columns);
                 int remaining=a.Length;
                 foreach(var chunk in a.Chunk(columns)){remaining-=chunk.Length;rows.Add(new(this,"cards",label,"",chunk,w,h+(remaining==0?0:rowGap),columns));}
@@ -1141,9 +1190,10 @@ public partial class NativeWindow : Window
         }
         if(reuseUnchanged&&GalleryList.ItemsSource is IEnumerable<NativeGalleryRow> existing&&SameGalleryRows(existing,rows))
         {
-            if(reset)GalleryScroll()?.ScrollToTop();
+            if(reset&&FocusedGalleryAction()==null)GalleryScroll()?.ScrollToTop();
             UpdateGallerySelection();return;
         }
+        var focused=FocusedGalleryAction();
         Log.Event(DiagnosticCategory.Library,"Native gallery rebuild");StopGalleryHover();StopGalleryScroll(false);
         var anchor=!reset&&reuseUnchanged?CaptureGalleryAnchor():null;
         double old=reset?0:GalleryScroll()?.VerticalOffset??0;
@@ -1153,12 +1203,13 @@ public partial class NativeWindow : Window
         var currentRows=GalleryList.ItemsSource;
         GalleryList.UpdateLayout();GalleryScroll()?.ScrollToVerticalOffset(old);
         if(!reset&&reuseUnchanged)RestoreGalleryAnchor(anchor);
-        if(reset)
+        if(reset&&focused==null)
         {
             int generation=++galleryAnchorGeneration;
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{if(IsGallery&&generation==galleryAnchorGeneration&&ReferenceEquals(GalleryList.ItemsSource,currentRows))GalleryScroll()?.ScrollToTop();}));
         }
         UpdateGallerySelection();
+        if(focused!=null)RestoreGalleryAction(focused);
     }
     // Reconcile virtualized rows without a collection reset. Reuse equal
     // row instances even if a delayed clip shifts their position. Changed
@@ -1282,7 +1333,7 @@ public partial class NativeWindow : Window
     {
         var card=new StackPanel{Width=w,VerticalAlignment=VerticalAlignment.Top,Background=Brushes.Transparent};var thumb=new Grid{Height=w*9/16};
         var fill=new Rectangle{RadiusX=10,RadiusY=10};Res(fill,Shape.FillProperty,"Skel");
-        var open=Btn("",async()=>{if(selectMode||Keyboard.Modifiers.HasFlag(ModifierKeys.Control)){if(!selection.Add(clip.Id))selection.Remove(clip.Id);selectMode=true;UpdateGallerySelection();}else await OpenClipAsync(clip,defaultOpenMode);},null,"CardButton",w*9/16,"Clip"+clip.Id);
+        var open=Btn("",async()=>{if(selectMode||Keyboard.Modifiers.HasFlag(ModifierKeys.Control)){if(!selection.Add(clip.Id))selection.Remove(clip.Id);selectMode=true;UpdateGallerySelection();}else await OpenGalleryClipAsync(clip,defaultOpenMode);},null,"CardButton",w*9/16,"Clip"+clip.Id);
         open.Padding=new Thickness(0);open.BorderThickness=new Thickness(0);open.HorizontalContentAlignment=HorizontalAlignment.Stretch;open.VerticalContentAlignment=VerticalAlignment.Stretch;open.Content=fill;Auto(open,"Clip"+clip.Id,clip.Title);thumb.Children.Add(open);
         AttachThumbnail(fill,clip,w,dynamicWidth:true);AttachGalleryHover(card,thumb,clip);AttachGalleryDrag(open,clip.Id);
         var ring=new Border{CornerRadius=new CornerRadius(10),BorderThickness=new Thickness(selection.Contains(clip.Id)?2:0),IsHitTestVisible=false};Res(ring,Border.BorderBrushProperty,"AccentFg");thumb.Children.Add(ring);
@@ -1295,7 +1346,7 @@ public partial class NativeWindow : Window
         var tools=H();tools.VerticalAlignment=VerticalAlignment.Top;tools.HorizontalAlignment=HorizontalAlignment.Right;tools.Margin=new Thickness(0,8,8,0);
         Button Tool(string icon,Action a,string name,bool gold=false){var b=IconBtn(icon,a,name,28,28,"CardButton");b.Content=new VIcon(icon,16){Ink=gold?B("#ffd166"):Brushes.White};b.Background=B("#9E0a0a0c");if(TryFindResource("ButtonTemplateR8") is ControlTemplate template)b.Template=template;return b;}
         var favorite=Tool(clip.Favorite?"starf":"star",async()=>await ChangeFavoriteAsync(clip),"Favorite "+clip.Id,clip.Favorite);tools.Children.Add(favorite);
-        var editAction=Tool("scissors",async()=>await OpenClipAsync(clip,AppSettings.Current.NativeDefaultEditorMode),"Edit "+clip.Id);
+        var editAction=Tool("scissors",async()=>await OpenGalleryClipAsync(clip,AppSettings.Current.NativeDefaultEditorMode),"Edit "+clip.Id);
         Auto(editAction,"Edit"+clip.Id,"Edit "+clip.Title);editAction.ToolTip="Edit clip";
         Append(tools,editAction,4);
         bool menuActive=false;
@@ -1493,7 +1544,7 @@ public partial class NativeWindow : Window
     }
     private void CardMenu(FrameworkElement target,ClipDto c,bool atPointer,Action<bool> active)
     {
-        var actions=new List<(string,Action)>{("Watch",async()=>await OpenClipAsync(c,"Watch")),("Quick edit",async()=>await OpenClipAsync(c,"Quick Edit")),("Advanced",async()=>await OpenClipAsync(c,"Advanced")),(c.Favorite?"Remove favorite":"Favorite",async()=>await ChangeFavoriteAsync(c)),("Rename",()=>Rename(c,target is Control{Focusable:true}?target:Descendants<Button>(target).FirstOrDefault())),("Edit details",async()=>await EditAnnotationsAsync(c)),("Assign game folder",async()=>await ManageCollectionsAsync(c.Id)),("Manage tags",async()=>await BulkTagsAsync(c.Id)),("Cross-game collections",async()=>await ManageReferenceCollectionsAsync(c.Id))};
+        var actions=new List<(string,Action)>{("Watch",async()=>await OpenGalleryClipAsync(c,"Watch")),("Quick edit",async()=>await OpenGalleryClipAsync(c,"Quick Edit")),("Advanced",async()=>await OpenGalleryClipAsync(c,"Advanced")),(c.Favorite?"Remove favorite":"Favorite",async()=>await ChangeFavoriteAsync(c)),("Rename",()=>Rename(c,target is Control{Focusable:true}?target:Descendants<Button>(target).FirstOrDefault())),("Edit details",async()=>await EditAnnotationsAsync(c)),("Assign game folder",async()=>await ManageCollectionsAsync(c.Id)),("Manage tags",async()=>await BulkTagsAsync(c.Id)),("Cross-game collections",async()=>await ManageReferenceCollectionsAsync(c.Id))};
         if(QuickClip.Library.PersonalLibrary.Enabled&&c.IndexId.HasValue)actions.Add(("Physical folder tag…",async()=>await PhysicalFolderTagAsync(c.Id)));
         actions.Add(("Show in Explorer",async()=>await RevealGalleryClipAsync(c)));
         actions.Add(("Copy to folder",async()=>await CopyGalleryClipsAsync([c.Id])));
@@ -1561,7 +1612,7 @@ public partial class NativeWindow : Window
             Add("Physical folder tag",async()=>await PhysicalFolderTagAsync());
         Add("Manage cross-game collections",async()=>await ManageReferenceCollectionsAsync());
         Add("Assign to game folder",async()=>await ManageCollectionsAsync());
-        if(QuickClip.Library.PersonalLibrary.Enabled&&clips.Any(c=>selection.Contains(c.Id)&&c.IndexId.HasValue))
+        if(QuickClip.Library.PersonalLibrary.Enabled&&clips.Any(SelectedMkv))
             Add("Remux to MP4",async()=>await RemuxClipsAsync(selectedOnly:true));
         if(BetaLibraryPresentation.MontageAvailable&&ids.Length is >=2 and <=16&&clips.Count(c=>selection.Contains(c.Id))==ids.Length)
             Add("Montage",async()=>await CombineSelectedAsync());

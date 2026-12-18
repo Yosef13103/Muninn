@@ -61,6 +61,57 @@ public sealed class StandardReplayPublicationTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(directory, ".quickclip-tmp-*"));
     }
 
+    [Theory]
+    [InlineData("ordinary", true)]
+    [InlineData("failed-stop", false)]
+    [InlineData("revoked-stop", false)]
+    [InlineData("root-change", false)]
+    [InlineData("root-restored", false)]
+    [InlineData("source-restored", false)]
+    [InlineData("display-restored", false)]
+    [InlineData("display-revoked", false)]
+    [InlineData("master-revoked-and-reenabled", false)]
+    [InlineData("fallback-changed", false)]
+    public void Completed_snapshot_publication_requires_successful_ordinary_stop_and_unchanged_grant(string change, bool expected)
+    {
+        string directory = NewDirectory(change);
+        var (receipt, media, ownership) = Stage(directory);
+        var settings = new AppSettings { ClipsFolder = directory, RecordingEnabled = true,
+            DesktopCaptureEnabled = true, AllowedRecordingDisplays = ["fixture-display"] };
+        var boundary = new ReplayAdmissionOrder.Boundary(receipt.SessionId, 1,
+            ReplayOverlapMode.CombineAfterRecording, 600, directory, 0, true)
+        {
+            Permission = (settings.PublicationRevision, settings.RecordingDisableRevision, settings.ManualDesktopPolicyRevision)
+        };
+        var grant = new CompletedReplayPublication(boundary, RecordingMode.ManualDesktop,
+            "fixture-display", explicitDisplay: true, obs: false);
+        Assert.False(grant.CanPublishAfterStop(settings));
+        grant.Retire(ordinary: change != "revoked-stop", released: change != "failed-stop");
+        switch (change)
+        {
+            case "root-restored": settings.ClipsFolder += "-elsewhere"; settings.ClipsFolder = directory; break;
+            case "source-restored": settings.AutomaticObsFallback = AutomaticObsFallback.None; settings.AutomaticObsFallback = null; break;
+            case "display-restored": settings.AllowedRecordingDisplays = []; settings.AllowedRecordingDisplays = ["fixture-display"]; break;
+            case "root-change": settings.ClipsFolder = NewDirectory("different"); break;
+            case "display-revoked": settings.AllowedRecordingDisplays = []; break;
+            case "master-revoked-and-reenabled": settings.RecordingEnabled = false; settings.RecordingEnabled = true; break;
+            case "fallback-changed": settings.AutomaticObsFallback = AutomaticObsFallback.None; break;
+        }
+        if (expected)
+        {
+            string path = StandardReplayPublication.Publish(receipt, directory, "Stopped",
+                () => grant.CanPublishAfterStop(settings), new object(), NewCatalog(), ownership);
+            Assert.Equal(media, File.ReadAllBytes(path));
+            Assert.False(File.Exists(receipt.Path));
+        }
+        else
+        {
+            Assert.Throws<IOException>(() => StandardReplayPublication.Publish(receipt, directory, "Stopped",
+                () => grant.CanPublishAfterStop(settings), new object(), NewCatalog(), ownership));
+            Assert.Equal(media, File.ReadAllBytes(receipt.Path));
+        }
+    }
+
     [Fact]
     public void Revoked_authorization_refuses_with_a_path_free_COR_E_IO_and_preserves_the_staged_original()
     {

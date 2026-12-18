@@ -24,6 +24,9 @@ internal sealed record ShellEvent(long Id,ShellEventSource Source,ShellEventOutc
 {
     internal Guid? JobId { get; init; }
     internal BannerKind? Banner { get; init; }
+    // A Gallery transfer that can still complete; the panel offers "Retry now" only while one is waiting.
+    internal bool ArchiveRetry { get; init; }
+    internal bool ArchivePending { get; init; }
     internal bool NeedsAttention=>Outcome is ShellEventOutcome.Failed or ShellEventOutcome.Attention;
 }
 
@@ -50,19 +53,61 @@ internal sealed class ShellActivityHistory(int capacity=ShellActivityHistory.Def
     {
         lock(gate)Add(ShellEventSource.General,ShellEventOutcome.Notice,title,null,ShellActivityTarget.None);
     }
-    internal long RecordRecorderEvent(string title,string? detail,bool failure)
+    internal long RecordRecorderEvent(string title,string? detail,bool failure,bool archiveRetry=false,Guid? jobId=null)
     {
         lock(gate)
         {
-            Add(ShellEventSource.Recording,failure?ShellEventOutcome.Failed:ShellEventOutcome.Notice,title,detail,ShellActivityTarget.Recording);
+            // One row describes the current transfer state; an older one would offer a second, stale control.
+            if(archiveRetry)entries.RemoveAll(e=>e.ArchiveRetry&&e.JobId==jobId);
+            Add(ShellEventSource.Recording,failure?ShellEventOutcome.Failed:ShellEventOutcome.Notice,title,detail,ShellActivityTarget.Recording,jobId,archiveRetry:archiveRetry);
             return nextId;
         }
+    }
+    internal static string ArchiveNoticeTitle(string message) => message==ReplayStagingRuntime.CleanupNotice
+        ? "Gallery transfer complete · cleanup pending" : "Clip archive pending";
+
+    internal long? RecordArchiveNotice(string? message,IReadOnlyList<Guid?> jobs)
+    {
+        if(message==null)
+        {
+            lock(gate)entries.RemoveAll(e=>e.ArchiveRetry&&jobs.Contains(e.JobId));
+            return null;
+        }
+        long? id=null;
+        foreach(var job in jobs)
+            id=RecordRecorderEvent(ArchiveNoticeTitle(message),message,true,ReplayStagingRuntime.OffersRetry(message),job);
+        return id;
     }
     internal long RecordSaved(ReplaySaveReceipt receipt)
     {
         string? detail=receipt.ActualVideoDuration is {} actual
             ?$"{actual.TotalSeconds:0.#} s saved, {receipt.RequestedSeconds} s requested":null;
-        lock(gate){Add(ShellEventSource.Recording,ShellEventOutcome.Succeeded,"Saved "+System.IO.Path.GetFileName(receipt.Path),detail,ShellActivityTarget.None);return nextId;}
+        string title = receipt.ArchivePending ? "Saved on SSD · Gallery transfer pending" :
+            "Saved " + System.IO.Path.GetFileName(receipt.Path);
+        lock(gate)
+        {
+            if(receipt.ArchiveJobId is {} job)
+            {
+                if(!receipt.ArchivePending)entries.RemoveAll(e=>e.ArchiveRetry&&e.JobId==job);
+                int index=entries.FindIndex(e=>e.Source==ShellEventSource.Recording&&e.JobId==job&&e.Outcome==ShellEventOutcome.Succeeded);
+                if(index>=0)
+                {
+                    var existing=entries[index];
+                    if(existing.ArchivePending&&!receipt.ArchivePending)
+                        entries[index]=existing with {Title=Clip(title)!,Detail=detail,ArchivePending=false};
+                    return existing.Id;
+                }
+            }
+            Add(ShellEventSource.Recording,ShellEventOutcome.Succeeded,title,detail,ShellActivityTarget.None,
+                receipt.ArchiveJobId,archivePending:receipt.ArchivePending);
+            return nextId;
+        }
+    }
+    internal const string ClipsLeftSeparateDetail =
+        "Automatic combining could not finish. Your saved clips are intact; combine overlapping clips from Gallery.";
+    internal long RecordClipsLeftSeparate()
+    {
+        lock(gate){Add(ShellEventSource.Recording,ShellEventOutcome.Attention,"Clips left separate",ClipsLeftSeparateDetail,ShellActivityTarget.Library);return nextId;}
     }
     internal long? RecordSaveFailed(ReplaySaveFailure failure)
     {
@@ -103,6 +148,33 @@ internal sealed class ShellActivityHistory(int capacity=ShellActivityHistory.Def
             Add(ShellEventSource.Job,outcome,$"{job.Kind} {verb}: {job.DestinationLabel??job.Name}",job.Message,ShellActivityTarget.Jobs,job.Id,banner);
         }
     }
+    private (string Volume, int Limit, int Percent)? warnedClipLimit;
+
+    internal bool ObserveClipLimit(ShellStorageValue? sample, int limitGB, int warningPercent)
+    {
+        lock (gate)
+        {
+            if (limitGB <= 0) { warnedClipLimit = null; return false; }
+            if (sample?.Volume is not { } volume || sample.Clips?.PrimaryBytes is not long bytes) return false;
+            var key = (volume.Identity, limitGB, warningPercent);
+            var policy = new ClipStorageLimit(limitGB, warningPercent);
+            if (bytes < policy.WarnAt)
+            {
+                // A partial measurement is a lower bound. It cannot prove recovery.
+                if (!sample.Clips.Partial) warnedClipLimit = null;
+                return warnedClipLimit == key;
+            }
+            if (warnedClipLimit != key)
+            {
+                warnedClipLimit = key;
+                Add(ShellEventSource.Storage, ShellEventOutcome.Notice, "Clip storage warning",
+                    $"{warningPercent}% or less of the {limitGB:N0} GB limit remains. New clips must fit within the limit.",
+                    ShellActivityTarget.Storage, banner: BannerKind.ProposedLowSpace);
+            }
+            return true;
+        }
+    }
+
     internal void ObserveStorage(ShellVolumeCapacity? volume)
     {
         lock(gate)
@@ -161,9 +233,9 @@ internal sealed class ShellActivityHistory(int capacity=ShellActivityHistory.Def
     {
         lock(gate)return entries.RemoveAll(e=>Matches(e,filter));
     }
-    private void Add(ShellEventSource source,ShellEventOutcome outcome,string title,string? detail,ShellActivityTarget target,Guid? jobId=null,BannerKind? banner=null)
+    private void Add(ShellEventSource source,ShellEventOutcome outcome,string title,string? detail,ShellActivityTarget target,Guid? jobId=null,BannerKind? banner=null,bool archiveRetry=false,bool archivePending=false)
     {
-        entries.Add(new(++nextId,source,outcome,Clip(title)!,detail,clock?.Invoke()??DateTimeOffset.Now,target){JobId=jobId,Banner=banner});
+        entries.Add(new(++nextId,source,outcome,Clip(title)!,detail,clock?.Invoke()??DateTimeOffset.Now,target){JobId=jobId,Banner=banner,ArchiveRetry=archiveRetry,ArchivePending=archivePending});
         if(entries.Count<=capacity)return;
         // Routine rows make room before unresolved failures; the newest row always stays.
         int routine=entries.FindIndex(0,entries.Count-1,e=>!e.NeedsAttention);
@@ -236,7 +308,8 @@ public partial class NativeWindow
         activityMore=T("",11,"Fg3",true);activityMore.Margin=new Thickness(7,0,0,0);body.Children.Add(activityMore);titleJobsButton.Content=body;
         grid.Children.Add(titleJobsButton);
         activityPanel=new NativeActivityPanel(ShellActivityHistory.Current,NavigateActivity,CloseActivityHistory,
-            ()=>{if(titleActivityStarted)UpdateTitleActivity();},JobStorageAction);
+            ()=>{if(titleActivityStarted)UpdateTitleActivity();},JobStorageAction,
+            ()=>Recorder.Instance.ArchiveRetryState,()=>Recorder.Instance.RetryReplayArchive());
         activityPopup=new Popup{PlacementTarget=titleJobsButton,Placement=PlacementMode.Bottom,
             Child=new Border{Padding=new Thickness(0,12,0,0),Child=activityPanel},AllowsTransparency=true,StaysOpen=true,PopupAnimation=PopupAnimation.None};
         titleJobsButton.PreviewMouseRightButtonUp+=(_,e)=>{e.Handled=true;OpenActivityHistory();};
@@ -441,6 +514,10 @@ public partial class NativeWindow
         if(LiveRecorderAllowed)history.ObserveSave(Recorder.Instance.SaveActivity);
         history.ObserveJobs(jobs);
         history.ObserveStorage(storage.Value?.Volume);
+        var settings = AppSettings.Current;
+        bool overLimit = history.ObserveClipLimit(storage.Value, settings.ClipStorageLimitGB, settings.ClipStorageWarningPercent) &&
+            settings.ClipNotificationsEnabled && settings.ClipEvents.StorageWarnings;
+        if (overLimit) warning ??= "Clip storage running low";
         if(updates&&!Updater.IsChecking)history.ObserveUpdate(release?.Version.ToString(),Updater.LastError); activityPanel?.SetUpdateState(LiveRecorderAllowed,updates,updates&&Updater.IsChecking,release?.Version.Display,updates?Updater.LastError:null,updates&&Updater.LastChecked!=null);
         if(activityPopup?.IsOpen==true)activityPanel?.SetJobs(jobs);
         var view=titleJobsPresentation.Update(jobs,updates,release!=null,warning,Environment.TickCount64);
@@ -462,6 +539,7 @@ public partial class NativeWindow
         var indexing=session.IndexActivity.Current;
         if(indexing!=null)items.Add((indexing.Label,"refresh","Fg1",ShellActivityTarget.Library));
         if(activity.LowSpace is {ShowAlert:true} spaceWarning)items.Add(($"Low space {spaceWarning.Volume.Root} {spaceWarning.Volume.FreeFraction:P1} free","drive","Warn",ShellActivityTarget.Storage));
+        if (overLimit) items.Add(("Clip storage running low", "drive", "Warn", ShellActivityTarget.Storage));
         if(updates&&Updater.IsChecking)items.Add(("Checking for updates","refresh","Fg2",ShellActivityTarget.Updates));else if(activity.UpdateVersion is {} update)items.Add(($"Update {update} available","refresh","AccentFg",ShellActivityTarget.Updates));
         if(items.Count==0)
         {
