@@ -4,9 +4,9 @@
 
 # Muninn
 
-**Never lose a memory.**
+**Clip the play. Keep the aftermath.**
 
-Instant replay, a searchable clip library and a multitrack video editor for Windows.
+Press <kbd>Alt</kbd> + <kbd>F10</kbd> to save what just happened. Combine overlapping saves, cut your own replays and remix the audio right on your PC. Free and open source for Windows.
 
 [![Release](https://img.shields.io/github/v/release/Yosef13103/Muninn?color=8868dc&label=download)](https://github.com/Yosef13103/Muninn/releases/latest)
 ![Windows 10 22H2 and 11 x64](https://img.shields.io/badge/Windows-10%2022H2%20%7C%2011%20x64-247cc9)
@@ -18,34 +18,67 @@ Instant replay, a searchable clip library and a multitrack video editor for Wind
 
 </div>
 
-## Why Muninn?
+## You clipped the kill. Then you got the ace.
 
-You hit the shot. Your friend screams into the mic. The clip is three times too big to send.
+**Hit Save again.** Even if you hit it ten seconds ago.
 
-With Muninn, press <kbd>Alt</kbd> + <kbd>F10</kbd> **after** the play. Open the replay, turn down chat without losing the game audio, trim the wait and export an MP4 that fits your upload limit. Your original recording stays available when you export a copy.
+Say your replay is set to 30 seconds. You save the opening pick, win the round ten seconds later and save again. Play those clips back to back and everyone has to watch the same 20 seconds twice.
 
-### Keep the moment you just missed
+Muninn can turn both saves into **one continuous 40-second replay**. The opening pick, the clutch, the absolute chaos in voice chat. All in order. No hunting for the exact frame where the clips line up.
 
-Instant Replay keeps a rolling buffer while an eligible source is active. Choose how far back to save and tune recording quality per game. You can also start a desktop session on a display you explicitly allow.
+![Two 30-second saves share 20 seconds. Muninn keeps that stretch once for a 40-second replay.](docs/assets/replay.svg)
 
-### Fix the mix after the match
+After the session, open **Gallery > Combine overlapping clips**. Muninn checks that both saves really share the same footage from the same recording buffer. Preview the overlap, name the clip and combine. Your tags, favorites and bookmarks come along. Keep the originals to preserve their edits and undo the combination later.
 
-Record game, chat and microphone on separate audio devices. A default mix lets regular players play the clip immediately. Muninn opens the individual tracks for editing, so you can mute a conversation or rescue a quiet microphone without doubling the mix. Export combines your adjustments into a single soundtrack.
+Prefer a prompt? Set **Saved clips > Overlapping saves** to **After session**. Saves stay separate by default.
 
-### Go from ultrawide to a clean crop
+## Now play that bit twice.
 
-Open **Crop > Auto crop** in Quick Edit or Advanced. Muninn looks for stable black bars during playback and suggests a frame you can adjust or undo. Check a later scene before exporting if a cutscene switches back to full-screen gameplay.
+Your friend swears he flashed the enemy. The footage suggests otherwise.
+
+With **Parts**, you can tell the whole story from one recording.
+
+| Part | What goes in the edit | Framing |
+| :---: | --- | --- |
+| **01** | The push, right up to the instant your entire team goes blind. | Full frame |
+| **02** | The same two seconds again. Watch the grenade bounce off the doorframe. | Tight crop on the door |
+| **03** | Skip straight to the dead silence after "Who threw that?" | Back to full frame |
+
+Add up to **10 color-coded Parts** in Quick Edit or Advanced. Set the edges with <kbd>I</kbd> and <kbd>O</kbd>, snap them together or type exact times. Move the punchline to the front. Give each Part its own crop or copy one across the edit.
+
+**Export one cut in the order you chose, or save every Part as a separate file.** Overlap here is intentional. You get the replay, sound and all.
+
+## Ultrawide players, you can stop cropping by hand.
+
+A 2560 &times; 1440 game centered on a 3440 &times; 1440 recording leaves **440 pixels of black on each side**. Nobody needs those in the group chat.
+
+- **Just watching?** Auto-fit hides the bars during playback. Toggle it with <kbd>Shift</kbd> + <kbd>C</kbd>.
+- **Sending the clip?** Choose **Crop > Auto crop**. Muninn watches for stable black bars as the video plays. Check the result, adjust it or undo it. Enable **Auto crop new recordings** under **Settings > General > Opening clips** to do this every time.
+- **Got a voice overlay in the margins?** Turn on **Preserve overlays during auto-fit and auto crop** to help keep it in frame.
+
+Keep the full 21:9 view for the match, make a 16:9 highlight or frame a 9:16 cut around the action. Check the transition out of a cutscene before exporting if the bars disappear mid-clip.
+
+## Your friend screamed over the footsteps. Solo the game audio.
+
+Record game, chat and mic on separate devices and you can still change the mix **after the match**. Solo the game to settle the "there were no footsteps" argument. Mute your mic for the public cut. Keep everyone laughing in the version you send your friends.
+
+A regular player gets the full mix. Muninn gives you the individual tracks. Layer in up to eight extra sounds, trim them, place them and adjust their volume. Export a mixed copy and keep the original tracks for the next edit.
+
+## Make it fit the group chat
+
+Save your usual upload limits as presets, pick a one-off file size or keep the original quality. Queue the MP4 in **Media Jobs** and get back in the game. You choose where the file goes and who gets it.
 
 ## Features
 
 | | What you can do |
 | --- | --- |
 | **Sources** | Discover installed games, add an executable manually, exclude titles and choose a capture method per game. |
-| **Replay** | Set duration, resolution, frame rate and bitrate. Use hardware encoding on supported systems, or switch to manual desktop recording. |
+| **Replay** | Set duration, resolution, frame rate and bitrate. Use hardware encoding on supported systems. Start a manual desktop session on a display you allow. |
 | **Audio** | Choose playback and microphone endpoints, check microphone levels and mix separate recorded tracks. |
 | **Gallery** | Preview clips on hover, search by game, browse by date, tag favorites, organize collections and select multiple clips at once. |
 | **Editing** | Mark in and out points, keep multiple ranges, step through frames, add bookmarks, crop and adjust levels. |
 | **Sharing** | Save named size limits, choose a one-off target or keep original quality. Track exports in Media Jobs and cancel queued work. |
+| **Storage** | Optional SSD staging can hold replays while they transfer to a slower recording drive. |
 | **Feedback** | Customize shortcuts, recording indicators, notification sounds, themes and colors. |
 | **Privacy** | Choose allowed displays and keep recordings on your own drives. Sharing creates a local file for you to send. |
 
@@ -65,7 +98,9 @@ Muninn includes discovery providers for Steam, Epic Games, GOG, Xbox, EA, Riot, 
 | Run setup for your Windows account. Launch **Muninn** from Start. | Extract the entire ZIP to a writable folder. Run **Launch-Muninn-Portable.cmd**. |
 | Installs to `%LOCALAPPDATA%\Programs\Muninn` by default. | Settings, cache and default recordings live under `Data` beside the app. Back it up before replacing the folder. |
 
-The 0.0.1 installer is unsigned. [Check the SHA-256 hashes and known issues](docs/releases/v0.0.1.md) before installing. Existing users of the previous recorder should keep their installation and data until the separate migration update is available.
+The 0.0.1 installer is unsigned. [Check the SHA-256 hashes and known issues](docs/releases/v0.0.1.md) before installing.
+
+[Transfer your existing library](https://github.com/Yosef13103/QuickClip/releases/tag/personal-v1.3.3) through the previous recorder's 1.3.3 update. It creates a separate portable profile and keeps your media in place. Keep the original files.
 
 ## Save your first replay
 

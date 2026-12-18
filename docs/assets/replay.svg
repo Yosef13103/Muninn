@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 270" width="960" height="270">
+<rect width="960" height="270" rx="20" fill="#101322"/>
+<g font-family="Segoe UI, sans-serif" fill="#fafaff" font-size="19" font-weight="600">
+<g fill="#acb3ce" text-anchor="middle" font-size="16"><text x="180" y="35">0:00</text><path d="M180 46v191" stroke="#454961" stroke-dasharray="4 5"/><text x="360" y="35">0:10</text><path d="M360 46v191" stroke="#454961" stroke-dasharray="4 5"/><text x="540" y="35">0:20</text><path d="M540 46v191" stroke="#454961" stroke-dasharray="4 5"/><text x="720" y="35">0:30</text><path d="M720 46v191" stroke="#454961" stroke-dasharray="4 5"/><text x="900" y="35">0:40</text><path d="M900 46v191" stroke="#454961" stroke-dasharray="4 5"/></g>
+<text x="32" y="82">Save 1</text><text x="32" y="140">Save 2</text><text x="32" y="224" fill="#6ff1d4">Combined</text>
+<rect x="180" y="54" width="540" height="44" rx="9" fill="#6953bf"/>
+<rect x="360" y="112" width="540" height="44" rx="9" fill="#6953bf"/>
+<rect x="360" y="54" width="360" height="102" rx="9" fill="#342c5b" stroke="#bcabff" stroke-width="2"/>
+<rect x="180" y="194" width="720" height="48" rx="10" fill="#6ff1d4"/>
+<g text-anchor="middle"><text x="270" y="82">Opening pick</text><text x="810" y="140">Ace</text>
+<text x="540" y="100">Same 20 seconds</text><text x="540" y="127" font-size="17" fill="#cebefd">Kept once</text>
+<path d="M540 162v22m-8-8 8 8 8-8" fill="none" stroke="#6ff1d4" stroke-width="3"/>
+<text x="540" y="225" fill="#101322">40 seconds of uninterrupted gameplay</text></g></g></svg>
