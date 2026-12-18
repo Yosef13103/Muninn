@@ -14,6 +14,21 @@ function Assert-OrdinaryPath([string]$Path) {
     }
 }
 
+# The first 0.0.1 installer shipped these files. Reinstalling the OTA-enabled
+# 0.0.1 replaced its inventory without removing them. Only claim the original bytes.
+function Test-LegacyPayload([string]$Relative, [string]$Path) {
+    $hashes = @{
+        'Microsoft.Web.WebView2.Core.xml' = '21cb257eee30b17c2c5c3731a2eeaf327be36d8069e9a6f4057c73c49e301f08'
+        'Microsoft.Web.WebView2.WinForms.xml' = '6a8ec199373824fdebceda7b3d780d0b31c82edceae04d92391027c971dea6c2'
+        'Microsoft.Web.WebView2.Wpf.xml' = '0eff898556c2010ad07f29d9ada70fb1e14255c6ae574df8be4396de0f397c3a'
+        'onnxruntime.lib' = 'b9fc3cd678257d88a111b0773ede4bfceaf0fe95daab4379f2b2b37348a68781'
+        'onnxruntime_providers_shared.lib' = '8f8ee251580eabd4374c11f59df8b4bfe397b638a78f0f438df68442e95030a7'
+        'QuickClipCapture.dll' = '331f05fdc197c91f6b16a58af05e443913fe0037bc615be441fb4ef74e19624f'
+    }
+    return $hashes.ContainsKey($Relative) -and [IO.File]::Exists($Path) -and
+        (Get-OwnedFileDigest $Path).Replace('-', '') -eq $hashes[$Relative]
+}
+
 function Read-OwnedFiles([string]$Root, [string[]]$AllowedExtra = @()) {
     $inventory = 'quickclip-install-files.txt'
     Assert-OrdinaryPath (Join-Path $Root $inventory)
@@ -54,11 +69,17 @@ function Read-OwnedFiles([string]$Root, [string[]]$AllowedExtra = @()) {
         $folder = if ($dir) { Join-Path $Root $dir } else { $Root }
         Assert-OrdinaryPath $folder
         foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($folder)) {
+            Assert-OrdinaryPath $entry
             $relative = $entry.Substring($Root.Length + 1)
             if (!$files.Contains($relative) -and !$dirs.Contains($relative) -and !$extra.Contains($relative)) {
+                # During post-install validation the previous inventory is already in
+                # $extra, so the transaction retires obsolete files after setup succeeds.
+                if (Test-LegacyPayload $relative $entry) {
+                    $null = $files.Add($relative)
+                    continue
+                }
                 throw 'The installation folder contains files outside the installer inventory. Use the manual setup.'
             }
-            Assert-OrdinaryPath $entry
         }
     }
     foreach ($name in $files) {
