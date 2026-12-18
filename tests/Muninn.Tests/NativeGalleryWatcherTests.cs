@@ -1,6 +1,9 @@
 using Muninn.NativeUi;
 using Muninn.Web;
 using Muninn.Gallery;
+using Muninn.Library;
+using Muninn.Media;
+using Muninn.Recording;
 
 namespace Muninn.Tests;
 
@@ -140,4 +143,96 @@ public sealed class NativeGalleryWatcherTests(MediaFixture media)
             scratch.Delete(true);
         }
     }
+    [Theory]
+    [InlineData("Discord", true)]
+    [InlineData("Fixture game", false)]
+    [InlineData("Mixed", true)]
+    public async Task Finalized_first_replay_is_indexed_before_the_gallery_starts(string source, bool alternate)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        var scratch = Directory.CreateTempSubdirectory("muninn-first-publication-");
+        var settings = AppSettings.Current;
+        var old = (settings.ClipsFolder, settings.AdditionalClipSources, settings.LibraryExclusions,
+            settings.EnableLibraryIndex, settings.RecordingEnabled);
+        try
+        {
+            settings.ClipsFolder = scratch.CreateSubdirectory("main").FullName;
+            string chosen = alternate ? scratch.CreateSubdirectory("chosen").FullName : settings.ClipsFolder;
+            settings.AdditionalClipSources = alternate ? [chosen] : [];
+            settings.LibraryExclusions = [];
+            settings.EnableLibraryIndex = true;
+            settings.RecordingEnabled = true;
+            string folder = Directory.CreateDirectory(Path.Combine(chosen, source)).FullName;
+            bool discord = source == "Discord";
+            string extension = discord ? ".mkv" : ".mp4";
+            string final = Path.Combine(folder, "First clip" + extension);
+            string staging = Path.Combine(folder, "unfinished.partial" + extension);
+
+            var library = Muninn.Library.PersonalLibrary.Current;
+            var startupGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            async Task<ClipDto[]> OpenGallery()
+            {
+                await startupGate.Task.WaitAsync(token);
+                // Read the index without relying on the startup or watcher disk scan.
+                var page = LibraryPageService.ForPersonalLibrary(new SessionMediaRegistry());
+                return (await page.PageAsync(new(0, 100, "", true, false), 0, token)).Items;
+            }
+            var opening = OpenGallery();
+            string ffmpeg = Assert.IsType<string>(Deps.FFmpeg);
+            if (discord)
+            {
+                string generatedFile = Path.Combine(scratch.FullName, "generated.mkv");
+                var generated = await Proc.RunAsync(ffmpeg,
+                    ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=1.2",
+                     "-c:v", "libx264", "-threads", "2", "-preset", "ultrafast", "-g", "2", "-sc_threshold", "0",
+                     "-bf", "0", generatedFile], token);
+                Assert.Equal(0, generated.ExitCode);
+                CaptureEngine.Initialize();
+                Assert.Equal(1, DiscordReplayLayoutTests.qc_test_discord_replay_layout(generatedFile, staging));
+            }
+            else File.Copy(media.TwoTracks, staging);
+            Assert.False(await library.IndexPublishedRecordingAsync(staging, token));
+
+            Guid session = Guid.NewGuid();
+            var capturedAt = DateTimeOffset.Now;
+            if (discord)
+            {
+                var receipt = new ReplaySaveReceipt(staging, source, session, 1,
+                    TimeSpan.FromSeconds(.6), TimeSpan.FromSeconds(1),
+                    TimeSpan.FromSeconds(.4), TimeSpan.FromSeconds(.9), 1, 1, capturedAt, [])
+                    { DiscordWindowSource = true };
+                final = StandardReplayPublication.Publish(receipt, folder, "First clip", () => true,
+                    new object(), null, default, null);
+            }
+            else File.Move(staging, final);
+            ClipDetailsStore.Write(final, new ClipDetails(capturedAt, source)
+                { RecordingSessionId = session }, token, durable: true);
+            Assert.True(await library.IndexPublishedRecordingAsync(final, token));
+            Assert.False(opening.IsCompleted);
+            startupGate.SetResult();
+            var first = Assert.Single(await opening);
+            Assert.Equal(source, first.Game);
+            var row = Assert.IsType<ClipDetails>(await library.ReadAsync(final, token));
+            Assert.NotNull(row.IndexId);
+            Assert.Equal(session, row.RecordingSessionId);
+            Assert.True(settings.RecordingEnabled);
+
+            // An overlapping watcher scan and duplicate save receipt reuse the same ID.
+            await Task.WhenAll(library.IndexPublishedRecordingAsync(final, token),
+                library.ReconcileRootAsync(chosen, [], null, token));
+            Assert.Single(await OpenGallery());
+            Assert.Equal(row.IndexId, (await library.ReadAsync(final, token))?.IndexId);
+            var decode = await Proc.RunAsync(ffmpeg,
+                ["-v", "error", "-xerror", "-i", final, "-map", "0:v:0", "-map", "0:a?", "-f", "null", "-"], token);
+            Assert.Equal(0, decode.ExitCode);
+        }
+        finally
+        {
+            (settings.ClipsFolder, settings.AdditionalClipSources, settings.LibraryExclusions,
+                settings.EnableLibraryIndex, settings.RecordingEnabled) = old;
+            scratch.Delete(true);
+        }
+    }
+
 }

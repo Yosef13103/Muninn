@@ -80,7 +80,11 @@ public partial class NativeWindow
         GalleryList.Visibility=Visibility.Collapsed;
         SelectionBar.Visibility=Visibility.Collapsed;OtherWorkspace.Visibility=Visibility.Visible;
         Heading.Children.Clear();GalleryActions.Children.Clear();Append(Heading,T(target,16,"Fg1",true));
-        if(target=="Editor")
+        if (target == "Setup")
+        {
+            OtherWorkspace.Content = beginnerSetupView ??= BuildBeginnerSetup();
+        }
+        else if(target=="Editor")
         {
             var content=new StackPanel
             {

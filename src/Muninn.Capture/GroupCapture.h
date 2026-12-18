@@ -12,6 +12,7 @@ extern "C" {
 namespace qc {
 // Implemented in C++/WinRT's dedicated /await compilation unit.
 void ClearWinrtFactoryCache() noexcept;
+int DiscordBorderAccess(bool request) noexcept;
 // An item-only acquisition probe never creates a frame pool or starts capture.
 // Unknown failures (including access denied/protected content) must not widen scope.
 inline bool WindowItemRefusal(HRESULT hr) noexcept

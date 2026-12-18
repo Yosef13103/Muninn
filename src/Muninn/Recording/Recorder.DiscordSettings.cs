@@ -66,9 +66,23 @@ internal sealed partial class Recorder
         settings.DiscordPlaceholderMode = composition.DiscordPlaceholderMode;
         settings.DiscordCloakedMirror = configuration.CloakedMirror;
         settings.DiscordBorderChoiceMade = configuration.BorderChoiceMade;
+        settings.DiscordShowCaptureBorder = configuration.ShowCaptureBorder;
         (settings.DiscordCaptureEnabled, settings.DiscordCaptureMode, settings.DiscordEdition) =
             (configuration.Enabled, configuration.Mode, configuration.Edition);
     }
+
+    internal Task<bool> RefreshDiscordCaptureBorderAsync() => Task.Run(() =>
+    {
+        lock (_gate)
+        {
+            if (AppSettings.SaveDisabled || !_discordActive || AppSettings.Current.DiscordShowCaptureBorder) return false;
+            ResetDiscordObservation(stop: true);
+            ClearDiscordRetry();
+            ReconcilePersonal();
+        }
+        StateChanged?.Invoke(State);
+        return true;
+    });
 
     internal Task<bool> SetDiscordEnabledAsync(bool enabled) => SetDiscordPolicyAsync(enabled, null, null);
 

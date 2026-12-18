@@ -32,7 +32,7 @@ internal sealed partial class NativeSettingsView
         var check = ActionButton("Check my PC", "CheckRecommendedQuality");
         var apply = ActionButton("Use this recommendation", "ApplyRecommendedQuality");
         apply.SetResourceReference(Control.StyleProperty, "PrimaryButton");
-        var status = Note("Checks encoder support without recording or running a game benchmark.");
+        var status = Note("Tests your hardware encoder with generated video.");
         AutomationProperties.SetAutomationId(status, "RecommendedQualityStatus");
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         var buttons = new WrapPanel();
@@ -85,16 +85,15 @@ internal sealed partial class NativeSettingsView
                 }
                 else
                 {
+                    bool refresh = recommendation != null;
                     expected = null;
                     recommendation = null;
                     applied = false;
-                    var cap = await App.Host!.ReadRecordingEncoderCapabilitiesAsync();
+                    var result = await App.Host!.CheckRecordingQualityAsync(refresh);
                     if (!Admitted()) return;
                     expected = RecordingQualityPreferences.Read(settings);
-                    recommendation = RecordingQualityPreferences.Recommend(cap);
-                    message = recommendation != null
-                        ? "Hardware encoder available. This is a starting point, not a measured game performance result."
-                        : cap.Message ?? "No supported hardware encoder was found.";
+                    recommendation = result.Recommendation;
+                    message = result.Message;
                 }
             }
             catch (Exception ex)
