@@ -1,5 +1,4 @@
-using System.Diagnostics;
-using Muninn.Mpv;
+using Muninn.Media;
 using Muninn.Web;
 
 namespace Muninn.NativeUi;
@@ -7,72 +6,60 @@ namespace Muninn.NativeUi;
 public partial class NativeWindow
 {
     private CancellationTokenSource? cropSampling;
+    private sealed record CachedScan(MediaSource Source, MediaRange Range, EditCrop? Crop, bool Preserve,
+        VideoStreamInfo Video, FrameAnalysis Analysis);
+    private CachedScan? lastScan;
 
-    private async Task ApplyAutomaticCropAsync()
+    private async Task ApplyAutomaticCropAsync(bool dynamicZoom)
     {
-        if (cropSampling is { } running)
-        {
-            running.Cancel();
-            return;
-        }
-        if (!Ready || edit is not { } view || player is not { } current || info is not { } video ||
+        if (cropSampling is { } running) { running.Cancel(); return; }
+        if (!Ready || edit is not { } view || player is not { } current || activeClip is not {} clip ||
             mediaLife == null || transition || activeOverlay != null || mode == "Watch") return;
-
         view.FlushGesture();
+        FinishVideoCrop(restorePreview:true);
         var selection = view.Selection;
-        var range = view.SelectedRange;
+        var parts = view.Parts;
+        var part = parts.Selected;
         var initialMode = mode;
+        bool preserve = AppSettings.Current.AutoFitPreserveOverlays;
         using var sampling = CancellationTokenSource.CreateLinkedTokenSource(mediaLife.Token);
         cropSampling = sampling;
-        bool Current() => !sampling.IsCancellationRequested && !closed && !closingPending &&
-            !transition && view.SelectedRange == range && mode == initialMode && ReferenceEquals(player, current) && ReferenceEquals(edit, view) &&
-            ReferenceEquals(view.Selection, selection) && videoCrop == null && activeOverlay == null;
+        bool Current() => !sampling.IsCancellationRequested && !closed && !closingPending && !transition &&
+            mode == initialMode && ReferenceEquals(player,current) && ReferenceEquals(edit,view) &&
+            ReferenceEquals(view.Selection,selection) && view.Parts.SelectedId == part.Id &&
+            AppSettings.Current.AutoFitPreserveOverlays == preserve && videoCrop == null && activeOverlay == null;
         try
         {
-            FinishVideoCrop(restorePreview: false);
-            if (previewEdits) ApplyEditPreview();
-            if (CurrentEditorPosition < range.Start || CurrentEditorPosition >= range.End - 1.5)
-                RunCommand(PlaybackAction.Seek, range.Start);
-            RunCommand(PlaybackAction.Play);
             view.SetCropSampling(true);
-            var tracker = new AutoCropTracker();
-            var clock = Stopwatch.StartNew();
-            double previous = -1;
-            while (clock.Elapsed.TotalSeconds < 5 && Current())
+            var token = sampling.Token;
+            var (source,_) = await MediaLibrary.ResolveEditAsync(clip.Id,token);
+            if (!Current()) return;
+            var progress = new Progress<double>(value => { if (Current()) view.FrameProgress(value); });
+            if (lastScan is not {} scan || scan.Source != source || scan.Range != part.Range ||
+                scan.Crop != part.Crop || scan.Preserve != preserve)
             {
-                await Task.Delay(previous < 0 ? 120 : 500, sampling.Token);
-                if (!Current() || !PlayingIntent) return;
-                var sample = await current.SampleEditorCropAsync(video.Width, video.Height,
-                    AppSettings.Current.AutoFitPreserveOverlays, sampling.Token);
-                if (!Current() || !PlayingIntent) return;
-                if (sample is not { } frame || frame.Time < range.Start || frame.Time >= range.End ||
-                    frame.Time == previous) continue;
-                if (frame.Time < previous || frame.Time - previous > 2) tracker.Reset();
-                previous = frame.Time;
-                tracker.Observe(frame.Observation, clock.Elapsed.TotalSeconds);
-                if (tracker.Confirmed is not { } crop) continue;
-
-                cropSampling = null;
-                if (view.SetCrop(new(crop.X, crop.Y, crop.W, crop.H))) view.SetPreview(true);
-                return;
+                var result = await Task.Run(() => AutomaticCropExport.AnalyzePartAsync(source,part,preserve,progress,token),token);
+                if (!Current()) return;
+                scan = lastScan = new(source,part.Range,part.Crop,preserve,result.Video,result.Analysis);
             }
-            if (Current()) ShowNavigationToast("No stable black bars found");
+            await Task.Run(source.Verify,token);
+            if (!Current()) return;
+            var resolved = scan.Analysis.Apply(parts,dynamicZoom,scan.Video,view.SeparateOutputs);
+            cropSampling = null;
+            if (dynamicZoom) view.SetFraming(resolved.Selected.Framing);
+            else if (view.SetCrop(resolved.Selected.Crop)) view.SetPreview(true);
         }
         catch (OperationCanceledException) when (sampling.IsCancellationRequested) { }
+        catch (ExportException ex) { if (Current()) ShowNavigationToast(ex.Message); }
         catch (Exception ex)
         {
-            Log.Failure(DiagnosticCategory.Editor, "Live automatic crop failed", ex);
-            if (Current()) ShowNavigationToast("Could not detect a crop");
+            Log.Failure(DiagnosticCategory.Editor,"Auto Frame analysis failed",ex);
+            if (Current()) ShowNavigationToast("Could not analyze this Part. Framing unchanged.");
         }
         finally
         {
-            if (ReferenceEquals(cropSampling, sampling)) cropSampling = null;
-            if (ReferenceEquals(edit, view))
-            {
-                view.SetCropSampling(false);
-                if (previewEdits && ReferenceEquals(player, current) && videoCrop == null &&
-                    !closed && !transition && mode != "Watch") ApplyEditPreview();
-            }
+            if (ReferenceEquals(cropSampling,sampling)) cropSampling = null;
+            if (ReferenceEquals(edit,view)) view.SetCropSampling(false);
         }
     }
 }

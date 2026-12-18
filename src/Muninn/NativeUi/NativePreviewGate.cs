@@ -9,6 +9,7 @@ internal static class NativePreviewGate
     private const string Marker = "muninn-native-disposable-v1";
 
     private static string[]? admittedRoots;
+    internal static string? AdmittedMediaRoot => Volatile.Read(ref admittedRoots)?[1];
     internal static bool Protected => Volatile.Read(ref admittedRoots) != null;
 
     internal static bool Admit()

@@ -107,7 +107,12 @@ internal static class MultiRangeExportGraph
                 string filters="";
                 if(r.OrderedPartCrops is {} crops&&r.PartCanvas is {} canvas)
                     filters = PartFilters(video, crops[k], canvas);
-                graph.Add($"[mv{k}]trim={Bounds(ranges[k])},setpts=PTS-STARTPTS{filters}[mvs{k}]");
+                if (r.FramedParts is {} parts && r.PartCanvas is {} output)
+                {
+                    string zoom = FrameFilters.Zoom(parts.Parts[k], video.Width, video.Height, output, origin);
+                    if (zoom.Length != 0) filters += "," + zoom;
+                }
+                graph.Add($"[mv{k}]trim={Bounds(ranges[k])}{filters},setpts=PTS-STARTPTS[mvs{k}]");
             }
         }
         for (int o = 0; o < audioStreams.Count; o++)

@@ -50,36 +50,53 @@ internal static class AutomaticCropExport
             !parts.Ranges.SequenceEqual(selection.Ranges) || parts.Selected.Crop != selection.Crop)
             throw new ExportException("Reopen the clip to refresh its edit ranges.");
 
-        var planned = parts.Parts.ToArray();
-        double total = parts.Ranges.Sum(r => r.Length), done = 0;
-        bool changed = false;
-        for (int i = 0; i < planned.Length; i++)
-        {
-            var part = planned[i];
-            if (part.Crop == null)
-            {
-                var crop = await DetectAsync(path, v, part.Range, preserveOverlays,
-                    fraction => progress.Report(.9 * (done + part.Range.Length * fraction) / total), token).ConfigureAwait(false);
-                if (crop != null)
-                {
-                    planned[i] = part with { Crop = crop };
-                    changed = true;
-                }
-            }
-            done += part.Range.Length;
-            progress.Report(.9 * done / total);
-        }
-        if (!changed) throw new ExportException("No stable bars to remove. Manual crops and the original are unchanged.");
-
-        var result = parts with { Parts = planned };
+        var analysis = await ScanAsync(path, v, parts.Selected, preserveOverlays, progress, token).ConfigureAwait(false);
+        var result = analysis.Apply(parts, false, v);
         var canvas = result.Canvas(v.Width, v.Height);
-        var previews = new List<CropPreview>();
-        foreach (var part in planned)
+        var preview = await PreviewAsync(path,v,result.Selected,canvas,token).ConfigureAwait(false);
+        progress.Report(1);
+        token.ThrowIfCancellationRequested();
+        return new(source, result.Project(selection), canvas, [preview]);
+    }
+
+    internal static async Task<(VideoStreamInfo Video, FrameAnalysis Analysis)> AnalyzePartAsync(
+        MediaSource source, EditorPart part, bool preserve, IProgress<double> progress, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (Recording.SharedReplayManifest.IsManifest(source.Path))
+            throw new ExportException("Export the shared timeline to a video file first.");
+        using var lease = MediaOwnership.Current.TryAcquire([source], [])
+            ?? throw new ExportException("This clip is in use by another edit.");
+        var pin = MediaSource.HoldVerifiedPaths([source], token);
+        using var reads = pin.Reads;
+        var media = await MediaInfo.ProbeAsync(pin.Paths[0], token, localOnly:true).ConfigureAwait(false);
+        var video = RequireVideo(media);
+        if (EditorParts.ValidateRanges([part.Range],media.Duration) != null ||
+            !EditorParts.ValidCrop(part.Crop,video.Width,video.Height))
+            throw new ExportException("Reopen the clip to refresh this Part.");
+        return (video, await ScanAsync(pin.Paths[0],video,part,preserve,progress,token).ConfigureAwait(false));
+    }
+
+    private static async Task<FrameAnalysis> ScanAsync(string path, VideoStreamInfo video, EditorPart part,
+        bool preserve, IProgress<double> progress, CancellationToken token)
+    {
+        int width = part.Crop?.W ?? video.Width, height = part.Crop?.H ?? video.Height;
+        if (width < 64 || height < 64) throw new ExportException("The retained picture is too small to analyze.");
+        var (w,h) = AutoCropDetector.AnalysisSize(width,height);
+        var data = new byte[w*h];
+        var frame = new AutoCropFrame(data,w,h,w,fullRange:false);
+        var scan = new FrameScan(width,height,part.Range,preserve);
+        string crop = part.Crop is {} c ? $"crop={c.W}:{c.H}:{c.X}:{c.Y}," : "";
+        string filters = crop + $"format=yuv420p,settb=AVTB,bbox=min_val=32,scale={w}:{h}:flags=area:out_range=tv,format=yuv420p,extractplanes=y";
+        int percent = -1;
+        await DecodeAsync(path,video,part.Range,filters,"gray",data,null,token,inspect:line =>
         {
-            previews.Add(await PreviewAsync(path, v, part, canvas, token).ConfigureAwait(false));
-            progress.Report(.9 + .1 * previews.Count / planned.Length);
-        }
-        return new(source, result.Project(selection), canvas, previews);
+            int next = (int)(90*scan.Read(line,frame));
+            if (next > percent) progress.Report((percent=next)/100d);
+        }).ConfigureAwait(false);
+        progress.Report(.9);
+        token.ThrowIfCancellationRequested();
+        return scan.Finish();
     }
 
     private static VideoStreamInfo RequireVideo(MediaInfo media)
@@ -133,7 +150,7 @@ internal static class AutomaticCropExport
     }
 
     private static async Task<bool> DecodeAsync(string path, VideoStreamInfo video, MediaRange range, string filters,
-        string format, byte[] buffer, Func<bool>? acceptFrame, CancellationToken token, bool background = false)
+        string format, byte[] buffer, Func<bool>? acceptFrame, CancellationToken token, bool background = false, Action<string>? inspect = null)
     {
         token.ThrowIfCancellationRequested();
         string exe = Deps.FFmpeg ?? throw new ExportException("Video decoding is unavailable.");
@@ -143,12 +160,26 @@ internal static class AutomaticCropExport
             "-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts",
             "-i", path, "-map", $"0:{video.Index}", "-vf", filters, "-fps_mode", "passthrough"];
         if (background) args.InsertRange(args.IndexOf("-i"), ["-readrate", "2"]);
-        if (acceptFrame == null) args.AddRange(["-frames:v", "1"]);
+        if (inspect != null) { args[args.IndexOf("error")] = "info"; args.Insert(0,"-nostats"); }
+        if (acceptFrame == null && inspect == null) args.AddRange(["-frames:v", "1"]);
         args.AddRange(["-pix_fmt", format, "-f", "rawvideo", "pipe:1"]);
         using var process = Process.Start(Proc.StartInfo(exe, args)) ?? throw new ExportException("Cannot start video analysis.");
         using var owned = LiveOwnedProcesses.Track(process);
         using var cancel = token.Register(() => Proc.KillQuietly(process));
-        var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+        using var drain = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var stamps = System.Threading.Channels.Channel.CreateBounded<string>(64);
+        async Task ReadBounds()
+        {
+            try
+            {
+                while (await process.StandardError.ReadLineAsync(drain.Token).ConfigureAwait(false) is {} line)
+                    if (line.StartsWith("[Parsed_bbox_",StringComparison.Ordinal) && line.Contains("] n:"))
+                        await stamps.Writer.WriteAsync(line,drain.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (drain.IsCancellationRequested) { }
+            finally { stamps.Writer.TryComplete(); }
+        }
+        var errors = inspect == null ? process.StandardError.BaseStream.CopyToAsync(Stream.Null) : ReadBounds();
         bool any = false;
         try
         {
@@ -159,6 +190,16 @@ internal static class AutomaticCropExport
                 token.ThrowIfCancellationRequested();
                 if (length == 0) break;
                 if (length != buffer.Length) throw new ExportException("Incomplete video frame during automatic crop.");
+                if (inspect != null)
+                {
+                    if (!stamps.Reader.TryRead(out var line))
+                    {
+                        drain.CancelAfter(TimeSpan.FromSeconds(5));
+                        line = await stamps.Reader.ReadAsync(drain.Token).ConfigureAwait(false);
+                        drain.CancelAfter(Timeout.InfiniteTimeSpan);
+                    }
+                    inspect(line);
+                }
                 any = true;
                 if (acceptFrame != null && !acceptFrame()) return false;
             }
@@ -169,6 +210,7 @@ internal static class AutomaticCropExport
         finally
         {
             if (!process.HasExited) Proc.KillQuietly(process);
+            drain.Cancel();
             await errors.ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
         }

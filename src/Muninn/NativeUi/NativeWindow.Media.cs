@@ -684,6 +684,7 @@ public partial class NativeWindow
         if(closed||closingPending||transition||activeClip==null||watch==null||mediaLife==null)return;
         bool retry=playback==null||playback.Status==PlaybackStateDto.Failed;
         if(target==mode&&!retry)return;
+        cropSampling?.Cancel();
         transition=true;
         try
         {
@@ -748,14 +749,15 @@ public partial class NativeWindow
         var view=new NativeEditView(info!,selection,session,activeClip!.Id,ct,standaloneMedia?.Editor);
         view.Changed+=()=>{
             if(!CurrentMedia(ct)||!ReferenceEquals(edit,view))return;
-            draftDirty=true;saveTimer.Stop();saveTimer.Start();SyncVideoCrop();
+            cropSampling?.Cancel();draftDirty=true;saveTimer.Stop();saveTimer.Start();SyncVideoCrop();
             if(previewEdits)ApplyEditPreview();else{ReleaseUnusedSound(view.Selection);ApplyPlaybackScope();}
             if(activeClip is {} current&&mediaActionReplace!=ReplaceByDefault)BuildMediaActions(current,TierFor(),animate:false);
             watch?.SetMarkers(view.Selection.Ranges,view.Parts);
         };
         view.HistoryChanged+=UpdateUndoState;
         view.EditVideoCrop+=StartVideoCrop;
-        view.AutoCropRequested+=async()=>await ApplyAutomaticCropAsync();
+        view.FramingChanged+=()=>FinishVideoCrop(false);
+        view.AutoFrameRequested+=async dynamicZoom=>await ApplyAutomaticCropAsync(dynamicZoom);
         view.Scrub+=OnScrub;
         view.RangeSelectionChanged+=ApplyPlaybackScope;
         view.Preview+=enabled=>{previewEdits=enabled;ApplyEditPreview();};
@@ -818,7 +820,7 @@ public partial class NativeWindow
         if(!view.CanResetEdits)return;
         var before=view.Selection;
         if(!await ConfirmOperationOverlayAsync("Reset to Original",
-            "Restore the entire recording as one part, remove all part crops and added sound, and restore original audio tracks and gains. This changes the saved edit draft, not the original media. Timeline zoom, playback-scope choice and export preferences stay unchanged. Removing a crop restores original video framing. Undo is available until you leave this editor.",
+            "Restore the entire recording as one part, remove all Part crops, zoom and added sound, and restore original audio tracks and gains. This changes the saved edit draft, not the original media. Timeline zoom, playback-scope choice and export preferences stay unchanged. Removing a crop restores original video framing. Undo is available until you leave this editor.",
             "Reset edits",warning:true,confirmId:"ConfirmResetEdits"))return;
         if(closed||transition||!ReferenceEquals(edit,view)||activeClip?.Id!=clip.Id||!ReferenceEquals(view.Selection,before))return;
         FinishVideoCrop(false);
@@ -868,7 +870,7 @@ public partial class NativeWindow
     private void ApplyEditPreview()
     {
         if(!Ready||player==null||activeClip==null)return;
-        try{var selection=previewEdits?edit?.PreviewSelection:null;if((videoCrop!=null||cropSampling!=null)&&selection!=null)selection=selection with{Crop=null};ApplySoundAwarePreview(selection);ApplyPlaybackScope();UpdatePlayback();RefreshVideoCropGeometry();}
+        try{var selection=previewEdits?edit?.PreviewSelection:null;if(videoCrop!=null&&selection!=null)selection=selection with{Crop=null,NativeParts=null,PreviewCanvas=null};ApplySoundAwarePreview(selection);ApplyPlaybackScope();UpdatePlayback();RefreshVideoCropGeometry();}
         catch(Exception ex)
         {
             Log.Failure(DiagnosticCategory.Editor,"Native edited preview rejected",ex);CancelSoundPreparation();previewEdits=false;edit?.ClearPreview();if(edit?.Selection.HasSounds==true)edit.SetSoundPreviewStatus("Added sound preview unavailable. Re-select or remove the source.");
