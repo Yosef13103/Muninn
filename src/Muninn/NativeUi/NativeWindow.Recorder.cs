@@ -304,6 +304,14 @@ public partial class NativeWindow
         QueueRecorderPublication(pendingDiskChanges,path);
         ScheduleGalleryChanges();
     }
+    internal void RefreshRecordedLibraryPublication()
+    {
+        Dispatcher.VerifyAccess();
+        if (closed) return;
+        session.Library.Invalidate();
+        if (libraryReady) OnPublished();
+    }
+
     internal void RequestRecorderLibraryRefresh()
     {
         if(closed)return;

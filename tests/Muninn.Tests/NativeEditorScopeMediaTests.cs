@@ -42,6 +42,57 @@ public sealed class NativeEditorScopeMediaTests(MediaFixture media)
         =>Assert.Null(PlaybackController.ParseVideoOutput(json));
 
     [Fact]
+    public async Task Discord_audio_tail_does_not_reject_first_part_trim_or_manual_framing()
+    {
+        const string id = "discord-tail";
+        string clip = media.Out("hevc-audio-tail.mp4");
+        await MediaFixture.Run([
+            "-f", "lavfi", "-i", "testsrc2=s=320x180:r=60:d=2",
+            "-itsoffset", "0.042667", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=1.973",
+            "-map", "0:v:0", "-map", "1:a:0", "-map", "1:a:0", "-map", "1:a:0", "-map", "1:a:0",
+            "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "pools=2:log-level=error",
+            "-c:a", "aac", "-movflags", "faststart", "-video_track_timescale", "16000", "-movie_timescale", "48000", clip,
+        ]);
+        var source = await MediaInfo.ProbeAsync(clip, default, localOnly: true);
+        var engine = new MpvPlaybackEngine(SharedReplayPlaybackSafetyTests.Headless());
+        var queue = new ConcurrentQueue<Action>();
+        using var player = new PlaybackController(() => engine, (_, _) =>
+            Task.FromResult(new PlaybackSource(clip, null, null, PlaybackAudioPlan.FromMedia(source))),
+            new NativeSurfaceState(), new Geometry(), queue.Enqueue);
+        await player.OpenAsync(id, default);
+        async Task Until(Func<bool> predicate)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(8);
+            while (DateTime.UtcNow < deadline)
+            {
+                while (queue.TryDequeue(out var action)) action();
+                if (predicate()) return;
+                await Task.Delay(10);
+            }
+            Assert.Fail("The test player did not settle.");
+        }
+
+        await Until(() => player.State(id).Status == PlaybackStateDto.Ready);
+        double decoderDuration = Assert.IsType<double>(player.State(id).DurationSeconds);
+        Assert.InRange(source.Duration - decoderDuration, .010, .020);
+        var full = new MediaRange(0, source.Duration);
+        var firstPart = new MediaRange(.2, source.Duration);
+        player.SetNativeScope(id, full, false, source.Duration);
+        player.SetNativeScope(id, firstPart with { End = 1.5 }, false, source.Duration);
+        player.SetNativeScope(id, firstPart, true, source.Duration);
+        var parts = EditorParts.FromLegacy([firstPart], null);
+        parts.Parts[0] = parts.Selected with { Framing = new(new(1.5)) };
+        var selection = new EditSelection([firstPart], null, [], "mp4", "high", null) { NativeParts = parts };
+        Assert.Throws<BridgeException>(() => player.ApplyEdit(id, selection));
+        player.ApplyEdit(id, selection, constrainRanges: false);
+        Assert.Contains("lavfi", engine.Get("vf"));
+        Assert.Equal(source.Duration, selection.NativeParts.Selected.Range.End);
+        player.Command(new(id, PlaybackAction.Play, null));
+        await Until(() => engine.Get("pause") == "no");
+        Assert.Equal(decoderDuration, double.Parse(engine.Get("ab-loop-b")!, System.Globalization.CultureInfo.InvariantCulture), 5);
+    }
+
+    [Fact]
     public async Task Actual_scope_stops_without_dispatcher_and_allows_paused_source_seek()
     {
         const string id="native-end";

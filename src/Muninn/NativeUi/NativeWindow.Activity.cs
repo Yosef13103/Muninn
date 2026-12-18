@@ -477,7 +477,7 @@ public partial class NativeWindow
 
     private void SyncTitleActivity()
     {
-        if(closed||!IsLoaded||!TitleActions.IsVisible||WindowState==WindowState.Minimized){StopTitleActivity();return;}
+        if(closed||!IsLoaded||titleActivityStrip?.IsVisible!=true||WindowState==WindowState.Minimized){StopTitleActivity();return;}
         if(titleActivityStarted)return;
         titleJobsPresentation=new();titleActivityStarted=true;
         titleActivityTimer.Tick+=TitleActivityTick;titleActivityTimer.Start();UpdateTitleActivity();

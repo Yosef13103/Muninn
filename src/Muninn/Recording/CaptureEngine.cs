@@ -32,7 +32,7 @@ internal static partial class CaptureEngine
     private readonly record struct GameWindow(IntPtr Handle, uint Thread, uint Process, long Started, IntPtr Monitor = default);
 
     [StructLayout(LayoutKind.Sequential)]
-    private readonly record struct DiscordConfig(int MainWidth, int AllowWide, IntPtr ImagePath, long GrantUntil);
+    private readonly record struct DiscordConfig(int MainWidth, int Flags, IntPtr ImagePath, long GrantUntil);
 
     [StructLayout(LayoutKind.Sequential)]
     internal readonly record struct DiscordLayout(long Sequence, long FrameUs, int SourceRevision,
@@ -121,6 +121,21 @@ internal static partial class CaptureEngine
     }
 
     private const string Dll = "MuninnCapture.dll";
+
+    internal enum DiscordBorderPermission { Unsupported, PackageRequired, ConsentRequired, Denied, Granted, SystemDenied }
+
+    [DllImport(Dll)]
+    private static extern DiscordBorderPermission qc_discord_border_access(int request);
+
+    internal static DiscordBorderPermission ReadDiscordBorderPermission(bool request = false)
+    {
+        if (!IsAvailable) return DiscordBorderPermission.Unsupported;
+        try { return qc_discord_border_access(request ? 1 : 0); }
+        catch (EntryPointNotFoundException) { return DiscordBorderPermission.Unsupported; }
+    }
+
+    internal static int DiscordCaptureFlags(bool allowWide, bool showBorder, DiscordBorderPermission permission) =>
+        (allowWide ? 1 : 0) | (!showBorder && permission == DiscordBorderPermission.Granted ? 2 : 0);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct Config
@@ -285,7 +300,7 @@ internal static partial class CaptureEngine
         VideoOptions video, string? displayIdentity, WindowOwner? game, DiscordGroupDecision? companion,
         DiscordCompositionOptions? composition = null, long discordGrantUntil = 0,
         Func<WindowOwner, IntPtr>? discordMonitor = null, Obs.ObsTrialSession? obsTrial = null,
-        IReadOnlyList<CaptureDisplay>? obsDisplays = null, ObsNtCapability? obsNt = null)
+        IReadOnlyList<CaptureDisplay>? obsDisplays = null, ObsNtCapability? obsNt = null, bool showDiscordBorder = true)
     {
         var strings = new List<IntPtr>();
         IntPtr Uni(string? s) { var p = s == null ? IntPtr.Zero : Marshal.StringToHGlobalUni(s); strings.Add(p); return p; }
@@ -354,7 +369,8 @@ internal static partial class CaptureEngine
                 : companion != null
                 ? qc_start_discord_group(ref config, tracks, count, ref video, DiscordWindows(companion, discordMonitor!),
                     companion.Targets.Count, companion.Main?.Handle ?? IntPtr.Zero,
-                    new(composition.MainWidth, composition.AllowWide ? 1 : 0,
+                    new(composition.MainWidth, DiscordCaptureFlags(composition.AllowWide, showDiscordBorder,
+                        showDiscordBorder ? DiscordBorderPermission.Unsupported : ReadDiscordBorderPermission()),
                         Uni(composition.ImagePath), discordGrantUntil), error, error.Length)
                 : game is { } owner
                 ? qc_start_with_source(ref config, tracks, count, ref video, displayIdentity,

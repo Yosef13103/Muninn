@@ -75,6 +75,8 @@ internal sealed class AppHost : IDisposable
     public void Start(bool readOnlyPreview = false)
     {
         _readOnlyPreview = readOnlyPreview;
+        if (AppProfile.IsPersonal && !readOnlyPreview)
+            _recordingIndicator.OpenDesktopDisplayMenu = CreateDesktopDisplayMenu;
         _window = new HwndSource(new HwndSourceParameters("QuickClip host")
         {
             Width = 0,
@@ -155,6 +157,29 @@ internal sealed class AppHost : IDisposable
         _window != null && RegisterHotKey(_window.Handle, id, (uint)key.Modifiers | 0x4000 /* MOD_NOREPEAT */, (uint)key.VirtualKey);
 
     private bool UnregisterShortcut(int id) => _window != null && UnregisterHotKey(_window.Handle, id);
+
+    internal Hotkey SuggestBeginnerShortcut()
+    {
+        var settings = AppSettings.Current;
+        var current = RecordingHotkeys.Read(settings, RecordingCommand.SaveClip);
+        var preferred = new Hotkey(Hotkey.Alt, 0x79); // Alt+F10
+        if (ActiveSaveShortcut is { } active) return active;
+        if (!current.IsEmpty && (!settings.BeginnerSetupPending || current != preferred)) return current;
+
+        const int probeId = 0x7A00;
+        Hotkey[] suggestions = current.IsEmpty ? [preferred, new(Hotkey.Control | Hotkey.Alt, 0x78)] :
+            [new(Hotkey.Control | Hotkey.Alt, 0x78)];
+        foreach (var suggestion in suggestions)
+        {
+            if (!_hotkeys.Keys.Any(command => command != RecordingCommand.SaveClip &&
+                RecordingHotkeys.Read(settings, command) == suggestion) && RegisterShortcut(probeId, suggestion))
+            {
+                UnregisterShortcut(probeId);
+                return suggestion;
+            }
+        }
+        return preferred;
+    }
 
     internal void CaptureShortcut(Action<Hotkey>? capture) => _captureHotkey = RecorderCommandsAllowed ? capture : null;
 
@@ -309,24 +334,27 @@ internal sealed class AppHost : IDisposable
         });
     }
 
-    // This host outlives the native window. The sidecar is durable before
-    // ReplaySaved, so serialize repair with an in-flight index scan even
-    // when the user recorded from the tray. Notification remains immediate.
+    // Final media and its metadata are durable before ReplaySaved. Index the file
+    // even when no window is open or the watcher has not attached to a new folder.
     private async Task IngestNativeRecordedPublicationAsync(string path)
     {
+        bool indexed = false;
         try
         {
-            await Library.PersonalLibrary.Current.RepairRecordedCollectionAsync(path, CancellationToken.None);
+            indexed = await Library.PersonalLibrary.Current.IndexPublishedRecordingAsync(path, CancellationToken.None);
         }
         catch (Exception ex)
         {
-            Log.Failure(DiagnosticCategory.Library, "Could not recover saved recording metadata", ex);
+            Log.Failure(DiagnosticCategory.Library, "Could not index saved recording", ex);
         }
         try
         {
             if (_window != null && Application.Current is App { NativeProduction: true } &&
                 Application.Current.MainWindow is NativeUi.NativeWindow native)
-                native.QueueRecordedLibraryPublication(path);
+            {
+                if (indexed) native.RefreshRecordedLibraryPublication();
+                else native.QueueRecordedLibraryPublication(path);
+            }
         }
         catch (Exception ex)
         {
@@ -1176,6 +1204,44 @@ internal sealed class AppHost : IDisposable
         return Recorder.Instance.ReadSettingsCamera(token, pixels, info);
     }
 
+    internal async Task<RecordingQualityCheck> CheckRecordingQualityAsync(bool refresh)
+    {
+        RecordingQualityCheck? result = null;
+        await QueueRecorderSetting(async () =>
+        {
+            result = await RecordingQualityCheck.ReadAsync(refresh);
+            return RecorderCommandsAllowed;
+        });
+        return result ?? new(null, "Recording settings are unavailable.");
+    }
+
+    internal async Task<BeginnerSetupResult> RequestBeginnerSetupAsync(string folder, Hotkey shortcut,
+        bool discord, CancellationToken token)
+    {
+        if (!RecorderCommandsAllowed || !AppSettings.Current.CanRunBeginnerSetup)
+            return BeginnerSetupResult.SettingsUnavailable;
+        if (RecordingHotkeys.Validate(shortcut) != HotkeyRegistration.Registered)
+            return new(BeginnerSetupRecovery.Shortcut, "Choose another clip shortcut.");
+        var registration = SetHotkey(RecordingCommand.SaveClip, shortcut);
+        if (registration is HotkeyRegistration.SaveFailed or HotkeyRegistration.CleanupFailed)
+            return BeginnerSetupResult.SettingsUnavailable;
+        if (registration != HotkeyRegistration.Registered)
+            return new(BeginnerSetupRecovery.Shortcut, "That shortcut is unavailable. Choose another shortcut.");
+        BeginnerSetupResult result = BeginnerSetupResult.SettingsUnavailable;
+        await QueueRecorderSetting(async () =>
+        {
+            try { result = await Recorder.Instance.BeginnerSetupAsync(folder, discord, token); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return false; }
+            return result.Accepted;
+        });
+        if (RecorderCommandsAllowed)
+        {
+            RefreshRecordingIndicator();
+            if (result.Accepted) RefreshRequested?.Invoke();
+        }
+        return result;
+    }
+
     internal async Task<RecordingPreferenceResult> RequestRecommendedQualityAsync(RecordingQualityPreferences expected, RecordingQualityPreferences requested)
     {
         RecordingPreferenceResult? result = null;
@@ -1251,6 +1317,15 @@ internal sealed class AppHost : IDisposable
         QueueRecorderSetting(() => Recorder.Instance.SetAutomaticObsFallbackAsync(fallback));
 
     internal bool RecorderCommandsAllowed=>!_recorderCommandsClosing&&!_readOnlyPreview&&!AppSettings.SaveDisabled&&!App.IsQuittingForUpdate;
+    internal async Task<CaptureEngine.DiscordBorderPermission> RequestDiscordBorderPermissionAsync(bool request)
+    {
+        if (!RecorderCommandsAllowed) return CaptureEngine.DiscordBorderPermission.Unsupported;
+        var access = await Task.Run(() => CaptureEngine.ReadDiscordBorderPermission(request));
+        if (request && access == CaptureEngine.DiscordBorderPermission.Granted && RecorderCommandsAllowed)
+            await QueueRecorderSetting(() => Recorder.Instance.RefreshDiscordCaptureBorderAsync());
+        return access;
+    }
+
     internal Task<bool> RequestManualDiscordAsync(bool requested) => QueueRecorderSetting(async () =>
     {
         await Recorder.Instance.SetManualDiscordAsync(requested);
@@ -1428,6 +1503,29 @@ internal sealed class AppHost : IDisposable
         settings.AllowsManualDesktop(revision) && CaptureSourcePolicy.SupportsManualDesktop(settings.CaptureBackend) &&
         selected?.CaptureIdentity is { } identity &&
         CaptureSourcePolicy.HasExplicitDisplayPermission(settings, identity);
+
+    private ContextMenu? CreateDesktopDisplayMenu(ReadyCapture openedFor)
+    {
+        var recorder = Recorder.Instance;
+        bool StillRecording() => RecorderCommandsAllowed &&
+            recorder.Feedback is { Mode: RecordingMode.ManualDesktop } current && current.Epoch == openedFor.Epoch;
+        if (!StillRecording()) return null;
+        var menu = new ContextMenu();
+        foreach (var monitor in Monitors.List().Where(m => m.CaptureIdentity is { } identity &&
+            CaptureSourcePolicy.HasExplicitDisplayPermission(AppSettings.Current, identity)))
+        {
+            bool current = string.Equals(monitor.DeviceName, openedFor.Device, StringComparison.OrdinalIgnoreCase);
+            var item = new MenuItem { Header = monitor.Label, IsCheckable = true, IsChecked = current, IsEnabled = !current };
+            item.Click += (_, _) =>
+            {
+                if (StillRecording()) SwitchManualDisplay(recorder, monitor);
+            };
+            menu.Items.Add(item);
+        }
+        if (!menu.Items.OfType<MenuItem>().Any(item => item.IsEnabled))
+            menu.Items.Add(new MenuItem { Header = "No other allowed display", IsEnabled = false });
+        return menu;
+    }
 
     private void SwitchManualDisplay(Recorder recorder, MonitorInfo selected)
     {

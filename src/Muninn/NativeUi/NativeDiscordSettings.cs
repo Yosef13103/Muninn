@@ -22,7 +22,7 @@ internal static class NativeDiscordSettings
         !settings.DiscordCaptureEnabled && !settings.DiscordBorderChoiceMade && !settings.DiscordCloakedMirror;
 
     internal static Task<bool?> OpenAsync(NativeWindow owner, FrameworkElement anchor, bool enableRequested = false) =>
-        owner.ShowInWindowOverlayAsync("Discord recording", 760, overlay =>
+        owner.ShowInWindowOverlayAsync("Discord clips", 760, overlay =>
         {
             bool live = NativeWindow.LiveRecorderAllowed;
             var done = Action("Done", "DiscordSettingsDone");
@@ -46,7 +46,8 @@ internal static class NativeDiscordSettings
                     return dialog.ShowDialog(owner) == true ? dialog.FileName : null;
                 } : null,
                 live ? path => NativeWindow.LiveRecorderAllowed ? DiscordPlaceholderImage.TryLoad(path) : null : null,
-                Environment.OSVersion.Version.Build < 20348, busy => { overlay.Busy = busy; done.IsEnabled = !busy; }, overlay, done, enableRequested);
+                Environment.OSVersion.Version.Build < 20348, busy => { overlay.Busy = busy; done.IsEnabled = !busy; }, overlay, done, enableRequested,
+                live ? App.Host!.RequestDiscordBorderPermissionAsync : null);
             done.HorizontalAlignment = HorizontalAlignment.Right;
             done.Click += (_, _) => overlay.RequestDismiss(false);
 
@@ -55,26 +56,39 @@ internal static class NativeDiscordSettings
             return content;
         }, returnFocus: anchor);
 
+    internal static string DescribeCaptureBorder(bool show, CaptureEngine.DiscordBorderPermission? permission) =>
+        show ? "Muninn will ask Windows to show the capture border." : permission switch
+        {
+            CaptureEngine.DiscordBorderPermission.Granted => "Windows allows Muninn to hide its capture border. Another app recording the same window can still show a border.",
+            CaptureEngine.DiscordBorderPermission.ConsentRequired => "Allow hiding the capture border in the Windows prompt.",
+            CaptureEngine.DiscordBorderPermission.Denied => "Windows permission was denied. The capture border stays visible.",
+            CaptureEngine.DiscordBorderPermission.PackageRequired => "Windows requires a packaged app with capture border permission. This build keeps the border visible.",
+            CaptureEngine.DiscordBorderPermission.SystemDenied => "Windows did not grant permission to hide the capture border.",
+            CaptureEngine.DiscordBorderPermission.Unsupported => "Hiding the capture border is unavailable on this Windows version or build.",
+            _ => "Windows may show the capture border until permission is verified."
+        };
+
     internal static StackPanel Create(AppSettings settings,
         Func<DiscordConfiguration, DiscordConfiguration, Task<bool>>? commit,
         Func<bool, Task<bool>>? manual,
         Func<(string Status, bool Manual)>? readStatus,
         Func<string?>? chooseImage,
         Func<string?, BitmapSource?>? decodeImage,
-        bool mirrorAvailable, Action<bool>? busyChanged = null, NativeOverlaySession? overlay = null, Button? done = null, bool enableRequested = false)
+        bool mirrorAvailable, Action<bool>? busyChanged = null, NativeOverlaySession? overlay = null, Button? done = null, bool enableRequested = false,
+        Func<bool, Task<CaptureEngine.DiscordBorderPermission>>? borderPermission = null)
     {
         var root = new StackPanel();
         AutomationProperties.SetAutomationId(root, "DiscordSettingsContent");
-        var heading=Word("Discord recording", "Fg1", 20, true);
+        var heading=Word("Discord clips", "Fg1", 20, true);
         if(overlay==null)root.Children.Add(heading);else overlay.FixedHeader=heading;
-        root.Children.Add(Word("Capture authorized Discord windows in one replay session. Games and deliberately started desktop recording take priority.", "Fg2"));
-        root.Children.Add(Word("Messages and profiles may appear in clips. Audio uses your configured Sources tracks once, not one copy per window.", "Fg2"));
+        root.Children.Add(Word("Record selected Discord windows together. Game and desktop recording take priority.", "Fg2"));
+        root.Children.Add(Word("Clips can show private messages, profiles and video calls. Playback tracks record all sound on the devices you select, including call audio. Add a microphone in Audio settings only if you want your voice included.", "Fg2"));
         if (commit == null) root.Children.Add(Word("Protected preview: synthetic composition only. No preferences, devices, images or recording are changed.", "Warn"));
 
         var policy = Card(root, "Capture policy");
         string[] editions = ["Discord", "DiscordPTB", "DiscordCanary"];
         DiscordCaptureMode[] modes = [DiscordCaptureMode.DuringCalls, DiscordCaptureMode.WhileOpen, DiscordCaptureMode.Manual, DiscordCaptureMode.Disabled];
-        var enabled = Switch(policy, "Allow Discord companion recording", "DiscordCaptureEnabled");
+        var enabled = Switch(policy, "Record Discord windows", "DiscordCaptureEnabled");
         var edition = Choice(policy, "Discord edition (one installation)", "DiscordEdition", ["Stable", "PTB", "Canary"]);
         var mode = Choice(policy, "When to capture", "DiscordCaptureMode", ["During verified voice/video calls", "While open", "Manual (Start/Stop below)", "Disabled"]);
         var status = Word("", "Fg2");
@@ -86,12 +100,12 @@ internal static class NativeDiscordSettings
         policy.Children.Add(Word("For Manual, apply the policy first, then use Start/Stop Discord capture here. There is no dedicated Discord shortcut. Game and manual desktop recording retain priority.", "Fg2"));
 
         var borderChoice = Card(root, "Choose how Discord looks while recording");
-        borderChoice.Children.Add(Word("Windows 10 normally shows a yellow border around captured windows. Choose the mode you prefer.", "Fg2"));
+        borderChoice.Children.Add(Word("Windows 10 draws a capture border around windows recorded with standard capture.", "Fg2"));
         var examples = new Grid();
         examples.ColumnDefinitions.Add(new ColumnDefinition());
         examples.ColumnDefinitions.Add(new ColumnDefinition());
-        var standardChoice = Action("Stay with yellow borders", "DiscordStandardBorderChoice");
-        var experimentalChoice = Action("No yellow borders (Experimental)", "DiscordExperimentalBorderChoice");
+        var standardChoice = Action("Keep capture border", "DiscordStandardBorderChoice");
+        var experimentalChoice = Action("Use experimental window mirror", "DiscordExperimentalBorderChoice");
         void AddExample(int column, bool experimental, Button button, string description)
         {
             var tile = new StackPanel { Margin = new Thickness(0, 0, column == 0 ? 8 : 0, 0) };
@@ -102,15 +116,28 @@ internal static class NativeDiscordSettings
             examples.Children.Add(tile);
         }
         AddExample(0, false, standardChoice, "Standard capture. Windows displays its recording outline.");
-        AddExample(1, true, experimentalChoice, "Avoids the outline when supported. Compatibility and GPU cost can vary.");
+        AddExample(1, true, experimentalChoice, "Captures an experimental mirrored window on Windows 10. Compatibility and GPU cost can vary.");
         borderChoice.Children.Add(examples);
         var selectedBorder = Word("", "Fg1", 13, true);
         borderChoice.Children.Add(selectedBorder);
         ((Border)borderChoice.Parent).Visibility = Visibility.Collapsed;
         var mirrorCard = Card(root, "Capture appearance");
-        var mirror = Switch(mirrorCard, "No yellow borders (Experimental)", "DiscordCloakedMirror");
+        var mirror = Switch(mirrorCard, "Use experimental window mirror", "DiscordCloakedMirror");
         mirrorCard.Children.Add(Word("Uses the same permitted Discord windows. Experimental capture may not work on every PC.", "Fg2"));
         ((Border)mirrorCard.Parent).Visibility = mirrorAvailable ? Visibility.Visible : Visibility.Collapsed;
+
+        var border = Card(root, "Capture border");
+        var showCaptureBorder = Switch(border, "Show capture border", "DiscordShowCaptureBorder");
+        var allowBorderless = Action("Allow hiding capture border", "DiscordAllowHiddenCaptureBorder");
+        var windowsSettings = Action("Open Windows settings", "DiscordBorderWindowsSettings");
+        var borderStatus = Word("", "Fg2");
+        AutomationProperties.SetLiveSetting(borderStatus, AutomationLiveSetting.Polite);
+        border.Children.Add(borderStatus);
+        border.Children.Add(allowBorderless);
+        border.Children.Add(windowsSettings);
+        if (mirrorAvailable) ((Border)border.Parent).Visibility = Visibility.Collapsed;
+        CaptureEngine.DiscordBorderPermission? permission = null;
+        bool checkingBorder = false;
 
         var layout = Card(root, "Windows and layout");
         var main = Switch(layout, "Capture main window", "DiscordIncludeMainWindow");
@@ -195,7 +222,7 @@ internal static class NativeDiscordSettings
             mirrorAvailable ? mirror.IsChecked == true : baseline.CloakedMirror,
             new(main.IsChecked == true, popouts.IsChecked == true, (int)Math.Round(width.Value),
                 aspect.SelectedIndex == 0 ? AppSettings.DiscordStandardLayoutAspectRatio : AppSettings.DiscordDefaultLayoutAspectRatio,
-                placeholderMode.SelectedIndex == 1 ? AppSettings.DiscordImagePlaceholder : AppSettings.DiscordMessagePlaceholder, imagePath)) { BorderChoiceMade = borderChoiceMade };
+                placeholderMode.SelectedIndex == 1 ? AppSettings.DiscordImagePlaceholder : AppSettings.DiscordMessagePlaceholder, imagePath)) { BorderChoiceMade = borderChoiceMade, ShowCaptureBorder = showCaptureBorder.IsChecked == true };
 
         void RefreshStatus()
         {
@@ -279,7 +306,7 @@ internal static class NativeDiscordSettings
                 var label=draft==baseline?"Done":"Cancel";
                 done.Content=label;AutomationProperties.SetName(done,label);
             }
-            foreach (var control in new Control[] { enabled, edition, mode, main, popouts, aspect, width, placeholderMode, mirror })
+            foreach (var control in new Control[] { enabled, edition, mode, main, popouts, aspect, width, placeholderMode, mirror, showCaptureBorder })
                 control.IsEnabled = editing;
             bool custom = placeholderMode.SelectedIndex == 1;
             imageActions.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
@@ -293,6 +320,14 @@ internal static class NativeDiscordSettings
             selectedBorder.Text = borderChoiceMade ? (draft.CloakedMirror ? "Selected: Experimental" : "Selected: Standard") : "Choose a mode before applying.";
             apply.IsEnabled = editing && draft != baseline && (!offer || borderChoiceMade);
             discard.IsEnabled = editing && draft != baseline;
+            allowBorderless.IsEnabled = editing && !checkingBorder && !draft.ShowCaptureBorder && borderPermission != null &&
+                permission is CaptureEngine.DiscordBorderPermission.ConsentRequired or CaptureEngine.DiscordBorderPermission.Denied;
+            allowBorderless.Visibility = allowBorderless.IsEnabled || checkingBorder && !draft.ShowCaptureBorder
+                ? Visibility.Visible : Visibility.Collapsed;
+            windowsSettings.Visibility = editing && !draft.ShowCaptureBorder &&
+                Environment.OSVersion.Version.Build >= 22000 && permission == CaptureEngine.DiscordBorderPermission.Denied
+                    ? Visibility.Visible : Visibility.Collapsed;
+            borderStatus.Text = DescribeCaptureBorder(draft.ShowCaptureBorder, permission);
             divider.IsEnabled = editing; RefreshStatus();
         }
 
@@ -314,6 +349,7 @@ internal static class NativeDiscordSettings
             edition.SelectedIndex = Array.IndexOf(editions, baseline.Edition);
             mode.SelectedIndex = Array.IndexOf(modes, baseline.Mode);
             mirror.IsChecked = baseline.CloakedMirror;
+            showCaptureBorder.IsChecked = baseline.ShowCaptureBorder;
             main.IsChecked = c.DiscordIncludeMainWindow;
             popouts.IsChecked = c.DiscordIncludePopouts;
             aspect.SelectedIndex = c.AllowWide ? 1 : 0;
@@ -335,7 +371,40 @@ internal static class NativeDiscordSettings
         experimentalChoice.Click += (_, _) => { if (!busy) { borderChoiceMade = true; mirror.IsChecked = true; Change(); } };
         mirror.Checked += (_, _) => { if (!updating) borderChoiceMade = true; Change(); };
         mirror.Unchecked += (_, _) => { if (!updating) borderChoiceMade = true; Change(); };
-        foreach (var toggle in new[] { enabled, main, popouts })
+        async Task CheckBorderAsync(bool request)
+        {
+            if (mirrorAvailable || checkingBorder || borderPermission == null) return;
+            checkingBorder = true;
+            if (request) busyChanged?.Invoke(true);
+            RefreshActions();
+            try { permission = await borderPermission(request); }
+            catch (Exception ex)
+            {
+                Log.Failure(DiagnosticCategory.Capture, "Discord capture border permission check failed", ex);
+                permission = CaptureEngine.DiscordBorderPermission.SystemDenied;
+            }
+            finally
+            {
+                checkingBorder = false;
+                if (request) busyChanged?.Invoke(false);
+                RefreshActions();
+            }
+        }
+        root.Loaded += async (_, _) => await CheckBorderAsync(false);
+        allowBorderless.Click += async (_, _) => await CheckBorderAsync(true);
+        windowsSettings.Click += (_, _) =>
+        {
+            try
+            {
+                using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    "ms-settings:privacy-graphicscapturewithoutborder") { UseShellExecute = true });
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                borderStatus.Text = "Could not open Windows settings. The capture border stays visible.";
+            }
+        };
+        foreach (var toggle in new[] { enabled, main, popouts, showCaptureBorder })
         { toggle.Checked += (_, _) => Change(); toggle.Unchecked += (_, _) => Change(); }
         foreach (var combo in new[] { edition, mode, aspect, placeholderMode, scenario }) combo.SelectionChanged += (_, _) => Change();
         width.ValueChanged += (_, _) => Change();

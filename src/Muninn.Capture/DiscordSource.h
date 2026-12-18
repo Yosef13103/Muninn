@@ -5,8 +5,10 @@
 #include <vector>
 
 extern "C" {
+enum QcDiscordFlags : int { DiscordWide = 1, DiscordHideCaptureBorder = 2 };
+
 struct QcDiscordConfig {
-    int mainWidth, allowWide;
+    int mainWidth, flags; // Bit 0 allows wide composition, bit 1 requests borderless capture.
     const wchar_t* imagePath;
     int64_t grantUntil; // Stopwatch/QPC ticks, valid until the first packet.
 };
@@ -46,6 +48,7 @@ struct DiscordFrameLayout {
 struct DiscordOptions {
     int mainWidth = DiscordMainWidthDefault;
     bool allowWide = true;
+    bool hideCaptureBorder = false;
     std::wstring imagePath;
 };
 

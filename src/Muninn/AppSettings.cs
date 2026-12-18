@@ -181,6 +181,7 @@ internal sealed class AppSettings
     // Does not alter standard WGC or Windows 11 capture.
     public bool DiscordCloakedMirror { get; set; }
     public bool DiscordBorderChoiceMade { get; set; }
+    public bool DiscordShowCaptureBorder { get; set; }
     public Recording.Companion.DiscordCaptureMode DiscordCaptureMode { get; set; } =
         Recording.Companion.DiscordCaptureMode.DuringCalls;
 
@@ -279,6 +280,10 @@ internal sealed class AppSettings
     public bool ShowInactiveSaveNotifications { get; set; } = !AppProfile.IsPersonal;
     // First-run prompt is explicit: a new Personal profile never silently starts screen capture.
     public bool ReplayOnboardingCompleted { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool BeginnerSetupPending { get; set; }
+    internal bool CanRunBeginnerSetup => AppProfile.IsPersonal && !LoadFailed && !ReplayOnboardingCompleted &&
+        (BeginnerSetupPending || LegacyMigrationReview) && !RecordingEnabled;
     // Keep inherited recording disarmed until an explicit master command or
     // guide completion. The master command persists acknowledgement atomically.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -372,7 +377,7 @@ internal sealed class AppSettings
         }
         catch (Exception ex) when (json is null && (ex is FileNotFoundException or DirectoryNotFoundException))
         {
-            return new AppSettings { _settingsFilePath = filePath, _createSettingsFile = true };
+            return new AppSettings { _settingsFilePath = filePath, _createSettingsFile = true, BeginnerSetupPending = AppProfile.IsPersonal };
         }
         catch (Exception ex)
         {
@@ -420,6 +425,8 @@ internal sealed class AppSettings
                 if (!root.TryGetProperty(nameof(AllowRecordingIconsInCapture), out _))
                     settings.AllowRecordingIconsInCapture = false;
                 if (!root.TryGetProperty(nameof(BasicSettings), out _)) settings.BasicSettings = false;
+                if (!root.TryGetProperty(nameof(DiscordShowCaptureBorder), out _))
+                    settings.DiscordShowCaptureBorder = !settings.DiscordCloakedMirror;
                 if (!root.TryGetProperty(nameof(GuidedSetupStep), out _)) settings.GuidedSetupStep = null;
                 if (settings.GuidedSetupStep is < 0 or > 9) settings.GuidedSetupStep = 0;
                 if (!root.TryGetProperty(nameof(AllowRecordingDisplaysByDefault), out _))
@@ -526,9 +533,9 @@ internal sealed class AppSettings
 
     public void Save() => TrySave();
 
-    internal bool TrySave(bool? recordingEnabled = null, CameraOptions? camera = null, AudioRoutingPreferences? audioRouting = null, RecordingEncoderPreferences? encoder = null, bool? recordingDiagnostics = null, Shell.RecordingStartupPreferences? startup = null, bool? desktopCaptureEnabled = null, RecordingQualityPreferences? recommendedQuality = null, AutomaticObsFallback? automaticObsFallback = null, string? persistentDesktopDisplay = null)
+    internal bool TrySave(bool? recordingEnabled = null, CameraOptions? camera = null, AudioRoutingPreferences? audioRouting = null, RecordingEncoderPreferences? encoder = null, bool? recordingDiagnostics = null, Shell.RecordingStartupPreferences? startup = null, bool? desktopCaptureEnabled = null, RecordingQualityPreferences? recommendedQuality = null, AutomaticObsFallback? automaticObsFallback = null, string? persistentDesktopDisplay = null, BeginnerSetupPreferences? beginnerSetup = null)
     {
-        if (LoadFailed) return false;
+        if (LoadFailed || beginnerSetup != null && (SaveDisabled || !CanRunBeginnerSetup)) return false;
         if (SaveDisabled)
         {
             if (recordingEnabled is { } inMemory) RecordingEnabled = inMemory;
@@ -551,7 +558,7 @@ internal sealed class AppSettings
             lock (JsonOptions)
             {
                 staged = filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                var snapshot = recordingEnabled.HasValue || camera != null || audioRouting != null || encoder != null || recordingDiagnostics.HasValue || startup != null || desktopCaptureEnabled.HasValue || recommendedQuality != null || automaticObsFallback.HasValue || persistentDesktopDisplay != null ? (AppSettings)MemberwiseClone() : this;
+                var snapshot = recordingEnabled.HasValue || camera != null || audioRouting != null || encoder != null || recordingDiagnostics.HasValue || startup != null || desktopCaptureEnabled.HasValue || recommendedQuality != null || automaticObsFallback.HasValue || persistentDesktopDisplay != null || beginnerSetup != null ? (AppSettings)MemberwiseClone() : this;
                 if (recordingEnabled is { } enabled) snapshot.RecordingEnabled = enabled;
                 if (desktopCaptureEnabled is { } desktop) snapshot.DesktopCaptureEnabled = desktop;
                 if (persistentDesktopDisplay != null) snapshot.PersistentDesktopDisplay = persistentDesktopDisplay;
@@ -562,11 +569,13 @@ internal sealed class AppSettings
                 startup?.Write(snapshot);
                 recommendedQuality?.Write(snapshot);
                 if (automaticObsFallback is { } fallback) snapshot.AutomaticObsFallback = fallback;
+                beginnerSetup?.Write(snapshot);
                 File.WriteAllText(staged, snapshot.ToJson());
                 // First-run defaults must not replace a profile that appeared after loading.
                 File.Move(staged, filePath, overwrite: !_createSettingsFile);
                 _createSettingsFile = false;
                 staged = null;
+                beginnerSetup?.Write(this);
                 if (recordingEnabled is { } committed) RecordingEnabled = committed;
                 if (desktopCaptureEnabled is { } desktopCommitted) DesktopCaptureEnabled = desktopCommitted;
                 if (persistentDesktopDisplay != null) PersistentDesktopDisplay = persistentDesktopDisplay;

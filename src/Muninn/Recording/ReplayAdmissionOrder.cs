@@ -10,10 +10,19 @@ internal interface IReplayAdmissionQueue
     long Version { get; }
     void SavedStandard(Guid session, MediaSource media, ClipDetails details,
         ReplayOverlapMode mode, int limit, string root, long version, CancellationToken cancellation = default, bool desktop = false,
-        Guid diagnosticId = default, Task<MediaSource?>? placement = null);
+        Guid diagnosticId = default, Task<MediaSource?>? placement = null, bool discord = false);
     void Break(Guid session, long version);
     void End(Guid session);
     void Abort(Guid session);
+    void AdvanceDiscord(DiscordReplayFrontier frontier);
+}
+
+// Equality can still share the last video packet. The retained start must be strictly later.
+internal readonly record struct DiscordReplayFrontier(Guid Session, long Epoch, long RetainedStartUs)
+{
+    internal bool Closes(SharedReplayManifest interval) =>
+        Session != Guid.Empty && Epoch > 0 && interval.Session == Session && interval.Epoch == Epoch &&
+        interval.LastUs < RetainedStartUs;
 }
 
 /// <summary>
@@ -34,11 +43,13 @@ internal sealed class ReplayAdmissionOrder(IReplayAdmissionQueue queue)
             (settings.PublicationRevision, settings.RecordingDisableRevision, settings.ManualDesktopPolicyRevision) &&
             SavedRecordingFolders.Paths.Equals(settings.ClipsFolder, Root);
         internal int Topology { get; init; }
+        internal bool Discord { get; init; }
         internal Guid DiagnosticId { get; } = Guid.NewGuid();
         internal bool Combines => Indexed && Mode == ReplayOverlapMode.CombineAfterRecording;
     }
 
     private readonly HashSet<Guid> _queued = [];
+    private DiscordReplayFrontier? _discordFrontier;
     // Generations increase monotonically. Keep only outstanding sessions, never a
     // tombstone per graph for the lifetime of the tray process.
     private long _closedThrough = -1;
@@ -96,8 +107,23 @@ internal sealed class ReplayAdmissionOrder(IReplayAdmissionQueue queue)
         _queued.Add(boundary.Session);
         // The durable save no longer honors its request token; the queue owns its own shutdown.
         queue.SavedStandard(boundary.Session, media, details, boundary.Mode, boundary.Limit,
-            boundary.Root, boundary.Version, desktop: boundary.Desktop, diagnosticId: boundary.DiagnosticId, placement: placement);
+            boundary.Root, boundary.Version, desktop: boundary.Desktop, diagnosticId: boundary.DiagnosticId, placement: placement,
+            discord: boundary.Discord);
         Trace(boundary, "queued");
+        return true;
+    }
+
+    // Called after the save gate confirms no accepted snapshot is still in flight.
+    internal bool AdvanceDiscord(DiscordReplayFrontier next)
+    {
+        if (next.Epoch <= 0 || next.RetainedStartUs < 0 || !_queued.Contains(next.Session) ||
+            _closing.Contains(next.Session) || _pending.ContainsKey(next.Session) ||
+            _discordFrontier is { } prior && prior.Session == next.Session &&
+                (prior.Epoch > next.Epoch || prior.Epoch == next.Epoch && prior.RetainedStartUs >= next.RetainedStartUs))
+            return false;
+
+        _discordFrontier = next;
+        queue.AdvanceDiscord(next);
         return true;
     }
 
@@ -132,6 +158,7 @@ internal sealed class ReplayAdmissionOrder(IReplayAdmissionQueue queue)
     {
         if (_generations.Remove(session, out long generation))
             _closedThrough = Math.Max(_closedThrough, generation);
+        if (_discordFrontier?.Session == session) _discordFrontier = null;
         if (!_queued.Remove(session)) return;
         if (stopped) queue.End(session);
         else queue.Abort(session);

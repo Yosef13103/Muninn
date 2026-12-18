@@ -75,9 +75,10 @@ public sealed class AutoFitWatchControlsTests(MediaFixture media, ITestOutputHel
             {
                 settings.ClipsFolder = dir; settings.AdditionalClipSources = []; settings.LibraryExclusions = []; settings.EnableLibraryIndex = true;
                 settings.GalleryEditorAutoplay = false; settings.AutoFitPlayback = true; settings.AutoFitPreserveOverlays = false;
+                MpvPlaybackEngine? engine = null;
                 window = new NativeWindow
                 {
-                    PlaybackEngineFactory = _ => new MpvPlaybackEngine(SharedReplayPlaybackSafetyTests.Headless()),
+                    PlaybackEngineFactory = _ => engine = new MpvPlaybackEngine(SharedReplayPlaybackSafetyTests.Headless()),
                     WindowStartupLocation = WindowStartupLocation.Manual, Left = -16000, Top = -16000, Width = 1720, Height = 760,
                     ShowActivated = false, ShowInTaskbar = false,
                 };
@@ -203,6 +204,19 @@ public sealed class AutoFitWatchControlsTests(MediaFixture media, ITestOutputHel
                 await Until(() => view.Selection.Crop != null, "Advanced selected range crop");
                 Assert.Equal(new EditCrop(0,42,640,276),view.Selection.Crop);
                 Assert.Empty(NewJobs());
+                async Task<byte[]> PausedPixels(string name)
+                {
+                    Player().Command(new(id, PlaybackAction.Pause, null));
+                    Player().Command(new(id, PlaybackAction.Seek, 1));
+                    await Until(() => Player().TryReadSettledPosition(id, out var position) &&
+                        Math.Abs(position - 1) < .01, "same paused source frame");
+                    string pixels = Path.Combine(dir, name + ".rgb");
+                    string picture = Path.Combine(dir, name + ".png");
+                    Assert.True(engine!.Command("screenshot-to-file", picture, "video"));
+                    await MediaFixture.Run(["-i", picture, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", pixels]);
+                    return File.ReadAllBytes(pixels);
+                }
+                var beforeZoom = await PausedPixels("before-manual-zoom");
                 crop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var manual = FrameAction("FrameManual");
                 var controls = Assert.IsType<StackPanel>(((MenuItem)manual.Items[0]).Header);
@@ -211,6 +225,9 @@ public sealed class AutoFitWatchControlsTests(MediaFixture media, ITestOutputHel
                 Assert.Equal(1.5,view.Parts.Selected.Framing!.Start.Scale);
                 Assert.True(view.PreviewingEdits);
                 Assert.Equal(new EditCrop(0,42,640,276),view.Selection.Crop);
+                var afterZoom = await PausedPixels("after-manual-zoom");
+                Assert.Equal(beforeZoom.Length, afterZoom.Length);
+                Assert.False(beforeZoom.AsSpan().SequenceEqual(afterZoom), "Manual zoom must change decoded pixels.");
                 controls.Children.OfType<ComboBox>().Single().SelectedIndex=2;
                 zoom.Value=2;
                 Assert.Equal(2,view.Parts.Selected.Framing!.End!.Value.Scale);

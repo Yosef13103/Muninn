@@ -13,11 +13,12 @@ public sealed class ReplayAdmissionOrderTests
         public long Version { get; set; } = 7;
         public void SavedStandard(Guid session, MediaSource media, ClipDetails details, ReplayOverlapMode mode,
             int limit, string root, long version, CancellationToken cancellation, bool desktop, Guid diagnosticId,
-            Task<MediaSource?>? placement) =>
+            Task<MediaSource?>? placement, bool discord) =>
             Calls.Add($"save:{session}:{Path.GetFileName(media.Path)}:{mode}:{limit}:{version}:{cancellation.CanBeCanceled}");
         public void Break(Guid session, long version) => Calls.Add($"break:{session}:{version}");
         public void End(Guid session) => Calls.Add($"end:{session}");
         public void Abort(Guid session) => Calls.Add($"abort:{session}");
+        public void AdvanceDiscord(DiscordReplayFrontier frontier) => Calls.Add($"frontier:{frontier.RetainedStartUs}");
     }
 
     private static ReplayAdmissionOrder.Boundary Boundary(Guid session, long generation = 1,
@@ -55,6 +56,28 @@ public sealed class ReplayAdmissionOrderTests
             $"break:{session}:7",
             $"save:{session}:b.mkv:CombineAfterRecording:120:7:False",
             $"end:{session}" }, queue.Calls);
+    }
+
+    [Fact]
+    public void Discord_frontier_follows_save_admission_and_rejects_stale_samples()
+    {
+        var queue = new FakeQueue();
+        var order = new ReplayAdmissionOrder(queue);
+        var session = Guid.NewGuid();
+        var request = Boundary(session) with { Discord = true };
+        var frontier = new DiscordReplayFrontier(session, 17, 100);
+        Assert.False(order.AdvanceDiscord(frontier));
+        Assert.True(order.Saved(request, true, Media("a.mkv"), Details(session)));
+        order.RegisterPending(request);
+        Assert.False(order.AdvanceDiscord(frontier));
+        order.SettlePending(request);
+        Assert.True(order.AdvanceDiscord(frontier));
+        Assert.False(order.AdvanceDiscord(frontier with { RetainedStartUs = 99 }));
+        Assert.False(order.AdvanceDiscord(frontier with { Epoch = 16, RetainedStartUs = 101 }));
+        order.Ended(session, stopped: true);
+        Assert.False(order.AdvanceDiscord(frontier with { RetainedStartUs = 101 }));
+        Assert.Equal("frontier:100", queue.Calls[1]);
+        Assert.Equal($"end:{session}", queue.Calls[2]);
     }
 
     [Fact]
@@ -726,6 +749,58 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
             Assert.False(await run.Index.IndexFreshRecordingForRemuxAsync(Guid.Empty, save.Media, save.Details, default));
         }
         Assert.EndsWith(".mp4", Assert.Single(await run.Index.ReadGalleryAsync(null, null)).Path);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Only_discord_groups_can_combine_after_the_exact_retained_interval_closes(bool discord, bool enabled)
+    {
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording, simulateActiveSession: true);
+        run.Settings.CombinedOriginalRetentionDays = 0;
+        var a = run.Standard(0, 2).Save!;
+        var b = run.Standard(1, 3).Save!;
+        var results = new List<string>();
+        run.Queue.Combined += results.Add;
+        foreach (var save in new[] { a, b })
+            run.Queue.SavedStandard(run.Session, save.Media, save.Details, save.Mode, save.Limit, save.Root,
+                run.Queue.Version, discord: discord);
+        var queue = (IReplayAdmissionQueue)run.Queue;
+        var frontier = new DiscordReplayFrontier(run.Session, b.Manifest.Epoch, b.Manifest.LastUs);
+        queue.AdvanceDiscord(frontier with { Session = Guid.NewGuid(), RetainedStartUs = frontier.RetainedStartUs + 1 });
+        queue.AdvanceDiscord(frontier);
+        await run.Queue.WhenIdle();
+        Assert.Equal(2, (await run.Index.ReadGalleryAsync(null, null)).Count);
+        Assert.Empty(results);
+        var selection = await run.ReadRecordedAsync([a, b]);
+        await Assert.ThrowsAsync<LibraryConflictException>(() => run.Service.CombineAsync(selection, run.Settings, a.Limit, default));
+
+        queue.AdvanceDiscord(frontier with { Epoch = frontier.Epoch + 1, RetainedStartUs = frontier.RetainedStartUs + 1 });
+        await run.Queue.WhenIdle();
+        Assert.Empty(results);
+        if (!enabled) run.Settings.OverlapMode = ReplayOverlapMode.Separate;
+        queue.AdvanceDiscord(frontier with { RetainedStartUs = frontier.RetainedStartUs + 1 });
+        await run.Queue.WhenIdle();
+        if (!discord || !enabled)
+        {
+            Assert.Empty(results);
+            Assert.Equal(2, (await run.Index.ReadGalleryAsync(null, null)).Count);
+            return;
+        }
+
+        string combined = Assert.Single(results);
+        Assert.Equal(combined, Assert.Single(await run.Index.ReadGalleryAsync(null, null)).Path);
+        var decode = await Proc.RunAsync(Deps.FFmpeg!,
+            ["-v", "error", "-xerror", "-i", combined, "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"]);
+        Assert.Equal(0, decode.ExitCode);
+        run.AssertRetained(a.Media);
+        run.AssertRetained(b.Media);
+        run.Queue.End(run.Session);
+        await run.Queue.WhenIdle();
+        Assert.Single(results);
+        run.AssertRetained(a.Media);
+        run.AssertRetained(b.Media);
     }
 
     [Fact]
@@ -1414,12 +1489,13 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         finally { await history.StopAsync(); Log.SetEnabled(prior); }
     }
 
-    private async Task<Run> NewRunAsync(ReplayOverlapMode mode, Action<string, long>? checkFreeSpace = null)
+    private async Task<Run> NewRunAsync(ReplayOverlapMode mode, Action<string, long>? checkFreeSpace = null,
+        bool simulateActiveSession = false)
     {
         var root = Directory.CreateDirectory(Path.Combine(fixture.DirectoryPath, $"r{Interlocked.Increment(ref _runId)}")).FullName;
         var master = Path.Combine(root, "master.mp4");
         await fixture.WriteWindowAsync(master, WaveBContinuityFixture.Union, aac: true);
-        return new(root, master, mode, checkFreeSpace);
+        return new(root, master, mode, checkFreeSpace, simulateActiveSession);
     }
 
     private sealed class Run
@@ -1435,7 +1511,7 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         internal AppSettings Settings { get; }
         internal ReplayAutoConsolidation Queue { get; }
 
-        internal Run(string root, string master, ReplayOverlapMode mode, Action<string, long>? checkFreeSpace)
+        internal Run(string root, string master, ReplayOverlapMode mode, Action<string, long>? checkFreeSpace, bool simulateActiveSession = false)
         {
             Master = master;
             string clips = Directory.CreateDirectory(Path.Combine(root, "Clips")).FullName;
@@ -1445,7 +1521,7 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
             var catalog = new ReplaySegmentCatalog(Path.Combine(root, "sources.sqlite3"));
             _catalog = catalog;
             _store = new(clips, catalog);
-            _service = new(Index, catalog, checkFreeSpace);
+            _service = new(Index, catalog, checkFreeSpace, simulateActiveSession ? session => session == Session : null);
             Queue = NewQueue();
         }
 

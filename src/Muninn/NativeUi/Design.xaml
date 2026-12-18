@@ -113,6 +113,17 @@
             </Setter.Value>
         </Setter>
     </Style>
+    <Style x:Key="SetupFocusRing">
+        <Setter Property="Control.Template">
+            <Setter.Value>
+                <ControlTemplate>
+                    <Rectangle Margin="-3" RadiusX="8" RadiusY="8"
+                               Stroke="{DynamicResource Fg1}" StrokeThickness="2"
+                               SnapsToDevicePixels="True" IsHitTestVisible="False"/>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
     <Style x:Key="FocusRingLarge">
         <Setter Property="Control.Template">
             <Setter.Value>
