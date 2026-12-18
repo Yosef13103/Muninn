@@ -7,9 +7,27 @@ internal sealed record CropPreview(int Width, int Height, byte[] Pixels);
 internal sealed record AutomaticCropPlan(MediaSource Source, EditSelection Selection, (int W, int H) Canvas,
     IReadOnlyList<CropPreview> Previews);
 
-// One export gesture only. Never mutate the draft, source, playback transform or recording configuration.
+// Analysis returns proposed crops. The caller decides whether to apply them.
 internal static class AutomaticCropExport
 {
+    internal static async Task<Library.ClipEditDraft?> AnalyzeRecordingAsync(MediaSource source,
+        Gallery.ClipDetails details, bool preserveOverlays, CancellationToken token)
+    {
+        if (Recording.SharedReplayManifest.IsManifest(source.Path)) return null;
+        using var lease = MediaOwnership.Current.TryAcquire([source], []);
+        if (lease == null) return null;
+        var pin = MediaSource.HoldVerifiedPaths([source], token);
+        using var reads = pin.Reads;
+        var media = await MediaInfo.ProbeAsync(pin.Paths[0], token, localOnly: true).ConfigureAwait(false);
+        var video = RequireVideo(media);
+        var info = EditorExportService.Describe(media, details);
+        var crop = await DetectAsync(pin.Paths[0], video, new(0, info.Duration), preserveOverlays,
+            null, token).ConfigureAwait(false);
+        if (crop == null) return null;
+        var tracks = info.Tracks.Select(t => new Library.DraftTrack(t.Index, true, t.InitialGain, t.Name)).ToArray();
+        return new(0, info.Duration, 0, false, tracks, new(true, crop.X, crop.Y, crop.W, crop.H, 0));
+    }
+
     internal static async Task<AutomaticCropPlan> AnalyzeAsync(MediaSource source, EditSelection selection,
         bool preserveOverlays, IProgress<double> progress, CancellationToken token)
     {
@@ -25,9 +43,7 @@ internal static class AutomaticCropExport
         var format = EditorExportService.OutputContainer(selection.Format, Path.GetExtension(source.Path).ToLowerInvariant());
         if (!format.HasVideo || format.IsGif)
             throw new ExportException("Choose a video format for automatic crop.");
-        if (media.Video is not { Width: >= 64, Height: >= 64 } v || (long)v.Width * v.Height > 33_554_432 ||
-            ((v.Width | v.Height) & 1) != 0 || v.SampleAspectRatio is not (null or "1:1" or "0:1" or "N/A"))
-            throw new ExportException("Automatic crop needs an even-sized, square-pixel video.");
+        var v = RequireVideo(media);
         if (selection.Ranges.Length == 0) throw new ExportException("Select a video range first.");
         var parts = selection.NativeParts ?? EditorParts.FromLegacy(selection.Ranges, selection.Crop);
         if (parts.Validate(media.Duration, v.Width, v.Height) != null ||
@@ -66,16 +82,26 @@ internal static class AutomaticCropExport
         return new(source, result.Project(selection), canvas, previews);
     }
 
+    private static VideoStreamInfo RequireVideo(MediaInfo media)
+    {
+        if (media.Video is not { Width: >= 64, Height: >= 64 } v || (long)v.Width * v.Height > 33_554_432 ||
+            ((v.Width | v.Height) & 1) != 0 || v.SampleAspectRatio is not (null or "1:1" or "0:1" or "N/A"))
+            throw new ExportException("Automatic crop needs an even-sized, square-pixel video.");
+        return v;
+    }
+
     // Inspect every decoded frame, including short reveals between sampling intervals. Only trim
     // the intersection of verified mattes. A changing aspect or ambiguous scene can veto a crop.
     private static async Task<EditCrop?> DetectAsync(string path, VideoStreamInfo video, MediaRange range,
-        bool preserve, Action<double> progress, CancellationToken token)
+        bool preserve, Action<double>? progress, CancellationToken token)
     {
-        int w = video.Width, h = video.Height;
+        // Scale luma before it crosses the process boundary. Retain every frame so a
+        // brief full-frame reveal can still veto a fixed crop for the entire range.
+        var (w, h) = AutoCropDetector.AnalysisSize(video.Width, video.Height);
         int left = w, top = h, right = 0, bottom = 0, frames = 0;
         var data = new byte[w * h];
         var frame = new AutoCropFrame(data, w, h, w, fullRange: false);
-        bool stable = await DecodeAsync(path, video, range, $"scale={w}:{h}:out_range=tv,format=yuv420p,extractplanes=y",
+        bool stable = await DecodeAsync(path, video, range, $"scale={w}:{h}:flags=area:out_range=tv,format=yuv420p,extractplanes=y",
             "gray", data, () =>
             {
                 var observation = AutoCropDetector.Analyze(frame, preserveOverlays: preserve);
@@ -86,11 +112,12 @@ internal static class AutomaticCropExport
                 right = Math.Max(right, rect.Right);
                 bottom = Math.Max(bottom, rect.Bottom);
                 if (++frames % 30 == 0 && video.Fps > 0)
-                    progress(Math.Min(.99, frames / (range.Length * video.Fps)));
+                    progress?.Invoke(Math.Min(.99, frames / (range.Length * video.Fps)));
                 return left != 0 || top != 0 || right != w || bottom != h;
-            }, token).ConfigureAwait(false);
-        return stable && frames >= AutoCropTracker.Needed
-            ? new(left, top, right - left, bottom - top) : null;
+            }, token, background: progress == null).ConfigureAwait(false);
+        if (!stable || frames < AutoCropTracker.Needed) return null;
+        var rect = AutoCropDetector.ToSource(new(left, top, right - left, bottom - top), w, h, video.Width, video.Height);
+        return new(rect.X, rect.Y, rect.W, rect.H);
     }
 
     private static async Task<CropPreview> PreviewAsync(string path, VideoStreamInfo video, EditorPart part,
@@ -106,14 +133,16 @@ internal static class AutomaticCropExport
     }
 
     private static async Task<bool> DecodeAsync(string path, VideoStreamInfo video, MediaRange range, string filters,
-        string format, byte[] buffer, Func<bool>? acceptFrame, CancellationToken token)
+        string format, byte[] buffer, Func<bool>? acceptFrame, CancellationToken token, bool background = false)
     {
         token.ThrowIfCancellationRequested();
         string exe = Deps.FFmpeg ?? throw new ExportException("Video decoding is unavailable.");
-        List<string> args = ["-hide_banner", "-nostdin", "-v", "error", "-xerror", "-filter_threads", "2",
-            "-ss", Fmt.Num(range.Start, "0.######"), "-t", Fmt.Num(range.Length, "0.######"), "-threads", "2",
+        string threads = background ? "1" : "2";
+        List<string> args = ["-hide_banner", "-nostdin", "-v", "error", "-xerror", "-filter_threads", threads,
+            "-ss", Fmt.Num(range.Start, "0.######"), "-t", Fmt.Num(range.Length, "0.######"), "-threads", threads,
             "-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts",
             "-i", path, "-map", $"0:{video.Index}", "-vf", filters, "-fps_mode", "passthrough"];
+        if (background) args.InsertRange(args.IndexOf("-i"), ["-readrate", "2"]);
         if (acceptFrame == null) args.AddRange(["-frames:v", "1"]);
         args.AddRange(["-pix_fmt", format, "-f", "rawvideo", "pipe:1"]);
         using var process = Process.Start(Proc.StartInfo(exe, args)) ?? throw new ExportException("Cannot start video analysis.");

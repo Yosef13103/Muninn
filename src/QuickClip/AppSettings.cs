@@ -62,6 +62,7 @@ internal sealed class AppSettings
     public bool GalleryEditorAutoplay { get; set; } = AppProfile.IsPersonal;
     // Playback-only: enlarge the picture by removing verified baked-in bars when that fills the viewport better. Never alters media, edits or export.
     public bool AutoFitPlayback { get; set; }
+    public bool AutoCropNewRecordings { get; set; }
     // With auto-fit: keep overlay pixels found in verified bars (HUD, chat overlay, logo, burned-in text) visible by cropping around
     // them or not at all. Off (default): sparse localized overlays in otherwise verified bars do not prevent or undo the crop.
     public bool AutoFitPreserveOverlays { get; set; }

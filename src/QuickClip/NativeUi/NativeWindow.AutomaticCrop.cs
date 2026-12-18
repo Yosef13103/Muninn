@@ -1,101 +1,78 @@
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using QuickClip.Media;
+using System.Diagnostics;
+using QuickClip.Mpv;
+using QuickClip.Web;
 
 namespace QuickClip.NativeUi;
 
 public partial class NativeWindow
 {
+    private CancellationTokenSource? cropSampling;
+
     private async Task ApplyAutomaticCropAsync()
     {
-        if(edit is not {} view || activeClip is not {} clip || mediaLife == null || transition || activeOverlay != null)return;
-        view.FlushGesture();
-        var selection=view.Selection;
-        var token=mediaLife.Token;
-        try
+        if (cropSampling is { } running)
         {
-            var plan=await PreviewAutomaticCropAsync(clip.Id,selection,token);
-            if(plan==null || token.IsCancellationRequested || closed || closingPending ||
-                !ReferenceEquals(edit,view) || !ReferenceEquals(view.Selection,selection) || activeClip?.Id!=clip.Id)return;
-            FinishVideoCrop(restorePreview:false);
-            view.ApplyCropPlan(plan.Selection);
-            view.SetPreview(true);
+            running.Cancel();
+            return;
         }
-        catch(OperationCanceledException) when(token.IsCancellationRequested) { }
-        catch(Exception ex)
-        {
-            Log.Failure(DiagnosticCategory.Editor,"Automatic crop analysis failed",ex);
-            Notify(ex is ExportException?ex.Message:"Automatic crop could not be applied.");
-        }
-    }
+        if (!Ready || edit is not { } view || player is not { } current || info is not { } video ||
+            mediaLife == null || transition || activeOverlay != null || mode == "Watch") return;
 
-    private async Task<AutomaticCropPlan?> PreviewAutomaticCropAsync(string id, EditSelection selection, CancellationToken token)
-    {
-        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var panel = new StackPanel();
-        var status = T("Checking the selected ranges for black bars…", 13, "Fg2");
-        status.TextWrapping = TextWrapping.Wrap;
-        panel.Children.Add(status);
-        var bar = new ProgressBar { Maximum = 1, Height = 6, Margin = new Thickness(0, 12, 0, 8) };
-        Auto(bar, "AutomaticCropProgress", "Automatic crop analysis");
-        panel.Children.Add(bar);
-        NativeOverlaySession? session = null;
-        Button? confirm = null;
-        var dialog = ShowInWindowOverlayAsync("Auto crop", 560, overlay =>
-        {
-            session = overlay;
-            overlay.FixedHeader = T("Auto crop", 18, "Fg1", true);
-            var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-            var back = Btn("Cancel", () => overlay.RequestDismiss(false), null, "StandardButton", 32, "CancelAutomaticCrop");
-            actions.Children.Add(back);
-            confirm = Btn("Apply crop", overlay.Complete, null, "PrimaryButton", 32, "ConfirmAutomaticCrop");
-            confirm.Margin = new Thickness(8, 0, 0, 0);
-            confirm.IsEnabled = false;
-            actions.Children.Add(confirm);
-            overlay.InitialFocus = back;
-            overlay.AllowQuitDismiss = () => true;
-            overlay.FixedActions = actions;
-            return panel;
-        });
-        if (session == null || confirm == null) return null;
-        using var close = token.Register(() => session.CancelLifetime());
+        view.FlushGesture();
+        var selection = view.Selection;
+        var range = view.SelectedRange;
+        var initialMode = mode;
+        using var sampling = CancellationTokenSource.CreateLinkedTokenSource(mediaLife.Token);
+        cropSampling = sampling;
+        bool Current() => !sampling.IsCancellationRequested && !closed && !closingPending &&
+            !transition && view.SelectedRange == range && mode == initialMode && ReferenceEquals(player, current) && ReferenceEquals(edit, view) &&
+            ReferenceEquals(view.Selection, selection) && videoCrop == null && activeOverlay == null;
         try
         {
-            bool preserve = AppSettings.Current.AutoFitPreserveOverlays;
-            var progress = new Progress<double>(value => bar.Value = value);
-            var analysis = MediaEditor.PreviewAutomaticCropAsync(id, selection, preserve, progress, cancel.Token);
-            if (await Task.WhenAny(dialog, analysis) == dialog) cancel.Cancel();
-            var plan = await analysis;
-            if (dialog.IsCompleted) return null;
-            bar.Visibility = Visibility.Collapsed;
-            string policy = preserve ? "Keeps detected overlays." : "Overlays in black bars may be removed.";
-            status.Text = $"Review the crop for each part, then apply it to the editor preview. {policy}";
-            var parts = plan.Selection.NativeParts!.Parts;
-            for (int i = 0; i < parts.Length; i++)
+            FinishVideoCrop(restorePreview: false);
+            if (previewEdits) ApplyEditPreview();
+            if (CurrentEditorPosition < range.Start || CurrentEditorPosition >= range.End - 1.5)
+                RunCommand(PlaybackAction.Seek, range.Start);
+            RunCommand(PlaybackAction.Play);
+            view.SetCropSampling(true);
+            var tracker = new AutoCropTracker();
+            var clock = Stopwatch.StartNew();
+            double previous = -1;
+            while (clock.Elapsed.TotalSeconds < 5 && Current())
             {
-                var part = parts[i];
-                bool manual = selection.NativeParts is { } original ? original.Parts[i].Crop != null : selection.Crop != null;
-                string label = part.Crop == null ? "Full frame" : manual ? "Manual crop" : "Automatic crop";
-                var title = T($"Part {i + 1}  ·  {part.Range.Start:0.###}–{part.Range.End:0.###} s  ·  {label}", 13, "Fg1", true);
-                title.Margin = new Thickness(0, 14, 0, 6);
-                panel.Children.Add(title);
-                var frame = plan.Previews[i];
-                var bitmap = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Bgr24, null, frame.Pixels, frame.Width * 3);
-                panel.Children.Add(new Image { Source = bitmap, MaxHeight = 270, Stretch = Stretch.Uniform });
+                await Task.Delay(previous < 0 ? 120 : 500, sampling.Token);
+                if (!Current() || !PlayingIntent) return;
+                var sample = await current.SampleEditorCropAsync(video.Width, video.Height,
+                    AppSettings.Current.AutoFitPreserveOverlays, sampling.Token);
+                if (!Current() || !PlayingIntent) return;
+                if (sample is not { } frame || frame.Time < range.Start || frame.Time >= range.End ||
+                    frame.Time == previous) continue;
+                if (frame.Time < previous || frame.Time - previous > 2) tracker.Reset();
+                previous = frame.Time;
+                tracker.Observe(frame.Observation, clock.Elapsed.TotalSeconds);
+                if (tracker.Confirmed is not { } crop) continue;
+
+                cropSampling = null;
+                if (view.SetCrop(new(crop.X, crop.Y, crop.W, crop.H))) view.SetPreview(true);
+                return;
             }
-            confirm.IsEnabled = true;
-            return await dialog == true ? plan : null;
+            if (Current()) ShowNavigationToast("No stable black bars found");
         }
-        catch (OperationCanceledException) when (cancel.IsCancellationRequested && !token.IsCancellationRequested)
+        catch (OperationCanceledException) when (sampling.IsCancellationRequested) { }
+        catch (Exception ex)
         {
-            return null;
+            Log.Failure(DiagnosticCategory.Editor, "Live automatic crop failed", ex);
+            if (Current()) ShowNavigationToast("Could not detect a crop");
         }
         finally
         {
-            session.RequestDismiss(false);
-            await dialog;
+            if (ReferenceEquals(cropSampling, sampling)) cropSampling = null;
+            if (ReferenceEquals(edit, view))
+            {
+                view.SetCropSampling(false);
+                if (previewEdits && ReferenceEquals(player, current) && videoCrop == null &&
+                    !closed && !transition && mode != "Watch") ApplyEditPreview();
+            }
         }
     }
 }

@@ -112,7 +112,7 @@ internal sealed class AppHost : IDisposable
                 }), receipt => _dispatcher.BeginInvoke(() =>
                 {
                     if (receipt.ArchiveJobId != null) ReplayAutoConsolidation.Current.NotifyViewerReleased();
-                    QueueAutomaticRemux(receipt);
+                    if (!TryQueueRecordingCrop(receipt)) QueueAutomaticRemux(receipt);
                 }));
                 Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnManualDefaultTopologyChanged;
                 _ = RefreshManualDefaultAsync();
@@ -259,7 +259,7 @@ internal sealed class AppHost : IDisposable
         {
             if (receipt.ArchiveJobId.HasValue) NativeUi.ShellActivityHistory.Current.RecordSaved(receipt);
             _ = IngestNativeRecordedPublicationAsync(receipt.Path);
-            QueueAutomaticRemux(receipt);
+            if (!TryQueueRecordingCrop(receipt)) QueueAutomaticRemux(receipt);
         }
     });
 
@@ -331,6 +331,52 @@ internal sealed class AppHost : IDisposable
         catch (Exception ex)
         {
             Log.Failure(DiagnosticCategory.Library, "Could not queue saved recording refresh", ex);
+        }
+    }
+
+    private readonly Queue<ReplaySaveReceipt> _cropQueue = new();
+    private Task _cropWork = Task.CompletedTask;
+
+    private bool TryQueueRecordingCrop(ReplaySaveReceipt receipt)
+    {
+        if (!AppSettings.Current.AutoCropNewRecordings || !Library.PersonalLibrary.Enabled ||
+            _recorderCommandsClosing || receipt.ArchiveCleanupPending ||
+            receipt.PublishedMedia == null || receipt.PublishedDetails == null) return false;
+        if (_cropQueue.Count >= 8)
+        {
+            NativeUi.ShellActivityHistory.Current.RecordNotice("Auto crop is busy. Use Crop in the editor for this clip.");
+            return false;
+        }
+        _cropQueue.Enqueue(receipt);
+        if (_cropWork.IsCompleted) _cropWork = ProcessRecordingCropsAsync(_autoRemuxStop.Token);
+        return true;
+    }
+
+    private async Task ProcessRecordingCropsAsync(CancellationToken token)
+    {
+        while (!token.IsCancellationRequested && _cropQueue.TryDequeue(out var receipt))
+        {
+            var source = receipt.PublishedMedia!;
+            try
+            {
+                if (!AppSettings.Current.AutoCropNewRecordings) continue;
+                bool preserve = AppSettings.Current.AutoFitPreserveOverlays;
+                var library = Library.PersonalLibrary.Current;
+                var draft = await Task.Run(async () =>
+                {
+                    if (await library.ReadEditDraftAsync(source.Path, source.Stamp).WaitAsync(token) != null) return null;
+                    return await Media.AutomaticCropExport.AnalyzeRecordingAsync(source, receipt.PublishedDetails!, preserve, token);
+                }, token);
+                if (draft != null && AppSettings.Current.AutoCropNewRecordings && !token.IsCancellationRequested)
+                    await library.SaveEditDraftAsync(source.Path, source.Stamp, null, draft, token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+            catch (Library.LibraryConflictException) { /* Preserve edits made during analysis. */ }
+            catch (Exception ex) { Log.Failure(DiagnosticCategory.Editor, "Saved clip auto crop unavailable", ex); }
+            finally
+            {
+                if (!token.IsCancellationRequested) QueueAutomaticRemux(receipt);
+            }
         }
     }
 
@@ -915,6 +961,7 @@ internal sealed class AppHost : IDisposable
         _autoRemuxStop.Cancel();
         await _nativeReconfigureTask;
         await _autoRemuxTail;
+        await _cropWork;
         await _combinedCleanupTail;
     }
     internal void ScheduleRecorderReconfigure()

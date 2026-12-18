@@ -308,7 +308,6 @@ public partial class NativeWindow
     private Exception? qualificationFailure;
     private Button? undoButton;
     private NativeMediaActionStrip? mediaActionStrip;
-    private Button? automaticCropButton;
     private ToggleButton? mediaFavorite;
     private Button? mediaMore,mediaExport,mediaShare;
     private sealed record MediaIdentityControls(Button Back,TextBlock BackLabel,Button Title,TextBlock TitleLabel,TextBlock Subtitle,TextBlock DraftLifetime);
@@ -430,23 +429,18 @@ public partial class NativeWindow
             mediaExport=HeaderButton("save","Export as new","PrimaryButton","ExportClip","Export as new");
             mediaExport.Template=SplitTemplate(new CornerRadius(8,0,0,8));
             mediaExport.Click+=async(_,_)=>{if(ReplaceByDefault)await RequestReplaceWithSoundGuardAsync();else await QueueExportAsync(false);};
-            automaticCropButton=HeaderButton("crop","Auto crop","StandardButton","EditorAutomaticCrop","Auto crop");
-            automaticCropButton.ToolTip="Detect black bars and apply a crop to the editor preview. Manual crops take priority.";
-            automaticCropButton.Margin=new Thickness(0,0,8,0);
-            automaticCropButton.Click+=async(_,_)=>await ApplyAutomaticCropAsync();
             split.Children.Add(mediaExport);
             var chevron=HeaderButton("chevd","","PrimaryButton","ExportMenu","More export options");
             chevron.ToolTip="Export options";chevron.Width=30;chevron.Margin=new Thickness(1,0,0,0);chevron.Template=SplitTemplate(new CornerRadius(0,8,8,0));
             var glyph=(VIcon)((StackPanel)chevron.Content).Children[0];glyph.Width=glyph.Height=12;
             chevron.Click+=(_,_)=>SaveMenu(chevron);split.Children.Add(chevron);
             mediaActionStrip=new NativeMediaActionStrip(share,split);
-            frameCapture=HeaderButton("save","","GhostButton","CaptureFrame","Capture original frame as PNG");frameCapture.Click+=async(_,_)=>await CaptureFrameAsync();MediaActions.Children.Add(frameCapture);MediaActions.Children.Add(mediaFavorite);MediaActions.Children.Add(mediaMore);MediaActions.Children.Add(undoButton);MediaActions.Children.Add(automaticCropButton);MediaActions.Children.Add(mediaActionStrip);
+            frameCapture=HeaderButton("save","","GhostButton","CaptureFrame","Capture original frame as PNG");frameCapture.Click+=async(_,_)=>await CaptureFrameAsync();MediaActions.Children.Add(frameCapture);MediaActions.Children.Add(mediaFavorite);MediaActions.Children.Add(mediaMore);MediaActions.Children.Add(undoButton);MediaActions.Children.Add(mediaActionStrip);
             animate=false;
         }
         mediaFavorite!.Visibility=editor||standaloneMedia!=null?Visibility.Collapsed:Visibility.Visible;
         mediaMore!.Visibility=Visibility.Visible;frameCapture!.Visibility=standaloneMedia==null&&clip.IndexId!=null?Visibility.Visible:Visibility.Collapsed;
         undoButton!.Visibility=editor?Visibility.Visible:Visibility.Collapsed;
-        automaticCropButton!.Visibility=editor?Visibility.Visible:Visibility.Collapsed;
         mediaFavorite.IsChecked=clip.Favorite;
         mediaFavorite.Content=InkGlyph(clip.Favorite?"starf":"star");
         mediaFavorite.ToolTip=clip.Favorite?"Remove favorite (F)":"Favorite (F)";
@@ -458,8 +452,6 @@ public partial class NativeWindow
             content.Children.Add(InkGlyph(replace?"replace":"save"));
             if(tier!=EditorTier.Compact)content.Children.Add(new TextBlock{Text=label,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(6,0,0,0)});
             mediaExport!.Content=content;
-            if(automaticCropButton!.Content is StackPanel cropContent && cropContent.Children.Count>1)
-                cropContent.Children[1].Visibility=tier==EditorTier.Compact?Visibility.Collapsed:Visibility.Visible;
             if(tier==EditorTier.Compact){mediaExport.Width=32;mediaExport.Padding=new Thickness(0);}
             else{mediaExport.ClearValue(WidthProperty);mediaExport.ClearValue(PaddingProperty);}
             mediaExport.ToolTip=replace?"Replace original (Ctrl+S): confirmation required; verified original retained for Undo":"Export as new clip (Ctrl+E): keeps the original untouched";
@@ -487,7 +479,6 @@ public partial class NativeWindow
             items.Add(MenuEntry("Quick edit","scissors",async()=>await ChangeModeAsync("Quick Edit"),keys:"E",id:"MenuQuickEdit"));
             items.Add(MenuEntry("Open in Advanced editor","sliders",async()=>await ChangeModeAsync("Advanced"),id:"MenuAdvanced"));
         }
-        if(mode!="Watch")items.Add(MenuEntry("Auto crop","crop",async()=>await ApplyAutomaticCropAsync(),id:"MenuAutomaticCrop"));
         if(standaloneMedia!=null)return items;
         items.Add(MenuEntry("Edit details…","edit",async()=>await EditAnnotationsAsync(clip),keys:"F2",id:"MenuEditDetails"));
         items.Add(MenuEntry(clip.Favorite?"Remove from favorites":"Add to favorites","star",async()=>await ChangeFavoriteAsync(clip),id:"MenuFavorite"));
@@ -764,6 +755,7 @@ public partial class NativeWindow
         };
         view.HistoryChanged+=UpdateUndoState;
         view.EditVideoCrop+=StartVideoCrop;
+        view.AutoCropRequested+=async()=>await ApplyAutomaticCropAsync();
         view.Scrub+=OnScrub;
         view.RangeSelectionChanged+=ApplyPlaybackScope;
         view.Preview+=enabled=>{previewEdits=enabled;ApplyEditPreview();};
@@ -876,7 +868,7 @@ public partial class NativeWindow
     private void ApplyEditPreview()
     {
         if(!Ready||player==null||activeClip==null)return;
-        try{var selection=previewEdits?edit?.PreviewSelection:null;if(videoCrop!=null&&selection!=null)selection=selection with{Crop=null};ApplySoundAwarePreview(selection);ApplyPlaybackScope();UpdatePlayback();RefreshVideoCropGeometry();}
+        try{var selection=previewEdits?edit?.PreviewSelection:null;if((videoCrop!=null||cropSampling!=null)&&selection!=null)selection=selection with{Crop=null};ApplySoundAwarePreview(selection);ApplyPlaybackScope();UpdatePlayback();RefreshVideoCropGeometry();}
         catch(Exception ex)
         {
             Log.Failure(DiagnosticCategory.Editor,"Native edited preview rejected",ex);CancelSoundPreparation();previewEdits=false;edit?.ClearPreview();if(edit?.Selection.HasSounds==true)edit.SetSoundPreviewStatus("Added sound preview unavailable. Re-select or remove the source.");
@@ -1347,7 +1339,7 @@ public partial class NativeWindow
         }
         else
         {
-            watch=null;mediaActionStrip=null;automaticCropButton=null;mediaFavorite=null;mediaMore=null;mediaExport=null;mediaShare=null;mediaIdentity=null;mediaActionTier=null;mediaActionReplace=null;undoButton=null;
+            watch=null;mediaActionStrip=null;mediaFavorite=null;mediaMore=null;mediaExport=null;mediaShare=null;mediaIdentity=null;mediaActionTier=null;mediaActionReplace=null;undoButton=null;
             ShowMediaHeader(false);MediaIdentity.Children.Clear();MediaActions.Children.Clear();MediaModes.Content=null;
         }
         loopPart=false;playback=null;info=null;saveTask=null;draftRevision=null;draftDirty=false;draftWarning=null;previewEdits=false;restoreInitialDraftPosition=false;initialCursor=null;initialPlaying=false;lastEditorMode=null;lastEditorPreview=true;

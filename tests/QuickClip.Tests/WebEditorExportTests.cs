@@ -122,6 +122,27 @@ public sealed class WebEditorExportTests(MediaFixture media)
     }
 
     [Fact]
+    public async Task Downscaled_crop_keeps_full_source_coordinates_and_rejects_a_one_frame_reveal()
+    {
+        string file = media.Out("automatic-crop-scaled.mp4");
+        await MediaFixture.Run(["-f", "lavfi", "-i",
+            "color=red:s=1920x804:r=30:d=2,pad=1920:1080:0:138:black,drawbox=color=yellow:t=fill:enable='eq(n,17)'",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", file]);
+        var source = MediaSource.Capture(file);
+        var draft = new EditSelection([new(0, 2)], null, [], "mp4", "high", null);
+        var progress = new CropProgress(_ => { });
+        var error = await Assert.ThrowsAsync<ExportException>(() =>
+            AutomaticCropExport.AnalyzeAsync(source, draft, false, progress, default));
+        Assert.Contains("No stable bars", error.Message);
+        var plan = await AutomaticCropExport.AnalyzeAsync(source, draft with { Ranges = [new(1,2)] }, false, progress, default);
+        var crop = Assert.IsType<EditCrop>(plan.Selection.Crop);
+        Assert.Equal(1920, crop.W);
+        Assert.InRange(crop.Y, 128, 138);
+        Assert.InRange(1080 - crop.Y - crop.H, 128, 138);
+        Assert.Equal(0, (crop.Y | crop.H) & 1);
+    }
+
+    [Fact]
     public async Task Automatic_crop_rejects_one_full_frame_reveal_even_between_preview_samples()
     {
         string file = media.Out("automatic-crop-reveal.mp4");

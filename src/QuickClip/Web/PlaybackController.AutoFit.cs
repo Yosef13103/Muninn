@@ -148,11 +148,27 @@ internal sealed partial class PlaybackController
         });
     }
 
-    private (AutoCropObservation Observation, (int W, int H, double Par) Source)? AutoFitSample(IPlaybackEngine engine, IPlaybackLumaSource source, bool preserve)
+    internal async Task<(AutoCropObservation Observation, double Time)?> SampleEditorCropAsync(
+        int width, int height, bool preserve, CancellationToken token)
+    {
+        if (!ViewportReady || _autoWanted || _previewCrop != null || _engine is not IPlaybackLumaSource source) return null;
+        var engine = _engine;
+        var entry = _entry;
+        var sample = await Task.Run(() => source.WhileAlive(() =>
+            AutoFitSample(engine, source, preserve, editor: true)), token);
+        if (_disposed || _autoWanted || _engine != engine || entry != _entry || sample is not { } frame ||
+            frame.Source.W != width || frame.Source.H != height || Math.Abs(frame.Source.Par - 1) > .001 ||
+            !double.IsFinite(frame.Time)) return null;
+        return (frame.Observation, frame.Time);
+    }
+
+    private (AutoCropObservation Observation, (int W, int H, double Par) Source, double Time)? AutoFitSample(
+        IPlaybackEngine engine, IPlaybackLumaSource source, bool preserve, bool editor = false)
     {
         if (engine.Get("seeking") != "no" || SourceInfo(engine) is not { } si) return null;
         // A paused, unchanged picture cannot change the answer: stop re-reading it after a few confirming samples.
         double pos = double.TryParse(engine.Get("time-pos"), NumberStyles.Float, CultureInfo.InvariantCulture, out var p) ? p : double.NaN;
+        if (editor && engine.Get("pause") == "yes") return null;
         if (engine.Get("pause") == "yes" && pos == _autoLastPos) { if (++_autoSamePos > 6) return null; }
         else _autoSamePos = 0;
         _autoLastPos = pos;
@@ -166,7 +182,8 @@ internal sealed partial class PlaybackController
             obs = source.WithVideoFrame<AutoCropObservation>(frame =>
             {
                 t1 = Stopwatch.GetTimestamp(); Volatile.Write(ref _autoCapturing, 0);
-                return frame.Width == si.W && frame.Height == si.H ? AutoCropDetector.Analyze(frame, applied, preserve) : null;
+                if (frame.Width != si.W || frame.Height != si.H) return null;
+                return editor ? AutoCropDetector.AnalyzePreview(frame, preserve) : AutoCropDetector.Analyze(frame, applied, preserve);
             });
         }
         finally { Volatile.Write(ref _autoCapturing, 0); }
@@ -178,7 +195,7 @@ internal sealed partial class PlaybackController
         Interlocked.Add(ref _autoAnalyzeTicks, t2 - t1);
         long seen;
         while (cap > (seen = Interlocked.Read(ref _autoCaptureMax)) && Interlocked.CompareExchange(ref _autoCaptureMax, cap, seen) != seen) { }
-        return (o, si);
+        return (o, si, pos);
     }
 
     private static (int W, int H, double Par)? SourceInfo(IPlaybackEngine engine)

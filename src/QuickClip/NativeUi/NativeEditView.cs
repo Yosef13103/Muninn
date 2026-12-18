@@ -53,7 +53,7 @@ internal sealed class NativeEditView : IDisposable
     private readonly string[] stemIcons;
     private readonly string[] stemShort;
     internal int WaveCount=>loadedWaves.Count(w=>w.Length>0);
-    internal event Action? Changed,HistoryChanged,ResetRequested,EditDetails,RangeSelectionChanged,EditVideoCrop,ChooseSoundRequested;
+    internal event Action? Changed,HistoryChanged,ResetRequested,EditDetails,RangeSelectionChanged,EditVideoCrop,AutoCropRequested,ChooseSoundRequested;
     /// <summary>Interactive seek from the ruler, stem lanes or In/Out commits: (seconds, final).</summary>
     internal event Action<double,bool>? Scrub;
     internal event Action<double>? AddBookmarkRequested;
@@ -523,7 +523,27 @@ internal sealed class NativeEditView : IDisposable
         int g=Gcd(width,height);return $"{width/g}:{height/g}";
         static int Gcd(int a,int b){while(b!=0)(a,b)=(b,a%b);return Math.Max(1,a);}
     }
+    private Button? automaticCrop;
+    private bool cropSampling;
+    internal void SetCropSampling(bool active)
+    {
+        cropSampling=active;
+        if(automaticCrop?.Content is StackPanel panel)
+        {
+            var label=active?"Cancel auto crop":"Auto crop";
+            panel.Children.OfType<TextBlock>().Last().Text=label;
+            AutomationProperties.SetName(automaticCrop,label);
+        }
+        SyncAll();
+    }
     private void AspectMenu(FrameworkElement target)
+    {
+        var menu=BuildAspectMenu(target);
+        target.ContextMenu=menu;
+        menu.Closed+=(_,_)=>{if(ReferenceEquals(target.ContextMenu,menu))target.ContextMenu=null;};
+        menu.IsOpen=true;
+    }
+    internal ContextMenu BuildAspectMenu(FrameworkElement target)
     {
         var menu=new ContextMenu{PlacementTarget=target,Placement=PlacementMode.Top,MinWidth=236};
         menu.Items.Add(new MenuItem{Header=$"Crop: selected part {SelectedPart+1} only",IsEnabled=false,FontSize=11,FontWeight=FontWeights.SemiBold});
@@ -535,8 +555,12 @@ internal sealed class NativeEditView : IDisposable
         }
         menu.Items.Add(new Separator());
         var custom=new MenuItem{Header=TallHeader("Edit crop on video…","Drag handles on the actual recording"),Icon=Icon("crop",16,"Fg2")};AutomationProperties.SetAutomationId(custom,"QuickVideoCrop");custom.Click+=(_,_)=>EditVideoCrop?.Invoke();menu.Items.Add(custom);
+        var automatic=new MenuItem{Header=cropSampling?"Cancel auto crop":"Auto crop",Icon=Icon("crop",16,"Fg2")};
+        AutomationProperties.SetAutomationId(automatic,"QuickAutoCrop");
+        automatic.Click+=(_,_)=>AutoCropRequested?.Invoke();
+        menu.Items.Add(automatic);
         if(Parts.Parts.Length>1)menu.Items.Add(BuildCopyCropMenu());
-        target.ContextMenu=menu;menu.Closed+=(_,_)=>{if(ReferenceEquals(target.ContextMenu,menu))target.ContextMenu=null;};menu.IsOpen=true;
+        return menu;
     }
     internal static FrameworkElement TallHeader(string title,string detail)
     {
@@ -1059,7 +1083,8 @@ internal sealed class NativeEditView : IDisposable
         syncControls.Add(()=>{scope.Text=$"Selected part {SelectedPart+1} only";copy.IsEnabled=Parts.Parts.Length>1&&selection.Crop!=null;});
         var note=Label("Crop applies to the selected part only. Copy explicitly to other parts if needed. The recording itself is never cropped.",12,"Fg3");note.TextWrapping=TextWrapping.Wrap;note.TextTrimming=TextTrimming.None;
         var live=Action("crop","Edit crop on video…",()=>EditVideoCrop?.Invoke(),"AdvancedVideoCrop","EdSmallButton");
-        return Stack(12,scope,GroupTitle("Aspect ratio"),grid,position,custom,live,clear,copy,note);
+        var automatic=automaticCrop=Action("crop","Auto crop",()=>AutoCropRequested?.Invoke(),"AdvancedAutoCrop","EdSmallButton");
+        return Stack(12,scope,automatic,GroupTitle("Aspect ratio"),grid,position,custom,live,clear,copy,note);
     }
     internal MenuItem BuildCopyCropMenu()
     {
@@ -1241,7 +1266,7 @@ internal sealed class NativeEditView : IDisposable
             qualityHigh.IsChecked=selection.Quality!="size";qualitySize.IsChecked=selection.Quality=="size";
             foreach(var (k,r) in capChoices)r.IsChecked=selection.Quality=="size"&&selection.SizeMB is double mb&&Math.Abs(mb-double.Parse(k,CultureInfo.InvariantCulture))<.001;
             sizeCaps.Visibility=selection.Quality=="size"?Visibility.Visible:Visibility.Collapsed;
-            aspectLabel.Text=$"Part {SelectedPart+1}: "+(aspect=="orig"?"Original · "+AspectName(source.Width,source.Height):aspect=="custom"?$"Custom · {selection.Crop!.W} × {selection.Crop.H}":Aspects.First(a=>a.Key==aspect).Tile);
+            aspectLabel.Text=cropSampling?"Detecting…":$"Part {SelectedPart+1}: "+(aspect=="orig"?"Original · "+AspectName(source.Width,source.Height):aspect=="custom"?$"Custom · {selection.Crop!.W} × {selection.Crop.H}":Aspects.First(a=>a.Key==aspect).Tile);
         }finally{syncing=false;}
         RefreshParts(force:true);RefreshEstimate();
     }
@@ -1324,7 +1349,6 @@ internal sealed class NativeEditView : IDisposable
         if(from.Count==0)return;FlushGesture();if(from.Count==0)return;
         var next=from.Pop();to.Push(selection);restoring=true;try{Commit(next);}finally{restoring=false;}HistoryChanged?.Invoke();
     }
-    internal void ApplyCropPlan(EditSelection planned)=>Commit(planned);
     internal bool SetCrop(EditCrop? crop)
     {
         if(crop!=null&&!NativeCropMath.Valid(crop,source.Width,source.Height))return false;
@@ -1419,7 +1443,7 @@ internal sealed class NativeEditView : IDisposable
     public void Dispose()
     {
         if(disposed)return;disposed=true;
-        Changed=HistoryChanged=ResetRequested=EditDetails=RangeSelectionChanged=EditVideoCrop=ChooseSoundRequested=null;
+        Changed=HistoryChanged=ResetRequested=EditDetails=RangeSelectionChanged=EditVideoCrop=AutoCropRequested=ChooseSoundRequested=null;
         Scrub=null;AddBookmarkRequested=null;SoundsDropped=null;Preview=null;Report=null;
         soundWaveCancellation?.Cancel();soundWaveCancellation=null;soundWaves.Clear();visibleSoundWaves.Clear();requestedSoundWaves=[];
         life.Cancel();life.Dispose();CancelGestures();

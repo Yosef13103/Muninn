@@ -784,9 +784,11 @@ internal sealed partial class NativeSettingsView : UserControl
 
         BoolRow(library,"Autoplay editor clips","Play a newly opened clip in Quick Edit or Advanced. Returning to an existing editor restores its previous playing or paused state.",
             ()=>settings.GalleryEditorAutoplay,value=>settings.GalleryEditorAutoplay=value);
+        BoolRow(library,"Auto crop new recordings","Check saved clips for stable black bars in the background. Open the editor to see or clear the crop. Original recordings stay intact.",
+            ()=>settings.AutoCropNewRecordings,value=>settings.AutoCropNewRecordings=value);
         BoolRow(library,"Auto-fit playback","Watch only: when a clip has verified black bars and removing them makes the picture larger in this window, enlarge it automatically. Preview only; the file, edits and exports are unchanged. Shift+C toggles it; Ctrl+0 shows the original frame.",
             ()=>settings.AutoFitPlayback,value=>settings.AutoFitPlayback=value);
-        BoolRow(library,"Preserve overlays when auto-fitting","Off: small overlays inside verified black bars (game HUD, chat or voice overlay, notification, logo, burned-in text) do not stop auto-fit, so they can be hidden while it is active. On: such overlays stay visible; auto-fit crops around them or not at all. Overlays are recognised only as pixels, never by meaning. Ctrl+0 always shows the original frame.",
+        BoolRow(library,"Preserve overlays during auto-fit and auto crop","Off: small overlays inside verified black bars (game HUD, chat or voice overlay, notification, logo, burned-in text) do not stop auto-fit, so they can be hidden while it is active. On: such overlays stay visible; auto-fit crops around them or not at all. Overlays are recognised only as pixels, never by meaning. Ctrl+0 always shows the original frame.",
             ()=>settings.AutoFitPreserveOverlays,value=>settings.AutoFitPreserveOverlays=value);
         const string editorHelp = "Initial editor mode for a new edit, independently of how the library opens clips.";
         var editor = Select("Default editor mode", editorHelp,

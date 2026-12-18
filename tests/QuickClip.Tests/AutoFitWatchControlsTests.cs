@@ -22,10 +22,22 @@ public sealed class AutoFitWatchControlsTests(MediaFixture media, ITestOutputHel
     private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
 
     [Fact]
+    public void Live_preview_detects_bars_in_source_coordinates()
+    {
+        var pixels = new byte[1920 * 1080];
+        Array.Fill(pixels, (byte)180, 138 * 1920, 804 * 1920);
+        var result = Mpv.AutoCropDetector.AnalyzePreview(new(pixels, 1920, 1080, 1920), false);
+        // The detector keeps one pixel and rounds each margin down to even. 46 becomes 44 at 1:3.
+        Assert.Equal(new Mpv.AutoCropRect(0,132,1920,816),result.Active);
+    }
+
+    [Fact]
     public void Preserve_overlays_setting_persists_and_defaults_off()
     {
         Assert.False(new AppSettings().AutoFitPreserveOverlays);
         Assert.False(new AppSettings().AutoFitPlayback);
+        Assert.False(new AppSettings().AutoCropNewRecordings);
+        Assert.True(AppSettings.Parse(new AppSettings { AutoCropNewRecordings = true }.ToJson()).AutoCropNewRecordings);
         var s = new AppSettings { AutoFitPlayback = true, AutoFitPreserveOverlays = true };
         var back = AppSettings.Parse(s.ToJson());
         Assert.True(back.AutoFitPlayback && back.AutoFitPreserveOverlays);
@@ -39,6 +51,19 @@ public sealed class AutoFitWatchControlsTests(MediaFixture media, ITestOutputHel
         Directory.CreateDirectory(dir);
         await MediaFixture.Run(["-f", "lavfi", "-i", "testsrc2=size=640x272:rate=10", "-vf", "pad=640:360:0:44:black,format=yuv420p",
             "-t", "8", "-c:v", "libx264", "-crf", "20", "-g", "10", Path.Combine(dir, "scope.mp4")]);
+        var sourceFile = MediaSource.Capture(Path.Combine(dir, "scope.mp4"));
+        var proposed = await AutomaticCropExport.AnalyzeRecordingAsync(sourceFile,
+            new QuickClip.Gallery.ClipDetails(DateTimeOffset.UtcNow, "Test"), true, CancellationToken.None);
+        Assert.True(proposed?.IsValid);
+        Assert.Equal(276, proposed!.Crop!.Height);
+        var database = Path.Combine(media.Dir, "auto-crop.sqlite3");
+        var index = new QuickClip.Library.LibraryIndex(database);
+        await index.SaveEditDraftAsync(sourceFile.Path,sourceFile.Stamp,null,proposed);
+        var reopened = await new QuickClip.Library.LibraryIndex(database).ReadEditDraftAsync(sourceFile.Path,sourceFile.Stamp);
+        Assert.Equal(proposed.Crop,reopened?.State?.Crop);
+        await Assert.ThrowsAsync<QuickClip.Library.LibraryConflictException>(() =>
+            index.SaveEditDraftAsync(sourceFile.Path,sourceFile.Stamp,null,proposed));
+        sourceFile.Verify();
         await NativeOverlayTests.Sta(async () =>
         {
             Assert.True(AppSettings.SaveDisabled); Assert.False(NativeWindow.LiveRecorderAllowed);
@@ -118,70 +143,61 @@ public sealed class AutoFitWatchControlsTests(MediaFixture media, ITestOutputHel
                 await Task.Delay(1200);
                 Assert.True(Player().AutoFit.Active);
 
-                var crop = Assert.IsType<Button>(Get("automaticCropButton"));
-                Assert.False(crop.IsVisible);
-                Assert.Equal("EditorAutomaticCrop", AutomationProperties.GetAutomationId(crop));
                 // Edit modes never auto-fit.
                 await (Task)typeof(NativeWindow).GetMethod("ChangeModeAsync", Hidden)!.Invoke(window, ["Quick Edit"])!;
                 await Until(() => !Player().AutoFit.Enabled, "edit mode disables auto-fit");
                 output.WriteLine($"cost {Player().AutoFitCost}");
 
-                await Until(() => crop.IsVisible && crop.IsEnabled && crop.ActualWidth > 0, "Quick Edit crop action");
                 var view = Assert.IsType<NativeEditView>(Get("edit"));
-                var draft = view.Selection;
+                Button FindButton(DependencyObject root, string name)
+                {
+                    return FindButtons(root).Single(b => AutomationProperties.GetAutomationId(b) == name);
+                    static IEnumerable<Button> FindButtons(DependencyObject node)
+                    {
+                        if(node is Button button)yield return button;
+                        for(int i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);i++)
+                            foreach(var child in FindButtons(System.Windows.Media.VisualTreeHelper.GetChild(node,i)))yield return child;
+                    }
+                }
+                var quick = FindButton(view.QuickFooter,"QuickAspect");
+                Assert.True(quick.IsVisible);
                 Assert.Equal(AppSettings.ExportNothing, settings.NativeAfterExport);
                 var existing = MediaJobs.Current.Snapshot().Select(job => job.Id).ToHashSet();
                 MediaJobView[] NewJobs() => MediaJobs.Current.Snapshot().Where(job => !existing.Contains(job.Id)).ToArray();
-                Task<AutomaticCropPlan?> Preview() => (Task<AutomaticCropPlan?>)typeof(NativeWindow)
-                    .GetMethod("PreviewAutomaticCropAsync", Hidden)!.Invoke(window, [id, draft, CancellationToken.None])!;
-                Button ActionButton(string name)
-                {
-                    var overlay = Assert.IsType<NativeOverlaySession>(Get("activeOverlay"));
-                    var buttons = Assert.IsType<WrapPanel>(overlay.FixedActions).Children.OfType<Button>();
-                    return buttons.Single(b => AutomationProperties.GetAutomationId(b) == name);
-                }
-
-                var cancelled = Preview();
-                Assert.False(ActionButton("ConfirmAutomaticCrop").IsEnabled);
-                ActionButton("CancelAutomaticCrop").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.Null(await cancelled);
-                Assert.Same(draft, view.Selection);
-                var preview = Preview();
-                var confirm = ActionButton("ConfirmAutomaticCrop");
-                await Until(() => confirm.IsEnabled || preview.IsCompleted, "crop preview");
-                if (preview.IsFaulted) await preview;
-                Assert.True(confirm.IsEnabled);
-                confirm.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                var result = Assert.IsType<AutomaticCropPlan>(await preview);
-                Assert.Equal((640, 276), result.Canvas);
-                Assert.Single(result.Previews);
-                Assert.Same(draft, view.Selection);
-                Assert.Empty(NewJobs());
-
+                var samples = Player().AutoFitCost.Samples;
                 typeof(NativeWindow).GetMethod("StartVideoCrop",Hidden)!.Invoke(window,null);
                 Assert.NotNull(Get("videoCrop"));
-                crop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                await Until(() => Get("activeOverlay") != null, "Auto crop opens preview");
-                var apply = ActionButton("ConfirmAutomaticCrop");
-                await Until(() => apply.IsEnabled, "crop ready to apply");
-                Assert.Empty(NewJobs());
-                apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                await Until(() => view.Selection.Crop != null, "crop applied to draft");
-                Assert.Equal(result.Selection.Crop,view.Selection.Crop);
+                var quickMenu=view.BuildAspectMenu(quick);
+                var action = quickMenu.Items.OfType<MenuItem>().Single(i => AutomationProperties.GetAutomationId(i) == "QuickAutoCrop");
+                action.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Assert.Null(Get("activeOverlay"));
+                await Until(() => view.Selection.Crop != null, "live crop applied to draft");
+                Assert.True(Player().AutoFitCost.Samples >= samples + 3);
+                Assert.Equal(new EditCrop(0,42,640,276),view.Selection.Crop);
+                await Until(() => Player().VideoOutputSize()==(640,276), "player shows cropped pixels");
                 Assert.True((bool)Get("previewEdits")!);
                 Assert.Null(Get("videoCrop"));
                 Assert.Empty(NewJobs());
                 view.Undo();
                 Assert.Null(view.Selection.Crop);
                 Resize(900,760);
-                await Until(() => crop.IsVisible && crop.ActualWidth > 0 && 
+                await Until(() => quick.IsVisible && quick.ActualWidth > 0 &&
                     Get("mediaShare") is Button { IsVisible:true, ActualWidth:>0 }, "compact crop and Share");
                 await (Task)typeof(NativeWindow).GetMethod("ChangeModeAsync", Hidden)!.Invoke(window, ["Advanced"])!;
+                watch.ShowInspector();
+                view.SelectTab("Crop");
+                await Until(() => view.Inspector.IsVisible && view.Inspector.ActualWidth > 0, "Advanced inspector open");
+                window.UpdateLayout();
+                var crop = FindButton(view.Inspector,"AdvancedAutoCrop");
                 await Until(() => crop.IsVisible && crop.IsEnabled && crop.ActualWidth > 0, "Advanced crop action");
                 crop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                await Until(() => Get("activeOverlay") != null, "Advanced crop opens preview");
-                ActionButton("CancelAutomaticCrop").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                await Until(() => Get("activeOverlay") == null, "Advanced crop cancelled");
+                Assert.NotNull(Get("cropSampling"));
+                crop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(() => Get("cropSampling") == null, "Advanced crop cancelled");
+                Assert.Null(view.Selection.Crop);
+                crop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Until(() => view.Selection.Crop != null, "Advanced live crop");
+                Assert.Equal(new EditCrop(0,42,640,276),view.Selection.Crop);
                 Assert.Empty(NewJobs());
             }
             finally

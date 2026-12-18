@@ -116,6 +116,40 @@ internal static class AutoCropDetector
         internal bool IsDense => Samples > 0 && !IsBar && (Bright >= Samples * .3 || (Mean > 18 && Spread < 20));
     }
 
+    internal static (int W, int H) AnalysisSize(int width, int height)
+    {
+        double scale = Math.Min(1, 640d / Math.Max(width, height));
+        return (Math.Max(64, (int)(width * scale) & ~1), Math.Max(64, (int)(height * scale) & ~1));
+    }
+
+    internal static AutoCropRect ToSource(AutoCropRect rect, int w, int h, int width, int height)
+    {
+        // Round each removed margin down to even source pixels to keep the picture inside the crop.
+        static int Margin(int sampled, int size, int original) => (int)((long)sampled * original / size) & ~1;
+        int x = Margin(rect.X, w, width), y = Margin(rect.Y, h, height);
+        return new(x, y, width - x - Margin(w - rect.Right, w, width), height - y - Margin(h - rect.Bottom, h, height));
+    }
+
+    internal static AutoCropObservation AnalyzePreview(AutoCropFrame frame, bool preserve)
+    {
+        var (w, h) = AnalysisSize(frame.Width, frame.Height);
+        if (w == frame.Width && h == frame.Height) return Analyze(frame, preserveOverlays: preserve);
+        var pixels = System.Buffers.ArrayPool<byte>.Shared.Rent(w * h);
+        try
+        {
+            for (int y = 0; y < h; y++)
+            {
+                int row = (2 * y + 1) * frame.Height / (2 * h);
+                for (int x = 0; x < w; x++)
+                    pixels[y * w + x] = (byte)frame.Level((2 * x + 1) * frame.Width / (2 * w), row);
+            }
+            var result = Analyze(new AutoCropFrame(pixels, w, h, w), preserveOverlays: preserve);
+            return result.Kind == AutoCropKind.Bars
+                ? result with { Active = ToSource(result.Active, w, h, frame.Width, frame.Height) } : result;
+        }
+        finally { System.Buffers.ArrayPool<byte>.Shared.Return(pixels); }
+    }
+
     private readonly record struct Edges(int Top, int Bottom, int Left, int Right);
 
     /// <param name="Bars">Bar thickness per side.</param>
