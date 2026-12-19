@@ -1,6 +1,6 @@
 # Store logos
 
-QuickClip uses these Simple Icons SVG path outlines as local WPF vector geometries, adapted to theme foreground colors. No icon font, network fetch or SVG renderer is required at runtime.
+Muninn uses these Simple Icons SVG path outlines as local WPF vector geometries, adapted to theme foreground colors. No icon font, network fetch or SVG renderer is required at runtime.
 
 Simple Icons project artwork is distributed under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/); upstream [license](https://github.com/simple-icons/simple-icons/blob/17cd4ee07612198a1d8777a060d4100423762a8b/LICENSE.md) and [disclaimer](https://github.com/simple-icons/simple-icons/blob/17cd4ee07612198a1d8777a060d4100423762a8b/DISCLAIMER.md). Individual brand rights and trademark/usage guidelines remain applicable; these logos identify discovery providers and do not imply endorsement or affiliation. Xbox and Amazon Games use the available historical 11.0.0 outlines.
 

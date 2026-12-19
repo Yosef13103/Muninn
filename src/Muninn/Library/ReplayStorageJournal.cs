@@ -395,7 +395,7 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
         !IsInternal(original.Root, original.Source.Path) && IsRecordedRetentionPath(original.Root, original.Destination) &&
         IsPublicationScratch(output.Root, output.Source.Path) && !IsInternal(output.Root, output.Destination) &&
         MediaRemux.IsSibling(original.Source.Path, output.Destination) &&
-        Path.GetFileName(output.Source.Path).StartsWith(".quickclip-tmp-", StringComparison.OrdinalIgnoreCase) &&
+        ClipNaming.HasStagingPrefix(Path.GetFileName(output.Source.Path)) &&
         intent.Moves.All(m => m.Sha256 is { Length: 64 } hash && hash.All(Uri.IsHexDigit));
 
     private static bool ValidRemuxRestore(Intent intent) =>
@@ -407,7 +407,7 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
         MediaRemux.IsSibling(mkv.Destination, mp4.Source.Path) &&
         Path.GetExtension(mp4.Destination).Equals(".mp4",StringComparison.OrdinalIgnoreCase) &&
         Path.GetExtension(mkv.Source.Path).Equals(".mkv",StringComparison.OrdinalIgnoreCase) &&
-        !Path.GetFileName(mp4.Destination).StartsWith(".quickclip-tmp-",StringComparison.OrdinalIgnoreCase) &&
+        !ClipNaming.HasStagingPrefix(Path.GetFileName(mp4.Destination)) &&
         intent.Moves.All(m=>m.Sha256 is {Length:64} hash && hash.All(Uri.IsHexDigit));
 
     private const int ReplayOverlapLimit = Recording.ReplayOverlap.MaxClips + 2;
@@ -434,11 +434,10 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
     private static bool IsInternal(string root, string path) =>
         IsLegacy(root, path) || ManagedAreaName(root, path) != null || ManagedScratchAreaName(root, path) != null;
 
-    private const string ScratchPrefix = ".quickclip-tmp-";
 
     private static bool IsPublicationScratch(string root, string path) =>
         ManagedScratchAreaName(root, path) != null ||
-        IsLegacy(root, path) && Path.GetFileName(path).StartsWith(ScratchPrefix, StringComparison.OrdinalIgnoreCase);
+        IsLegacy(root, path) && ClipNaming.HasStagingPrefix(Path.GetFileName(path));
 
     // Unlike a retained-media GUID name, this is a short-lived MP4 that may only
     // be consumed by the final publication move. It is never a retained original.
@@ -450,8 +449,7 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
         return ManagedLibraryArea.IsCandidateName(name) &&
             SavedRecordingFolders.Paths.Equals(storage, Path.Combine(root, name!, Folder)) &&
             Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase) &&
-            stem.StartsWith(ScratchPrefix, StringComparison.OrdinalIgnoreCase) &&
-            Guid.TryParseExact(stem[ScratchPrefix.Length..], "N", out _) ? name : null;
+            ClipNaming.IsStagingStem(stem, StringComparison.OrdinalIgnoreCase) ? name : null;
     }
 
     private static bool IsLegacy(string root, string path) =>

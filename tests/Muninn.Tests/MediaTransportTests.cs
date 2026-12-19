@@ -151,7 +151,7 @@ public sealed class MediaTransportTests
     [Fact]
     public Task Library_player_preserves_previous_clip_or_uses_first_and_handles_empty() => OnSta(() =>
     {
-        var temp = Directory.CreateTempSubdirectory("quickclip-player-navigation-");
+        var temp = Directory.CreateTempSubdirectory("muninn-player-navigation-");
         try
         {
             ClipItem Card(string name)

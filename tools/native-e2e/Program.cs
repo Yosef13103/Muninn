@@ -60,7 +60,7 @@ internal static class Program
             var temp=Path.Combine(fixture.Profile,"temp");Directory.CreateDirectory(temp);
             s.Environment["TEMP"]=temp;s.Environment["TMP"]=temp;
             s.Environment["MUNINN_DATA_DIR"]=fixture.Profile;s.Environment.Remove("QUICKCLIP_PERSONAL_DATA_DIR");
-            s.Environment["DOTNET_ROOT"]=Core10.Sdk;s.Environment["QUICKCLIP_DEV_DIAGNOSTICS"]="0";s.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"]="1";
+            s.Environment["DOTNET_ROOT"]=Core10.Sdk;s.Environment["MUNINN_DEV_DIAGNOSTICS"]="0";s.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"]="1";
         });
         try{
             var until=Stopwatch.StartNew();
@@ -117,7 +117,7 @@ internal static class Program
         using var child=Core10.Start(Core10.Exe,["--native-preview"],Path.GetDirectoryName(Core10.Exe)!,s=>{
             var temp=Path.Combine(fixture.Profile,"temp");Directory.CreateDirectory(temp);s.Environment["TEMP"]=temp;s.Environment["TMP"]=temp;
             s.Environment["MUNINN_DATA_DIR"]=fixture.Profile;s.Environment.Remove("QUICKCLIP_PERSONAL_DATA_DIR");
-            s.Environment["DOTNET_ROOT"]=Core10.Sdk;s.Environment["QUICKCLIP_DEV_DIAGNOSTICS"]="0";s.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"]="1";
+            s.Environment["DOTNET_ROOT"]=Core10.Sdk;s.Environment["MUNINN_DEV_DIAGNOSTICS"]="0";s.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"]="1";
         });
         ProcessTrace? trace=null;
         bool passed=false;

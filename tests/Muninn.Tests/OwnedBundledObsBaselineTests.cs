@@ -17,14 +17,14 @@ public sealed class OwnedBundledObsBaselineTests
 
     // Production bundled route, not the refused legacy diagnostic. Only the
     // pinned generated D3D11 window on the explicitly authorized primary display.
-    [OptInFact("QUICKCLIP_TEST_BUNDLED_OBS_BASELINE")]
+    [OptInFact("MUNINN_TEST_BUNDLED_OBS_BASELINE")]
     public async Task Bundled_obs_exact_generated_d3d11_window()
     {
         Assert.True(AppSettings.SaveDisabled);
         Assert.False(AppProfile.UsesDefaultDataRoot);
-        Assert.Equal("0", Environment.GetEnvironmentVariable("QUICKCLIP_TEST_CAPTURE"));
-        Assert.Equal("0", Environment.GetEnvironmentVariable("QUICKCLIP_TEST_OBS_GAME_BRIDGE"));
-        Assert.Equal("0", Environment.GetEnvironmentVariable("QUICKCLIP_OBS_TRIAL"));
+        Assert.Equal("0", Environment.GetEnvironmentVariable("MUNINN_TEST_CAPTURE"));
+        Assert.Equal("0", Environment.GetEnvironmentVariable("MUNINN_TEST_OBS_GAME_BRIDGE"));
+        Assert.Equal("0", Environment.GetEnvironmentVariable("MUNINN_OBS_TRIAL"));
         string output = Path.GetFullPath(Environment.GetEnvironmentVariable("MUNINN_BUNDLED_OBS_BASELINE_OUTPUT") ?? "");
         Assert.StartsWith(Path.Combine(Root, "7. Evidence") + Path.DirectorySeparatorChar, output, StringComparison.OrdinalIgnoreCase);
         Assert.True(Directory.Exists(output));
@@ -33,7 +33,7 @@ public sealed class OwnedBundledObsBaselineTests
             Assert.False((dir.Attributes & FileAttributes.ReparsePoint) != 0);
         using var admission = File.Open(Path.Combine(Root, @"4. Shared\Locks\native-preview-admission.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         using var runtime = File.Open(Path.Combine(Root, @"4. Shared\Locks\native-preview-runtime.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-        foreach (string name in new[] { "Muninn", "Muninn", "testhost", "Muninn.ObsHost", "Muninn.ObsHost", "obs64", "MuninnObsFixture" })
+        foreach (string name in new[] { "Muninn", RuntimeAdmissionNames.LegacyRecorder, "testhost", "Muninn.ObsHost", "obs64", "MuninnObsFixture" })
             foreach (var p in Process.GetProcessesByName(name))
                 using (p) Assert.Equal(Environment.ProcessId, p.Id);
         admission.Dispose();

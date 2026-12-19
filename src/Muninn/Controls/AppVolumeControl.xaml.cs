@@ -5,7 +5,7 @@ using Muninn.Shell;
 
 namespace Muninn.Controls;
 
-/// <summary>Mute button and slider for QuickClip's own level in the Windows volume mixer; the two always match.</summary>
+/// <summary>Mute button and slider for Muninn's own level in the Windows volume mixer; the two always match.</summary>
 public partial class AppVolumeControl : UserControl
 {
     private Window? _window;

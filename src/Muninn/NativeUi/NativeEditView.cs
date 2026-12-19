@@ -15,7 +15,7 @@ internal enum EditorTier { Wide, Medium, Compact }
 
 /// <summary>
 /// One edit selection shared by Quick edit and Advanced; core validates and persists it.
-/// Surfaces: the Quick footer, the Advanced timeline card (original QuickClip ruler, In/Out editor and
+/// Surfaces: the Quick footer, the Advanced timeline card (original Muninn ruler, In/Out editor and
 /// stem rows with aligned waveform lanes) and the Advanced inspector.
 /// </summary>
 internal sealed partial class NativeEditView : IDisposable
@@ -76,7 +76,7 @@ internal sealed partial class NativeEditView : IDisposable
                     selection.WithSounds(selection.ExternalSounds.Where(s=>!s.Muted)):selection;
                 return Parts.Single(audible,SelectedPart);
             }
-            // Original QuickClip audition semantics: solo takes precedence over
+            // Original Muninn audition semantics: solo takes precedence over
             // inclusion, but never modifies the saved gain or export selection.
             var preview=selection with{Tracks=source.Tracks.Where(t=>soloTracks.Contains(t.Index))
                 .Select(t=>selection.Tracks.SingleOrDefault(s=>s.Index==t.Index)??
@@ -941,6 +941,7 @@ internal sealed partial class NativeEditView : IDisposable
     private FrameworkElement PartTab()
     {
         removePart.SetResourceReference(FrameworkElement.StyleProperty,"EdSmallGhostButton");removePart.HorizontalAlignment=HorizontalAlignment.Left;removePart.Click+=(_,_)=>Remove();
+        AutomationProperties.SetAutomationId(partList,"KeptParts");
         AutomationProperties.SetAutomationId(removePart,"RemoveRange");
         removePart.Foreground=new SolidColorBrush(EditorPalette.Hex("#FF6B6B"));
         return Stack(12,Stack(8,GroupTitle("Kept parts"),partList),

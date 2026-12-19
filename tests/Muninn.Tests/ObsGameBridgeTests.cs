@@ -19,24 +19,24 @@ public sealed class ObsGameBridgeTests(ITestOutputHelper output)
         Assert.Equal(ObsStockModuleGate.PrivateTrialRefusal, error.Message);
     }
 
-    [OptInFact("QUICKCLIP_TEST_OBS_GAME_BRIDGE")]
+    [OptInFact("MUNINN_TEST_OBS_GAME_BRIDGE")]
     public void Private_game_texture_enters_existing_native_encoder_and_replay()
     {
         // The legacy opt-in is a request, never an isolation capability.
         // Refuse before opening fixture files or launching ffplay.
         ObsStockModuleGate.RequirePrivateTrialAdmission();
         Assert.False(AppProfile.UsesDefaultDataRoot);
-        string root=Environment.GetEnvironmentVariable("QUICKCLIP_TEST_OBS_FIXTURE_ROOT")!;
-        string runtime=Environment.GetEnvironmentVariable("QUICKCLIP_TEST_OBS_PRIVATE_RUNTIME")!;
-        string result=Environment.GetEnvironmentVariable("QUICKCLIP_TEST_OBS_RESULT_DIR")!;
+        string root=Environment.GetEnvironmentVariable("MUNINN_TEST_OBS_FIXTURE_ROOT")!;
+        string runtime=Environment.GetEnvironmentVariable("MUNINN_TEST_OBS_PRIVATE_RUNTIME")!;
+        string result=Environment.GetEnvironmentVariable("MUNINN_TEST_OBS_RESULT_DIR")!;
         Assert.All(new[]{root,runtime,result},path=>Assert.True(Path.IsPathFullyQualified(path)));
         string exe=Path.Combine(root,"ffplay-portable","ffplay.exe");
         string input=Path.Combine(root,"moving-fixture.mp4");
-        string clip=Path.Combine(result,"quickclip-obs-replay.mkv");
+        string clip=Path.Combine(result,"muninn-obs-replay.mkv");
         using(var file=File.OpenRead(exe))
             Assert.Equal("C5072709D93EEE7B40891109E282486B5089E84EA7CE02010A48FF1B79E5B11A",Convert.ToHexString(SHA256.HashData(file)));
         using(var file=File.OpenRead(input))
-            Assert.Equal(Environment.GetEnvironmentVariable("QUICKCLIP_TEST_OBS_FIXTURE_SHA256"),Convert.ToHexString(SHA256.HashData(file)));
+            Assert.Equal(Environment.GetEnvironmentVariable("MUNINN_TEST_OBS_FIXTURE_SHA256"),Convert.ToHexString(SHA256.HashData(file)));
         Assert.False(File.Exists(clip));
         string tag="QCFixture-"+Guid.NewGuid().ToString("N");
         var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(exe)!};
@@ -67,7 +67,7 @@ public sealed class ObsGameBridgeTests(ITestOutputHelper output)
             var monitorName=Monitors.ForWindow(owner);
             var monitor=Monitors.List().Single(m=>m.DeviceName==monitorName);
             Assert.NotNull(monitor.CaptureIdentity);
-            string? transition = Environment.GetEnvironmentVariable("QUICKCLIP_TEST_OBS_MONITOR_TRANSITION");
+            string? transition = Environment.GetEnvironmentVariable("MUNINN_TEST_OBS_MONITOR_TRANSITION");
             var other = Monitors.List().FirstOrDefault(m => m.CaptureIdentity != null && m.DeviceName != monitorName);
             if (transition is "allow" or "deny") Assert.NotNull(other);
             CaptureDisplay[] grants = transition == "allow"

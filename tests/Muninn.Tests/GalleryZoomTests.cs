@@ -230,7 +230,7 @@ public sealed class GalleryZoomTests
 
         async Task Run()
         {
-            var fixture = Directory.CreateTempSubdirectory("quickclip-gallery-zoom-");
+            var fixture = Directory.CreateTempSubdirectory("muninn-gallery-zoom-");
             var settings = AppSettings.Current;
             var (previousWidth, previousSidebar, previousRoot, previousSources) =
                 (settings.GalleryThumbnailWidth, settings.GallerySidebarWidth, settings.ClipsFolder, settings.AdditionalClipSources);

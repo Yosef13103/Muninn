@@ -43,7 +43,7 @@ internal sealed partial class LibraryIndex
 
     public static LibraryIndex ForCurrentProfile(Func<GalleryReadScope>? galleryReadScope = null)
     {
-        if (!AppProfile.IsPersonal) throw new InvalidOperationException("The library index is available in QuickClip Personal.");
+        if (!AppProfile.IsPersonal) throw new InvalidOperationException("The library index is available in Muninn.");
         return new(Path.Combine(AppProfile.LocalDirectory, "library", "clips.sqlite3"),
             Path.Combine(AppProfile.LocalDirectory, "clip-details"), preserveUpgradeBackup: true,
             galleryReadScope: galleryReadScope);

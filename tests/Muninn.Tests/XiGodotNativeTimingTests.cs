@@ -41,7 +41,7 @@ public sealed class XiGodotNativeTimingTests
     public async Task Independent_window_native_timing()
     {
         Assert.True(AppProfile.IsPersonal&&!AppProfile.UsesDefaultDataRoot&&AppSettings.SaveDisabled&&Idle());
-        foreach(var n in new[]{"QUICKCLIP_TEST_CAPTURE","QUICKCLIP_TEST_OBS_GAME_BRIDGE","QUICKCLIP_OBS_TRIAL","QUICKCLIP_TEST_RECYCLE_BIN"})
+        foreach(var n in new[]{"MUNINN_TEST_CAPTURE","MUNINN_TEST_OBS_GAME_BRIDGE","MUNINN_OBS_TRIAL","MUNINN_TEST_RECYCLE_BIN"})
             Assert.Equal("0",Environment.GetEnvironmentVariable(n));
         var api=Environment.GetEnvironmentVariable("MUNINN_X_API")??"";
         var route=Environment.GetEnvironmentVariable("MUNINN_X_ROUTE")??"";
@@ -57,7 +57,7 @@ public sealed class XiGodotNativeTimingTests
         for(DirectoryInfo? dir=new(output);dir!=null;dir=dir.Parent)Assert.False((dir.Attributes&FileAttributes.ReparsePoint)!=0);
         using var admission=File.Open(Path.Combine(Root,@"4. Shared\Locks\native-preview-admission.lock"),FileMode.Open,FileAccess.ReadWrite,FileShare.None);
         using var runtime=File.Open(Path.Combine(Root,@"4. Shared\Locks\native-preview-runtime.lock"),FileMode.Open,FileAccess.ReadWrite,FileShare.None);
-        foreach(var n in new[]{"Muninn","QuickClip","testhost","Muninn.ObsHost","Muninn.ObsHost","obs64","workload","GLTFSample_DX12","Godot_v4.7.2-stable_win64","Godot_v4.7.2-stable_win64_console","PresentMon-2.3.1-x64","LogonUI"})
+        foreach(var n in new[]{"Muninn",RuntimeAdmissionNames.LegacyRecorder,"testhost","Muninn.ObsHost","obs64","workload","GLTFSample_DX12","Godot_v4.7.2-stable_win64","Godot_v4.7.2-stable_win64_console","PresentMon-2.3.1-x64","LogonUI"})
             foreach(var p in Process.GetProcessesByName(n))using(p)Assert.Equal(Environment.ProcessId,p.Id);
         using var nativePin=Pin(Path.Combine(AppContext.BaseDirectory,"MuninnCapture.dll"),"13033C23C54761031367C62D7FBCD4E1F74C73BAB4F8F86AD97FF6C14596F989");
         string project=Path.Combine(Evidence,"project");

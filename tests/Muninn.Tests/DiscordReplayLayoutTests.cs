@@ -116,7 +116,7 @@ public sealed class DiscordReplayLayoutTests
     [Fact]
     public async Task Replay_mkv_rebases_layout_transitions_to_the_retained_video_packets()
     {
-        if (Environment.GetEnvironmentVariable("QUICKCLIP_CI") == "1") Assert.True(CaptureEngine.IsAvailable);
+        if (Environment.GetEnvironmentVariable("MUNINN_CI") == "1") Assert.True(CaptureEngine.IsAvailable);
         if (!CaptureEngine.IsAvailable) return;
         CaptureEngine.Initialize();
         string ffmpeg = Assert.IsType<string>(Deps.FFmpeg);

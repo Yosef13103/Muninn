@@ -166,8 +166,8 @@ public partial class NativeWindow : Window
         Loaded += async (_, _) =>
         {
             ApplyViewport();
-            if (LiveRecorderAllowed && AppSettings.Current.ShouldShowFirstClipGuide && IsGallery)
-                await ChangeNativeWorkspaceAsync("Setup");
+            if (LiveRecorderAllowed && AppSettings.Current.ShouldStartSetupTour && IsGallery)
+                await StartSetupTourAsync();
             await InitializeLibraryAsync();
         };
         Closing+=OnClosing;
@@ -529,19 +529,47 @@ public partial class NativeWindow : Window
         return grid;
     }
 
+    private bool settingsAudioAttention;
+    private string? settingsUpdateVersion;
+
     private void ShowSettingsAudioWarning(bool warn)
     {
-        var visibility = warn ? Visibility.Visible : Visibility.Collapsed;
-        if (settingsAudioWarning == null || settingsAudioWarning.Visibility == visibility) return;
-        settingsAudioWarning.Visibility = visibility;
+        if (settingsAudioAttention == warn) return;
+        settingsAudioAttention = warn;
+        RefreshSettingsRailMark();
+    }
+
+    /// <summary>Marks Settings and its General category while an update is available; null clears both.</summary>
+    private void ShowSettingsUpdate(string? version)
+    {
+        if (settingsUpdateVersion == version) return;
+        settingsUpdateVersion = version;
+        RefreshSettingsRailMark();
+        if (OtherWorkspace.Content is NativeSettingsView view) view.ShowUpdateAttention(version);
+    }
+
+    private void RefreshSettingsRailMark()
+    {
+        if (settingsAudioWarning == null) return;
+        var attention = SettingsAttention();
+        settingsAudioWarning.Visibility = attention.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         var button = rails["Settings"];
-        button.ToolTip = warn ? "Settings — Audio needs attention" : "Settings";
+        button.ToolTip = attention.Length > 0 ? "Settings — " + attention : "Settings";
         AutomationProperties.SetItemStatus(button, SettingsRailStatus());
     }
 
-    private string SettingsRailStatus() => settingsAudioWarning?.Visibility == Visibility.Visible
-        ? (page == "Settings" ? "Current workspace, Audio needs attention" : "Audio needs attention")
-        : (page == "Settings" ? "Current workspace" : "");
+    private string SettingsAttention() => string.Join(", ", new[]
+    {
+        settingsAudioAttention ? "Audio needs attention" : null,
+        settingsUpdateVersion is { } version ? $"Update {version} available" : null,
+    }.OfType<string>());
+
+    private string SettingsRailStatus()
+    {
+        var attention = SettingsAttention();
+        var current = page == "Settings" ? "Current workspace" : "";
+        return current.Length > 0 && attention.Length > 0 ? current + ", " + attention : current + attention;
+    }
 
     private void UpdateTrashRail()
     {
@@ -564,6 +592,7 @@ public partial class NativeWindow : Window
             }
         }
         AlignRailIndicator(animate);
+        MediaTourPageChanged();
     }
     private void AlignRailIndicator(bool animate)
     {
@@ -1015,6 +1044,7 @@ public partial class NativeWindow : Window
             galleryOverlap=Btn("Find overlapping clips",async()=>await FindOverlapsAsync(null),"layers","StandardButton",28,"FindLibraryOverlaps");Append(GalleryActions,galleryOverlap,4);
             galleryFavorite=Btn("Favorites",async()=>{favoritesOnly=!favoritesOnly;offset=0;await RefreshAsync(false);},"star","SmallTextActionButton",26,"FavoritesOnly");Append(GalleryActions,galleryFavorite,4);
             gallerySort=Btn("Newest",async()=>{newest=!newest;offset=0;await RefreshAsync(false);},"sort","SmallTextActionButton",26,"Sort");Append(GalleryActions,gallerySort,4);
+            var tour=Btn(GuideText.Get("tour.media.start"),async()=>await StartMediaTourAsync(),"help","SmallTextActionButton",26,"StartMediaTour");tour.ToolTip=GuideText.Get("tour.media.name");Append(GalleryActions,tour,4);
             var seg=Surface("Sunken",8);seg.Padding=new Thickness(2);var h=H();
             foreach(var n in new[]{"S","M","L"})
             {
@@ -1687,6 +1717,13 @@ public partial class NativeWindow : Window
     {
         if(e.Handled||modalDepth>0)return;
         if(IsGallery&&e.Key==Key.Escape&&activeGalleryMenu!=null){CloseGalleryMenu(keyboardDismiss:true);e.Handled=true;return;}
+        if(MediaTourActive && e.Key==Key.Escape && fullscreen==null && videoCrop==null &&
+            Ancestor<ComboBox>(e.OriginalSource as DependencyObject)?.IsDropDownOpen!=true)
+        {
+            EndMediaTour();
+            e.Handled=true;
+            return;
+        }
         if(IsGallery&&e.Key==Key.Escape&&drawer&&width<=1100){drawer=false;ApplyViewport();galleryDrawer?.Focus();e.Handled=true;return;}
         if(IsGallery)SetGalleryKeyboardInput(true);
         if(Ancestor<Button>(e.OriginalSource as DependencyObject)?.Tag as string=="NativeHotkeyCapture")return;if(Ancestor<System.Windows.Controls.Primitives.Thumb>(e.OriginalSource as DependencyObject)!=null)return;if(IsGallery&&Keyboard.Modifiers.HasFlag(ModifierKeys.Control)&&e.Key==Key.K){Search.Focus();Search.SelectAll();e.Handled=true;return;}

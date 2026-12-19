@@ -105,10 +105,10 @@ public sealed class DiscordLayoutSettingsTests(ITestOutputHelper output)
     [Fact]
     public Task Image_validation_accepts_supported_stills_and_bounds_decode() => OnSta(() =>
     {
-        if (Environment.GetEnvironmentVariable("QUICKCLIP_CI") == "1") Assert.True(CaptureEngine.IsAvailable);
+        if (Environment.GetEnvironmentVariable("MUNINN_CI") == "1") Assert.True(CaptureEngine.IsAvailable);
         bool nativeAvailable = CaptureEngine.IsAvailable;
         if (nativeAvailable) CaptureEngine.Initialize();
-        var scratch = Directory.CreateTempSubdirectory("quickclip-discord-image-");
+        var scratch = Directory.CreateTempSubdirectory("muninn-discord-image-");
         try
         {
             var png = Path.Combine(scratch.FullName, "status.png");
@@ -160,7 +160,7 @@ public sealed class DiscordLayoutSettingsTests(ITestOutputHelper output)
     [Fact]
     public Task WebP_uses_the_available_windows_decoder_or_falls_back() => OnSta(() =>
     {
-        var scratch = Directory.CreateTempSubdirectory("quickclip-discord-webp-");
+        var scratch = Directory.CreateTempSubdirectory("muninn-discord-webp-");
         try
         {
             // A generated 12 × 8 solid-color lossless WebP.
@@ -200,7 +200,7 @@ public sealed class DiscordLayoutSettingsTests(ITestOutputHelper output)
             settings.DiscordIncludeMainWindow, settings.DiscordIncludePopouts, settings.DiscordMainWindowWidthPercent,
             settings.DiscordMaxLayoutAspectRatio, settings.DiscordPlaceholderMode, settings.DiscordPlaceholderText,
             settings.DiscordPlaceholderImagePath);
-        var scratch = Directory.CreateTempSubdirectory("quickclip-discord-view-");
+        var scratch = Directory.CreateTempSubdirectory("muninn-discord-view-");
         try
         {
             settings.RecordingEnabled = false;

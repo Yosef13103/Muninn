@@ -26,7 +26,7 @@ class ReviewedRegression(unittest.TestCase):
         self.assertEqual(result["skipInventorySha256"], review.REVIEWED_SKIP_INVENTORY_SHA)
 
     def test_same_count_different_test_or_gate_is_refused(self):
-        for field,value in (("test","ReplacementTest.NotReviewed"),("gate","QUICKCLIP_TEST_CAPTURE")):
+        for field,value in (("test","ReplacementTest.NotReviewed"),("gate","MUNINN_TEST_CAPTURE")):
             with self.subTest(field=field):
                 altered=copy.deepcopy(self.audit)
                 altered["tests"][0][field]=value

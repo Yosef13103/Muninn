@@ -5,7 +5,7 @@ namespace Muninn.Tests;
 
 public sealed class RecycleBinTests : IDisposable
 {
-    private readonly string _dir = Path.Combine(Path.GetTempPath(), "quickclip-bin-" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "muninn-bin-" + Guid.NewGuid().ToString("N")[..8]);
 
     public void Dispose()
     {
@@ -46,7 +46,7 @@ public sealed class RecycleBinTests : IDisposable
         Assert.Null(RecycleBin.ReadInfo(TempFile("$IBROKEN.mp4", [1, 2, 3])));
     }
 
-    [OptInFact("QUICKCLIP_TEST_RECYCLE_BIN")]
+    [OptInFact("MUNINN_TEST_RECYCLE_BIN")]
     public void A_project_directory_can_be_recycled_and_restored()
     {
         string file = TempFile("project/clip.txt".Replace('/', Path.DirectorySeparatorChar), []);
@@ -60,7 +60,7 @@ public sealed class RecycleBinTests : IDisposable
         Assert.True(File.Exists(file));
     }
 
-    [OptInFact("QUICKCLIP_TEST_RECYCLE_BIN")]
+    [OptInFact("MUNINN_TEST_RECYCLE_BIN")]
     public void A_recycled_file_can_be_found_and_taken_back_out()
     {
         byte[] contents = Encoding.UTF8.GetBytes("the clip before it was edited " + Guid.NewGuid());

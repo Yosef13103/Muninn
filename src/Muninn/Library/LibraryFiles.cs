@@ -13,7 +13,8 @@ internal static partial class LibraryFiles
 {
     private static readonly HashSet<string> ExcludedNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        ProjectLibrary.FolderName, Recording.SharedReplayManifest.PoolFolder, ReplayStorageJournal.Folder,
+        ProjectLibrary.FolderName, Recording.SharedReplayManifest.PoolFolder,
+        Recording.SharedReplayManifest.LegacyPoolFolder, ReplayStorageJournal.Folder,
         "Cache", "thumbs", "$Recycle.Bin", "System Volume Information"
     };
     private const FileAttributes UnavailableAttributes = FileAttributes.ReparsePoint | FileAttributes.Offline;
@@ -88,7 +89,7 @@ internal static partial class LibraryFiles
             ManagedLibraryArea.Contains(path) ||
             relative.Split(Path.DirectorySeparatorChar).Any(part => ExcludedNames.Contains(part)
             || part.Equals("QuickClip", StringComparison.OrdinalIgnoreCase)) ||
-            // Settings written by QuickClip may use forward or trailing separators.
+            // Settings written by Muninn may use forward or trailing separators.
             exclusions.Any(directory => Within(relative, directory.Replace('/', '\\').TrimEnd('\\')));
     }
 

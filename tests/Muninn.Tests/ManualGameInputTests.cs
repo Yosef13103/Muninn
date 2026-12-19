@@ -4,7 +4,7 @@ namespace Muninn.Tests;
 
 public sealed class ManualGameInputTests : IDisposable
 {
-    private readonly string _root = Directory.CreateTempSubdirectory("quickclip-game-").FullName;
+    private readonly string _root = Directory.CreateTempSubdirectory("muninn-game-").FullName;
 
     private string FileAt(string relative)
     {

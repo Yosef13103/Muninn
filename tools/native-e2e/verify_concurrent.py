@@ -66,7 +66,7 @@ def verify(run):
         # Both exports use fixture-a; output inherits this instance's source state.
         require([fav for p,t,g,ed,fav in clips if Path(p)==output]==[1 if a else 0],"Export inherited wrong instance metadata")
         require(all(not fav for p,t,g,ed,fav in clips if Path(p).stem not in (target,other) and Path(p)!=output),"Unexpected favorite in DB")
-    errors=profile/"local/quickclip-errors.log"
+    errors=profile/"local/muninn-errors.log"
     if errors.exists():require(pin.contained(errors,profile).stat().st_size==0,"App errors including shutdown")
     # Distinct physical files, not hardlinked copies; NTFS stat supplies file IDs.
     files=[db,settings,output]+[pin.contained(media/f["path"],media) for f in manifest["fixtures"]]

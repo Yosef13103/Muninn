@@ -15,7 +15,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $clipFile = Get-Item -LiteralPath $Clip
-if ($clipFile -isnot [System.IO.FileInfo] -or $clipFile.Extension -ine '.mp4') { throw 'Choose a QuickClip MP4 file.' }
+if ($clipFile -isnot [System.IO.FileInfo] -or $clipFile.Extension -ine '.mp4') { throw 'Choose a Muninn MP4 file.' }
 $ffmpegDir = Join-Path $PSScriptRoot '../deps/ffmpeg'
 $ffprobe = Join-Path $ffmpegDir 'ffprobe.exe'
 $ffmpeg = Join-Path $ffmpegDir 'ffmpeg.exe'

@@ -444,7 +444,7 @@ public sealed partial class NativeSettingsPresentationTests
         var oldContext = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         // The workspace script points this at a root-contained, per-run fixture directory.
-        string parent = Environment.GetEnvironmentVariable("QUICKCLIP_PERSONAL_DATA_DIR") is { Length: > 0 } fixture
+        string parent = Environment.GetEnvironmentVariable("MUNINN_DATA_DIR") is { Length: > 0 } fixture
             ? fixture : Path.GetTempPath();
         var folder = Directory.CreateDirectory(Path.Combine(parent, "cam-" + Guid.NewGuid().ToString("N")[..8]));
         try

@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 
 namespace Muninn.Library;
 
-internal enum MediaCategory { ImportedFinished, Legacy, QuickClipOriginal, Export }
+internal enum MediaCategory { ImportedFinished, Legacy, MuninnOriginal, Export }
 internal enum ClipAvailability { Available, Missing, Unavailable }
 internal enum CaptureDateSource { FileTime, Embedded, LegacyDetails }
 internal enum LegacyMetadataStatus { None, Imported, StatMismatch, Unreadable }

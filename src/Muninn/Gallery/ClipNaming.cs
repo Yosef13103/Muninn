@@ -100,6 +100,26 @@ internal static partial class ClipNaming
         }
     }
 
+    // Existing recovery journals and unfinished files keep their original names.
+    internal const string StagingMarker = ".muninn-tmp";
+    private const string LegacyMarker = ".quickclip-tmp";
+    internal const string StagingPrefix = StagingMarker + "-";
+    internal const string LegacyStagingPrefix = LegacyMarker + "-";
+
+    internal static bool ContainsStagingMarker(string path) =>
+        path.Contains(StagingMarker, StringComparison.OrdinalIgnoreCase) ||
+        path.Contains(LegacyMarker, StringComparison.OrdinalIgnoreCase);
+
+    internal static bool HasStagingPrefix(string name) =>
+        name.StartsWith(StagingPrefix, StringComparison.OrdinalIgnoreCase) ||
+        name.StartsWith(LegacyStagingPrefix, StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsStagingStem(string stem, StringComparison comparison = StringComparison.Ordinal)
+    {
+        string prefix = stem.StartsWith(StagingPrefix, comparison) ? StagingPrefix : LegacyStagingPrefix;
+        return stem.StartsWith(prefix, comparison) && Guid.TryParseExact(stem.AsSpan(prefix.Length), "N", out _);
+    }
+
     public static string ReserveStagingPath(string directory, string extension)
     {
         var (path, stream) = OpenStagingFile(directory, extension);
@@ -109,7 +129,7 @@ internal static partial class ClipNaming
 
     internal static (string Path, FileStream Stream) OpenStagingFile(string directory, string extension)
     {
-        string path = Path.GetFullPath(Path.Combine(directory, $".quickclip-tmp-{Guid.NewGuid():N}{extension}"));
+        string path = Path.GetFullPath(Path.Combine(directory, $"{StagingPrefix}{Guid.NewGuid():N}{extension}"));
         // Internal publication uses a pinned volume-GUID path, not a mutable drive alias.
         // Its extended root is longer than a DOS root but represents the same directory.
         // Keep the conservative 240-character DOS-equivalent budget for user paths.

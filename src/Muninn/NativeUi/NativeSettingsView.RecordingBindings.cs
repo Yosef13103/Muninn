@@ -1369,7 +1369,7 @@ internal sealed class NativeRecordingCameraPreview(Func<byte[]?, int[]?, Capture
             Image.Source = bitmap;
         }
         bitmap.WritePixels(new Int32Rect(0, 0, frame.Width, frame.Height), pixels, frame.Width * 4, 0);
-        // Match the old QuickClip PiP guide: raw camera pixels are fit/cropped
+        // Match the old Muninn PiP guide: raw camera pixels are fit/cropped
         // inside the actual graph canvas-relative overlay aspect.
         double aspect = (double)frame.CanvasWidth * options.Width / (frame.CanvasHeight * options.Height);
         if (!double.IsFinite(aspect) || aspect <= 0) { LastStatus = CameraStatus.Unavailable; Clear(); return false; }

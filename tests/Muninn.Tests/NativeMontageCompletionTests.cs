@@ -93,7 +93,7 @@ public sealed class NativeMontageCompletionTests
             Assert.Equal(saved,MediaSource.Capture(path));Assert.Equal(outputHash,Hash(path));
             Assert.Equal(sourceA,MediaSource.Capture(a));Assert.Equal(sourceB,MediaSource.Capture(b));
             Assert.Equal(hashA,Hash(a));Assert.Equal(hashB,Hash(b));
-            Assert.Empty(Directory.EnumerateFiles(root,".quickclip-tmp-*",SearchOption.AllDirectories));
+            Assert.Empty(Directory.EnumerateFiles(root,".muninn-tmp-*",SearchOption.AllDirectories));
         }
         finally
         {
@@ -153,12 +153,12 @@ public sealed class NativeMontageCompletionTests
             Assert.True(view.State==MediaJobState.Running&&view.Progress is >0 and <1,
                 $"Expected real intermediate encoder progress, got {view.State} {view.Progress}: {view.Message}");
             string destination=project?Path.Combine(root,"Montages"):root;
-            Assert.Single(Directory.EnumerateFiles(destination,".quickclip-tmp-*.mp4"));
+            Assert.Single(Directory.EnumerateFiles(destination,".muninn-tmp-*.mp4"));
             jobs.Cancel(id);
             var result=await jobs.CompletionFor(id)!.WaitAsync(TimeSpan.FromSeconds(30));
             Assert.Equal(MediaJobState.Cancelled,result.State);Assert.Null(result.Output);Assert.False(result.CanReveal);
             Assert.Equal(0,indexing);
-            Assert.Empty(Directory.EnumerateFiles(root,".quickclip-tmp-*",SearchOption.AllDirectories));
+            Assert.Empty(Directory.EnumerateFiles(root,".muninn-tmp-*",SearchOption.AllDirectories));
             Assert.Equal(2,Directory.EnumerateFiles(root,"*.mp4").Count());
             if(project)Assert.Empty(Directory.EnumerateFiles(destination));
             Assert.Equal(2,(await session.PageAsync(0,"",true,false,"all","",default)).Total);

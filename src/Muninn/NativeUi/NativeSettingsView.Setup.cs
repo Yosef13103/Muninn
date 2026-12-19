@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Media;
 using Muninn.Views;
 using Muninn.Recording;
 using Muninn.Shell;
@@ -19,60 +20,91 @@ internal sealed partial class NativeSettingsView
         !settings.CanRunBeginnerSetup && !settings.BeginnerSetupPending && !settings.ReplayOnboardingCompleted &&
         (!settings.LoadedFromFile || settings.GuidedSetupStep.HasValue);
 
-    private readonly Border setupGuideSlot = new();
-    private Border? setupReviewRow;
+    private readonly NativeTourCoach setupCoach = new();
     private Func<bool>? canShowSetupReview;
     private Func<bool>? setupGuideActive;
+    private Action? refreshSetupCoach;
+    private Border? setupReviewRow;
 
     internal void AttachSetupGuide(SetupGuide guide)
     {
-        guide.Attach(setupGuideSlot, ApplyFilter, resolveTargets:GuideTargets);
-        recordingPageChanged+=guide.RefreshTargets;
-        setupGuideActive=()=>guide.Active||guide.ShowingCompletion;
+        guide.Attach(setupCoach, ApplyFilter, resolveTargets: GuideTargets, resolveCallouts: GuideCallouts,
+            offerHere: () => selected == "general" && search.Text.Length == 0);
+        recordingPageChanged += guide.RefreshTargets;
+        refreshSetupCoach = guide.RefreshTargets;
+        setupGuideActive = () => guide.Active || guide.ShowingCompletion;
         ApplyFilter();
         Present(guide.Refresh);
-        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
-        {
-            if (IsLoaded && IsVisible && ReferenceEquals(setupGuideSlot.Child, guide.Card))
-                guide.OfferOnEntry();
-        }));
     }
 
-    private IEnumerable<FrameworkElement> GuideTargets(int step)
+    // The spotlight covers exactly the rows the step explains; nothing is shown while searching.
+    private IEnumerable<FrameworkElement> GuideTargets(int step) => GuideCallouts(step).Select(c => c.Target);
+
+    // Each marker sits on the real row it explains, found by the row's label or, after '#', an automation ID.
+    private IReadOnlyList<TourCallout> GuideCallouts(int step)
     {
-        if(search.Text.Length>0||selected!=GuideCategory(step))return [];
-        string[] names=step switch
+        if (search.Text.Length > 0 || selected != GuideCategory(step) || !SetupTour.TryGetValue(step, out var tour)) return [];
+        var groups = sections.Where(s => s.Key == selected).SelectMany(s => s.Groups)
+            .Where(g => tour.Targets.Contains(g.Label)).ToArray();
+        var rows = groups.SelectMany(g => g.Rows).ToArray();
+        var found = new List<TourCallout>();
+        for (int i = 0; i < tour.Anchors.Length; i++)
         {
-            0=>["Instant replay"],4=>["Picture","Motion and detail"],6=>["Displays"],
-            3=>["Sources"],2=>["Recording hotkeys"],7=>["Clip notifications","Feedback channels"],
-            8=>["Clips folder and exports"],_=>[],
-        };
-        return sections.Where(s=>s.Key==selected).SelectMany(s=>s.Groups)
-            .Where(g=>names.Contains(g.Label)).Select(g=>g.Root).ToArray();
+            string anchor = tour.Anchors[i];
+            FrameworkElement? target = anchor.StartsWith('#')
+                ? groups.SelectMany(g => SetupGuide.Descendants(g.Root)).OfType<FrameworkElement>()
+                    .FirstOrDefault(e => AutomationProperties.GetAutomationId(e) == anchor[1..])
+                : rows.FirstOrDefault(r => r.Search.StartsWith(anchor + " ", StringComparison.Ordinal))?.Root;
+            if (target != null)
+                found.Add(new(target, GuideText.Get($"tour.setup.{step}.{i + 1}.term"), GuideText.Get($"tour.setup.{step}.{i + 1}.text")));
+        }
+        return found;
     }
 
-    // Stable persisted IDs keep old settings readable. The native route order follows
-    // V2.2; legacy save-location (1) resumes at the beginning rather than skipping consent.
-    internal static readonly int[] NativeGuideStages = [0,4,6,3,5,9,2,7,8];
+    /// <summary>What each stage spotlights and explains. Settings stages name the groups holding the anchor rows;
+    /// Games stages name automation IDs (a trailing ':' matches the first ID with that prefix).
+    /// Every numbered anchor is inside the spotlight.</summary>
+    internal sealed record SetupTourStage(bool Games, string[] Targets, string[] Anchors);
+    internal static readonly IReadOnlyDictionary<int, SetupTourStage> SetupTour = new Dictionary<int, SetupTourStage>
+    {
+        [6] = new(false, ["Displays"], ["Allowed displays"]),
+        [5] = new(true, ["GameDiscoveryBar", "GameTable"], ["GameDiscoveryBar", "GameRow:", "ScanGames"]),
+        [9] = new(true, ["DiscordAppCard"], ["DiscordAppCard", "GameDiscordSettings"]),
+        [0] = new(false, ["Instant replay"], ["Instant replay", "Clip length"]),
+        [10] = new(false, ["Saved clips"], ["Overlapping saves"]),
+        [11] = new(false, ["Picture"], ["Picture size"]),
+        [4] = new(false, ["Motion and detail"], ["Frame rate", "Recording quality"]),
+        [3] = new(false, ["Sources"], ["#AudioRouteCard"]),
+        [2] = new(false, ["Recording hotkeys"], ["Save clip", "Toggle recording"]),
+        [8] = new(false, ["Clips folder and exports"], ["Clips", "Exports"]),
+    };
+
+    // Stable persisted IDs keep old settings readable; retired stage 7 resumes from the start.
+    // The tour covers what may be recorded, how it records, then how a clip is saved and where it goes.
+    internal static readonly int[] NativeGuideStages = [Recorder.FirstSetupStep, 5, 9, 0, 10, 11, 4, 3, 2, 8];
     internal static int GuideIndex(int stage) => Math.Max(0,Array.IndexOf(NativeGuideStages,stage));
     internal static string GuideCategory(int stage) => stage switch
     {
-        4 => "quality", 6 => "capture", 3 => "audio", 5 or 9 => "games",
+        4 or 11 => "quality", 6 => "capture", 3 => "audio", 5 or 9 => "games",
         2 => "hotkeys", 7 => "notifications", 8 => "storage", _ => "recording",
     };
-    internal static (string Title,string Hint) GuideWords(int stage) => stage switch
+    internal static (string Title,string Hint) GuideWords(int stage) =>
+        NativeGuideStages.Contains(stage) ? (GuideText.Get($"tour.setup.{stage}.title"), GuideText.Get($"tour.setup.{stage}.why"))
+            : GuideWords(NativeGuideStages[0]);
+
+    /// <summary>The stored choice a stage reviews, or null when there is no single value to show.</summary>
+    internal static string? GuideState(AppSettings settings, int stage) => stage switch
     {
-        0 => ("Instant replay and clip length","Choose how far back Save clip reaches."),
-        4 => ("Video quality","Choose the recording picture, detail and frame rate."),
-        6 => ("Allowed displays","Only allow displays you want recorded. Display capture can include private messages."),
-        3 => ("Audio sources","Choose the audio sources you want included in new clips."),
-        5 => ("Games to record","Review detected games and choose which may record."),
-        9 => ("Discord clips","Review which Discord windows can be recorded."),
-        2 => ("Save shortcut","Choose a shortcut for saving clips."),
-        7 => ("Notifications","Choose the feedback you want when saving clips."),
-        8 => ("Save location","Choose where clips go and review your choices before finishing."),
-        _ => ("Instant replay and clip length","Choose how far back Save clip reaches."),
+        0 => GuideText.Format("tour.setup.state.replay", RecordingPresets.DurationLabel(settings.BufferSeconds)),
+        10 => GuideText.Format("tour.setup.state.overlap",
+            settings.OverlapMode.ToString() == "CombineAfterRecording" ? "After session" : Humanize(settings.OverlapMode.ToString())),
+        11 => GuideText.Format("tour.setup.state.picture", PictureLabel(settings)),
+        4 => GuideText.Format("tour.setup.state.quality", settings.RecordFps, RecordingPresets.Label(settings.RecordQuality)),
+        2 => RecordingHotkeys.Read(settings, RecordingCommand.SaveClip) is { IsEmpty: false } key
+            ? GuideText.Format("tour.setup.state.shortcut", key) : GuideText.Get("tour.setup.state.noshortcut"),
+        _ => null,
     };
+
     internal void SelectSetupStep(int step)
     {
         var category = GuideCategory(step);
@@ -84,33 +116,40 @@ internal sealed partial class NativeSettingsView
     internal sealed class SetupGuide(AppSettings settings, Func<bool> admitted, Func<int, bool> saveStep,
         Func<Task<bool>> beginReview, Func<Task<string?>> complete, Action<int> navigate)
     {
-        private Border? slot;
+        private NativeTourCoach? coach;
         private Action? updateWorkspace;
-        private bool offeredOnEntry, busy, wired, gamesOnly;
+        private bool offeredOnEntry, busy, wired, gamesOnly, summary;
         private Func<int,IEnumerable<FrameworkElement>>? resolveTargets;
-        private readonly NativeSetupRipple ripple=new();
-        internal int HighlightedTargets=>ripple.TargetCount;
+        private Func<int,IReadOnlyList<TourCallout>>? resolveCallouts;
+        private Func<bool>? offerHere;
+        private int spotlighted;
+        internal int HighlightedTargets => coach is { Visibility: Visibility.Visible, IsPill: false } ? spotlighted : 0;
         internal bool Active { get; private set; }
         internal bool ShowingCompletion { get; private set; }
+        /// <summary>The choices before finishing, shown after the last step and before consent.</summary>
+        internal bool ShowingSummary => Active && summary;
         internal SetupGuideCard Card { get; } = new();
-        private int Step => NativeGuideStages[GuideIndex(settings.GuidedSetupStep ?? 0)];
+        internal NativeTourCoach? Coach => coach;
+        private int Step => NativeGuideStages[GuideIndex(settings.GuidedSetupStep ?? NativeGuideStages[0])];
         internal bool OnGamesStep => Active && Step is 5 or 9;
         internal bool OnDiscordStep => Active && Step == 9;
 
-        internal void Attach(Border? host, Action? update = null, bool gamesOnly = false,Func<int,IEnumerable<FrameworkElement>>? resolveTargets=null)
+        internal void Attach(NativeTourCoach? host, Action? update = null, bool gamesOnly = false,
+            Func<int,IEnumerable<FrameworkElement>>? resolveTargets = null, Func<int,IReadOnlyList<TourCallout>>? resolveCallouts = null,
+            Func<bool>? offerHere = null)
         {
-            ripple.Clear();
-            if (slot != null)
+            if (coach != null && !ReferenceEquals(coach, host))
             {
-                slot.Loaded-=SlotLoaded;slot.Unloaded-=SlotUnloaded;
-                slot.IsVisibleChanged-=SlotChanged;slot.IsEnabledChanged-=SlotChanged;
-                slot.Child = null;
+                coach.Loaded -= CoachLoaded; coach.IsEnabledChanged -= CoachChanged; coach.PauseRequested -= PauseFromKeyboard;
+                coach.Hide();
             }
-            slot = host;
+            coach = host;
             if (host == null) ShowingCompletion = false;
             updateWorkspace = update;
             this.gamesOnly = gamesOnly;
-            this.resolveTargets=resolveTargets;
+            this.resolveTargets = resolveTargets;
+            this.resolveCallouts = resolveCallouts;
+            this.offerHere = offerHere;
             if (host == null) return;
             if (!wired)
             {
@@ -125,21 +164,37 @@ internal sealed partial class NativeSettingsView
                     }
                     Move(Step);
                 };
-                Card.Back.Click += (_, _) => { int index=GuideIndex(Step); if(index>0)Move(NativeGuideStages[index-1]); };
-                Card.Pause.Click += (_, _) =>
+                Card.Back.Click += (_, _) =>
                 {
-                    if (!CanAct()) return;
-                    Active = false;
-                    Card.SetStatus("Progress saved. Recording preference unchanged.");
-                    Changed();
+                    if (ShowingSummary && CanAct()) { summary = false; Changed(); return; }
+                    int index = GuideIndex(Step);
+                    if (index > 0) Move(NativeGuideStages[index - 1]);
                 };
+                Card.Pause.Click += (_, _) => Pause();
                 Card.Next.Click += async (_, _) => await ContinueAsync();
+                Card.JumpRequested += stage => { if (Active) Move(stage); };
                 wired = true;
             }
-            host.Child = Card;
-            host.Loaded+=SlotLoaded;host.Unloaded+=SlotUnloaded;
-            host.IsVisibleChanged+=SlotChanged;host.IsEnabledChanged+=SlotChanged;
+            host.Host(Card, Card.Legend);
+            host.Loaded += CoachLoaded; host.IsEnabledChanged += CoachChanged; host.PauseRequested += PauseFromKeyboard;
             Changed();
+        }
+
+        private void Pause()
+        {
+            if (!CanAct()) return;
+            Active = false;
+            summary = false;
+            Card.SetStatus("Progress saved. Recording preference unchanged.");
+            Changed();
+        }
+
+        private void PauseFromKeyboard() { if (Active) Pause(); }
+
+        /// <summary>Starts or resumes the tour where it was left.</summary>
+        internal void Begin()
+        {
+            if (!Active && !ShowingCompletion) Move(Step);
         }
 
         internal void OfferOnEntry()
@@ -151,38 +206,76 @@ internal sealed partial class NativeSettingsView
 
         internal void Refresh()
         {
-            Card.Show(settings, Step, Active, busy, ShowingCompletion);
-            if (gamesOnly && !OnGamesStep) Card.Visibility = Visibility.Collapsed;
+            Card.Show(settings, Step, Active, busy, ShowingCompletion, ShowingSummary);
             RefreshTargets();
         }
 
-        private void SlotLoaded(object sender,RoutedEventArgs e)=>RefreshTargets();
-        private void SlotUnloaded(object sender,RoutedEventArgs e)=>ripple.Clear();
-        private void SlotChanged(object sender,DependencyPropertyChangedEventArgs e)=>RefreshTargets();
+        private void CoachLoaded(object sender,RoutedEventArgs e)=>RefreshTargets();
+        private void CoachChanged(object sender,DependencyPropertyChangedEventArgs e)=>RefreshTargets();
 
         internal void RefreshTargets()
         {
-            if(!Active||busy||slot is not {IsEnabled:true,Visibility:Visibility.Visible}||!admitted())
-            {ripple.Clear();return;}
-            if(gamesOnly)
+            if (coach == null) return;
+            spotlighted = 0;
+            if (Card.Visibility != Visibility.Visible || !coach.IsEnabled || !admitted()) { coach.Hide(); return; }
+            if (ShowingCompletion || ShowingSummary) { if (gamesOnly) coach.Hide(); else coach.Show([], []); return; }
+            if (!Active)
             {
-                if(!OnGamesStep){ripple.Clear();return;}
-                DependencyObject? root=slot;
-                while(root!=null&&root is not NativeGamesView)root=LogicalTreeHelper.GetParent(root);
-                string id=OnDiscordStep?"DiscordAppCard":"GameTable";
-                ripple.SetTargets(root==null?[]:Descendants(root).OfType<FrameworkElement>()
-                    .Where(e=>AutomationProperties.GetAutomationId(e)==id));
+                // A paused tour waits on every page; an unstarted one is offered where it was before.
+                if (!gamesOnly && (settings.GuidedSetupStep.HasValue || offerHere?.Invoke() == true)) coach.ShowPill();
+                else coach.Hide();
+                return;
             }
-            else ripple.SetTargets(resolveTargets?.Invoke(Step)??[]);
+            if (busy) return;
+            IReadOnlyList<FrameworkElement> targets;
+            IReadOnlyList<TourCallout> callouts;
+            if (gamesOnly)
+            {
+                if (!OnGamesStep || !SetupTour.TryGetValue(Step, out var tour)) { coach.Hide(); return; }
+                DependencyObject? root = coach;
+                while (root != null && root is not NativeGamesView) root = LogicalTreeHelper.GetParent(root) ?? VisualTreeHelper.GetParent(root);
+                var named = root == null ? [] : Descendants(root).OfType<FrameworkElement>().ToArray();
+                FrameworkElement? ById(string id) => named.FirstOrDefault(e => AutomationProperties.GetAutomationId(e) is { } found &&
+                    (id.EndsWith(':') ? found.StartsWith(id, StringComparison.Ordinal) : found == id) && Shown(e, root!));
+                targets = tour.Targets.Select(ById).OfType<FrameworkElement>().ToArray();
+                var list = new List<TourCallout>();
+                for (int i = 0; i < tour.Anchors.Length; i++)
+                    if (ById(tour.Anchors[i]) is { } anchor)
+                        list.Add(new(anchor, GuideText.Get($"tour.setup.{Step}.{i + 1}.term"), GuideText.Get($"tour.setup.{Step}.{i + 1}.text")));
+                callouts = list;
+            }
+            else
+            {
+                targets = (resolveTargets?.Invoke(Step) ?? []).ToArray();
+                callouts = resolveCallouts?.Invoke(Step) ?? [];
+            }
+            spotlighted = targets.Count;
+            coach.Show(targets, callouts);
         }
 
-        private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+        // Visibility up to the view, so a target counts before the window first renders.
+        private static bool Shown(FrameworkElement element, DependencyObject root)
+        {
+            for (DependencyObject? node = element; node != null && node != root;
+                 node = LogicalTreeHelper.GetParent(node) ?? (node is Visual ? VisualTreeHelper.GetParent(node) : null))
+                if (node is UIElement { Visibility: not Visibility.Visible }) return false;
+            return true;
+        }
+
+        internal static IEnumerable<DependencyObject> Descendants(DependencyObject root)
         {
             yield return root;
-            foreach(var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
-                foreach(var nested in Descendants(child))yield return nested;
+            int count = root is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetChildrenCount(root) : 0;
+            if (count > 0)
+            {
+                for (int i = 0; i < count; i++)
+                    foreach (var nested in Descendants(VisualTreeHelper.GetChild(root, i))) yield return nested;
+                yield break;
+            }
+            foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+                foreach (var nested in Descendants(child)) yield return nested;
         }
-        private bool CanAct() => slot is { IsEnabled: true } && admitted() && !busy;
+        private bool CanAct() => coach is { IsEnabled: true } && admitted() && !busy;
         private void Changed()
         {
             Refresh();
@@ -198,6 +291,7 @@ internal sealed partial class NativeSettingsView
                 return;
             }
             Active = true;
+            summary = false;
             Card.SetStatus("");
             Changed();
             navigate(step);
@@ -206,7 +300,7 @@ internal sealed partial class NativeSettingsView
         internal async Task<bool> ReviewAsync()
         {
             if (!CanAct() || !settings.ReplayOnboardingCompleted || Active || ShowingCompletion) return false;
-            var initiatingSlot = slot;
+            var initiatingCoach = coach;
             busy = true;
             bool accepted;
             try { accepted = await beginReview(); }
@@ -216,7 +310,7 @@ internal sealed partial class NativeSettingsView
                 accepted = false;
             }
             finally { busy = false; }
-            if (!accepted || !CanAct() || slot != initiatingSlot) return false;
+            if (!accepted || !CanAct() || coach != initiatingCoach) return false;
             Active = true;
             Card.SetStatus("");
             Changed();
@@ -233,9 +327,16 @@ internal sealed partial class NativeSettingsView
                 Move(NativeGuideStages[index+1]);
                 return;
             }
+            if (!summary)
+            {
+                summary = true;
+                Card.SetStatus("");
+                Changed();
+                return;
+            }
             busy = true;
             bool firstCompletion = !settings.ReplayOnboardingCompleted;
-            var initiatingSlot = slot;
+            var initiatingCoach = coach;
             Card.SetStatus(settings.ReplayOnboardingCompleted ? "Finishing setup review..." :
                 "Checking recording destination, displays and encoder...");
             Changed();
@@ -245,8 +346,9 @@ internal sealed partial class NativeSettingsView
                 if (error == null)
                 {
                     Active = false;
+                    summary = false;
                     ShowingCompletion = firstCompletion && settings.ReplayOnboardingCompleted &&
-                        slot != null && ReferenceEquals(slot, initiatingSlot);
+                        coach != null && ReferenceEquals(coach, initiatingCoach);
                 }
                 Card.SetStatus(error??"",error:error!=null);
             }
@@ -263,61 +365,88 @@ internal sealed partial class NativeSettingsView
         }
     }
 
-    /// <summary>Presentation of the nine persisted guide stages. It renders a step it is given
-    /// and exposes the actions; progress, validation and consent stay with the caller.</summary>
-    internal sealed class SetupGuideCard : Border
+    /// <summary>The tour card for the persisted setup stages. It renders the step it is given and exposes
+    /// the actions; progress, validation and consent stay with the caller. The coach places it and fills
+    /// <see cref="Legend"/> with the step's numbered markers.</summary>
+    internal sealed class SetupGuideCard : StackPanel
     {
-        private readonly UniformGrid progress = new() { Rows = 1, Columns = NativeGuideStages.Length, Margin = new Thickness(0, 0, -4, 12) };
-        private readonly TextBlock position = Text("", "Fg3", 12, FontWeights.Normal);
-        private readonly TextBlock title = Text("", "Fg1", 18, FontWeights.SemiBold);
+        private readonly UniformGrid progress = new() { Rows = 1, Columns = NativeGuideStages.Length, Margin = new Thickness(0, 10, -4, 14) };
+        private readonly TextBlock position = Text("", "Fg3", 12, FontWeights.SemiBold);
+        private readonly TextBlock title = Text("", "Fg1", 20, FontWeights.SemiBold);
         private readonly TextBlock hint = Note("");
-        private readonly TextBlock where = Text("", "Fg3", 12, FontWeights.Normal);
+        private readonly StackPanel steps = new() { Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed };
+        private readonly TextBlock stateText = Text("", "Fg2", 12, FontWeights.Normal);
+        private readonly Border state = new() { CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 12, 0, 0) };
         private readonly NativeSettingsColumnsPanel review = new()
         {
-            MinColumnWidth = 180, MaxColumns = 3, ColumnGap = 8, RowGap = 8, Margin = new Thickness(0, 12, 0, 0),
+            MinColumnWidth = 160, MaxColumns = 2, ColumnGap = 8, RowGap = 8, Margin = new Thickness(0, 12, 0, 0),
         };
         private readonly List<TextBlock> reviewValues = new();
-        private readonly DockPanel footer = new() { LastChildFill = false, Margin = new Thickness(0, 12, 0, 0) };
+        private readonly DockPanel top = new();
+        private readonly DockPanel footer = new() { LastChildFill = false, Margin = new Thickness(0, 14, 0, 0) };
+        private readonly List<(Button Button, int Stage)> stepButtons = new();
 
         internal Button Start { get; } = GuideButton("Guided setup", "StartNativeGuidedSetup", "PrimaryButton");
         internal Button Back { get; } = GuideButton("Back", "NativeSetupBack", "StandardButton");
         internal Button Next { get; } = GuideButton("Continue", "NativeSetupNext", "PrimaryButton");
         internal Button Pause { get; } = GuideButton("Pause setup", "NativeSetupPause", "GhostButton");
+        internal Button StepsToggle { get; } = GuideButton(GuideText.Get("tour.steps"), "NativeSetupSteps", "GhostButton");
+        internal StackPanel Legend { get; } = new() { Margin = new Thickness(0, 12, 0, 0) };
         internal TextBlock Status { get; } = Note("");
+        internal event Action<int>? JumpRequested;
 
         internal void SetStatus(string message,bool error=false)
         {
             Status.Text=message;
             Status.SetResourceReference(TextBlock.ForegroundProperty,error?"Err":"Fg3");
+            Status.Visibility=message.Length>0?Visibility.Visible:Visibility.Collapsed;
             AutomationProperties.SetItemStatus(Status,error?"Error":"");
         }
 
         internal SetupGuideCard()
         {
-            Padding = new Thickness(16, 14, 16, 14);
-            Margin = new Thickness(0, 14, 0, 6);
-            CornerRadius = new CornerRadius(12);
-            BorderThickness = new Thickness(1);
-            SetResourceReference(BackgroundProperty, "Raised");
-            SetResourceReference(BorderBrushProperty, "Line");
             AutomationProperties.SetAutomationId(this, "NativeGuidedSetup");
+            AutomationProperties.SetName(this, GuideText.Get("tour.setup.name"));
             AutomationProperties.SetAutomationId(progress, "NativeSetupProgress");
             AutomationProperties.SetAutomationId(position, "NativeSetupPosition");
             AutomationProperties.SetAutomationId(title, "NativeSetupTitle");
             AutomationProperties.SetAutomationId(review, "NativeSetupReview");
             AutomationProperties.SetAutomationId(Status, "NativeSetupStatus");
+            AutomationProperties.SetAutomationId(Legend, "NativeSetupLegend");
+            AutomationProperties.SetAutomationId(steps, "NativeSetupStepList");
+            AutomationProperties.SetAutomationId(stateText, "NativeSetupState");
             AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level2);
             AutomationProperties.SetLiveSetting(position, AutomationLiveSetting.Polite);
             AutomationProperties.SetLiveSetting(Status, AutomationLiveSetting.Polite);
             title.SetResourceReference(TextBlock.FontFamilyProperty, "DisplayFont");
+            title.TextWrapping = TextWrapping.Wrap;
+            hint.Margin = new Thickness(0, 4, 0, 0);
+            Status.Margin = new Thickness(0, 10, 0, 0);
+            Status.Visibility = Visibility.Collapsed;
             for (int i = 0; i < NativeGuideStages.Length; i++)
                 progress.Children.Add(new Border { Height = 4, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, 4, 0) });
 
-            var top = new DockPanel();
             DockPanel.SetDock(Pause, Dock.Right);
+            DockPanel.SetDock(StepsToggle, Dock.Right);
             top.Children.Add(Pause);
+            top.Children.Add(StepsToggle);
             position.VerticalAlignment = VerticalAlignment.Center;
             top.Children.Add(position);
+            StepsToggle.Click += (_, _) =>
+            {
+                bool open = steps.Visibility != Visibility.Visible;
+                steps.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+                AutomationProperties.SetItemStatus(StepsToggle, open ? "Expanded" : "Collapsed");
+            };
+            for (int i = 0; i < NativeGuideStages.Length; i++)
+            {
+                int stage = NativeGuideStages[i];
+                var item = GuideButton(GuideWords(stage).Title, "NativeSetupStep:" + stage, "GhostButton");
+                item.HorizontalContentAlignment = HorizontalAlignment.Left;
+                item.Click += (_, _) => { steps.Visibility = Visibility.Collapsed; JumpRequested?.Invoke(stage); };
+                stepButtons.Add((item, stage));
+                steps.Children.Add(item);
+            }
 
             var heading = new DockPanel();
             DockPanel.SetDock(Start, Dock.Right);
@@ -327,9 +456,17 @@ internal sealed partial class NativeSettingsView
             var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             words.Children.Add(title);
             words.Children.Add(hint);
-            where.Margin = new Thickness(0, 4, 0, 0);
-            words.Children.Add(where);
             heading.Children.Add(words);
+
+            var dot = new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "Ok");
+            var stateRow = new DockPanel();
+            DockPanel.SetDock(dot, Dock.Left);
+            stateRow.Children.Add(dot);
+            stateText.TextWrapping = TextWrapping.Wrap;
+            stateRow.Children.Add(stateText);
+            state.Child = stateRow;
+            state.SetResourceReference(Border.BackgroundProperty, "Sunken");
 
             DockPanel.SetDock(Back, Dock.Left);
             DockPanel.SetDock(Next, Dock.Right);
@@ -338,9 +475,7 @@ internal sealed partial class NativeSettingsView
             footer.Children.Add(Back);
             footer.Children.Add(Next);
 
-            var layout = new StackPanel();
-            foreach (var part in new UIElement[] { progress, top, heading, review, Status, footer }) layout.Children.Add(part);
-            Child = layout;
+            foreach (var part in new UIElement[] { top, progress, heading, Legend, steps, review, state, Status, footer }) Children.Add(part);
         }
 
         private static Button GuideButton(string label, string id, string style)
@@ -348,47 +483,57 @@ internal sealed partial class NativeSettingsView
             var button = new Button { Content = label };
             button.SetResourceReference(StyleProperty, style);
             AutomationProperties.SetAutomationId(button, id);
+            AutomationProperties.SetName(button, label);
             return button;
         }
 
-        internal void Show(AppSettings settings, int step, bool active, bool busy, bool completedNow = false)
+        internal void Show(AppSettings settings, int step, bool active, bool busy, bool completedNow = false, bool summary = false)
         {
+            summary &= active;
             int count = NativeGuideStages.Length, last = count - 1;
             int index=GuideIndex(step);
-            Visibility = settings.BeginnerSetupPending || settings.ReplayOnboardingCompleted && !active &&
+            Visibility = settings.ReplayOnboardingCompleted && !active &&
                 !completedNow && !settings.GuidedSetupStep.HasValue ? Visibility.Collapsed : Visibility.Visible;
             var shown = active ? Visibility.Visible : Visibility.Collapsed;
-            progress.Visibility = position.Visibility = footer.Visibility = shown;
-            Back.Visibility = Next.Visibility = Pause.Visibility = shown;
+            top.Visibility = progress.Visibility = footer.Visibility = shown;
+            Back.Visibility = Next.Visibility = Pause.Visibility = StepsToggle.Visibility = shown;
+            if (!active) steps.Visibility = Visibility.Collapsed;
             Start.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
             Start.IsEnabled = !busy;
             for (int i = 0; i < count; i++)
-                ((Border)progress.Children[i]).SetResourceReference(BackgroundProperty, i <= index ? "AccentFg" : "Press");
-            AutomationProperties.SetName(progress, $"Step {index + 1} of {count}");
-            position.Text = $"Step {index + 1} of {count}";
-            title.Text = completedNow ? "You're ready to make memories." : active ? GuideWords(step).Title : "Recording setup";
-            hint.Text = completedNow ? "Never lose a memory. Muninn is the name of Odin's raven, traditionally interpreted as memory." :
-                active ? GuideWords(step).Hint :
-                settings.ReplayOnboardingCompleted ? "Resume reviewing your preferences. Recording remains unchanged." :
-                "Optional: review recording sources, permissions and feedback at your own pace.";
-            where.Text = completedNow ? (RecordingHotkeys.Read(settings, RecordingCommand.SaveClip) is { IsEmpty: false } shortcut
-                ? $"Save a moment with {shortcut}. Recording permissions still apply."
-                : "Set a Save clip shortcut in Hotkeys. Recording permissions still apply.") : active ? step switch
+                ((Border)progress.Children[i]).SetResourceReference(Border.BackgroundProperty, i <= index ? "AccentFg" : "Press");
+            foreach (var (button, stage) in stepButtons)
             {
-                8 => "Set this below in Storage & library.", 2 => "Set this below in Hotkeys.", 3 => "Set this below in Audio.",
-                4 => "Set this below in Video quality.", 6 => "Set this below in Capture & displays.",
-                7 => "Set this below in Notifications.", 9 => "Open Discord settings below to review the companion.", _ => "",
-            } : "";
-            where.Visibility = where.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                int at = GuideIndex(stage);
+                button.Content = (at < index ? "✓  " : at == index ? "›  " : $"{at + 1}  ") + GuideWords(stage).Title;
+                button.FontWeight = at == index ? FontWeights.SemiBold : FontWeights.Normal;
+                button.IsEnabled = !busy;
+            }
+            string stepText = GuideText.Format("tour.position", index + 1, count);
+            AutomationProperties.SetName(progress, stepText);
+            position.Text = summary ? GuideText.Get("tour.setup.summary.position") : stepText;
+            title.Text = completedNow ? GuideText.Get("tour.setup.complete.title") :
+                summary ? GuideText.Get(settings.ReplayOnboardingCompleted ? "tour.setup.summary.reviewtitle" : "tour.setup.summary.title") :
+                active ? GuideWords(step).Title : "Recording setup";
+            title.FontSize = active || completedNow ? 20 : 15;
+            hint.Text = completedNow ? GuideText.Get("tour.setup.complete.hint") :
+                summary ? GuideText.Get("tour.setup.summary.why") :
+                active ? GuideWords(step).Hint :
+                settings.GuidedSetupStep.HasValue ? GuideText.Format("tour.setup.paused", index + 1, count) :
+                "Optional: review recording sources, permissions and feedback at your own pace.";
+            string? stored = active && !summary ? GuideState(settings, step) : null;
+            stateText.Text = stored ?? "";
+            state.Visibility = stored != null ? Visibility.Visible : Visibility.Collapsed;
+            if (!active || summary) Legend.Visibility = Visibility.Collapsed;
             Start.Content = completedNow ? "Done" : settings.GuidedSetupStep.HasValue ? "Resume setup" : "Guided setup";
             AutomationProperties.SetName(Start, (string)Start.Content);
-            Back.IsEnabled = !busy && index > 0;
+            Back.IsEnabled = !busy && (index > 0 || summary);
             Next.IsEnabled = Pause.IsEnabled = !busy;
-            Next.Content = index == last
-                ? settings.ReplayOnboardingCompleted ? "Finish review" : "Enable recording and finish"
-                : "Next";
+            Next.Content = summary ? settings.ReplayOnboardingCompleted ? "Finish review" : "Enable recording and finish"
+                : index == last ? GuideText.Get("tour.setup.summary.next")
+                : GuideText.Format("tour.next", GuideWords(NativeGuideStages[index + 1]).Title);
             AutomationProperties.SetName(Next, (string)Next.Content);
-            review.Visibility = active && index == last ? Visibility.Visible : Visibility.Collapsed;
+            review.Visibility = summary ? Visibility.Visible : Visibility.Collapsed;
             if (review.Visibility != Visibility.Visible) return;
             var values = Review(settings);
             // Keep the review controls stable when a preference changes or validation starts.
@@ -403,11 +548,13 @@ internal sealed partial class NativeSettingsView
                 var words = new StackPanel();
                 words.Children.Add(Text(label, "Fg2", 12, FontWeights.Normal));
                 var valueText = Text(value, "Fg1", null, FontWeights.SemiBold);
+                valueText.TextTrimming = TextTrimming.CharacterEllipsis;
+                valueText.ToolTip = value;
                 reviewValues.Add(valueText);
                 words.Children.Add(valueText);
                 var tile = new Border { Child = words, Padding = new Thickness(12, 8, 12, 8), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1) };
-                tile.SetResourceReference(BackgroundProperty, "Panel");
-                tile.SetResourceReference(BorderBrushProperty, "Line2");
+                tile.SetResourceReference(Border.BackgroundProperty, "Panel");
+                tile.SetResourceReference(Border.BorderBrushProperty, "Line2");
                 review.Children.Add(tile);
             }
         }
@@ -421,6 +568,13 @@ internal sealed partial class NativeSettingsView
             ("Picture", PictureLabel(settings)),
             ("Frame rate", settings.RecordFps + " fps"),
             ("Detail", RecordingPresets.Label(settings.RecordQuality)),
+            (GuideText.Get("tour.setup.audio.label"), EndpointAudio.Plan(settings) switch
+            {
+                { Count: 0 } => GuideText.Get("tour.setup.audio.none"),
+                { } tracks => GuideText.Format("tour.setup.audio.tracks", tracks.Count),
+                _ => GuideText.Get(settings.RecordMic && settings.MicDeviceIds.Count > 0
+                    ? "tour.setup.audio.desktopmic" : "tour.setup.audio.desktop")
+            }),
         ];
     }
 

@@ -128,7 +128,7 @@ internal sealed partial class LibraryIndex
                             WHERE r.category=$original AND ({EffectiveAvailability})=0
                             AND NOT EXISTS(SELECT 1 FROM clips e JOIN roots er ON er.id=e.root_id
                                 WHERE e.original_id=c.id AND er.category=$export AND e.availability=0 AND er.availability=0));
-                    """, ("$original", (int)MediaCategory.QuickClipOriginal), ("$export", (int)MediaCategory.Export)))
+                    """, ("$original", (int)MediaCategory.MuninnOriginal), ("$export", (int)MediaCategory.Export)))
                 using (var reader = command.ExecuteReader())
                 {
                     reader.Read();

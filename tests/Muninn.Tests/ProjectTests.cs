@@ -139,7 +139,7 @@ public sealed class MontageExportTests(MediaFixture media)
 [Collection("media")]
 public sealed class ProjectLibraryTests(MediaFixture media) : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "quickclip-projects-" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "muninn-projects-" + Guid.NewGuid().ToString("N")[..8]);
 
     public void Dispose()
     {

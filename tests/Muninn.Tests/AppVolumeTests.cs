@@ -22,7 +22,7 @@ public sealed class AppVolumeTests(MediaFixture media)
             AppVolume.SetLevel(0.35f);
             mixer.Volume.GetMasterVolume(out float level);
             Assert.Equal(0.35f, level, 0.001f);
-            Assert.False(reported.Wait(500), "QuickClip's own change was reported as a mixer change.");
+            Assert.False(reported.Wait(500), "Muninn's own change was reported as a mixer change.");
 
             // Another client of the same session, like the Windows mixer.
             var other = Guid.NewGuid();
@@ -92,7 +92,7 @@ public sealed class AppVolumeTests(MediaFixture media)
     }
 
     [Fact]
-    public async Task Preview_audio_is_listed_as_QuickClip_in_the_mixer()
+    public async Task Preview_audio_is_listed_as_Muninn_in_the_mixer()
     {
         if (AppVolume.OpenSession() is not { } session) return;
         var loaded = new TaskCompletionSource();

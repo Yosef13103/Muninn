@@ -103,7 +103,7 @@ threads. startup_window measures launch to UIA window, not first painted
 frame or loaded Gallery. No forced GC or working-set trim. No claim of
 matched workload, GPU/VRAM, frame pacing, retained memory or release
 performance from these samples. Use repeated, controlled workloads and
-matching QuickClip/WebView candidates for actual comparison.
+matching Muninn/WebView candidates for actual comparison.
 
 ## Recording-content oracle (not a hardware runner)
 
@@ -117,7 +117,7 @@ migration, visible video, motion, physical and matched performance all remain
 separate qualification work.
 
 ## Targeted requirement and controlled performance probes
-Full semantic suite includes preset geometry, favorite identity/selection/filter continuity, store filter independence, and gain controls. Focused cases run via --suite focused --case <id>. All owned runs now independently verify fixture hashes, settings, database, scenario completion and exact package identity; requirement evidence is attached as subchecks only. No automatic owner checkbox changes. The performance.native-controlled case is separate: 136 indexed clips, fixed viewport, repeated navigation, editor open/scrub/playback, timed idle and shutdown; use --trace-resources. performance_report.py requires matching runner/source hashes and fixtures. UIA latency is not frame pacing. Native comparisons are not QuickClip/WebView comparisons. audit_skips.py ties observed skips to immutable Git source; never enables capture or other gated tests.
+Full semantic suite includes preset geometry, favorite identity/selection/filter continuity, store filter independence, and gain controls. Focused cases run via --suite focused --case <id>. All owned runs now independently verify fixture hashes, settings, database, scenario completion and exact package identity; requirement evidence is attached as subchecks only. No automatic owner checkbox changes. The performance.native-controlled case is separate: 136 indexed clips, fixed viewport, repeated navigation, editor open/scrub/playback, timed idle and shutdown; use --trace-resources. performance_report.py requires matching runner/source hashes and fixtures. UIA latency is not frame pacing. Native comparisons are not Muninn/WebView comparisons. audit_skips.py ties observed skips to immutable Git source; never enables capture or other gated tests.
 
 ## Concurrent branch-local semantic runs
 
@@ -144,7 +144,7 @@ The short native-preview-admission.lock serializes only admission and
 registration. Live peer records are accepted only with a retained record
 handle, exact PID/start time, verified direct runner parent and runner
 binary identity, exact contained package/source pin, and distinct profile,
-media, database, pipe and evidence. Unregistered Muninn/QuickClip processes
+media, database, pipe and evidence. Unregistered Muninn and legacy recorder processes
 (including owner apps), stale records, unknown identities and collisions are
 rejected. Never delete a lock or treat a JSON record as proof of ownership.
 UIA is HWND/PID-scoped, never foreground/global mouse/keyboard; startup and

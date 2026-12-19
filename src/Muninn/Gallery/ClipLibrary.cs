@@ -157,7 +157,7 @@ internal static class ClipLibrary
     public static bool IsClipFile(string path) =>
         (Extensions.Contains(System.IO.Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) ||
          AppProfile.IsPersonal && Recording.SharedReplayManifest.IsManifest(path)) &&
-        !path.Contains(".quickclip-tmp", StringComparison.OrdinalIgnoreCase) &&
+        !ClipNaming.ContainsStagingMarker(path) &&
         !IsSourcePoolPath(path) && !IsRetainedReplayPath(path);
 
     public static bool IsMomentsPath(string path) => ContainsMomentsDirectory(Path.GetFullPath(path));
@@ -169,8 +169,7 @@ internal static class ClipLibrary
         .Any(part => part.TrimEnd(' ', '.').Equals(MomentsArchive, StringComparison.OrdinalIgnoreCase));
 
     internal static bool IsSourcePoolPath(string path) => path.Split('\\', '/')
-        .Any(part => part.TrimEnd(' ', '.').Equals(Recording.SharedReplayManifest.PoolFolder,
-            StringComparison.OrdinalIgnoreCase));
+        .Any(part => Recording.SharedReplayManifest.IsPoolFolder(part.TrimEnd(' ', '.')));
 
     internal static bool IsRetainedReplayPath(string path) => path.Split('\\', '/')
         .Any(part => part.TrimEnd(' ', '.').Equals(Library.ReplayStorageJournal.Folder, StringComparison.OrdinalIgnoreCase));

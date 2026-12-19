@@ -6,7 +6,16 @@ namespace Muninn.Tests;
 
 public sealed class GameCatalogTests : IDisposable
 {
-    private readonly DirectoryInfo _fixture = Directory.CreateTempSubdirectory("quickclip-catalog-");
+    private readonly DirectoryInfo _fixture = Directory.CreateTempSubdirectory("muninn-catalog-");
+
+    [Theory]
+    [InlineData("Muninn.exe")]
+    [InlineData("muninn.OBSHOST.exe")]
+    public void Recorder_and_capture_host_are_never_game_targets(string executable)
+    {
+        Assert.True(CatalogPaths.IsProtectedExecutable(FileAt("Applications", executable)));
+        Assert.False(CatalogPaths.IsProtectedExecutable(FileAt("Games", "Play.exe")));
+    }
 
     [Fact]
     public async Task Arbitrary_provider_titles_share_install_and_renderer_without_special_cases()
@@ -457,7 +466,7 @@ public sealed class GameCatalogTests : IDisposable
         }));
     }
 
-    [OptInFact("QUICKCLIP_TEST_DISCOVERY_SYMLINK")]
+    [OptInFact("MUNINN_TEST_DISCOVERY_SYMLINK")]
     public async Task Reparse_points_and_roots_with_reparse_ancestors_are_not_traversed()
     {
         FileAt("outside", "Nested", "Outside.exe");

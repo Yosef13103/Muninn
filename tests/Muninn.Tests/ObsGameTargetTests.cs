@@ -734,6 +734,8 @@ public sealed class ObsGameTargetTests
         thread.Join();
         Assert.NotEqual(IntPtr.Zero, hwnd);
         // Windows destroys a thread's windows when it exits.
+        // Managed Join can return before USER32 completes native window teardown.
+        Assert.True(SpinWait.SpinUntil(() => !IsWindow(hwnd), 2000), "Generated window survived thread teardown.");
         Assert.False(Win32TargetProbe.Instance.TryGetWindow(hwnd, out _, out _));
         Assert.Null(ObsTargetAdmission.Describe(hwnd, Win32TargetProbe.Instance));
     }
@@ -745,6 +747,9 @@ public sealed class ObsGameTargetTests
         Assert.Equal(0, Win32TargetProbe.Instance.ProcessCreated(0));
         Assert.True(Win32TargetProbe.Instance.ProcessCreated((uint)Environment.ProcessId) > 0);
     }
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hwnd);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr CreateWindowExW(uint exStyle, string className, string windowName, uint style, int x, int y, int width, int height,

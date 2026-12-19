@@ -67,10 +67,10 @@ def run(out):
         digest=pin.sha(src);require(runner["sourceFiles"]["c18-harness/"+name]==digest,"Harness source changed after runner pin")
         shutil.copyfile(src,build/name);source_files[name]=digest
     env=os.environ.copy()
-    for k in ("QUICKCLIP_PERSONAL_DATA_DIR","MUNINN_DATA_DIR","QUICKCLIP_TEST_CAPTURE","QUICKCLIP_TEST_PROCESS_LOOPBACK","QUICKCLIP_TEST_OBS_GAME_BRIDGE","QUICKCLIP_TEST_OBS_HOST","QUICKCLIP_TEST_RECYCLE_BIN","QUICKCLIP_TEST_NOTIFICATION_WINDOW","QUICKCLIP_TEST_FRONTEND_WINDOWS","QUICKCLIP_TEST_SHARING_WINDOWS","QUICKCLIP_TEST_DIAGNOSTIC_BENCHMARK","QUICKCLIP_TEST_DISCOVERY_SYMLINK"):env.pop(k,None)
+    for k in ("QUICKCLIP_PERSONAL_DATA_DIR","MUNINN_DATA_DIR","MUNINN_TEST_CAPTURE","MUNINN_TEST_PROCESS_LOOPBACK","MUNINN_TEST_OBS_GAME_BRIDGE","MUNINN_TEST_OBS_HOST","MUNINN_TEST_RECYCLE_BIN","MUNINN_TEST_NOTIFICATION_WINDOW","MUNINN_TEST_FRONTEND_WINDOWS","MUNINN_TEST_SHARING_WINDOWS","MUNINN_TEST_DIAGNOSTIC_BENCHMARK","MUNINN_TEST_DISCOVERY_SYMLINK"):env.pop(k,None)
     # Existing short contained runner build temp; no first-use certificate or network restore.
     temp=pin.contained(pin.EVIDENCE/"qa-e2e-20261129/build-temp",pin.EVIDENCE)
-    env.update(DOTNET_ROOT=str(SDK),DOTNET_CLI_HOME=str(temp/"cli"),NUGET_PACKAGES=str(temp/"packages"),TEMP=str(temp),TMP=str(temp),DOTNET_GENERATE_ASPNET_CERTIFICATE="false",DOTNET_CLI_TELEMETRY_OPTOUT="1",DOTNET_SKIP_FIRST_TIME_EXPERIENCE="1",MSBUILDDISABLENODEREUSE="1",QUICKCLIP_DEV_DIAGNOSTICS="0")
+    env.update(DOTNET_ROOT=str(SDK),DOTNET_CLI_HOME=str(temp/"cli"),NUGET_PACKAGES=str(temp/"packages"),TEMP=str(temp),TMP=str(temp),DOTNET_GENERATE_ASPNET_CERTIFICATE="false",DOTNET_CLI_TELEMETRY_OPTOUT="1",DOTNET_SKIP_FIRST_TIME_EXPERIENCE="1",MSBUILDDISABLENODEREUSE="1",MUNINN_DEV_DIAGNOSTICS="0")
     sdk=SDK/"dotnet.exe"
     build_result=launch([sdk,"build",build/"C18.csproj","-c","Release","-warnaserror","-nodeReuse:false",f"-p:PackageBin={runtime}",f"-p:RestoreSources={pin.ROOT/'4. Shared/NuGet'}"],build,env,out/"build.log",0,120)
     harness=build/"bin/Release/net10.0-windows/Muninn.Tests.dll"

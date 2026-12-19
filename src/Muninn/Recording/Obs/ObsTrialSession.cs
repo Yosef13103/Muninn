@@ -62,7 +62,7 @@ internal sealed class ObsTrialSession : IDisposable
     // The old launcher flag still selects the OBS-only method. The separate
     // private diagnostic entry point retains its isolated-profile check.
     internal static bool Requested => IsRequested(AppProfile.IsPersonal,
-        Environment.GetEnvironmentVariable("QUICKCLIP_OBS_TRIAL"));
+        Environment.GetEnvironmentVariable("MUNINN_OBS_TRIAL"));
     internal static bool IsRequested(bool personal, string? value) => personal && value == "1";
     internal static bool Enabled => Requested && !AppProfile.UsesDefaultDataRoot;
 
@@ -70,7 +70,7 @@ internal sealed class ObsTrialSession : IDisposable
     {
         Owner=owner;
         Target=target;
-        EventName=@"Local\QuickClipObsRevoke-"+Guid.NewGuid().ToString("N");
+        EventName=@"Local\MuninnObsRevoke-"+Guid.NewGuid().ToString("N");
         _revoked=new EventWaitHandle(false,EventResetMode.ManualReset,EventName,out bool created);
         if(!created){_revoked.Dispose();throw new IOException("OBS trial event collision.");}
         try { _proxy = new LocalRefusingProxy(); }

@@ -110,10 +110,10 @@ public sealed class ObsPrivateInitLayoutTests(ITestOutputHelper output)
 
     // Source-free diagnostic: actual hash-pinned libobs os_mkdir, never
     // obs_startup, module open/init, graphics session or target protocol.
-    [OptInFact("QUICKCLIP_TEST_OBS_LAYOUT")]
+    [OptInFact("MUNINN_TEST_OBS_LAYOUT")]
     public void Pinned_libobs_reports_mkdir_error_for_sealed_updater_cache()
     {
-        string? runtime = Environment.GetEnvironmentVariable("QUICKCLIP_OBS_RUNTIME");
+        string? runtime = Environment.GetEnvironmentVariable("MUNINN_OBS_RUNTIME");
         Assert.True(Path.IsPathFullyQualified(runtime ?? ""));
         string parent = Directory.CreateTempSubdirectory("obs-layout-").FullName;
         try
@@ -153,12 +153,12 @@ public sealed class ObsPrivateInitLayoutTests(ITestOutputHelper output)
     }
 
     // Staged exact host/runtime and an isolated graphical Windows fixture are required.
-    [OptInFact("QUICKCLIP_TEST_OBS_MODULE_LOCAL_INIT")]
+    [OptInFact("MUNINN_TEST_OBS_MODULE_LOCAL_INIT")]
     public async Task Bundled_init_resolves_pinned_module_local_files_and_shuts_down_without_a_target()
     {
-        string? host = Environment.GetEnvironmentVariable("QUICKCLIP_OBS_FIXTURE_HOST");
+        string? host = Environment.GetEnvironmentVariable("MUNINN_OBS_FIXTURE_HOST");
         Assert.True(host != null && Path.IsPathFullyQualified(host) && File.Exists(host));
-        string? fixture = Environment.GetEnvironmentVariable("QUICKCLIP_OBS_FIXTURE_ROOT");
+        string? fixture = Environment.GetEnvironmentVariable("MUNINN_OBS_FIXTURE_ROOT");
         Assert.True(fixture != null && Path.IsPathFullyQualified(fixture) && Directory.Exists(fixture));
         string scratch = Directory.CreateDirectory(Path.Combine(fixture!, "obs-init-" + Guid.NewGuid().ToString("N"),
             "host", "cwd")).FullName;

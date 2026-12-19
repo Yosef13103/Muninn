@@ -4,7 +4,7 @@ namespace Muninn.Tests;
 
 public sealed class GogDiscoveryTests : IDisposable
 {
-    private readonly DirectoryInfo _fixture = Directory.CreateTempSubdirectory("quickclip-gog-");
+    private readonly DirectoryInfo _fixture = Directory.CreateTempSubdirectory("muninn-gog-");
 
     [Fact]
     public async Task Store_enable_with_auto_scan_off_requires_explicit_scan_and_never_executes_files()

@@ -18,7 +18,7 @@
   <ItemGroup>
     <Compile Include="..\Muninn\Recording\Obs\ObsGameTarget.cs" Link="ObsGameTarget.cs" />
     <Compile Include="..\Muninn\Recording\Obs\ObsStockModuleGate.cs" Link="ObsStockModuleGate.cs" />
-    <!-- Pure hook-epoch decisions; unit-tested through QuickClip's InternalsVisibleTo. -->
+    <!-- Pure hook-epoch decisions; unit-tested through Muninn's InternalsVisibleTo. -->
     <Compile Include="..\Muninn\Recording\Obs\ObsHookEpoch.cs" Link="ObsHookEpoch.cs" />
   </ItemGroup>
 

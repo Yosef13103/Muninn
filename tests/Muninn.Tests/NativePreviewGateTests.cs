@@ -73,7 +73,7 @@ public sealed class NativePreviewGateTests : IDisposable
     [Fact]
     public void Staging_scope_rejects_sibling_and_traversal_even_for_missing_target()
     {
-        string own = Path.Combine(Media, "export", ".quickclip-tmp-" + Guid.NewGuid().ToString("N") + ".mkv");
+        string own = Path.Combine(Media, "export", ".muninn-tmp-" + Guid.NewGuid().ToString("N") + ".mkv");
         string foreign = Path.Combine(_fixtures, "Media", "sibling", Path.GetFileName(own));
         Assert.True(NativePreviewGate.IsContained(own, Media, false, true));
         Assert.False(NativePreviewGate.IsContained(foreign, Media, false, true));
@@ -90,7 +90,7 @@ public sealed class NativePreviewGateTests : IDisposable
         Assert.False(NativePreviewGate.IsContained(stable, Media, false));
         string child = Path.Combine(Media, "export");
         Directory.CreateDirectory(child);
-        string file = Path.Combine(child, ".quickclip-tmp-" + Guid.NewGuid().ToString("N") + ".mp4");
+        string file = Path.Combine(child, ".muninn-tmp-" + Guid.NewGuid().ToString("N") + ".mp4");
         string stableFile = Path.Combine(stable, "export", Path.GetFileName(file));
         Assert.True(NativePreviewGate.IsContained(stableFile, Media, false, true));
         File.WriteAllText(file,"generated fixture");

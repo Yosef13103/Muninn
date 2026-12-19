@@ -4,7 +4,7 @@ using Muninn.Discovery;
 
 public sealed class GameDiscoveryCoordinatorTests : IDisposable
 {
-    private readonly DirectoryInfo _fixture = Directory.CreateTempSubdirectory("quickclip-discovery-");
+    private readonly DirectoryInfo _fixture = Directory.CreateTempSubdirectory("muninn-discovery-");
 
     [Fact]
     public async Task Pause_inside_an_install_resumes_the_same_cursor_with_no_lost_or_duplicate_entries()

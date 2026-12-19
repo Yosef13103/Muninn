@@ -96,7 +96,7 @@ internal sealed class LanShareSession : IAsyncDisposable
     internal static LanShareSession StartLoopbackFixture(IReadOnlyList<Selection> selected,
         bool consent, TimeSpan duration)
     {
-        if (Environment.GetEnvironmentVariable("QUICKCLIP_CI") != "1" || !consent)
+        if (Environment.GetEnvironmentVariable("MUNINN_CI") != "1" || !consent)
             throw new ExportException("Loopback fixture requires explicit CI consent.");
         return new(new Adapter("Loopback fixture", IPAddress.Loopback, IPAddress.Parse("255.0.0.0")),
             selected, duration, loopbackFixture: true);

@@ -19,10 +19,10 @@ public sealed class ReleaseNotesTests
 
     private const string Releases = """
         [
-          { "tag_name": "v0.7.0-nightly.2", "name": "QuickClip 0.7 nightly 2", "prerelease": true, "draft": false, "body": "n2", "html_url": "https://x/n2" },
-          { "tag_name": "v0.7.0-nightly.1", "name": "QuickClip 0.7 nightly 1", "prerelease": true, "draft": false, "body": "n1", "html_url": "https://x/n1" },
-          { "tag_name": "v0.6.0", "name": "QuickClip 0.6", "prerelease": false, "draft": false, "body": "six", "html_url": "https://x/6" },
-          { "tag_name": "v0.5.0", "name": "QuickClip 0.5", "prerelease": false, "draft": false, "body": "five", "html_url": "https://x/5" },
+          { "tag_name": "v0.7.0-nightly.2", "name": "Muninn 0.7 nightly 2", "prerelease": true, "draft": false, "body": "n2", "html_url": "https://x/n2" },
+          { "tag_name": "v0.7.0-nightly.1", "name": "Muninn 0.7 nightly 1", "prerelease": true, "draft": false, "body": "n1", "html_url": "https://x/n1" },
+          { "tag_name": "v0.6.0", "name": "Muninn 0.6", "prerelease": false, "draft": false, "body": "six", "html_url": "https://x/6" },
+          { "tag_name": "v0.5.0", "name": "Muninn 0.5", "prerelease": false, "draft": false, "body": "five", "html_url": "https://x/5" },
           { "tag_name": "v0.8.0", "name": "Draft", "prerelease": false, "draft": true, "body": "draft", "html_url": "https://x/d" }
         ]
         """;
@@ -40,7 +40,7 @@ public sealed class ReleaseNotesTests
     public void A_stable_version_doesnt_list_the_nightly_builds_before_it()
     {
         string json = Releases.Replace("""{ "tag_name": "v0.8.0", "name": "Draft", "prerelease": false, "draft": true""",
-                                       """{ "tag_name": "v0.7.0", "name": "QuickClip 0.7", "prerelease": false, "draft": false""");
+                                       """{ "tag_name": "v0.7.0", "name": "Muninn 0.7", "prerelease": false, "draft": false""");
         Assert.Equal(["draft"], ReleaseNotes.Select(json, V("0.6.0"), V("0.7.0")).Select(n => n.Body));
     }
 
@@ -48,11 +48,11 @@ public sealed class ReleaseNotesTests
     public void Reads_the_markdown_the_release_notes_use()
     {
         var blocks = ReleaseNotes.Parse("""
-            QuickClip 0.6 adds **instant sharing**.
+            Muninn 0.6 adds **instant sharing**.
 
             ## New
 
-            - **Share**: copies `Videos\QuickClip Shared` and more,
+            - **Share**: copies `Videos\Muninn Shared` and more,
               continued on the next line.
               - A nested point with a [link](https://example.com/page).
             * Another point.
@@ -61,10 +61,10 @@ public sealed class ReleaseNotesTests
         Assert.Equal([NoteBlockKind.Paragraph, NoteBlockKind.Heading, NoteBlockKind.Bullet, NoteBlockKind.Bullet, NoteBlockKind.Bullet],
             blocks.Select(b => b.Kind));
         Assert.Equal(2, blocks[1].Level);
-        Assert.Equal([new NoteSpan(NoteSpanKind.Text, "QuickClip 0.6 adds "), new NoteSpan(NoteSpanKind.Bold, "instant sharing"), new NoteSpan(NoteSpanKind.Text, ".")],
+        Assert.Equal([new NoteSpan(NoteSpanKind.Text, "Muninn 0.6 adds "), new NoteSpan(NoteSpanKind.Bold, "instant sharing"), new NoteSpan(NoteSpanKind.Text, ".")],
             blocks[0].Spans);
         Assert.Equal([new NoteSpan(NoteSpanKind.Bold, "Share"), new NoteSpan(NoteSpanKind.Text, ": copies "),
-                      new NoteSpan(NoteSpanKind.Code, @"Videos\QuickClip Shared"), new NoteSpan(NoteSpanKind.Text, " and more, continued on the next line.")],
+                      new NoteSpan(NoteSpanKind.Code, @"Videos\Muninn Shared"), new NoteSpan(NoteSpanKind.Text, " and more, continued on the next line.")],
             blocks[2].Spans);
         Assert.Equal(1, blocks[3].Level);
         Assert.Contains(new NoteSpan(NoteSpanKind.Link, "link", "https://example.com/page"), blocks[3].Spans);

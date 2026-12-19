@@ -54,7 +54,7 @@ internal static class MediaProcessing
     }
 }
 
-/// <summary>Tracks only QuickClip-created staging files. Recovery matches the same file identity, never file age.</summary>
+/// <summary>Tracks only Muninn-created staging files. Recovery matches the same file identity, never file age.</summary>
 internal sealed class MediaStaging(string path, string receipt, FileStamp initialStamp) : IDisposable
 {
     private static readonly Lazy<bool> Recovery = new(RecoverEntries);
@@ -142,8 +142,9 @@ internal sealed class MediaStaging(string path, string receipt, FileStamp initia
         try
         {
             if (Directory.Exists(Journal))
-                foreach (string receipt in Directory.EnumerateFiles(Journal, ".quickclip-tmp-*.json"))
-                    Clean(receipt);
+                foreach (string prefix in new[] { ClipNaming.StagingPrefix, ClipNaming.LegacyStagingPrefix })
+                    foreach (string receipt in Directory.EnumerateFiles(Journal, prefix + "*.json"))
+                        Clean(receipt);
         }
         catch (Exception ex) when (LibraryFiles.IsAccessError(ex))
         { Log.Event(DiagnosticCategory.Editor, "Media staging recovery could not open its journal", DiagnosticSeverity.Warning); }
@@ -177,8 +178,7 @@ internal sealed class MediaStaging(string path, string receipt, FileStamp initia
             if (entry == null || !System.IO.Path.IsPathFullyQualified(entry.Path) || ClipLibrary.IsMomentsPath(entry.Path)) return;
             if (!NativeUi.NativePreviewGate.PermitsPath(entry.Path, directory: false, allowMissing: true)) return;
             string name = System.IO.Path.GetFileNameWithoutExtension(entry.Path);
-            const string prefix = ".quickclip-tmp-";
-            if (!name.StartsWith(prefix, StringComparison.Ordinal) || !Guid.TryParseExact(name[prefix.Length..], "N", out _) ||
+            if (!ClipNaming.IsStagingStem(name) ||
                 name != System.IO.Path.GetFileNameWithoutExtension(receipt)) return;
             if (RemoveOwned(entry.Path, entry.Created, entry.Identity)) File.Delete(receipt);
         }

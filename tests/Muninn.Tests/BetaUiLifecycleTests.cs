@@ -58,44 +58,4 @@ public sealed class BetaUiLifecycleTests
         }
         finally{folder.Delete(true);}
     }
-
-    [Fact]
-    public Task Guide_ripple_uses_detached_vector_outline_and_removes_animation_clocks()=>NativeOverlayTests.Sta(()=>
-    {
-        Assert.True(NativeSetupRipple.Animate(true,true,true,false,false));
-        Assert.False(NativeSetupRipple.Animate(false,true,true,false,false));
-        Assert.False(NativeSetupRipple.Animate(true,false,true,false,false));
-        Assert.False(NativeSetupRipple.Animate(true,true,false,false,false));
-        Assert.False(NativeSetupRipple.Animate(true,true,true,true,false));
-        Assert.False(NativeSetupRipple.Animate(true,true,true,false,true));
-        var target=new Border{Width=300,Height=100,Background=Brushes.Black};
-        target.Measure(new Size(300,100));target.Arrange(new Rect(0,0,300,100));
-        var ring=new NativeSetupRipple.Ring(target);
-        ring.Resources["AccentFg"]=Brushes.Teal;
-        ring.Measure(new Size(300,100));ring.Arrange(new Rect(0,0,300,100));
-        Assert.False(ring.IsHitTestVisible||ring.Focusable);
-        Assert.False(ring.Animating);
-        ring.SetMotion(true);Assert.True(ring.Animating);
-        var pulse=Assert.IsType<Border>(VisualTreeHelper.GetChild(ring,1));
-        var transform=Assert.IsType<ScaleTransform>(pulse.RenderTransform);
-        Assert.True(pulse.HasAnimatedProperties);Assert.True(transform.HasAnimatedProperties);
-        ring.SetMotion(false);
-        Assert.False(ring.Animating);Assert.False(pulse.HasAnimatedProperties);Assert.False(transform.HasAnimatedProperties);
-        Assert.Equal(0,pulse.Opacity);Assert.Equal(1,transform.ScaleX);
-        var bitmap=new RenderTargetBitmap(300,100,96,96,PixelFormats.Pbgra32);
-        bitmap.Render(ring);
-        var pixels=new byte[300*100*4];bitmap.CopyPixels(pixels,300*4,0);
-        Assert.Contains(pixels,b=>b!=0);
-        string? evidence=Environment.GetEnvironmentVariable("MUNINN_S3_UI_EVIDENCE");
-        if(evidence!=null)
-        {
-            var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bitmap));
-            using var f=File.Create(Path.Combine(evidence,"beta-guide-static-ring.png"));png.Save(f);
-        }
-        var manager=new NativeSetupRipple();
-        manager.SetTargets([target]);Assert.Equal(1,manager.TargetCount);
-        manager.SetTargets([target]);Assert.Equal(1,manager.TargetCount);
-        manager.Clear();Assert.Equal(0,manager.TargetCount);
-        return Task.CompletedTask;
-    });
 }

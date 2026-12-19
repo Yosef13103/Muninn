@@ -24,7 +24,7 @@ public sealed class V22GalleryReturnTests
     {
         Assert.True(AppSettings.SaveDisabled);
         Assert.False(NativeWindow.LiveRecorderAllowed);
-        Assert.Equal("1",Environment.GetEnvironmentVariable("QUICKCLIP_CI"));
+        Assert.Equal("1",Environment.GetEnvironmentVariable("MUNINN_CI"));
         var settings=AppSettings.Current;
         var prior=(settings.ClipsFolder,settings.AdditionalClipSources,settings.LibraryExclusions,settings.EnableLibraryIndex);
         var scratch=Directory.CreateTempSubdirectory("v22-gallery-");

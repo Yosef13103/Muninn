@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Needs Visual Studio's C++ tools and the FFmpeg headers from scripts\get-deps.ps1 (deps\ffmpeg-dev).
-    The QuickClip project runs this automatically when the engine sources change.
+    The Muninn project runs this automatically when the engine sources change.
 #>
 param([switch]$ReplayStopFixture)
 $ErrorActionPreference = 'Stop'

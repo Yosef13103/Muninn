@@ -7,7 +7,7 @@ namespace Muninn.Tests;
 
 public sealed class GameDiscoveryActivationTests(ITestOutputHelper output) : IDisposable
 {
-    private readonly DirectoryInfo _fixture = Directory.CreateTempSubdirectory("quickclip-activation-");
+    private readonly DirectoryInfo _fixture = Directory.CreateTempSubdirectory("muninn-activation-");
 
     [Fact]
     public async Task A_finished_install_can_arm_recording_while_its_collection_is_still_scanning()

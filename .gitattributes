@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Release verification hashes the original license bytes on every platform.
+/licenses/OBS-33.0.3-COPYING.txt text eol=lf

@@ -5,7 +5,7 @@ namespace Muninn.Tests;
 public sealed class AudioRoutingTests
 {
     private const uint Explorer = 100, Discord = 200, DiscordVoice = 201, Spotify = 300, Steam = 400, Game = 401,
-        Chrome = 500, ChromeAudio = 501, QuickClip = 600, Mumble = 700, Brave = 800, BraveAudio = 801;
+        Chrome = 500, ChromeAudio = 501, Muninn = 600, Mumble = 700, Brave = 800, BraveAudio = 801;
 
     // Explorer started Discord, Spotify, Steam, Chrome and Muninn; Steam started the game.
     private static readonly List<ProcessScan.Entry> Processes =
@@ -15,11 +15,11 @@ public sealed class AudioRoutingTests
         new(Spotify, Explorer, "Spotify.exe"),
         new(Steam, Explorer, "steam.exe"), new(Game, Steam, "cs2.exe"),
         new(Chrome, Explorer, "chrome.exe"), new(ChromeAudio, Chrome, "chrome.exe"),
-        new(QuickClip, Explorer, "QuickClip.exe"),
+        new(Muninn, Explorer, "Muninn.exe"),
         new(Mumble, Explorer, "mumble.exe"),
     ];
 
-    private static readonly HashSet<uint> WithAudio = [Explorer, DiscordVoice, Spotify, Steam, Game, ChromeAudio, QuickClip, Mumble];
+    private static readonly HashSet<uint> WithAudio = [Explorer, DiscordVoice, Spotify, Steam, Game, ChromeAudio, Muninn, Mumble];
 
     // As above, and a link in Discord opened Brave, which is playing a video.
     private static readonly List<ProcessScan.Entry> WithBrave = [.. Processes, new(Brave, Discord, "brave.exe"), new(BraveAudio, Brave, "brave.exe")];
@@ -35,13 +35,13 @@ public sealed class AudioRoutingTests
     };
 
     private static AudioRouting.Plan Plan(uint[] chat, uint[] music, List<ProcessScan.Entry>? processes = null, HashSet<uint>? audio = null) =>
-        AudioRouting.Make(processes ?? Processes, chat, music, () => audio ?? WithAudio, pid => Paths.GetValueOrDefault(pid), QuickClip);
+        AudioRouting.Make(processes ?? Processes, chat, music, () => audio ?? WithAudio, pid => Paths.GetValueOrDefault(pid), Muninn);
 
     [Fact]
-    public void Without_separate_apps_desktop_is_everything_but_QuickClip()
+    public void Without_separate_apps_desktop_is_everything_but_Muninn()
     {
         var plan = Plan([], []);
-        Assert.Equal(QuickClip, plan.Exclude);
+        Assert.Equal(Muninn, plan.Exclude);
         Assert.Empty(plan.Desktop);
         Assert.Empty(plan.Chat);
         Assert.Empty(plan.Music);
@@ -51,7 +51,7 @@ public sealed class AudioRoutingTests
     public void One_separate_app_is_left_out_of_desktop()
     {
         var plan = AudioRouting.Make(Processes, [], [Spotify], () => throw new InvalidOperationException("not needed"),
-            _ => throw new InvalidOperationException("not needed"), QuickClip);
+            _ => throw new InvalidOperationException("not needed"), Muninn);
         Assert.Equal(Spotify, plan.Exclude);
         Assert.Empty(plan.Desktop);
         Assert.Equal([Spotify], plan.Music);
@@ -62,7 +62,7 @@ public sealed class AudioRoutingTests
     {
         // Windows leaves only one app out, so the music is subtracted: every other app is in, whatever started it.
         var plan = AudioRouting.Make(Processes, [Discord], [Spotify], () => throw new InvalidOperationException("not needed"),
-            _ => throw new InvalidOperationException("not needed"), QuickClip);
+            _ => throw new InvalidOperationException("not needed"), Muninn);
         Assert.Equal(Discord, plan.Exclude);
         Assert.Empty(plan.Desktop);
         Assert.Equal([Spotify], plan.Subtract);
@@ -143,7 +143,7 @@ public sealed class AudioRoutingTests
             [AomHost] = @"C:\Users\a\AppData\Roaming\Zoom\bin\aomhost\aomhost64.exe",
         };
         var plan = AudioRouting.Make(processes, [Teams, Zoom], [], () => new HashSet<uint> { WebViewChild, AomHost },
-            pid => paths.GetValueOrDefault(pid), QuickClip);
+            pid => paths.GetValueOrDefault(pid), Muninn);
         Assert.Equal([Teams, Zoom], plan.Chat);
         Assert.Empty(plan.Desktop);
     }

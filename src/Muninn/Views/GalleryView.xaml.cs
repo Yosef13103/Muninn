@@ -523,7 +523,7 @@ public partial class GalleryView : UserControl
                 IncludeSubdirectories = true,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite,
             };
-            bool Relevant(string path) => !Path.GetFileName(path).StartsWith(".quickclip-tmp", StringComparison.OrdinalIgnoreCase) &&
+            bool Relevant(string path) => !ClipNaming.ContainsStagingMarker(Path.GetFileName(path)) &&
                 !ClipLibrary.IsExcluded(Path.GetRelativePath(root, path), AppSettings.Current.LibraryExclusions) &&
                 !ManagedLibraryArea.Contains(path);
             void Changed(string path)
@@ -1266,7 +1266,7 @@ public partial class GalleryView : UserControl
         // Creating an external playable file needs explicit Share/Copy/Export;
         // doing it automatically here would block the mouse for a full encode.
         var data = new DataObject();
-        data.SetData("QuickClipLogicalClips", paths.ToArray());
+        data.SetData("MuninnLogicalClips", paths.ToArray());
         if (paths.All(path => !SharedReplayManifest.IsManifest(path)))
             data.SetData(DataFormats.FileDrop, paths.ToArray());
         else
@@ -1278,8 +1278,8 @@ public partial class GalleryView : UserControl
     /// external file drops still require standalone playable media.</summary>
     private static List<string> DraggedClips(DragEventArgs e)
     {
-        if (e.Data.GetDataPresent("QuickClipLogicalClips") &&
-            e.Data.GetData("QuickClipLogicalClips") is string[] native)
+        if (e.Data.GetDataPresent("MuninnLogicalClips") &&
+            e.Data.GetData("MuninnLogicalClips") is string[] native)
             return native.Where(f => File.Exists(f) && ClipLibrary.IsClipFile(f)).ToList();
         return e.Data.GetData(DataFormats.FileDrop) is string[] files
             ? files.Where(f => File.Exists(f) &&

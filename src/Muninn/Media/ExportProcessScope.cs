@@ -5,7 +5,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Muninn.Media;
 
-/// <summary>Windows closes this handle on process exit, including an unexpected QuickClip exit.</summary>
+/// <summary>Windows closes this handle on process exit, including an unexpected Muninn exit.</summary>
 internal sealed class ExportProcessScope : IDisposable
 {
     private readonly SafeFileHandle _job = CreateJobObject(IntPtr.Zero, null);

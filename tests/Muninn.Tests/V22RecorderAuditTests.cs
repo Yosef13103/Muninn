@@ -89,7 +89,7 @@ public sealed class V22RecorderAuditTests
             return true;
         }, () => throw new InvalidOperationException("Review was not requested"),
             () => throw new InvalidOperationException("Completion was not requested"), routes.Add);
-        guide.Attach(new Border());
+        guide.Attach(new NativeTourCoach());
         guide.Card.Start.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.Equal(5, Assert.Single(routes));
         Assert.True(guide.OnGamesStep);

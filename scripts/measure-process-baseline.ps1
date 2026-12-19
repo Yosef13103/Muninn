@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Owner-supervised, read-only process resource sampler for matched QuickClip comparisons.
+    Owner-supervised, read-only process resource sampler for matched Muninn comparisons.
 .DESCRIPTION
     Explicit PID and scenario; does not launch, stop, configure, or record anything.
     Output contains resource measurements, not process command lines, paths, window titles or media.
@@ -22,18 +22,18 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$directory = Join-Path $root ('.quickclip-local\benchmarks\process-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
+$directory = Join-Path $root ('.muninn-local\benchmarks\process-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8))
 if ($OutputDirectory) { $directory = $OutputDirectory }
 $process = Get-Process -Id $TargetProcessId -ErrorAction Stop
 $started = $process.StartTime
 $logicalCpus = [Environment]::ProcessorCount
 $gpuTool = $null
 if ($Nvidia) { $gpuTool = Get-Command nvidia-smi.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 }
-if (-not ('QuickClipBench.Native' -as [type])) {
+if (-not ('MuninnBench.Native' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
-namespace QuickClipBench {
+namespace MuninnBench {
   public static class Native {
     [StructLayout(LayoutKind.Sequential)]
     public struct Io {
@@ -52,13 +52,13 @@ namespace QuickClipBench {
 function Read-Target {
     $process.Refresh()
     if ($process.HasExited -or $process.StartTime -ne $started) { throw 'Selected process ended or changed.' }
-    $io = New-Object QuickClipBench.Native+Io
+    $io = New-Object MuninnBench.Native+Io
     $hasIo = $false
     $gdi = $null; $user = $null
     try {
-        $hasIo = [QuickClipBench.Native]::GetProcessIoCounters($process.Handle, [ref]$io)
-        $gdi = [QuickClipBench.Native]::GetGuiResources($process.Handle, 0)
-        $user = [QuickClipBench.Native]::GetGuiResources($process.Handle, 1)
+        $hasIo = [MuninnBench.Native]::GetProcessIoCounters($process.Handle, [ref]$io)
+        $gdi = [MuninnBench.Native]::GetGuiResources($process.Handle, 0)
+        $user = [MuninnBench.Native]::GetGuiResources($process.Handle, 1)
     } catch { }
     [pscustomobject]@{
         Ticks = [Diagnostics.Stopwatch]::GetTimestamp()

@@ -13,9 +13,9 @@ public sealed class GuidedSetupRenderTests
     [Fact]
     public async Task Render_synthetic_guided_display_cards_and_visual_feedback_without_screen_capture()
     {
-        // Opt-in evidence only: run under QUICKCLIP_PERSONAL_DATA_DIR pointing to an
+        // Opt-in evidence only: run under MUNINN_DATA_DIR pointing to an
         // isolated fixture folder. Never render the user's real profile or desktop.
-        var output = Environment.GetEnvironmentVariable("QUICKCLIP_UI_RENDER_OUTPUT");
+        var output = Environment.GetEnvironmentVariable("MUNINN_UI_RENDER_OUTPUT");
         if (string.IsNullOrWhiteSpace(output)) return;
         Assert.False(AppProfile.UsesDefaultDataRoot);
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

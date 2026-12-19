@@ -16,14 +16,14 @@ public sealed class OwnedPortalObsMemoryTests
     private const string PortalSha = "0DBC5FB2F27E9A5FEF519D3E05E6C8F4444986010CA1F2E9CBFB4CC1CA9F97FE";
     [DllImport("kernel32.dll")] private static extern uint GetProcessId(Microsoft.Win32.SafeHandles.SafeProcessHandle process);
 
-    [OptInFact("QUICKCLIP_TEST_OWNER_PORTAL_MEMORY")]
+    [OptInFact("MUNINN_TEST_OWNER_PORTAL_MEMORY")]
     public async Task Owner_portal_obs_memory_and_preview_cycles()
     {
         Assert.True(AppSettings.SaveDisabled);
         Assert.False(AppProfile.UsesDefaultDataRoot);
-        Assert.Equal("0", Environment.GetEnvironmentVariable("QUICKCLIP_TEST_CAPTURE"));
-        Assert.Equal("0", Environment.GetEnvironmentVariable("QUICKCLIP_TEST_OBS_GAME_BRIDGE"));
-        Assert.Equal("0", Environment.GetEnvironmentVariable("QUICKCLIP_OBS_TRIAL"));
+        Assert.Equal("0", Environment.GetEnvironmentVariable("MUNINN_TEST_CAPTURE"));
+        Assert.Equal("0", Environment.GetEnvironmentVariable("MUNINN_TEST_OBS_GAME_BRIDGE"));
+        Assert.Equal("0", Environment.GetEnvironmentVariable("MUNINN_OBS_TRIAL"));
         string output = Path.GetFullPath(Environment.GetEnvironmentVariable("MUNINN_PORTAL_MEMORY_OUTPUT") ?? "");
         Assert.StartsWith(Path.Combine(Root, "7. Evidence") + Path.DirectorySeparatorChar, output, StringComparison.OrdinalIgnoreCase);
         Assert.True(Directory.Exists(output));
@@ -32,7 +32,7 @@ public sealed class OwnedPortalObsMemoryTests
             Assert.False((dir.Attributes & FileAttributes.ReparsePoint) != 0);
         using var admission = File.Open(Path.Combine(Root, @"4. Shared\Locks\native-preview-admission.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         using var runtime = File.Open(Path.Combine(Root, @"4. Shared\Locks\native-preview-runtime.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-        foreach (string name in new[] { "Muninn", "Muninn", "testhost", "Muninn.ObsHost", "Muninn.ObsHost", "obs64", "MuninnObsFixture" })
+        foreach (string name in new[] { "Muninn", RuntimeAdmissionNames.LegacyRecorder, "testhost", "Muninn.ObsHost", "obs64", "MuninnObsFixture" })
             foreach (var p in Process.GetProcessesByName(name))
                 using (p) Assert.Equal(Environment.ProcessId, p.Id);
         admission.Dispose();

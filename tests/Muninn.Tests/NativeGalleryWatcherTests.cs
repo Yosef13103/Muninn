@@ -119,6 +119,7 @@ public sealed class NativeGalleryWatcherTests(MediaFixture media)
             var batches=System.Threading.Channels.Channel.CreateUnbounded<string[]?>();
             using var watcher=new NativeGalleryWatcher(scratch.FullName,["Excluded"],scopes=>batches.Writer.TryWrite(scopes));
             Assert.False(NativeGalleryWatcher.Relevant(scratch.FullName,Path.Combine(excluded,"ignored.mp4"),["Excluded"]));
+            Assert.False(NativeGalleryWatcher.Relevant(scratch.FullName,Path.Combine(a,".muninn-tmp-foo.mp4"),[]));
             Assert.False(NativeGalleryWatcher.Relevant(scratch.FullName,Path.Combine(a,".quickclip-tmp-foo.mp4"),[]));
             Assert.False(NativeGalleryWatcher.Relevant(scratch.FullName,Path.Combine(scratch.FullName,".quickclip-sources","hidden.mkv"),[]));
             File.Copy(media.TwoTracks,Path.Combine(a,"added.mp4"));

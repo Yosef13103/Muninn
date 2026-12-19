@@ -4,7 +4,7 @@ using Microsoft.Win32;
 
 namespace Muninn.Shell;
 
-/// <summary>"Start with Windows": a per-user Run entry that launches QuickClip into the tray.</summary>
+/// <summary>"Start with Windows": a per-user Run entry that launches Muninn into the tray.</summary>
 internal static class Startup
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -116,7 +116,7 @@ internal static class Startup
     }
 }
 
-/// <summary>Keeps one QuickClip per user: later launches hand their arguments to the running one.</summary>
+/// <summary>Keeps one Muninn per user: later launches hand their arguments to the running one.</summary>
 internal static class SingleInstance
 {
     private static Mutex? _mutex;
@@ -139,7 +139,7 @@ internal static class SingleInstance
         }
         catch (Exception ex)
         {
-            Log.Essential(DiagnosticCategory.General, "Handing over to the running QuickClip failed", ex);
+            Log.Essential(DiagnosticCategory.General, "Handing over to the running Muninn failed", ex);
             return false;
         }
     }

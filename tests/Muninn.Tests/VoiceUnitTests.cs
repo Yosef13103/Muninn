@@ -1,6 +1,6 @@
 // Ported from Kairos 1.1.2 (2df7237c) tests/Kairos.Tests/VoiceUnitTests.cs, GPL-2.0-or-later,
 // used here under GPL-3.0. Changes: xunit assertions; settings-store tests are not carried over
-// (QuickClip has no voice settings yet); routing, persistence and model-pin tests added.
+// (Muninn has no voice settings yet); routing, persistence and model-pin tests added.
 
 using System.Security.Cryptography;
 using Muninn.Recording.Voice;

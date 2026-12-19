@@ -574,6 +574,7 @@ public partial class NativeWindow
         if(activityPopup?.IsOpen==true)activityPanel?.SetJobs(jobs);
         var view=titleJobsPresentation.Update(jobs,updates,release!=null,warning,Environment.TickCount64);
         ApplyTitleActivity(view,release?.Version.ToString());
+        ShowSettingsUpdate(release?.Version.Display);
         UpdateJobsRail(activity);
         activityTarget=activity.Target;
         if(titleJobsButton==null||titleJobsLabel==null||titleJobsProgress==null||activityBody==null||activityMore==null)return;

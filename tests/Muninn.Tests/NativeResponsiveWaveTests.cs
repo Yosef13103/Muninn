@@ -342,8 +342,8 @@ public sealed class NativeResponsiveWaveTests
         // The strict runner supplies an isolated Personal profile and short
         // contained TEMP. Never inspect an owner library or change saved settings.
         Assert.True(AppSettings.SaveDisabled);
-        Assert.Equal("1",Environment.GetEnvironmentVariable("QUICKCLIP_CI"));
-        var profile=Environment.GetEnvironmentVariable("QUICKCLIP_PERSONAL_DATA_DIR");
+        Assert.Equal("1",Environment.GetEnvironmentVariable("MUNINN_CI"));
+        var profile=Environment.GetEnvironmentVariable("MUNINN_DATA_DIR");
         Assert.False(string.IsNullOrWhiteSpace(profile));
         var dir=System.IO.Directory.CreateTempSubdirectory("muninn-header-empty-");
         var settings=AppSettings.Current;

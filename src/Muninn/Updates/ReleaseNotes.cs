@@ -21,7 +21,7 @@ public static partial class ReleaseNotes
     /// <summary>
     /// Whether to show what's new when the app starts, and since which version (exclusive; null for just this one).
     /// <paramref name="seenVersion"/>: the version whose notes were last seen, or null if none ever were;
-    /// <paramref name="hadSettings"/>: QuickClip had run before (a fresh install has nothing new to show).
+    /// <paramref name="hadSettings"/>: Muninn had run before (a fresh install has nothing new to show).
     /// </summary>
     public static (bool Show, AppVersion? After) Check(string? seenVersion, bool hadSettings, AppVersion current)
     {
@@ -50,7 +50,7 @@ public static partial class ReleaseNotes
             bool wanted = after == null ? version.CompareTo(current) == 0 : version > after && !(version > current);
             if (!wanted) continue;
             notes.Add(new ReleaseNote(version,
-                release.TryGetProperty("name", out var n) && n.GetString() is { Length: > 0 } title ? title : $"{(muninn ? "Muninn" : "QuickClip")} {version.Display}",
+                release.TryGetProperty("name", out var n) && n.GetString() is { Length: > 0 } title ? title : $"{AppProfile.Name} {version.Display}",
                 release.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "",
                 muninn ? MuninnReleaseFeed.Page(tag) : personal ? Updater.PersonalReleasePage(tag) : release.TryGetProperty("html_url", out var u) ? u.GetString() ?? Updater.ReleasesPage : Updater.ReleasesPage));
         }

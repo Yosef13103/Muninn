@@ -8,7 +8,7 @@ namespace Muninn.Tests;
 
 public sealed class LauncherDiscoveryTests : IDisposable
 {
-    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("quickclip-launchers-");
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("muninn-launchers-");
 
     [Theory]
     [InlineData("Ea", "Battlefield 2042", null, "battlefield 2042", "Game.exe")]

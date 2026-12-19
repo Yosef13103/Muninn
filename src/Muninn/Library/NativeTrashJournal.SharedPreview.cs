@@ -61,7 +61,7 @@ internal sealed partial class NativeTrashJournal
                 throw new ExportException("The retained manifest does not match its receipt.");
             // Resolve only within the original configured root. Never search other
             // configured libraries or ancestors of the managed Deleted directory.
-            var pool=SharedReplayManifest.Pool(root);
+            var pool=manifest.SourcePool(root);
             if(LibraryFiles.InspectPath(pool,true)!=ClipAvailability.Available||
                 !NativePreviewGate.PermitsPath(pool,true))
                 throw new ExportException("The original shared source pool is unavailable.");

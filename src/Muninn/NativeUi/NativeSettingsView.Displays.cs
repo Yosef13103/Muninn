@@ -337,7 +337,7 @@ internal sealed partial class NativeSettingsView
 
     internal static double DisplayIllustrationHeight(double width) => Math.Clamp(width * .68 + 16, 142, 430);
 
-    // Reuse the original QuickClip monitor aspect calculation; schematic only.
+    // Reuse the original Muninn monitor aspect calculation; schematic only.
     internal static FrameworkElement DisplayIllustration(MonitorInfo display, string number, bool allowed, out Border face)
     {
         var size = Muninn.Views.SettingsView.ScreenIllustrationSize(display);

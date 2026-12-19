@@ -19,7 +19,7 @@ public sealed class ObsHostProcessTests(ITestOutputHelper output)
         try
         {
             string scratch = Path.Combine(root, "not-created");
-            var trial = new ObsTrialLaunch(640, 360, 30, @"Local\QuickClipObsRevoke-" + Guid.NewGuid().ToString("N"),
+            var trial = new ObsTrialLaunch(640, 360, 30, @"Local\MuninnObsRevoke-" + Guid.NewGuid().ToString("N"),
                 "http://127.0.0.1:1");
             var launch = Assert.Throws<InvalidOperationException>(() => ObsHostProcess.Start(
                 HostPath, root, scratch, TimeSpan.FromSeconds(5), true, ObsStockModuleGate.WinCapture, trial));
@@ -49,7 +49,7 @@ public sealed class ObsHostProcessTests(ITestOutputHelper output)
             };
             foreach (var arg in new[] { "--runtime", runtime, "--scratch", scratch, "--target-control", "on",
                 "--stock-module", "win-capture", "--trial-width", "640", "--trial-height", "360",
-                "--trial-fps", "30", "--trial-event", @"Local\QuickClipObsRevoke-" + Guid.NewGuid().ToString("N") })
+                "--trial-fps", "30", "--trial-event", @"Local\MuninnObsRevoke-" + Guid.NewGuid().ToString("N") })
                 info.ArgumentList.Add(arg);
             using var process = Process.Start(info)!;
             try
@@ -105,7 +105,7 @@ public sealed class ObsHostProcessTests(ITestOutputHelper output)
             if (target)
                 foreach (var arg in new[] { "--target-control", "on", "--stock-module", "win-capture",
                     "--trial-width", "640", "--trial-height", "360", "--trial-fps", "60",
-                    "--trial-event", @"Local\QuickClipObsRevoke-" + Guid.NewGuid().ToString("N") })
+                    "--trial-event", @"Local\MuninnObsRevoke-" + Guid.NewGuid().ToString("N") })
                     info.ArgumentList.Add(arg);
             if (duplicate) { info.ArgumentList.Add("--trial-limit-framerate"); info.ArgumentList.Add("off"); }
             using var process = Process.Start(info)!;
@@ -213,7 +213,7 @@ public sealed class ObsHostProcessTests(ITestOutputHelper output)
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    [OptInFact("QUICKCLIP_TEST_OBS_HOST")]
+    [OptInFact("MUNINN_TEST_OBS_HOST")]
     public void Host_starts_and_stops_libobs_without_modules_sources_or_side_effects()
     {
         string runtime = Runtime();
@@ -264,7 +264,7 @@ public sealed class ObsHostProcessTests(ITestOutputHelper output)
 
     // The target loop under real libobs, with no source: the owner refuses its own window and an ambiguous one
     // locally, so nothing reaches the host, and a cooperative stop still ends the loop and libobs.
-    [OptInFact("QUICKCLIP_TEST_OBS_HOST")]
+    [OptInFact("MUNINN_TEST_OBS_HOST")]
     public void Host_with_target_control_stays_source_free_and_stops_cooperatively()
     {
         string runtime = Runtime();
@@ -305,7 +305,7 @@ public sealed class ObsHostProcessTests(ITestOutputHelper output)
 
     [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr hwnd);
 
-    [OptInFact("QUICKCLIP_TEST_OBS_HOST")]
+    [OptInFact("MUNINN_TEST_OBS_HOST")]
     public void Host_is_killed_when_the_startup_deadline_passes()
     {
         string runtime = Runtime();
@@ -327,7 +327,7 @@ public sealed class ObsHostProcessTests(ITestOutputHelper output)
 
     // The libraries are copied unchanged from the verified runtime into a generated fixture so the data checks
     // that follow them are reached; only the fixture's copy of data\libobs is altered.
-    [OptInTheory("QUICKCLIP_TEST_OBS_HOST")]
+    [OptInTheory("MUNINN_TEST_OBS_HOST")]
     [InlineData("mismatch", "failed payload-mismatch data/default.effect")]
     [InlineData("missing", "failed payload-missing data/solid.effect")]
     [InlineData("extra", "failed payload-extra data/extra.effect")]
@@ -392,7 +392,7 @@ public sealed class ObsHostProcessTests(ITestOutputHelper output)
     // The real pinned runtime with win-capture requested: its files verify, its module ABI resolves, and the gate
     // refuses it before obs_startup because no machine-wide initialization effect is approved. Nothing is opened,
     // initialized or written, and libobs is never started.
-    [OptInFact("QUICKCLIP_TEST_OBS_HOST")]
+    [OptInFact("MUNINN_TEST_OBS_HOST")]
     public void Host_refuses_stock_win_capture_before_libobs_starts_and_changes_nothing()
     {
         string runtime = Runtime();
@@ -422,7 +422,7 @@ public sealed class ObsHostProcessTests(ITestOutputHelper output)
     }
 
     // A generated fixture with the verified libobs payload and the win-capture files; one module file is altered.
-    [OptInTheory("QUICKCLIP_TEST_OBS_HOST")]
+    [OptInTheory("MUNINN_TEST_OBS_HOST")]
     [InlineData("dll", "failed payload-mismatch module/core/win-capture/win-capture.dll")]
     [InlineData("hook", "failed payload-mismatch module/core/win-capture/data/graphics-hook64.dll")]
     [InlineData("missing", "failed payload-missing module/core/win-capture/data/compatibility.json")]
@@ -479,14 +479,14 @@ public sealed class ObsHostProcessTests(ITestOutputHelper output)
 
     private static string Runtime()
     {
-        string? runtime = Environment.GetEnvironmentVariable("QUICKCLIP_OBS_RUNTIME");
-        Assert.False(string.IsNullOrEmpty(runtime), "Set QUICKCLIP_OBS_RUNTIME to the extracted official OBS 33.0.3 portable payload.");
+        string? runtime = Environment.GetEnvironmentVariable("MUNINN_OBS_RUNTIME");
+        Assert.False(string.IsNullOrEmpty(runtime), "Set MUNINN_OBS_RUNTIME to the extracted official OBS 33.0.3 portable payload.");
         return Path.GetFullPath(runtime!);
     }
 
     private static string NewDirectory()
     {
-        string parent = Environment.GetEnvironmentVariable("QUICKCLIP_PERSONAL_DATA_DIR") is { Length: > 0 } fixture ? fixture : Path.GetTempPath();
+        string parent = Environment.GetEnvironmentVariable("MUNINN_DATA_DIR") is { Length: > 0 } fixture ? fixture : Path.GetTempPath();
         return Directory.CreateDirectory(Path.Combine(parent, "obs-host-" + Guid.NewGuid().ToString("N"))).FullName;
     }
 

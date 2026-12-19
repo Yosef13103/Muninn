@@ -13,7 +13,7 @@
         <Setter Property="FontFamily" Value="Segoe UI" />
     </Style>
 
-    <!-- All QuickClip action buttons have a shared, scaled minimum.
+    <!-- All Muninn action buttons have a shared, scaled minimum.
          Text actions may grow to fit their labels, icon actions stay square. -->
     <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
         <Setter Property="MinWidth" Value="{DynamicResource MuninnVisual36}" />
