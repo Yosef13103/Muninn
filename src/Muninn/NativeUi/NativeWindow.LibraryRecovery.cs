@@ -18,7 +18,7 @@ public partial class NativeWindow
     private void AddRecoveryCancelAction()
     {
         // This existing hook runs before the persistent GalleryActions snapshot.
-        recoveryCancelButton=Btn("Cancel",()=>recoveryCancellation?.Cancel(),null,"GhostButton",28,"CancelLibraryRecovery");
+        recoveryCancelButton=Btn("Cancel",()=>(recoveryCancellation??trashWorkspaceCancellation)?.Cancel(),null,"GhostButton",28,"CancelLibraryRecovery");
         recoveryCancelButton.Visibility=recoveryBusyVisible?Visibility.Visible:Visibility.Collapsed;
         Append(GalleryActions,recoveryCancelButton,4);
     }
@@ -32,7 +32,7 @@ public partial class NativeWindow
     // remains guarded by libraryMutation. Only verified mutations reload rows.
     private async Task RunGalleryRecoveryAsync(string label,Func<CancellationToken,Task<bool>> work)
     {
-        if(!RecoveryAvailable)return;
+        if(!RecoveryAvailable||trashWorkspaceCancellation!=null)return;
         libraryMutation=true;CancelOverlapContext();UpdateMarkAllSeenAction();UpdateRemuxAction();
         using var cancel=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         recoveryCancellation=cancel;
@@ -80,12 +80,32 @@ public partial class NativeWindow
         if(!NativeTrashSelection.CanConfirm(ids.Length)){Notify(NativeTrashSelection.LimitMessage);return;}
         if(AppSettings.Current.TrashRetentionDays==0){Notify("Recently Deleted is disabled. Enable retention in Settings.");return;}
         if(!await ConfirmLibraryOverlayAsync("Move to deleted",$"Move {ids.Length} selected clip(s) to Deleted? Original files remain retained and can be restored. This does not free disk space.","Move to deleted"))return;
-        await RunGalleryRecoveryAsync("Moving clips",async ct=>{
-            var result=await session.MoveToTrashAsync(ids,ct);
-            // Moved clips leave the selection; clips that failed or were cancelled stay selected for a retry.
-            if(result.Completed>0){SettleBulkSelection(ids,ids.Except(result.MovedIds).ToArray());selection.ExceptWith(result.MovedIds);}
-            Notify(TrashResult(result,"moved to Recently deleted"));return result.Completed>0;
-        });
+        if (!RecoveryAvailable || trashWorkspaceCancellation != null) return;
+        int generation=queryGeneration;
+        try
+        {
+            await RunTrashOperationAsync(async ct =>
+            {
+
+                await DrainGalleryHoverAsync();
+                var result=await session.MoveToTrashAsync(ids,ct);
+                if(closed)return;
+                // Navigation may already have established a new selection/view.
+                if(result.Completed>0&&IsGallery&&generation==queryGeneration)
+                {
+                    SettleBulkSelection(ids,ids.Except(result.MovedIds).ToArray());
+                    selection.ExceptWith(result.MovedIds);
+                }
+                Notify(TrashResult(result,"moved to Recently deleted"));
+            });
+        }
+        catch(OperationCanceledException){if(!closed)Notify("Operation cancelled. Completed changes are retained.");}
+        catch(Exception ex)
+        {
+            Log.Failure(DiagnosticCategory.Library,"Trash move rejected",ex);
+            if(!closed)Notify(ex is ExportException or LibraryConflictException?ex.Message:"Clips could not be moved safely.");
+        }
+
     }
     private async Task UndoTrashAsync()=>await RunGalleryRecoveryAsync("Restoring last batch",async ct=>{var result=await session.UndoLastTrashAsync(ct);Notify(TrashResult(result,"restored"));return result.Completed>0;});
 
@@ -96,22 +116,59 @@ public partial class NativeWindow
         await ShowNativeWorkspaceAsync("Recently Deleted");
     }
     private NativeTrashWorkspace BuildTrashWorkspace()=>new(session.TrashInventoryAsync,session.RestoreTrashAsync,
-        session.PurgeTrashAsync,RunTrashWorkspaceAsync,()=>Navigate("Clips"),()=>recoveryCancellation?.Cancel(),lifetime.Token,
+        session.PurgeTrashAsync,RunTrashWorkspaceAsync,()=>Navigate("Clips"),()=>trashWorkspaceCancellation?.Cancel(),lifetime.Token,
         session.TrashThumbnailAsync,(id,publish,ct,controls)=>session.PlayTrashAsync(id,publish,ct,controls),
         ()=>AppSettings.Current.TrashRetentionDays,days=>NativeSettingCommit.Change(
             ()=>AppSettings.Current.TrashRetentionDays,v=>AppSettings.Current.TrashRetentionDays=v,days),
         canForget:entry=>entry.CanForget,forget:session.ForgetTrashAsync);
-    private Task DrainTrashWorkspaceAsync()=>OtherWorkspace.Content is NativeTrashWorkspace trash
-        ?trash.DrainAsync():Task.CompletedTask;
-    private async Task RunTrashWorkspaceAsync(Func<CancellationToken,Task> action)
+    private CancellationTokenSource? trashWorkspaceCancellation;
+    private TaskCompletionSource? trashWorkspaceIdle;
+    private readonly List<Task> detachedTrashReaders = [];
+
+    private void DetachTrashWorkspace()
+    {
+        detachedTrashReaders.RemoveAll(task => task.IsCompletedSuccessfully);
+        if (OtherWorkspace.Content is not NativeTrashWorkspace trash) return;
+        detachedTrashReaders.Add(trash.DrainAsync());
+    }
+
+    // Window shutdown must still release verified readers and wait for exact
+    // journal settlement. Ordinary navigation only detaches the old view.
+    private async Task DrainTrashWorkspaceAsync()
+    {
+        DetachTrashWorkspace();
+        trashWorkspaceCancellation?.Cancel();
+        if (trashWorkspaceIdle is { } pending) await pending.Task;
+        await Task.WhenAll(detachedTrashReaders);
+    }
+
+    private Task RunTrashWorkspaceAsync(Func<CancellationToken,Task> action)
     {
         if(closed||page!="Recently Deleted"||libraryMutation||session.MutationActive||transition||modalDepth>0)
             throw new ExportException("Another library operation is active. Try again.");
-        libraryMutation=true;
+        return RunTrashOperationAsync(action);
+    }
+
+    private async Task RunTrashOperationAsync(Func<CancellationToken,Task> action)
+    {
+        if (trashWorkspaceCancellation!=null)
+            throw new ExportException("Another Trash operation is active. Try again.");
         using var cancel=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        recoveryCancellation=cancel;
-        try{await action(cancel.Token);}
-        finally{recoveryCancellation=null;libraryMutation=false;}
+        var idle=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        trashWorkspaceCancellation=cancel;
+        trashWorkspaceIdle=idle;
+        try
+        {
+            SetRecoveryBusy(true);
+            await action(cancel.Token);
+        }
+        finally
+        {
+            trashWorkspaceCancellation=null;
+            trashWorkspaceIdle=null;
+            idle.TrySetResult();
+            if(!closed)SetRecoveryBusy(false);
+        }
     }
 
     internal async Task<bool> ConfirmLibraryOverlayAsync(string title,string message,string accept)
