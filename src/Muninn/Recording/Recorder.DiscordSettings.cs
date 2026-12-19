@@ -65,7 +65,6 @@ internal sealed partial class Recorder
         settings.DiscordMaxLayoutAspectRatio = composition.DiscordMaxLayoutAspectRatio;
         settings.DiscordPlaceholderMode = composition.DiscordPlaceholderMode;
         settings.DiscordCloakedMirror = configuration.CloakedMirror;
-        settings.DiscordBorderChoiceMade = configuration.BorderChoiceMade;
         settings.DiscordShowCaptureBorder = configuration.ShowCaptureBorder;
         (settings.DiscordCaptureEnabled, settings.DiscordCaptureMode, settings.DiscordEdition) =
             (configuration.Enabled, configuration.Mode, configuration.Edition);

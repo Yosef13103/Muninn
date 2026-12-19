@@ -614,6 +614,7 @@ internal sealed partial class NativeSettingsView : UserControl
         const string paths = "Folder paths are not shown or changed in this preview.";
         if (NativeWindow.LiveRecorderAllowed) BuildRecordingFolder(group, AppSettings.Current);
         else Unavailable(group, "Clips", null, paths);
+        if (AppProfile.IsPersonal && NativeWindow.LiveRecorderAllowed) BuildReplayStagingFolder(group, AppSettings.Current);
         Row(group, "Exports", "New exports save beside the original. Use Save As to choose another folder.", null);
         if (NativeWindow.LiveRecorderAllowed) BuildExcludedFolders(group);
 

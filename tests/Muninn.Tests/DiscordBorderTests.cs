@@ -26,6 +26,8 @@ public sealed class DiscordBorderTests
     {
         Assert.False(new AppSettings().DiscordShowCaptureBorder);
         Assert.True(AppSettings.Parse("{}").DiscordShowCaptureBorder);
+        Assert.True(AppSettings.Parse("{}").DiscordCloakedMirror);
+        Assert.False(AppSettings.Parse("""{"DiscordCloakedMirror":false}""").DiscordCloakedMirror);
         Assert.False(AppSettings.Parse("""{"DiscordCloakedMirror":true}""").DiscordShowCaptureBorder);
         Assert.True(AppSettings.Parse("""{"DiscordCloakedMirror":true,"DiscordShowCaptureBorder":true}""").DiscordShowCaptureBorder);
         Assert.Contains("Another app", NativeDiscordSettings.DescribeCaptureBorder(false, Granted));

@@ -101,6 +101,42 @@ public sealed class ReplayStagingPlanTests(MediaFixture media)
         await s.Runtime.StopAsync();
     }
 
+    [Fact]
+    public async Task Automatic_default_requires_a_verified_non_library_route_and_can_be_disabled()
+    {
+        var s = Create("automatic", optedIn: () => false, route: false);
+        bool disabled = false, libraryOverlaps = false;
+        var runtime = new ReplayStagingRuntime(s.Store, _ => { }, _ => { })
+        {
+            OptedIn = () => false,
+            AutomaticStagingAllowed = () => true,
+            StagingDisabled = () => disabled,
+            Classify = (_, _) => Task.FromResult(RecordingDestinationMedia.BackingMedia.Unknown),
+            LibraryRoots = () => libraryOverlaps ? [s.Root, s.Store.Root] : [s.Root],
+            BufferBytes = () => 1L << 30,
+            FreeBytes = _ => 4 * Cap
+        };
+        try
+        {
+            Assert.Null(runtime.Plan(Boundary(s.Root), out _));
+            runtime.AssumeRoute(s.Root, s.Physical, s.Volume);
+            Assert.Same(s.Store, runtime.Plan(Boundary(s.Root), out _));
+            libraryOverlaps = true;
+            Assert.Null(runtime.Plan(Boundary(s.Root), out _));
+            libraryOverlaps = false;
+            disabled = true;
+            Assert.Null(runtime.Plan(Boundary(s.Root), out _));
+        }
+        finally { await runtime.StopAsync(); await s.Runtime.StopAsync(); }
+    }
+
+    [Fact]
+    public void Staging_off_round_trips_and_older_settings_default_to_automatic_policy()
+    {
+        Assert.False(AppSettings.Parse("{}").ReplayStagingDisabled);
+        Assert.True(AppSettings.Parse(new AppSettings { ReplayStagingDisabled = true }.ToJson()).ReplayStagingDisabled);
+    }
+
     [Theory]
     [InlineData((int)ReplayOverlapMode.CombineAfterRecording)]
     public async Task A_combining_mode_without_an_indexed_library_falls_back_to_the_direct_path(int value)

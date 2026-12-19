@@ -326,7 +326,7 @@ public sealed class NativeFeedbackAdmissionTests
             File.WriteAllText(profile,settings.ToJson());var original=File.ReadAllBytes(profile);
             int decodes=0,writes=0;
             var root=NativeDiscordSettings.Create(settings,(expected,requested)=>Task.FromResult(Recorder.TryUpdateDiscordConfiguration(settings,expected,requested,s=>{writes++;File.WriteAllText(profile,s.ToJson());return true;})),
-                null,null,()=>path,p=>{decodes++;return DiscordPlaceholderImage.TryLoad(p);},true);
+                null,null,()=>path,p=>{decodes++;return DiscordPlaceholderImage.TryLoad(p);},19045);
             var scenario=Find<ComboBox>(root,"DiscordLayoutScenario");
             var canvas=Find<Canvas>(root,"DiscordLayoutCanvas");
             scenario.SelectedIndex=4;

@@ -59,7 +59,7 @@ public sealed class NativeEditorGainControlTests
                 Assert.InRange(tab.TranslatePoint(new Point(tab.ActualWidth,0),inspector).X,0,width);
                 Assert.False(string.IsNullOrEmpty(AutomationProperties.GetName(tab)));
             }
-            if(width==420)Assert.Equal(Visibility.Visible,Descendants<TextBlock>(export).Single(t=>t.Text=="Export").Visibility);
+            if(width==420)Assert.Equal(Visibility.Visible,Descendants<TextBlock>(export).Single(t=>t.Text=="File size").Visibility);
         }
     });
 

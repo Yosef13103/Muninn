@@ -1114,7 +1114,7 @@ public partial class NativeWindow : Window
         if(IsGallery){BuildHeader();BuildRowsCore(false,true);RestoreGalleryAnchor(anchor);}
     }
     private static string ClipSize(ClipDto clip)=>clip.SizeBytes==0&&clip.Combined?"Shared media":Bytes(clip.SizeBytes);
-    private static string Bytes(long b)=>b>=1024L*1024*1024?$"{b/1073741824.0:0.0} GB":$"{b/1048576.0:0.#} MB";
+    internal static string Bytes(long b)=>b>=1024L*1024*1024?$"{b/1073741824.0:0.0} GB":$"{b/1048576.0:0.#} MB";
     private static string Time(double? d)=>d is double n&&double.IsFinite(n)&&n>=0?$"{(long)n/60}:{(long)n%60:00}":"—";
     private static DateTime LocalDate(ClipDto c)=>GalleryCaptureInstant(c)?.LocalDateTime??DateTime.MinValue;
     private ScrollViewer? GalleryScroll()=>Descendants<ScrollViewer>(GalleryList).FirstOrDefault();

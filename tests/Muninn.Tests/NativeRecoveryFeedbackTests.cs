@@ -116,6 +116,13 @@ public sealed class NativeRecoveryFeedbackTests
                 var bounds=cancel.TransformToAncestor(card).TransformBounds(new Rect(0,0,cancel.ActualWidth,cancel.ActualHeight));
                 Assert.InRange(bounds.Right,24,card.ActualWidth);
                 Assert.InRange(cancel.ActualHeight,27,40);
+                // Footer buttons never touch: the standard 8px gap, one shared height and baseline, hit targets intact.
+                var clear=Find<Button>(jobs,"ClearCompletedJobs");var recheck=Find<Button>(jobs,"RecheckRecovery");
+                var clearBox=clear.TransformToAncestor(card).TransformBounds(new Rect(clear.RenderSize));
+                var recheckBox=recheck.TransformToAncestor(card).TransformBounds(new Rect(recheck.RenderSize));
+                Assert.Equal(clear.ActualHeight,recheck.ActualHeight,1);
+                if(Math.Abs(clearBox.Top-recheckBox.Top)<1)Assert.True(recheckBox.Left-clearBox.Right>=7.5,$"{width}: footer buttons are {recheckBox.Left-clearBox.Right}px apart");
+                else Assert.True(recheckBox.Top-clearBox.Bottom>=0,$"{width}: wrapped footer buttons overlap");
                 if(Environment.GetEnvironmentVariable("MUNINN_ENG_SCREENSHOTS") is {} output)
                 {
                     var bitmap=new RenderTargetBitmap((int)width,620,96,96,PixelFormats.Pbgra32);bitmap.Render(root);

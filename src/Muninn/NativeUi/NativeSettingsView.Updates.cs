@@ -5,7 +5,7 @@ using Muninn.Updates;
 
 namespace Muninn.NativeUi;
 
-internal sealed record NativeUpdateObservation(bool Checking, DateTime? LastChecked, string? AvailableVersion, string? Error);
+internal sealed record NativeUpdateObservation(bool Checking, DateTime? LastChecked, string? AvailableVersion, string? Error, bool IsCached = false);
 internal sealed record NativeUpdateSettingsAccess(
     Func<bool> Admitted, Func<bool> Enabled, Func<NativeUpdateObservation> Read,
     Func<Task> Check, Func<bool, bool> SaveAutomatic, Action<Action> Subscribe, Action<Action> Unsubscribe,
@@ -17,7 +17,8 @@ internal sealed partial class NativeSettingsView
     // constructor or the shell Activity/notification implementation.
     internal void AttachUpdateSettings(bool dense)
     {
-        var about = sections.Single(s => s.Key == "general").Groups.Single(g => g.Label == "About");
+        var general = sections.Single(s => s.Key == "general");
+        var about = general.Groups.Single(g => g.Label == "About");
         var oldRows = about.Rows.Where(r => r.Search.StartsWith("Updates ", StringComparison.Ordinal) ||
             r.Search.StartsWith("Check for updates automatically ", StringComparison.Ordinal)).ToArray();
         if (oldRows.Length != 2) return; // already composed or a different layout
@@ -28,19 +29,50 @@ internal sealed partial class NativeSettingsView
             rowBorders.Remove(row.Root);
         }
         var settings = AppSettings.Current;
-        bool Admitted() => NativeWindow.LiveRecorderAllowed && IsLoaded && IsVisible;
+        // Update checks do not issue recorder commands. Keep protected previews and isolated profiles out.
+        bool Admitted() => Application.Current is App { NativeProduction: true } && IsLoaded && IsVisible;
         var access = new NativeUpdateSettingsAccess(Admitted, () => Updater.IsEnabled,
-            () => new(Updater.IsChecking, Updater.LastChecked, Updater.Available?.Version.Display, Updater.LastError),
+            () => new(Updater.IsChecking, Updater.LastChecked, Updater.Available?.Version.Display, Updater.LastError,
+                Updater.AvailableIsCached),
             async () => { if (Admitted() && Updater.IsEnabled) await Updater.CheckAsync(); },
             requested => Admitted() && Updater.IsEnabled &&
                 NativeSettingCommit.Change(() => settings.CheckForUpdates, value => settings.CheckForUpdates = value, requested),
             callback => Updater.Changed += callback, callback => Updater.Changed -= callback,
-            () => Updater.Available is { } release && Updater.CanDownloadPersonal(release),
+            () => NativeWindow.LiveRecorderAllowed && Updater.Available is { } release && Updater.CanDownloadPersonal(release),
             InstallVerifiedUpdateAsync);
-        Row(about, "Updates", "Availability from the configured release service. Checking does not install or restart Muninn.",
+        // Updates lead the General page so availability shown by the shell lands on the control itself.
+        var updates = Group(general, "Updates");
+        general.Root.Children.Remove(updates.Root);
+        general.Root.Children.Insert(general.Root.Children.IndexOf(general.Heading) + 1, updates.Root);
+        general.Groups.Remove(updates);
+        general.Groups.Insert(0, updates);
+        Row(updates, "Updates", "Availability from the configured release service. Checking does not install or restart Muninn.",
             CreateUpdateSettingsPanel(settings, access));
         ApplyDensity(dense);
         ApplyFilter();
+    }
+
+    /// <summary>Opens General at the Updates group and focuses its install control when one is offered, otherwise the manual check.</summary>
+    internal void SelectUpdatesFromShell()
+    {
+        SelectFromShell("general");
+        var group = sections.FirstOrDefault(s => s.Key == "general")?.Groups.FirstOrDefault(g => g.Label == "Updates");
+        if (group == null) return;
+        group.Root.BringIntoView();
+        _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
+        {
+            if (!IsLoaded || !IsVisible || selected != "general" || search.Text.Length != 0) return;
+            group.Root.BringIntoView();
+            var buttons = new List<Button>();
+            Collect(group.Root, buttons);
+            (buttons.FirstOrDefault(b => AutomationProperties.GetAutomationId(b) == "InstallMuninnUpdate" && b.IsVisible && b.IsEnabled) ??
+                buttons.FirstOrDefault(b => AutomationProperties.GetAutomationId(b) == "CheckForUpdatesNow" && b.IsEnabled))?.Focus();
+        }));
+        static void Collect(DependencyObject node, List<Button> found)
+        {
+            if (node is Button button) found.Add(button);
+            foreach (var child in LogicalTreeHelper.GetChildren(node).OfType<DependencyObject>()) Collect(child, found);
+        }
     }
 
     private async Task<string?> InstallVerifiedUpdateAsync(IProgress<double> progress)
@@ -127,8 +159,10 @@ internal sealed partial class NativeSettingsView
                 if (state.LastChecked is { } time)
                     checkedAt.Text = "Last checked: " + time.ToString("g");
                 status.Text = busy || state.Checking ? "Checking for updates..." :
+                    state.AvailableVersion != null ? "Update available: " + state.AvailableVersion +
+                        (state.Error != null ? " (last known; could not refresh: " + state.Error + ")" :
+                            state.IsCached ? " (last known; not checked this session)" : "") :
                     state.Error != null ? "Could not check for updates: " + state.Error :
-                    state.AvailableVersion != null ? "Update available: " + state.AvailableVersion :
                     state.LastChecked.HasValue ? "No newer release was found." : "Not checked yet.";
             }
             finally { syncing = false; }

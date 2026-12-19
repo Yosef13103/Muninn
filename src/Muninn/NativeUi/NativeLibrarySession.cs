@@ -10,7 +10,8 @@ namespace Muninn.NativeUi;
 internal sealed partial class NativeLibrarySession : IDisposable
 {
     private readonly SessionMediaRegistry registry = new();
-    private readonly EditorReplacement replacement = new(Path.Combine(AppProfile.LocalDirectory,"editor-replacements"));
+    private readonly EditorReplacement replacement = new(Path.Combine(AppProfile.LocalDirectory,"editor-replacements"),
+        _ => EditorReplacement.PrepareStorage(AppSettings.Current.ClipsFolder));
     private readonly NativeTrashJournal trash = new(Path.Combine(AppProfile.LocalDirectory,"native-trash"),
         path=>SavedRecordingFolders.RootFor(AppSettings.Current,path));
     private readonly SemaphoreSlim readAdmission=new(1,1),readSlots=new(4,4);
@@ -23,8 +24,8 @@ internal sealed partial class NativeLibrarySession : IDisposable
         if(holds!=null)holds.Add(()=>readSlots.Release());
         try{return await read().ConfigureAwait(false);}finally{if(holds==null)readSlots.Release();}
     }
-    // Stop new presentation reads and drain existing verified file handles before
-    // an exclusive replacement/undo. Keep admission closed until the actual job ends.
+    // Drain presentation reads only for an actual mutation. Queued replacements
+    // and the encode phase leave normal library navigation and previews available.
     private async Task<Action> AcquireMutationAsync(CancellationToken ct)
     {
         if(Interlocked.CompareExchange(ref mutationActive,1,0)!=0)
@@ -45,24 +46,22 @@ internal sealed partial class NativeLibrarySession : IDisposable
         try{return await action();}
         finally{release();}
     }
-    private async Task<WebExportJob> SubmitMutationAsync(Func<Task<WebExportJob>> submit,CancellationToken ct)
+    private async Task<IDisposable> EnterReplacementCommitAsync(CancellationToken ct)
     {
-        var release=await AcquireMutationAsync(ct);bool handedOff=false;
-        try
+        // A retained preview can keep a read slot until the user closes it. Do not
+        // indefinitely gate navigation while waiting for those reads to drain.
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(3));
+        try{return new MutationLease(await AcquireMutationAsync(deadline.Token).ConfigureAwait(false));}
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested)
         {
-            var job=await submit();
-            var completion=MediaJobs.Current.CompletionFor(Guid.ParseExact(job.Id,"N"));
-            if(completion==null)throw new InvalidOperationException("Submitted job not available.");
-            handedOff=true;
-            _=ReleaseAfterAsync(completion);
-            return job;
+            throw new ExportException("Clip reads are still active. Stop playback or close the preview, then try again.");
         }
-        finally{if(!handedOff)release();}
-        async Task ReleaseAfterAsync(Task<MediaJobView> completion)
-        {
-            try{await completion.ConfigureAwait(false);}
-            finally{release();}
-        }
+    }
+    private sealed class MutationLease(Action release):IDisposable
+    {
+        private Action? held=release;
+        public void Dispose()=>Interlocked.Exchange(ref held,null)?.Invoke();
     }
     private NativeReplayOverlapWorkflow OverlapWorkflow()=>new(Library,()=>PersonalLibrary.Current.ReplayOverlaps,
         ()=>AppSettings.Current,(id,ct)=>PersonalLibrary.Current.UndoReplayUnionAsync(id,ct));
@@ -73,7 +72,11 @@ internal sealed partial class NativeLibrarySession : IDisposable
         var result=await RunMutationAsync(()=>Task.Run(()=>OverlapWorkflow().UndoAsync(id,ct),ct),ct);
         if(result)Published?.Invoke();return result;
     }
-    internal sealed record TrashOperation(Guid BatchId,int Completed,string[] Errors,bool Cancelled);
+    internal sealed record TrashOperation(Guid BatchId,int Completed,string[] Errors,bool Cancelled)
+    {
+        // Clips this operation actually moved, so a partial failure can keep only the rest selected.
+        internal string[] MovedIds { get; init; }=[];
+    }
     internal Task<NativeTrashJournal.Entry[]> TrashInventoryAsync(CancellationToken ct)=>
         ReadAsync(()=>Task.Run(()=>trash.Inventory(RecoveryAllowed,ct,AppSettings.Current.TrashRetentionDays),ct),ct);
     // Both previews hold a verified read of the retained file. Neither restores,
@@ -147,7 +150,7 @@ internal sealed partial class NativeLibrarySession : IDisposable
             // Admission may have awaited active presentation readers. Recheck
             // the current policy, not the value at the time the command was queued.
             if(!RetentionEnabled())throw new ExportException(disabled);
-            Guid batch=Guid.NewGuid();int moved=0;var errors=new List<string>();bool cancelled=false;
+            Guid batch=Guid.NewGuid();int moved=0;var errors=new List<string>();var movedIds=new List<string>();bool cancelled=false;
             foreach(var id in frozen)
             {
                 try
@@ -159,12 +162,12 @@ internal sealed partial class NativeLibrarySession : IDisposable
                         (index,revision,media,token)=>PersonalLibrary.Current.ValidateTrashAsync(index,revision,media,token),ct,
                         RetentionEnabled),ct).ConfigureAwait(false);
                     registry.Retire(id); // successful move, under exclusive mutation admission
-                    moved++;
+                    moved++;movedIds.Add(id);
                 }
                 catch(OperationCanceledException)when(ct.IsCancellationRequested){cancelled=true;break;}
                 catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Trash move rejected",ex);errors.Add(ex is ExportException or LibraryConflictException?ex.Message:"Clip could not be moved safely.");}
             }
-            if(moved>0)Library.Invalidate();return new TrashOperation(batch,moved,errors.ToArray(),cancelled);
+            if(moved>0)Library.Invalidate();return new TrashOperation(batch,moved,errors.ToArray(),cancelled){MovedIds=movedIds.ToArray()};
         },ct);
         if(result.Completed>0)Published?.Invoke();return result;
     }
@@ -198,10 +201,21 @@ internal sealed partial class NativeLibrarySession : IDisposable
         },ct);
         Published?.Invoke();return result;
     }
+    internal async Task<TrashOperation> ForgetTrashAsync(Guid[] ids,CancellationToken ct)
+    {
+        if(ids.Length is <1 or >256||ids.Any(id=>id==Guid.Empty)||ids.Distinct().Count()!=ids.Length)
+            throw new ArgumentException("Select up to 256 distinct Trash entries.");
+        var frozen=ids.ToArray();
+        return await RunMutationAsync(async()=>{
+            var report=await trash.ForgetAsync(frozen,RecoveryAllowed,ct).ConfigureAwait(false);
+            return new TrashOperation(Guid.Empty,report.Completed,report.Items.Where(i=>i.Outcome is not ("forgotten" or "skipped"))
+                .Select(i=>i.Reason??"The stale entry could not be cleared.").ToArray(),report.Cancelled);
+        },ct);
+    }
     internal Task<WebExportJob> ReplaceAsync(string id,EditSelection value,CancellationToken ct,ExportSizeChoice? sizeChoice=null)=>
-        SubmitMutationAsync(()=>Editor.ReplaceAsync(id,value,ct,sizeChoice),ct);
+        Editor.ReplaceAsync(id,value,ct,sizeChoice);
     internal Task<WebExportJob> UndoReplacementAsync(string id,CancellationToken ct)=>
-        SubmitMutationAsync(()=>Editor.UndoReplacementAsync(id,ct),ct);
+        Editor.UndoReplacementAsync(id,ct);
     // Hold a presentation slot for the entire verified hover lifetime, not
     // just source resolution; replacement admission must drain this lease.
     internal async Task RunHoverAsync(string id,Action<System.Windows.Media.Imaging.BitmapSource> publish,CancellationToken ct,Action<double>? observePosition=null)
@@ -278,7 +292,10 @@ internal sealed partial class NativeLibrarySession : IDisposable
     internal NativeLibrarySession()
     {
         Library = LibraryPageService.ForPersonalLibrary(registry, reconcileOnFirstLoad: true, indexActivity:IndexActivity);
-        Editor = new WebEditorService(Library, MediaJobs.Current, () => Published?.Invoke(), ReconcileAsync, replacement, RecoveryAllowed, ReconcileReplacementAsync);
+        Editor = new WebEditorService(Library, MediaJobs.Current, () => Published?.Invoke(), ReconcileAsync, replacement, RecoveryAllowed, ReconcileReplacementAsync)
+        {
+            CommitExclusivity = EnterReplacementCommitAsync
+        };
         Drafts = new WebEditDraftService(Library, Editor,
             source => PersonalLibrary.Enabled ? PersonalLibrary.Current.ReadEditDraftAsync(source.Path, source.Stamp)
                 : throw new BridgeException(BridgeError.Unavailable("Library indexing is disabled.")),

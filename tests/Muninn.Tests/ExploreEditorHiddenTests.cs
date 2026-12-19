@@ -61,9 +61,9 @@ public sealed class ExploreEditorHiddenTests
                     async Task<string[]> SaveNotices()
                     {
                         var history=ShellActivityHistory.Current;
-                        long previous=history.Snapshot().Select(entry=>entry.Id).DefaultIfEmpty().Max();
+                        var previous=history.Snapshot().ToDictionary(entry=>entry.Id,entry=>entry.Count);
                         await (Task)Call("SaveEditsFromHeaderAsync")!;
-                        return history.Snapshot().Where(entry=>entry.Id>previous).Select(entry=>entry.Title).ToArray();
+                        return history.Snapshot().Where(entry=>!previous.TryGetValue(entry.Id,out int count)||entry.Count>count).Select(entry=>entry.Title).ToArray();
                     }
                     async Task<ClipDto[]> Rows()=>(await session.Library.PageAsync(new(0,100,"",true,false),0,default)).Items;
                     var clips=await Rows();Assert.Single(clips);Set("clips",clips);Set("libraryReady",true);
@@ -384,7 +384,7 @@ public sealed class ExploreEditorHiddenTests
                     Assert.Equal(decoder,((PlaybackController)Get("player")!).NativeDecoderIdentity);
                     var cropDone=(Button)view.FindName("CropDone");
                     Assert.True(edit.SetCrop(new EditCrop(40,20,160,120)));
-                    Call("ApplyEditPreview");
+                    Call("ApplyEditPreview",false);
                     await Until(()=>old.Controller.VideoOutputSize()==(160,120),"Quick cropped output");
                     Call("StartVideoCrop");Layout();
                     Assert.Equal(Visibility.Visible,cropDone.Visibility);

@@ -135,10 +135,8 @@ public partial class NativeWindow
         Auto(card,"InWindowDialog",title);
         KeyboardNavigation.SetTabNavigation(card,KeyboardNavigationMode.Cycle);
         KeyboardNavigation.SetControlTabNavigation(card,KeyboardNavigationMode.Cycle);
-        var body=new ScrollViewer{Content=content,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false};
-        FrameworkElement scrollContent=body;
-        if(contentOwnsScroll){body.Content=null;scrollContent=content;}
+        // The viewport keeps a gutter around the content so a focus ring on a flush control is never clipped.
+        FrameworkElement scrollContent=contentOwnsScroll?content:NativeFocusRing.Scroller(content);
         if(overlay.FixedHeader!=null||overlay.FixedActions!=null)
         {
             var shell=new Grid();

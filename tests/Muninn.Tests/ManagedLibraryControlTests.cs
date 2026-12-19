@@ -175,11 +175,9 @@ public sealed class ManagedLibraryControlTests
         Assert.StartsWith("First, ",AutomationProperties.GetName((Border)list.Items[0]));
         Assert.False(Find<Button>(view,"TrashPlay:"+second.Id.ToString("N")).IsEnabled);
         Assert.Contains(Walk(view).OfType<TextBlock>(),t=>t.Text.StartsWith("3 days left"));
-        // A card action replaces a multi-selection with that card alone.
+        // The red per-card delete acts on exactly that card's identity in one click, whatever else is selected.
         list.SelectAll();
-        Click(view,"TrashDelete:"+second.Id.ToString("N"));
-        Assert.Empty(purged);Assert.Single(list.SelectedItems);
-        Click(view,"TrashConfirmPermanent");await Drain();
+        Click(view,"TrashDelete:"+second.Id.ToString("N"));await Drain();
         Assert.Equal([second.Id],purged);
         Click(view,"TrashPlay:"+first.Id.ToString("N"));await Drain();
         Assert.Equal(["play"],order);Assert.Empty(restored);

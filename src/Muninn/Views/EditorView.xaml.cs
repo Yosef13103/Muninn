@@ -26,6 +26,8 @@ public partial class EditorView : UserControl
 {
     private sealed record Choice(string Label, object Value)
     {
+        // A disabled choice is greyed out and cannot be picked by mouse or keyboard.
+        public bool Enabled { get; init; } = true;
         public override string ToString() => Label;
     }
 
@@ -1823,6 +1825,7 @@ public partial class EditorView : UserControl
         Select(QualityCombo, "original");
         TargetSizeBox.Text = _settings.TargetSizeMB.ToString("0.##", CultureInfo.CurrentCulture);
 
+        ResolutionCombo.ItemContainerStyle = DisableableItemStyle();
         ResolutionCombo.ItemsSource = new[] { 0, 2160, 1440, 1080, 720, 480, 360 }
             .Select(r => new Choice(r == 0 ? "Original" : $"{r}p", r)).ToArray();
         Select(ResolutionCombo, 0);
@@ -1940,6 +1943,12 @@ public partial class EditorView : UserControl
     private void ExportOption_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (!IsInitialized) return;
+        // Type-ahead and arrow keys must not land on a disabled preset either.
+        if (sender == ResolutionCombo && ResolutionCombo.SelectedItem is Choice { Enabled: false })
+        {
+            Select(ResolutionCombo, 0);
+            return;
+        }
         if (sender == FormatCombo) RefreshEncoderList();
         if (sender == EncoderCombo && !_refreshingEncoders && EncoderCombo.SelectedItem is Choice { Value: string id })
         {
@@ -1978,9 +1987,34 @@ public partial class EditorView : UserControl
     // Hand keyboard focus back so Space/arrows control playback rather than the dropdown.
     private void ComboBox_DropDownClosed(object? sender, EventArgs e) => Root.Focus();
 
+    private Style DisableableItemStyle()
+    {
+        var style = new Style(typeof(ComboBoxItem), TryFindResource(typeof(ComboBoxItem)) as Style);
+        style.Setters.Add(new Setter(IsEnabledProperty, new System.Windows.Data.Binding(nameof(Choice.Enabled))));
+        return style;
+    }
+
+    /// <summary>
+    /// Greys out presets above the frame that actually reaches the resize step (crop applied) and returns a
+    /// selection that no longer fits to Original. Runs on every edit or option change, so an old choice is revalidated.
+    /// </summary>
+    private void RefreshResolutionLimits()
+    {
+        if (!IsInitialized || ResolutionCombo.ItemsSource is not Choice[] choices) return;
+        int limit = _media?.Video is { } video
+            ? ExportResolutionLimit.EffectiveShortSide(video.Width, video.Height, _crop.ExportRect())
+            : 0;
+        int selected = (ResolutionCombo.SelectedItem as Choice)?.Value is int value ? value : 0;
+        var next = choices.Select(c => c with { Enabled = c.Value is not int preset || ExportResolutionLimit.Allowed(preset, limit) }).ToArray();
+        if (next.Select(c => c.Enabled).SequenceEqual(choices.Select(c => c.Enabled))) return;
+        ResolutionCombo.ItemsSource = next;
+        Select(ResolutionCombo, ExportResolutionLimit.Revalidate(selected, limit));
+    }
+
     private void UpdateUiState()
     {
         if (!IsInitialized) return;
+        RefreshResolutionLimits();
         UpdateClipNavigation();
         var container = CurrentContainer(forOverwrite: false);
         bool hasVideo = _media?.Video != null;
@@ -2031,6 +2065,7 @@ public partial class EditorView : UserControl
             if (IsInitialized) SummaryText.Text = "";
             return;
         }
+        RefreshResolutionLimits();
         var c = CurrentContainer(forOverwrite: false);
         var request = BuildRequest("", c);
         bool copy = request.VideoMode == VideoMode.Copy;

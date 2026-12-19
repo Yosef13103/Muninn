@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <!-- English source catalog. Keys are stable identifiers: dotted lowercase, area.thing[.plural-category].
+       Placeholders are positional ({0}); sentences are whole strings, never joined fragments.
+       Plural keys come as .one / .other (add .few / .many per language as needed). Translations live in
+       Strings.<culture>.resx and must keep the same keys and placeholders (checked by UiTextCatalogTests). -->
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="trash.confirm.batch" xml:space="preserve"><value>Permanently delete {0} ({1}; {2} logical)? This cannot be undone and does not use the Windows Recycle Bin.{3}</value><comment>{0}=what is deleted, {1}=scope, {2}=logical size, {3}=optional skipped sentence (starts with a space).</comment></data>
+  <data name="trash.target.title" xml:space="preserve"><value>“{0}”</value><comment>One clip, by title, in a confirmation. {0}=title.</comment></data>
+  <data name="trash.target.clips.one" xml:space="preserve"><value>{0:N0} clip</value><comment>Clip count in a confirmation. {0}=count.</comment></data>
+  <data name="trash.target.clips.other" xml:space="preserve"><value>{0:N0} clips</value><comment>Clip count in a confirmation. {0}=count.</comment></data>
+  <data name="trash.scope.selected" xml:space="preserve"><value>selected</value><comment>Scope of a batch deletion: the selected clips.</comment></data>
+  <data name="trash.scope.all" xml:space="preserve"><value>all retained</value><comment>Scope: every retained clip.</comment></data>
+  <data name="trash.scope.filtered" xml:space="preserve"><value>all {0} shown by the current filters ({1} retained in total)</value><comment>Scope: only what the filters show.</comment></data>
+  <data name="trash.skipped.one" xml:space="preserve"><value> {0:N0} blocked clip is skipped.</value><comment>Appended to a confirmation.</comment></data>
+  <data name="trash.skipped.other" xml:space="preserve"><value> {0:N0} blocked clips are skipped.</value><comment>Appended to a confirmation.</comment></data>
+  <data name="trash.confirm.button.one" xml:space="preserve"><value>Delete permanently</value><comment>Confirm button for one clip.</comment></data>
+  <data name="trash.confirm.button.other" xml:space="preserve"><value>Delete {0:N0} clips permanently</value><comment>Confirm button for several clips.</comment></data>
+  <data name="trash.result.deleted" xml:space="preserve"><value>{0} permanently deleted.</value><comment>Result of a permanent deletion.</comment></data>
+  <data name="trash.result.cancelled" xml:space="preserve"><value>Cancelled; completed deletions are final.</value><comment>Appended when a batch was cancelled.</comment></data>
+  <data name="trash.stale.cleared.one" xml:space="preserve"><value>{0:N0} stale entry cleared.</value><comment>Result of clearing a stale record.</comment></data>
+  <data name="trash.stale.cleared.other" xml:space="preserve"><value>{0:N0} stale entries cleared.</value><comment>Result of clearing stale records.</comment></data>
+  <data name="trash.stale.tip.available" xml:space="preserve"><value>Clear this stale record. No media file is deleted.</value><comment>Tooltip of the clear-stale button.</comment></data>
+  <data name="trash.stale.tip.unavailable" xml:space="preserve"><value>This entry's retained file is gone. Clearing the record needs the media service to confirm that first, which is not available yet.</value><comment>Tooltip when the media service cannot clear it.</comment></data>
+  <data name="trash.delete.warning" xml:space="preserve"><value>Permanently delete “{0}”. This cannot be undone and does not use the Recycle Bin.</value><comment>Accessible warning of the red per-card delete.</comment></data>
+  <data name="trash.result.failed.retry" xml:space="preserve"><value>{0} not deleted and kept selected to retry.</value><comment>Partial failure of a batch; the clips stay selected.</comment></data>
+  <data name="trash.result.failed.retry.reasons" xml:space="preserve"><value>{0} not deleted and kept selected to retry: {1}</value><comment>As above with reasons. {1}=reasons.</comment></data>
+  <data name="trash.result.failed.plain" xml:space="preserve"><value>{0} not deleted.</value><comment>Failure of a per-card delete.</comment></data>
+  <data name="trash.result.failed.plain.reasons" xml:space="preserve"><value>{0} not deleted: {1}</value><comment>As above with reasons. {1}=reasons.</comment></data>
+  <data name="trash.stale.failed" xml:space="preserve"><value>{0} not cleared: {1}</value><comment>Some stale entries could not be cleared. {1}=reasons.</comment></data>
+  <data name="trash.result.cancelled.changes" xml:space="preserve"><value>Cancelled; completed changes are retained.</value><comment>Appended when clearing was cancelled.</comment></data>
+</root>

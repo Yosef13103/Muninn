@@ -283,7 +283,6 @@ internal sealed class NativeGamesView:UserControl
     private readonly Button discordSettings,utilitySettings;
     private Action? openUtilitySettings;
     private Action? openDiscordSettings;
-    private Action? openDiscordFirstEnable;
     private readonly ContentControl discordPill=new();
     private readonly Grid appGrid=new(){HorizontalAlignment=HorizontalAlignment.Left};
     private readonly Grid discoveryGrid=new(){VerticalAlignment=VerticalAlignment.Center};
@@ -399,13 +398,6 @@ internal sealed class NativeGamesView:UserControl
         discordToggle.Click+=(_,_)=>{
             if(refreshing)return;
             bool desired=discordToggle.IsChecked==true;
-            if(desired && openDiscordFirstEnable!=null && NativeWindow.LiveRecorderAllowed &&
-                NativeDiscordSettings.ShouldOfferBorderChoice(AppSettings.Current,Environment.OSVersion.Version.Build<20348))
-            {
-                discordToggle.IsChecked=false;
-                openDiscordFirstEnable();
-                return;
-            }
             Run(new(NativeGameCommandKind.SetDiscord,Value:desired.ToString()));
         };
         AutomationProperties.SetAutomationId(discordPill,"GameDiscordStatus");
@@ -541,10 +533,9 @@ internal sealed class NativeGamesView:UserControl
     // The recording owner supplies the real popup/navigation callback. Do not
     // expose a dead settings action before the host has bound that contract.
     internal FrameworkElement DiscordSettingsAnchor => discordSettings;
-    internal void BindDiscordSettings(Action? open, Action? firstEnable = null)
+    internal void BindDiscordSettings(Action? open)
     {
         openDiscordSettings=open;
-        openDiscordFirstEnable=firstEnable;
         discordSettings.Visibility=open==null?Visibility.Collapsed:Visibility.Visible;
         discordSettings.IsEnabled=open!=null&&!busy&&!disposed;
         InvalidateMeasure();

@@ -113,7 +113,7 @@ public partial class NativeWindow
                     try
                     {
                         int count = await session.MovePhysicalFolderAsync(plan, lifetime.Token);
-                        Notify($"Moved {count} clip(s)."); overlay.Complete();
+                        Notify($"Moved {count} clip(s)."); SettleBulkSelection(ids); overlay.Complete();
                     }
                     catch (OperationCanceledException) { Invalidate(); }
                     catch (Exception ex)

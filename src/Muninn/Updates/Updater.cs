@@ -43,13 +43,67 @@ internal static class Updater
         }
     }
 
-    public static ReleaseInfo? Available { get; private set; }
-    public static string? LastError { get; private set; }
-    public static DateTime? LastChecked { get; private set; }
-    public static bool IsChecking { get; private set; }
+    private static ReleaseInfo? legacyAvailable;
+    private static string? legacyError;
+    private static DateTime? legacyChecked;
+    private static bool legacyChecking;
+
+    // Muninn (Personal) checks go through the engine: cached, conditional, retried, never discarding a known update.
+    private static readonly Lazy<UpdateChecker> Engine = new(() =>
+    {
+        var checker = new UpdateChecker(async (etag, ct) =>
+        {
+            using var feed = new MuninnReleaseFeed();
+            return await feed.FetchConditionalAsync(etag, null, ct);
+        }, () => DateTime.UtcNow, () => AppVersion.Current, Path.Combine(AppProfile.LocalDirectory, "updates", "feed-cache.json"));
+        checker.Changed += () => Changed?.Invoke();
+        return checker;
+    });
+
+    public static ReleaseInfo? Available => AppProfile.IsPersonal ? Engine.Value.Available : legacyAvailable;
+    public static string? LastError => AppProfile.IsPersonal ? Engine.Value.LastError : legacyError;
+    /// <summary>When the last check finished (successful or not), in local time.</summary>
+    public static DateTime? LastChecked => AppProfile.IsPersonal ? Engine.Value.LastAttemptUtc?.ToLocalTime() : legacyChecked;
+    public static bool IsChecking => AppProfile.IsPersonal ? Engine.Value.IsChecking : legacyChecking;
+
+    /// <summary>The offered update was found by an earlier session and has not been reconfirmed yet.</summary>
+    internal static bool AvailableIsCached => AppProfile.IsPersonal && Engine.Value.AvailableIsCached;
+    /// <summary>When the offered version was first detected; survives restarts. For a notice's expiry.</summary>
+    internal static DateTime? FirstSeenUtc => AppProfile.IsPersonal ? Engine.Value.FirstSeenUtc : null;
+    internal static DateTime? LastSuccessUtc => AppProfile.IsPersonal ? Engine.Value.LastSuccessUtc : null;
+    internal static UpdateFailure LastFailure => AppProfile.IsPersonal ? Engine.Value.LastFailure : UpdateFailure.None;
 
     /// <summary>Raised (on any thread) when a check starts or finishes.</summary>
     public static event Action? Changed;
+
+    /// <summary>Offer the previous session's answer, then arm the automatic schedule. Call once at startup.</summary>
+    internal static void RestoreCached()
+    {
+        if (IsEnabled && AppProfile.IsPersonal) Engine.Value.RestoreCached();
+    }
+
+    /// <summary>The automatic check that is due now (startup, scheduled or retry), or null.</summary>
+    internal static UpdateTrigger? DueAutomatic()
+    {
+        if (!IsEnabled) return null;
+        if (AppProfile.IsPersonal) return Engine.Value.DueTrigger(DateTime.UtcNow);
+        // The legacy QuickClip profile keeps its original once-a-day rhythm.
+        if (DateTime.UtcNow < legacyNextUtc) return null;
+        legacyNextUtc = DateTime.UtcNow.AddHours(24);
+        return UpdateTrigger.Scheduled;
+    }
+
+    /// <summary>True once per version (across restarts for Muninn): the caller may show one notification.</summary>
+    internal static bool TryClaimNotification(ReleaseInfo release)
+    {
+        if (AppProfile.IsPersonal) return Engine.Value.TryClaimNotification(release);
+        if (legacyNotified == release.Version) return false;
+        legacyNotified = release.Version;
+        return true;
+    }
+
+    private static DateTime legacyNextUtc;
+    private static AppVersion? legacyNotified;
 
     private static HttpClient CreateClient()
     {
@@ -58,34 +112,36 @@ internal static class Updater
         return http;
     }
 
-    public static async Task<ReleaseInfo?> CheckAsync()
+    /// <summary>Checks for a newer release. Never downloads or installs; <paramref name="trigger"/> only labels the diagnostics.</summary>
+    public static async Task<ReleaseInfo?> CheckAsync(UpdateTrigger trigger = UpdateTrigger.Manual)
     {
         if (!IsEnabled) return null;
-        if (IsChecking) return Available;
-        IsChecking = true;
+        if (AppProfile.IsPersonal) return await Engine.Value.CheckAsync(trigger);
+        if (legacyChecking) return legacyAvailable;
+        legacyChecking = true;
         Changed?.Invoke();
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             string json = await GetReleasesJsonAsync(cts.Token);
-            Available = AppProfile.IsPersonal ? MuninnReleaseFeed.Pick(json, AppVersion.Current) : PickUpdate(json, AppVersion.Current, Channel == Nightly);
-            LastError = null;
-            if (Available != null) Log.Event(DiagnosticCategory.Updater, "Stable update available");
+            legacyAvailable = PickUpdate(json, AppVersion.Current, Channel == Nightly);
+            legacyError = null;
+            if (legacyAvailable != null) Log.Event(DiagnosticCategory.Updater, "Stable update available");
             else Log.Event(DiagnosticCategory.Updater, "No update available");
         }
         catch (Exception ex)
         {
-            Available = null;
-            LastError = ex is OperationCanceledException or HttpRequestException ? "couldn't reach GitHub" : ex.Message;
+            legacyAvailable = null;
+            legacyError = ex is OperationCanceledException or HttpRequestException ? "couldn't reach GitHub" : ex.Message;
             Log.Failure(DiagnosticCategory.Updater, "Update check failed", ex);
         }
         finally
         {
-            IsChecking = false;
-            LastChecked = DateTime.Now;
+            legacyChecking = false;
+            legacyChecked = DateTime.Now;
             Changed?.Invoke();
         }
-        return Available;
+        return legacyAvailable;
     }
 
     /// <summary>The repository's latest releases, as GitHub's JSON.</summary>

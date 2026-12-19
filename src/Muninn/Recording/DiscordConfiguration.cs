@@ -9,7 +9,6 @@ internal sealed record DiscordConfiguration(
     bool CloakedMirror,
     DiscordCompositionOptions Composition)
 {
-    internal bool BorderChoiceMade { get; init; }
     internal bool ShowCaptureBorder { get; init; }
 
     internal static DiscordConfiguration FromSettings(AppSettings settings) => new(
@@ -17,5 +16,5 @@ internal sealed record DiscordConfiguration(
         settings.DiscordCaptureMode,
         settings.DiscordEdition,
         settings.DiscordCloakedMirror,
-        DiscordCompositionOptions.FromSettings(settings)) { BorderChoiceMade = settings.DiscordBorderChoiceMade, ShowCaptureBorder = settings.DiscordShowCaptureBorder };
+        DiscordCompositionOptions.FromSettings(settings)) { ShowCaptureBorder = settings.DiscordShowCaptureBorder };
 }

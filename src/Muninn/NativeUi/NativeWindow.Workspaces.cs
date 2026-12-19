@@ -149,16 +149,15 @@ public partial class NativeWindow
                 await ShowNativeWorkspaceAsync("Settings");
                 if(OtherWorkspace.Content is NativeSettingsView settings)settings.SelectUtilityPriorityFromShell();
             });
-            async Task OpenDiscordSettings(bool enable)
+            discordView.BindDiscordSettings(async()=>
             {
                 try
                 {
-                    await NativeDiscordSettings.OpenAsync(this,discordView.DiscordSettingsAnchor,enable);
+                    await NativeDiscordSettings.OpenAsync(this,discordView.DiscordSettingsAnchor);
                     if(ReferenceEquals(gamesView,discordView))await RefreshGamesAsync();
                 }
                 catch(Exception ex){Log.Failure(DiagnosticCategory.General,"Discord settings unavailable",ex);Notify("Discord settings unavailable.");}
-            }
-            discordView.BindDiscordSettings(async()=>await OpenDiscordSettings(false),async()=>await OpenDiscordSettings(true));
+            });
             OtherWorkspace.Content=gamesView;
             if (setupGuide is { OnGamesStep: true })
                 setupGuide.Attach(gamesView.SetupGuideSlot, gamesOnly: true);

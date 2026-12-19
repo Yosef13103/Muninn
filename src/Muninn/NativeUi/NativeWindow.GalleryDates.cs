@@ -1,13 +1,18 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
 
 namespace Muninn.NativeUi;
 
 public partial class NativeWindow
 {
     private bool syncingDate;
+    private readonly DispatcherTimer datePreviewIdle=new(){Interval=TimeSpan.FromMilliseconds(750)};
     private double DateRailWidth=>IsGallery&&galleryWindow is { Dates.Length:>1 }?24:0;
 
     private void InitializeDateRail()
@@ -23,16 +28,21 @@ public partial class NativeWindow
         }),true);
         GalleryDates.MouseEnter+=(_,_)=>ShowDate();
         GalleryDates.GotKeyboardFocus+=(_,_)=>ShowDate();
-        GalleryDates.MouseLeave+=(_,_)=>{if(!GalleryDates.IsMouseCaptureWithin)DatePreview.Visibility=Visibility.Collapsed;};
-        GalleryDates.LostMouseCapture+=(_,_)=>DatePreview.Visibility=Visibility.Collapsed;
-        GalleryDates.LostKeyboardFocus+=(_,_)=>DatePreview.Visibility=Visibility.Collapsed;
+        datePreviewIdle.Tick+=(_,_)=>{datePreviewIdle.Stop();DismissDateUnlessInteracting();};
+        GalleryDates.MouseLeave+=(_,_)=>DismissDateUnlessInteracting();
+        GalleryDates.LostMouseCapture+=(_,_)=>DismissDateUnlessInteracting();
+        GalleryDates.LostKeyboardFocus+=(_,_)=>DismissDateUnlessInteracting();
+        GalleryList.IsVisibleChanged+=(_,_)=>{if(!GalleryList.IsVisible)HideDate();};
     }
 
     private void UpdateDateRail()
     {
         GalleryList.Margin=new Thickness(dense?14:20,0,DateRailWidth,0);
-        GalleryDates.Visibility=DateRailWidth>0?Visibility.Visible:Visibility.Collapsed;
-        DatePreview.Visibility=Visibility.Collapsed;
+        bool hasDateRail=DateRailWidth>0;
+        // Hide only the built-in scrollbar chrome; Hidden preserves extent, offsets and virtualization.
+        ScrollViewer.SetVerticalScrollBarVisibility(GalleryList,hasDateRail?ScrollBarVisibility.Hidden:ScrollBarVisibility.Auto);
+        GalleryDates.Visibility=hasDateRail?Visibility.Visible:Visibility.Collapsed;
+        if(!hasDateRail)HideDate();
         syncingDate=true;
         GalleryDates.Maximum=Math.Max(0,(galleryWindow?.Dates.Length??0)-1);
         if(GalleryScroll()?.VerticalOffset is null or 0)GalleryDates.Value=0;
@@ -43,10 +53,30 @@ public partial class NativeWindow
     {
         if(!GalleryDates.IsVisible||galleryWindow is not {} window||GalleryDates.Value>=window.Dates.Length)return;
         var day=window.Dates[(int)GalleryDates.Value].Day;
-        DatePreviewLabel.Text=day.ToString("ddd, d MMM yyyy");
+        DatePreviewLabel.Text=day.ToString("D",CultureInfo.CurrentCulture);
         AutomationProperties.SetItemStatus(GalleryDates,DatePreviewLabel.Text);
-        DatePreview.Margin=new Thickness(0,Math.Max(0,GalleryDates.ActualHeight-32)*GalleryDates.Value/Math.Max(1,GalleryDates.Maximum),32,0);
+        DatePreview.Margin=new Thickness(0,GalleryDates.Margin.Top+Math.Max(0,GalleryDates.ActualHeight-32)*GalleryDates.Value/Math.Max(1,GalleryDates.Maximum),32,0);
+        if(DatePreview.Visibility==Visibility.Visible)return;
         DatePreview.Visibility=Visibility.Visible;
+        if(LayoutMotion.ReducedMotion||SystemParameters.HighContrast||!DatePreview.IsLoaded)return;
+        var time=TimeSpan.FromMilliseconds(155);
+        var easing=new QuadraticEase{EasingMode=EasingMode.EaseOut};
+        DatePreview.BeginAnimation(OpacityProperty,new DoubleAnimation(0,1,time){EasingFunction=easing,FillBehavior=FillBehavior.Stop});
+        DatePreviewOffset.BeginAnimation(TranslateTransform.XProperty,new DoubleAnimation(8,0,time){EasingFunction=easing,FillBehavior=FillBehavior.Stop});
+    }
+
+    private void DismissDateUnlessInteracting()
+    {
+        if(!datePreviewIdle.IsEnabled&&!GalleryDates.IsMouseOver&&!GalleryDates.IsMouseCaptureWithin&&!GalleryDates.IsKeyboardFocusWithin)
+            HideDate();
+    }
+
+    private void HideDate()
+    {
+        datePreviewIdle.Stop();
+        DatePreview.BeginAnimation(OpacityProperty,null);
+        DatePreviewOffset.BeginAnimation(TranslateTransform.XProperty,null);
+        DatePreview.Visibility=Visibility.Collapsed;
     }
 
     private void SyncDateRail()
@@ -58,13 +88,14 @@ public partial class NativeWindow
         var first=panel.Children.OfType<ListBoxItem>()
             .Where(i=>i.DataContext is NativeGalleryRow {Kind:"heading" or "cards",Clips.Length:>0})
             .Select(i=>(Row:(NativeGalleryRow)i.DataContext,Y:i.TranslatePoint(new Point(),scroll).Y,i.ActualHeight))
-            .Where(x=>x.Y+x.ActualHeight>0).MinBy(x=>x.Y).Row;
+            .Where(x=>x.Y+x.ActualHeight>0).DefaultIfEmpty().MinBy(x=>x.Y).Row;
         if(first==null)return;
         var day=LocalDate(first.Clips[0]).Date;
         int index=Array.FindIndex(window.Dates,d=>d.Day==day);
         if(index<0)return;
         syncingDate=true;GalleryDates.Value=index;syncingDate=false;
-        if(GalleryDates.IsMouseOver||GalleryDates.IsKeyboardFocused)ShowDate();
+        ShowDate();
+        datePreviewIdle.Stop();datePreviewIdle.Start();
     }
 
     private async Task JumpToDateAsync()

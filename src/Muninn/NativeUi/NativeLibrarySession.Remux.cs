@@ -73,7 +73,9 @@ internal sealed partial class NativeLibrarySession
         var results = new List<LibraryIndex.RemuxResult>();
         try
         {
-            await RunObservableGalleryJobAsync(() => Task.Run(async () =>
+            // The media job and CommitRemuxAsync own exact source/destination reservations.
+            // Do not drain unrelated native presentation reads for the batch lifetime.
+            await Task.Run(async () =>
             {
                 try
                 {
@@ -97,7 +99,7 @@ internal sealed partial class NativeLibrarySession
                     if (changed || recovery) Library.Invalidate();
                 }
                 return true;
-            }), token).ConfigureAwait(false);
+            }, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { cancelled = true; }
         finally

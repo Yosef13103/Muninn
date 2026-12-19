@@ -27,6 +27,10 @@ internal sealed record ShellEvent(long Id,ShellEventSource Source,ShellEventOutc
     // A Gallery transfer that can still complete; the panel offers "Retry now" only while one is waiting.
     internal bool ArchiveRetry { get; init; }
     internal bool ArchivePending { get; init; }
+    // The same incident observed again updates one row instead of adding another.
+    internal int Count { get; init; }=1;
+    // Update availability stays at the top until the updater resolves it; it is never dismissed or expired.
+    internal bool Pinned { get; init; }
     internal bool NeedsAttention=>Outcome is ShellEventOutcome.Failed or ShellEventOutcome.Attention;
 }
 
@@ -35,6 +39,8 @@ internal sealed record ShellEvent(long Id,ShellEventSource Source,ShellEventOutc
 internal sealed class ShellActivityHistory(int capacity=ShellActivityHistory.DefaultCapacity,Func<DateTimeOffset>? clock=null)
 {
     internal const int DefaultCapacity=50;
+    // Ordinary notices are transient facts; unresolved failures and pinned update availability are not.
+    internal static readonly TimeSpan NoticeLifetime=TimeSpan.FromHours(24);
     private const int MaxText=400;
     // Outlives a closed native window so reopening does not resurrect dismissed rows.
     internal static ShellActivityHistory Current { get; }=new();
@@ -47,11 +53,17 @@ internal sealed class ShellActivityHistory(int capacity=ShellActivityHistory.Def
     internal JobStorageNotice? ActiveStorage {get{lock(gate)return storageNotices.Current is {} n? n with {Key="event:"+storageEventId}:null;}}
     internal JobStorageBannerDelivery Delivery {get;}=new();
     private long nextId,cancelledSave;
-    private string? updateError; private readonly Dictionary<string,long> updateVersions=new();
+    private string? updateError; private string? pinnedVersion;
 
     internal void RecordNotice(string title)
     {
-        lock(gate)Add(ShellEventSource.General,ShellEventOutcome.Notice,title,null,ShellActivityTarget.None);
+        lock(gate)Add(ShellEventSource.General,ShellEventOutcome.Notice,title,null,ShellActivityTarget.None,dedupe:true);
+    }
+    // An incident that needs attention. Repeats of the same title/detail raise Count on one row, so a
+    // retry loop cannot flood the feed, and the row counts under Failures until the user dismisses it.
+    internal long RecordFailure(string title,string? detail,ShellActivityTarget target=ShellActivityTarget.None)
+    {
+        lock(gate)return Add(ShellEventSource.General,ShellEventOutcome.Failed,title,detail,target,dedupe:true);
     }
     internal long RecordRecorderEvent(string title,string? detail,bool failure,bool archiveRetry=false,Guid? jobId=null)
     {
@@ -59,8 +71,7 @@ internal sealed class ShellActivityHistory(int capacity=ShellActivityHistory.Def
         {
             // One row describes the current transfer state; an older one would offer a second, stale control.
             if(archiveRetry)entries.RemoveAll(e=>e.ArchiveRetry&&e.JobId==jobId);
-            Add(ShellEventSource.Recording,failure?ShellEventOutcome.Failed:ShellEventOutcome.Notice,title,detail,ShellActivityTarget.Recording,jobId,archiveRetry:archiveRetry);
-            return nextId;
+            return Add(ShellEventSource.Recording,failure?ShellEventOutcome.Failed:ShellEventOutcome.Notice,title,detail,ShellActivityTarget.Recording,jobId,archiveRetry:archiveRetry);
         }
     }
     internal static string ArchiveNoticeTitle(string message) => message==ReplayStagingRuntime.CleanupNotice
@@ -98,16 +109,15 @@ internal sealed class ShellActivityHistory(int capacity=ShellActivityHistory.Def
                     return existing.Id;
                 }
             }
-            Add(ShellEventSource.Recording,ShellEventOutcome.Succeeded,title,detail,ShellActivityTarget.None,
+            return Add(ShellEventSource.Recording,ShellEventOutcome.Succeeded,title,detail,ShellActivityTarget.None,
                 receipt.ArchiveJobId,archivePending:receipt.ArchivePending);
-            return nextId;
         }
     }
     internal const string ClipsLeftSeparateDetail =
         "Automatic combining could not finish. Your saved clips are intact; combine overlapping clips from Gallery.";
     internal long RecordClipsLeftSeparate()
     {
-        lock(gate){Add(ShellEventSource.Recording,ShellEventOutcome.Attention,"Clips left separate",ClipsLeftSeparateDetail,ShellActivityTarget.Library);return nextId;}
+        lock(gate)return Add(ShellEventSource.Recording,ShellEventOutcome.Attention,"Clips left separate",ClipsLeftSeparateDetail,ShellActivityTarget.Library);
     }
     internal long? RecordSaveFailed(ReplaySaveFailure failure)
     {
@@ -180,34 +190,35 @@ internal sealed class ShellActivityHistory(int capacity=ShellActivityHistory.Def
         lock(gate)
         {
             if(storageNotices.Observe(volume) is not {} notice)return;
-            Add(ShellEventSource.Storage,notice.Important?ShellEventOutcome.Attention:ShellEventOutcome.Notice,
+            storageEventId=Add(ShellEventSource.Storage,notice.Important?ShellEventOutcome.Attention:ShellEventOutcome.Notice,
                 notice.Title,notice.Detail,ShellActivityTarget.Storage,banner:notice.Kind);
-            storageEventId=nextId;
         }
     }
     internal long? ObserveUpdate(string? version,string? error)
     {
         lock(gate)
         {
-            if(version!=null&&!updateVersions.ContainsKey(version))
+            if(version!=null&&version!=pinnedVersion)
             {
-                if(updateVersions.Count>=128)updateVersions.Remove(updateVersions.Keys.First());
-                Add(ShellEventSource.Update,ShellEventOutcome.Notice,$"Update {version} available",null,ShellActivityTarget.Updates);updateVersions[version]=nextId;
+                // A newer release supersedes the previous availability row.
+                entries.RemoveAll(e=>e.Pinned);
+                Add(ShellEventSource.Update,ShellEventOutcome.Notice,$"Update {version} available",null,ShellActivityTarget.Updates,pinned:true);
+                pinnedVersion=version;
             }
+            // Only a completed check without an error can resolve availability; a failed check proves nothing.
+            else if(version==null&&error==null&&pinnedVersion!=null){entries.RemoveAll(e=>e.Pinned);pinnedVersion=null;}
             if(error!=null&&error!=updateError)
-                Add(ShellEventSource.Update,ShellEventOutcome.Failed,"Update check failed",error,ShellActivityTarget.Updates);
-            updateError=error;return version!=null&&updateVersions.TryGetValue(version,out long id)?id:null;
+                Add(ShellEventSource.Update,ShellEventOutcome.Failed,"Update check failed",error,ShellActivityTarget.Updates,dedupe:true);
+            updateError=error;
+            return version!=null?entries.FirstOrDefault(e=>e.Pinned)?.Id:null;
         }
     }
+    // Routine index passes (completed, cancelled) are not actionable and would bury real events. Only an
+    // incomplete index is recorded, and repeats collapse into one row.
     internal void RecordIndex(LibraryIndexOutcome outcome)
     {
-        var (state,title)=outcome switch
-        {
-            LibraryIndexOutcome.Completed=>(ShellEventOutcome.Succeeded,"Library index updated"),
-            LibraryIndexOutcome.Cancelled=>(ShellEventOutcome.Cancelled,"Library indexing cancelled"),
-            _=>(ShellEventOutcome.Failed,"Library indexing incomplete")
-        };
-        lock(gate)Add(ShellEventSource.Indexing,state,title,null,ShellActivityTarget.Library);
+        if(outcome is LibraryIndexOutcome.Completed or LibraryIndexOutcome.Cancelled)return;
+        lock(gate)Add(ShellEventSource.Indexing,ShellEventOutcome.Failed,"Library indexing incomplete",null,ShellActivityTarget.Library,dedupe:true);
     }
     internal static bool Matches(ShellEvent entry,ShellEventFilter filter)=>filter switch
     {
@@ -219,27 +230,55 @@ internal sealed class ShellActivityHistory(int capacity=ShellActivityHistory.Def
         ShellEventFilter.Indexing=>entry.Source==ShellEventSource.Indexing,
         _=>true
     };
-    // Newest first.
+    // Pinned update availability first, then newest first. Expired notices are removed here too, so a
+    // window left open for days still prunes without a timer.
     internal ShellEvent[] Snapshot(ShellEventFilter filter=ShellEventFilter.All)
     {
-        lock(gate)return entries.Where(e=>Matches(e,filter)).Reverse().ToArray();
+        lock(gate)
+        {
+            Prune();
+            return entries.Where(e=>Matches(e,filter)).Reverse().OrderByDescending(e=>e.Pinned).ToArray();
+        }
     }
     internal bool Dismiss(long id)
     {
-        lock(gate)return entries.RemoveAll(e=>e.Id==id)>0;
+        lock(gate)return entries.RemoveAll(e=>e.Id==id&&!e.Pinned)>0;
     }
-    // History dismissal never dismisses the underlying live job or warning.
+    // History dismissal never dismisses the underlying live job or warning, or pending update availability.
     internal int DismissAll(ShellEventFilter filter)
     {
-        lock(gate)return entries.RemoveAll(e=>Matches(e,filter));
+        lock(gate)return entries.RemoveAll(e=>!e.Pinned&&Matches(e,filter));
     }
-    private void Add(ShellEventSource source,ShellEventOutcome outcome,string title,string? detail,ShellActivityTarget target,Guid? jobId=null,BannerKind? banner=null,bool archiveRetry=false,bool archivePending=false)
+    private DateTimeOffset Now=>clock?.Invoke()??DateTimeOffset.Now;
+    private void Prune()
     {
-        entries.Add(new(++nextId,source,outcome,Clip(title)!,detail,clock?.Invoke()??DateTimeOffset.Now,target){JobId=jobId,Banner=banner,ArchiveRetry=archiveRetry,ArchivePending=archivePending});
-        if(entries.Count<=capacity)return;
-        // Routine rows make room before unresolved failures; the newest row always stays.
-        int routine=entries.FindIndex(0,entries.Count-1,e=>!e.NeedsAttention);
+        var cutoff=Now-NoticeLifetime;
+        entries.RemoveAll(e=>!e.Pinned&&!e.NeedsAttention&&e.At<cutoff);
+    }
+    private long Add(ShellEventSource source,ShellEventOutcome outcome,string title,string? detail,ShellActivityTarget target,Guid? jobId=null,BannerKind? banner=null,bool archiveRetry=false,bool archivePending=false,bool pinned=false,bool dedupe=false)
+    {
+        Prune();
+        title=Clip(title)!;
+        // Opt-in: repeated identical facts update one row. Recorder saves stay distinct occurrences, and job and
+        // archive rows already have identities of their own.
+        if(dedupe&&jobId==null&&!archiveRetry&&!archivePending&&!pinned)
+        {
+            int same=entries.FindIndex(e=>e.JobId==null&&!e.Pinned&&e.Source==source&&e.Outcome==outcome&&e.Target==target&&
+                e.Title==title&&e.Detail==detail&&!e.ArchiveRetry&&!e.ArchivePending&&e.Banner==banner);
+            if(same>=0)
+            {
+                var existing=entries[same];entries.RemoveAt(same);
+                entries.Add(existing with{At=Now,Count=existing.Count+1});
+                return existing.Id;
+            }
+        }
+        long id=++nextId;
+        entries.Add(new(id,source,outcome,title,detail,Now,target){JobId=jobId,Banner=banner,ArchiveRetry=archiveRetry,ArchivePending=archivePending,Pinned=pinned});
+        if(entries.Count<=capacity)return id;
+        // Routine rows make room before unresolved failures and pinned availability; the newest row always stays.
+        int routine=entries.FindIndex(0,entries.Count-1,e=>!e.NeedsAttention&&!e.Pinned);
         entries.RemoveAt(Math.Max(0,routine));
+        return id;
     }
     private static string? Clip(string? text)=>string.IsNullOrWhiteSpace(text)?null:text.Length<=MaxText?text:text[..(MaxText-1)]+"…";
 }
@@ -329,6 +368,10 @@ public partial class NativeWindow
         LocationChanged+=(_,_)=>RepositionActivityHistory();
         SizeChanged+=(_,_)=>RepositionActivityHistory();
         DpiChanged+=(_,_)=>{activityAnchorPoint=null;RepositionActivityHistory();};
+        // Overlay tools (the Windows snipping overlay) can reshuffle displays for a moment. The panel is re-anchored
+        // from fresh coordinates afterwards instead of trusting positions computed during the change.
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=OnActivityDisplayChanged;
+        Closed+=(_,_)=>Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=OnActivityDisplayChanged;
         titleJobsButton.LayoutUpdated+=(_,_)=>RepositionActivityHistory();
         titleUpdateMarker=T("\u2191",16,"AccentFg",true);titleUpdateMarker.TextAlignment=TextAlignment.Center;
         titleWarningMarker=T("!",16,"Warn",true);titleWarningMarker.TextAlignment=TextAlignment.Center;
@@ -369,6 +412,15 @@ public partial class NativeWindow
         double windowBottom=Root.TranslatePoint(new Point(0,Root.ActualHeight),this).Y;
         double gap=activityPopup?.Child is Border bridge?bridge.Padding.Top:0;
         activityPanel.ConstrainHeight(windowBottom-anchorBottom-gap-8);
+    }
+    private void OnActivityDisplayChanged(object? sender,EventArgs e)=>Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(ReanchorActivityHistory));
+    internal void ReanchorActivityHistory()
+    {
+        if(closed||activityPopup?.IsOpen!=true)return;
+        if(activityPanel?.IsPinned!=true){CloseActivityHistory(restoreFocus:false);return;}
+        // Pinned stays pinned: hide for the change, then reopen at the current anchor (or when the window is active again).
+        activityPopup.IsOpen=false;activityAnchorPoint=null;activityRestorePending=true;
+        QueueActivityRestore();
     }
     private void SuspendActivityHistory()
     {
@@ -434,7 +486,7 @@ public partial class NativeWindow
     }
     private void NavigateActivity(ShellActivityTarget target)
     {
-        switch(target){case ShellActivityTarget.Recording:OpenPopoverSettings("recording");break;case ShellActivityTarget.Storage:OpenPopoverSettings("storage");break;case ShellActivityTarget.Updates:OpenPopoverSettings("general");break;case ShellActivityTarget.Library:Navigate("Clips");break;default:Navigate("Jobs");break;}
+        switch(target){case ShellActivityTarget.Recording:OpenPopoverSettings("recording");break;case ShellActivityTarget.Storage:OpenPopoverSettings("storage");break;case ShellActivityTarget.Updates:OpenPopoverSettings("updates");break;case ShellActivityTarget.Library:Navigate("Clips");break;default:Navigate("Jobs");break;}
     }
     private FrameworkElement BuildJobsRailGlyph(VIcon glyph)
     {
@@ -527,7 +579,7 @@ public partial class NativeWindow
         if(titleJobsButton==null||titleJobsLabel==null||titleJobsProgress==null||activityBody==null||activityMore==null)return;
         int failures=activity.Failed+activity.JobNeedsAttention+(activity.RecoveryNeedsAttention??0);
         var items=new List<(string Text,string Icon,string Ink,ShellActivityTarget Target)>();
-        if(failures>0)items.Add(($"{failures} jobs need attention","warn","Err",ShellActivityTarget.Jobs));
+        if(failures>0)items.Add((failures==1?"1 job needs attention":$"{failures} jobs need attention","warn","Err",ShellActivityTarget.Jobs));
         if(activity.RecorderWarning is {} recorderWarning)items.Add((recorderWarning,"warn","Warn",ShellActivityTarget.Recording));
         if(activity.Active>0)
         {

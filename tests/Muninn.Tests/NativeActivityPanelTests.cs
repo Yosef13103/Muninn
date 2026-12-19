@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Media;
 using Muninn.Library;
 using Muninn.NativeUi;
 
@@ -142,8 +143,8 @@ public sealed class NativeActivityPanelTests
         var p=Panel(h,_=>opens++,()=>closes++,()=>changes++);
         var original=p.Filters.ToDictionary(x=>x.Key,x=>x.Value);
         Assert.Equal(7,original.Count);
-        Assert.Equal("All 3",original[ShellEventFilter.All].Content);
-        Assert.Equal("Indexing 2",original[ShellEventFilter.Indexing].Content);
+        Assert.Equal("All 2",original[ShellEventFilter.All].Content);
+        Assert.Equal("Indexing 1",original[ShellEventFilter.Indexing].Content);
         Assert.Equal("Failures 1",original[ShellEventFilter.Failures].Content);
         for(int i=0;i<120;i++)
         {
@@ -158,9 +159,9 @@ public sealed class NativeActivityPanelTests
         Assert.Equal(0,closes);Assert.Equal(0,opens);Assert.Equal(0,changes);
         p.Select(ShellEventFilter.Indexing);
         var row=p.Feed.Children[0];p.Refresh();Assert.Same(row,p.Feed.Children[0]);
-        h.RecordIndex(LibraryIndexOutcome.Completed);p.Refresh();
-        Assert.Equal("Indexing 3",original[ShellEventFilter.Indexing].Content);
-        Assert.Equal(3,p.Feed.Children.Count);
+        h.RecordIndex(LibraryIndexOutcome.Failed);p.Refresh(); // a repeat collapses into the same row
+        Assert.Equal("Indexing 1",original[ShellEventFilter.Indexing].Content);
+        Assert.Equal(1,p.Feed.Children.Count);
         Click(p.DismissMatching);
         Assert.Empty(h.Snapshot(ShellEventFilter.Indexing));Assert.Single(h.Snapshot());
         Assert.False(p.DismissMatching.IsEnabled);Assert.Equal(1,changes);Assert.Equal(0,closes);
@@ -190,9 +191,30 @@ public sealed class NativeActivityPanelTests
     });
 
     [Fact]
+    public Task Activity_feed_keeps_keyboard_focus_ring_inside_its_viewport()=>Sta(()=>
+    {
+        var h=new ShellActivityHistory();
+        h.RecordNotice("First activity");
+        long id=h.Snapshot().Single().Id;
+        var p=Panel(h,_=>{},()=>{},()=>{});
+        p.Measure(new Size(340,490));
+        p.Arrange(new Rect(0,0,340,p.DesiredSize.Height));p.UpdateLayout();
+        var scroll=Walk(p).OfType<ScrollViewer>().Single(x=>AutomationProperties.GetAutomationId(x)=="ActivityFeed");
+        var gutter=Assert.IsType<Border>(scroll.Content);
+        Assert.Equal(new Thickness(NativeFocusRing.Gutter),gutter.Padding);
+        var viewport=Assert.IsType<ScrollContentPresenter>(scroll.Template.FindName("PART_ScrollContentPresenter",scroll));
+        var button=Walk(p.Feed).OfType<Button>().Single(b=>AutomationProperties.GetAutomationId(b)=="ActivityDismiss"+id);
+        Assert.True(button.Focusable);
+        Assert.True(button.IsTabStop);
+        var ring=button.TransformToAncestor(viewport).TransformBounds(new Rect(button.RenderSize));
+        ring.Inflate(NativeFocusRing.Reach,NativeFocusRing.Reach);
+        Assert.True(new Rect(viewport.RenderSize).Contains(ring), $"Focus ring {ring} is outside the activity viewport {viewport.RenderSize}.");
+    });
+
+    [Fact]
     public Task History_rows_navigate_or_dismiss_without_mutating_unrelated_history()=>Sta(()=>
     {
-        var h=new ShellActivityHistory();h.RecordIndex(LibraryIndexOutcome.Completed);h.ObserveUpdate("v2",null);
+        var h=new ShellActivityHistory();h.RecordIndex(LibraryIndexOutcome.Failed);h.ObserveUpdate("v2",null);
         int closes=0,changes=0;var targets=new List<ShellActivityTarget>();
         var p=Panel(h,targets.Add,()=>closes++,()=>changes++);
         p.Select(ShellEventFilter.Indexing);

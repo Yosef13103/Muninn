@@ -85,11 +85,12 @@ public sealed class NativeGalleryStabilityTests(ITestOutputHelper output)
             await (Task)Call(window,"BulkFavoriteAsync",true)!;
             Assert.Same(beforeBulk,list.ItemsSource);
             Assert.True(Visible().Favorite);
-            Assert.Contains(Visible().Id,selection);
+            Assert.Empty(selection); // a completed bulk action releases its clips
+            selection.Add(Visible().Id);
             await (Task)Call(window,"BulkFavoriteAsync",false)!;
             Assert.Same(beforeBulk,list.ItemsSource);
             Assert.False(Visible().Favorite);
-            Assert.Contains(Visible().Id,selection);
+            Assert.Empty(selection);
             Assert.False(window.IsVisible);
         }
         finally
@@ -155,7 +156,7 @@ public sealed class NativeGalleryStabilityTests(ITestOutputHelper output)
             await (Task)Call(window,"BulkFavoriteAsync",true)!;
             long favoriteMs=clock.ElapsedMilliseconds;
             Assert.Same(rows,list.ItemsSource);
-            Assert.Contains(target.Id,selection);
+            Assert.Empty(selection); // the finished bulk action released its clip
             Assert.True(Assert.Single(Visible(),c=>c.Id==target.Id).Favorite);
             Assert.DoesNotContain(System.Collections.Specialized.NotifyCollectionChangedAction.Reset,changes);
             Assert.DoesNotContain(rows,r=>r.Kind.StartsWith("skeleton"));

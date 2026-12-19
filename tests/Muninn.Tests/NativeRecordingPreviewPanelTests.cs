@@ -386,6 +386,13 @@ public sealed class NativeRecordingPreviewPanelTests
             var close=Find<Button>("CloseRecordingPreview");
             var pin=Find<System.Windows.Controls.Primitives.ToggleButton>("PinRecordingPreview");
             var image=Find<Image>("RecordingPreviewFrame");
+            var chip=Find<Border>("RecordingPopoverSource");
+            var hue=Assert.IsType<System.Windows.Media.SolidColorBrush>(chip.BorderBrush);
+            var tint=Assert.IsType<System.Windows.Media.SolidColorBrush>(chip.Background);
+            Assert.Equal(System.Windows.Media.Color.FromRgb(54,185,165),hue.Color);
+            Assert.Equal(hue.Color,tint.Color);
+            Assert.Equal(.16,tint.Opacity,6);
+            Assert.Same(hue,Assert.IsType<TextBlock>(chip.Child).Foreground);
             Assert.InRange(root.ActualHeight,100,230);Assert.True(scroll.ScrollableHeight>0);
             Assert.InRange(image.Width/image.Height,900d/1600-.001,900d/1600+.001);
             var closeBefore=close.TranslatePoint(new Point(),root);var pinBefore=pin.TranslatePoint(new Point(),root);
