@@ -151,7 +151,6 @@ internal sealed partial class NativeSettingsView : UserControl
         AutomationProperties.SetLiveSetting(rejection, AutomationLiveSetting.Polite);
         AutomationProperties.SetAutomationId(rejection, "SettingsStatus");
         page.Children.Add(rejection);
-        if (setupGuide != null) page.Children.Add(setupGuideSlot);
 
         BuildRecording(page, model, settings, overlap);
         BuildDesktopCapture(page, settings);
@@ -184,6 +183,8 @@ internal sealed partial class NativeSettingsView : UserControl
             Focusable = false,
         };
         AutomationProperties.SetAutomationId(scroller, "SettingsContentScroll");
+        scroller.ScrollChanged += (_, e) => { if (e.ExtentHeightChange != 0 || e.ViewportHeightChange != 0 || e.ViewportWidthChange != 0) ApplyPageGutter(); };
+        scroller.SizeChanged += (_, _) => ApplyPageGutter();
 
         // Sidebar: title, search, categories.
         var nav = new StackPanel { Margin = new Thickness(8, 0, 8, 12) };
@@ -268,6 +269,10 @@ internal sealed partial class NativeSettingsView : UserControl
         root.Children.Add(content);
         root.Children.Add(scrim);
         root.Children.Add(sidebar);
+        // The guided tour floats over the whole view; it never takes space in the page.
+        Grid.SetColumnSpan(setupCoach, 2);
+        Panel.SetZIndex(setupCoach, 3);
+        if (setupGuide != null) root.Children.Add(setupCoach);
         root.SizeChanged += (_, e) =>
         {
             if (e.WidthChanged)
@@ -812,13 +817,15 @@ internal sealed partial class NativeSettingsView : UserControl
         if (setupGuide != null)
         {
             var group = Group(section, "Help and troubleshooting");
-            var quick = ActionButton("Open first-clip guide", "OpenBeginnerSetup");
-            quick.Click += (_, _) =>
+            var mediaTour = ActionButton(GuideText.Get("tour.media.start"), "StartMediaTourFromSettings");
+            mediaTour.Click += async (_, _) =>
             {
-                if (Window.GetWindow(this) is NativeWindow owner) owner.OpenBeginnerSetup();
+                if (Window.GetWindow(this) is NativeWindow owner) await owner.StartMediaTourAsync();
             };
-            Row(group, "First clip", "See how to save a clip and find it again.", quick);
+            Row(group, GuideText.Get("tour.media.name"), GuideText.Get("tour.media.row"), mediaTour);
             var review = ActionButton("Review recording settings", "ReviewNativeGuidedSetup");
+            // Row replaces a direct control's margin; inside this stack the button keeps its own.
+            review.Margin = new Thickness(0, 4, 0, 4);
             var status = RecordingStatus("NativeSetupReviewStatus");
             var actions = new StackPanel();
             actions.Children.Add(review);
@@ -1093,7 +1100,7 @@ internal sealed partial class NativeSettingsView : UserControl
     {
         var query = search.Text.Trim();
         var searching = query.Length > 0;
-        setupGuideSlot.Visibility=setupGuideActive?.Invoke()==true||(!searching&&selected=="general")?Visibility.Visible:Visibility.Collapsed;
+        refreshSetupCoach?.Invoke();
         var found = 0;
 
         foreach (var section in sections)
@@ -1181,9 +1188,23 @@ internal sealed partial class NativeSettingsView : UserControl
         sidebarSearchSlot.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
         sidebar.SetResourceReference(Border.BackgroundProperty, narrow ? "WorkspaceDrawer" : "WorkspaceSidebar");
         narrowBar.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
-        if(scroller.Content is FrameworkElement page)page.Margin=new Thickness(32,narrow?0:24,32,48);
+        ApplyPageGutter();
         scrim.Visibility = drawerOpen ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    // The page is centred, and the scrollbar only appears on long pages. Reserve its width when it is
+    // hidden so every category starts at the same x instead of shifting by half a scrollbar.
+    private void ApplyPageGutter()
+    {
+        if (scroller.Content is not FrameworkElement page) return;
+        // Only spare width is reserved: a page that already fills the viewport keeps its full width.
+        double spare = scroller.ActualWidth - 64 - page.MaxWidth;
+        double bar = scroller.ComputedVerticalScrollBarVisibility == Visibility.Visible ? 0 : Math.Clamp(spare, 0, SettingsScrollBarWidth);
+        var margin = new Thickness(32, narrow ? 0 : 24, 32 + bar, 48);
+        if (page.Margin != margin) page.Margin = margin;
+    }
+
+    private const double SettingsScrollBarWidth = 12; // Design.xaml ScrollBar Width
 
     private void ApplyDensity(bool dense)
     {

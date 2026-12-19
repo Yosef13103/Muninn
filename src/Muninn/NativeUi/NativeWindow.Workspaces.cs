@@ -54,6 +54,13 @@ public partial class NativeWindow
 
     private Task ShowNativeWorkspaceAsync(string target) => ChangeNativeWorkspaceAsync(target);
 
+    // A new install opens Settings with the setup tour running. Starting it arms nothing.
+    private async Task StartSetupTourAsync()
+    {
+        await ShowNativeWorkspaceAsync("Settings");
+        setupGuide?.Begin();
+    }
+
     private bool CanNavigateWorkspace(string target) =>
         !closed && !transition && modalDepth == 0 &&
         (!(target is "Deleted" or "Recently Deleted") || AppSettings.Current.TrashRetentionDays!=0) &&
@@ -80,15 +87,7 @@ public partial class NativeWindow
         GalleryList.Visibility=Visibility.Collapsed;
         SelectionBar.Visibility=Visibility.Collapsed;OtherWorkspace.Visibility=Visibility.Visible;
         Heading.Children.Clear();GalleryActions.Children.Clear();Append(Heading,T(target,16,"Fg1",true));
-        if (target == "Setup")
-        {
-            OtherWorkspace.Content = BuildBeginnerSetup();
-        }
-        else if (target == "Explore")
-        {
-            OtherWorkspace.Content = BuildExploreGuide();
-        }
-        else if(target=="Editor")
+        if(target=="Editor")
         {
             var content=new StackPanel
             {
@@ -126,6 +125,7 @@ public partial class NativeWindow
             view.TrashRetentionChanged+=UpdateTrashRail;
             view.AttachAudioWarnings(audioWarnings, ShowSettingsAudioWarning);
             view.AttachUpdateSettings(model.Dense);
+            view.ShowUpdateAttention(settingsUpdateVersion);
             view.RefreshResourceStatus(lastLiveResources);
             view.WorkspaceSizingChanged=ApplyWorkspaceSizing;
             OtherWorkspace.Content = view;
@@ -164,7 +164,7 @@ public partial class NativeWindow
             });
             OtherWorkspace.Content=gamesView;
             if (setupGuide is { OnGamesStep: true })
-                setupGuide.Attach(gamesView.SetupGuideSlot, gamesOnly: true);
+                setupGuide.Attach(gamesView.SetupCoach, gamesOnly: true);
             GameCatalogRuntime.Discovery.Changed+=DiscoveryChanged;discoverySubscribed=true;
             discoveryRefresh.Tick-=RefreshDiscoveryTick;discoveryRefresh.Tick+=RefreshDiscoveryTick;
             SetRail(true);ApplyViewport();

@@ -4,9 +4,9 @@ using System.Resources;
 namespace Muninn.NativeUi;
 
 /// <summary>
-/// Strings for the first-clip guide and Explore Muninn, in <c>GuideStrings.resx</c>. Same conventions as
-/// <see cref="UiText"/> (stable dotted keys, whole sentences, positional placeholders, plural suffixes, the key
-/// itself when missing) and the same culture seam, kept as its own catalog so the guide ships independently.
+/// Strings for the guided tours, in <c>GuideStrings.resx</c>. Same conventions as <see cref="UiText"/>
+/// (stable dotted keys, whole sentences, positional placeholders, plural suffixes, the key itself when
+/// missing) and the same culture seam, kept as its own catalog so the tours ship independently.
 /// </summary>
 internal static class GuideText
 {

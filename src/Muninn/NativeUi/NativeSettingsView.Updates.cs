@@ -52,6 +52,13 @@ internal sealed partial class NativeSettingsView
         ApplyFilter();
     }
 
+    private TextBlock? generalUpdateMark;
+
+    /// <summary>Shows a (!) on the General category while an update is available, since Updates lead that page.</summary>
+    internal void ShowUpdateAttention(string? version) =>
+        ShowCategoryMark("general", "General", ref generalUpdateMark, "SettingsGeneralUpdate",
+            version == null ? null : $"update {version} available");
+
     /// <summary>Opens General at the Updates group and focuses its install control when one is offered, otherwise the manual check.</summary>
     internal void SelectUpdatesFromShell()
     {

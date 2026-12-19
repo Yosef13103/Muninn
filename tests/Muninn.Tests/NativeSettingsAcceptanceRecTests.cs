@@ -349,11 +349,12 @@ public sealed class NativeSettingsAcceptanceRecTests
         Assert.StartsWith(Path.GetFullPath(Path.GetTempPath()), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
         byte[]? priorFile = File.Exists(path) ? File.ReadAllBytes(path) : null;
         var settings = AppSettings.Current;
-        var previous = (settings.ReplayOnboardingCompleted, settings.GuidedSetupStep, settings.RecordingEnabled);
+        var previous = (settings.ReplayOnboardingCompleted, settings.GuidedSetupStep, settings.RecordingEnabled, settings.BeginnerSetupPending);
         var window = new NativeWindow();
         var workspace = Assert.IsType<ContentControl>(window.FindName("OtherWorkspace"));
         try
         {
+            settings.BeginnerSetupPending = false;
             settings.ReplayOnboardingCompleted = true;
             settings.GuidedSetupStep = null;
             settings.RecordingEnabled = false;
@@ -374,26 +375,20 @@ public sealed class NativeSettingsAcceptanceRecTests
             Assert.Equal(Visibility.Collapsed, guide.Card.Visibility);
             Find<RadioButton>(view, "SettingsCategory:general").IsChecked = true;
             Click(view, "ReviewNativeGuidedSetup");
-            Assert.Equal(0, Load().GuidedSetupStep);
+            Assert.Equal(6, Load().GuidedSetupStep);
             Assert.True(guide.Active);
-            Assert.Equal(1,guide.HighlightedTargets);
-            for (int i = 0; i < 3; i++) Click(view, "NativeSetupNext");
-            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-                Click(view, "NativeSetupNext");
-            Assert.Same(view, workspace.Content);
-            Assert.Equal(3, Load().GuidedSetupStep);
-            Assert.Contains("Could not save", guide.Card.Status.Text);
+            Assert.Equal(1, guide.HighlightedTargets);
 
             Click(view, "NativeSetupNext");
             var games = Assert.IsType<NativeGamesView>(workspace.Content);
-            Assert.Same(guide.Card, games.SetupGuideSlot.Child);
+            Assert.Same(guide.Card, games.SetupCoach.Card.Child);
             Assert.Equal(5, Load().GuidedSetupStep);
-            Assert.Equal(1,guide.HighlightedTargets);
+            Assert.True(guide.HighlightedTargets > 0);
 
             Click(games, "NativeSetupPause");
             Assert.Same(games, workspace.Content);
-            Assert.Equal(Visibility.Collapsed, guide.Card.Visibility);
-            Assert.Equal(0,guide.HighlightedTargets);
+            Assert.Equal(Visibility.Collapsed, games.SetupCoach.Visibility);
+            Assert.Equal(0, guide.HighlightedTargets);
             Assert.Equal(5, Load().GuidedSetupStep);
             await (Task)InWorkspace(window, "ShowNativeWorkspaceAsync", "Settings")!;
             view = Assert.IsType<NativeSettingsView>(workspace.Content);
@@ -404,23 +399,46 @@ public sealed class NativeSettingsAcceptanceRecTests
 
             Click(games, "NativeSetupBack");
             view = Assert.IsType<NativeSettingsView>(workspace.Content);
-            Assert.True(Find<RadioButton>(view, "SettingsCategory:audio").IsChecked);
-            Assert.Equal(3, Load().GuidedSetupStep);
+            Assert.Equal(6, Load().GuidedSetupStep);
             Click(view, "NativeSetupNext");
             games = Assert.IsType<NativeGamesView>(workspace.Content);
 
             Click(games, "NativeSetupNext");
-            Assert.Same(games,workspace.Content);
+            Assert.Same(games, workspace.Content);
             Assert.True(guide.OnDiscordStep);
-            Assert.Equal(9,Load().GuidedSetupStep);
-            Assert.Equal(1,guide.HighlightedTargets);
+            Assert.Equal(9, Load().GuidedSetupStep);
+            Assert.Equal(1, guide.HighlightedTargets);
             Click(games, "NativeSetupNext");
             view = Assert.IsType<NativeSettingsView>(workspace.Content);
+            Assert.Equal(0, Load().GuidedSetupStep);
+            Assert.Equal(2, guide.HighlightedTargets);
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                Click(view, "NativeSetupNext");
+            Assert.Same(view, workspace.Content);
+            Assert.Equal(0, Load().GuidedSetupStep);
+            Assert.Contains("Could not save", guide.Card.Status.Text);
+
+            Click(view, "NativeSetupNext");
+            Assert.Equal(10, Load().GuidedSetupStep);
+            Assert.Equal(1, guide.HighlightedTargets);
+            Click(view, "NativeSetupNext");
+            Assert.True(Find<RadioButton>(view, "SettingsCategory:quality").IsChecked);
+            Assert.Equal(11, Load().GuidedSetupStep);
+            Click(view, "NativeSetupNext");
+            Assert.Equal(4, Load().GuidedSetupStep);
+            Click(view, "NativeSetupNext");
+            Assert.True(Find<RadioButton>(view, "SettingsCategory:audio").IsChecked);
+            Assert.Equal(3, Load().GuidedSetupStep);
+            Assert.Equal(1, guide.HighlightedTargets);
+            Click(view, "NativeSetupNext");
             Assert.True(Find<RadioButton>(view, "SettingsCategory:hotkeys").IsChecked);
             Assert.Equal(2, Load().GuidedSetupStep);
             Click(view, "NativeSetupNext");
+            Assert.True(Find<RadioButton>(view, "SettingsCategory:storage").IsChecked);
+            Assert.Equal("Review and finish", guide.Card.Next.Content);
             Click(view, "NativeSetupNext");
-            Assert.True(Find<RadioButton>(view,"SettingsCategory:storage").IsChecked);
+            Assert.True(guide.ShowingSummary);
+            Assert.Equal(0, guide.HighlightedTargets);
             Assert.Equal("Finish review", guide.Card.Next.Content);
             Click(view, "NativeSetupNext");
             Assert.Equal(Visibility.Collapsed, guide.Card.Visibility);
@@ -433,7 +451,7 @@ public sealed class NativeSettingsAcceptanceRecTests
         {
             InWorkspace(window, "DisposeWindow");
             AppSettings.SaveDisabled = true;
-            (settings.ReplayOnboardingCompleted, settings.GuidedSetupStep, settings.RecordingEnabled) = previous;
+            (settings.ReplayOnboardingCompleted, settings.GuidedSetupStep, settings.RecordingEnabled, settings.BeginnerSetupPending) = previous;
             if (priorFile == null) File.Delete(path);
             else File.WriteAllBytes(path, priorFile);
         }

@@ -162,7 +162,7 @@ public sealed partial class NativeSettingsPresentationTests
             step => { settings.GuidedSetupStep = step; return true; },
             () => { begin++; return Task.FromResult(true); },
             () => { complete++; return Task.FromResult<string?>(null); }, routes.Add);
-        guide.Attach(new Border());
+        guide.Attach(new NativeTourCoach());
         Assert.Equal(Visibility.Visible, guide.Card.Visibility);
         Assert.Equal("Resume setup", guide.Card.Start.Content);
         guide.Card.Start.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
