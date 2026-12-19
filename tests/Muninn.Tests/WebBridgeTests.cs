@@ -734,6 +734,39 @@ public sealed class WebPlaybackTests : IDisposable
     }
 
     [Fact]
+    public async Task NativeScopeSwitchAfterEndKeepsCursorWhileRestoreSeekIsPending()
+    {
+        var h = new Harness();
+        using var controller=h.Controller;
+        await h.OpenReadyAsync("m_a");
+        var e=h.Engine.Props;
+        double[] Seeks()=>h.Engine.Calls.Where(c=>c.StartsWith("seek ",StringComparison.Ordinal))
+            .Select(c=>double.Parse(c.Split(' ')[1],System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        void Poll(){h.Now+=PlaybackContract.MinPollIntervalMs;controller.State("m_a");}
+        // Play the first part to its endpoint.
+        controller.SetNativeScope("m_a",new Muninn.Media.MediaRange(1,2.5),false);
+        controller.Command(new("m_a",PlaybackAction.Play,null));
+        (e["time-pos"],e["eof-reached"],e["pause"])=("2.5","yes","yes");
+        Poll();
+        Assert.Equal(2.5,controller.NativeStoppedScopeEnd);
+        // A new part containing the cursor: the restore seek is queued, but mpv still reports the old EOF.
+        h.Engine.Calls.Clear();
+        controller.SetNativeScope("m_a",new Muninn.Media.MediaRange(2,4),false);
+        Assert.Equal([2.5],Seeks());
+        Poll();
+        Assert.Null(controller.NativeStoppedScopeEnd);
+        controller.Command(new("m_a",PlaybackAction.Play,null));
+        Assert.Equal([2.5],Seeks()); // never restarted at the new part's start
+        // No poll needs to observe the seek landing: once playback reaches the new endpoint it is detected
+        // and Play restarts the part.
+        (e["time-pos"],e["eof-reached"],e["pause"])=("4","yes","yes");
+        Poll();
+        Assert.Equal(4,controller.NativeStoppedScopeEnd);
+        controller.Command(new("m_a",PlaybackAction.Play,null));
+        Assert.Equal([2.5,2],Seeks());
+    }
+
+    [Fact]
     public async Task NativeDetachTransfersEngineWithoutDisposingAndRejectsQueuedReady()
     {
         var h = new Harness();
