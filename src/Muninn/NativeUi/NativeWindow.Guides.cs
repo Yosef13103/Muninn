@@ -97,7 +97,7 @@ public partial class NativeWindow
         {
             Child = body, Padding = new Thickness(24), Margin = new Thickness(16),
             CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1),
-            MaxWidth = 680, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top,
+            MaxWidth = 820, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top,
         };
         Res(card, Border.BackgroundProperty, "Raised");
         Res(card, Border.BorderBrushProperty, "Line");
@@ -106,6 +106,28 @@ public partial class NativeWindow
         Auto(scroll, id, name);
         KeyboardNavigation.SetTabNavigation(body, KeyboardNavigationMode.Continue);
         return scroll;
+    }
+
+    /// <summary>
+    /// Focus for a newly shown guide screen. The screen starts at its title; the primary action takes focus only
+    /// when it and its focus ring are already in view, otherwise focusing it would scroll the title away, so the
+    /// first content control (not the header action) takes focus instead.
+    /// </summary>
+    private void FocusGuideScreen(ScrollViewer scroll, Panel body, Control? primary, string headerActionId)
+    {
+        if (closed || !scroll.IsLoaded) return;
+        scroll.ScrollToTop();
+        scroll.UpdateLayout();
+        var controls = Descendants<Control>(body).Where(c => c.IsVisible && c.IsEnabled && c.Focusable).ToArray();
+        var target = primary is { IsEnabled: true } && GuideInView(scroll, primary) ? primary
+            : controls.FirstOrDefault(c => AutomationProperties.GetAutomationId(c) != headerActionId) ?? controls.FirstOrDefault();
+        if (target != null) FocusInWindow(target);
+    }
+
+    private static bool GuideInView(ScrollViewer scroll, FrameworkElement element)
+    {
+        var bounds = element.TransformToAncestor(scroll).TransformBounds(new Rect(element.RenderSize));
+        return bounds.Top >= NativeFocusRing.Reach && bounds.Bottom + NativeFocusRing.Reach <= scroll.ViewportHeight;
     }
 
     /// <summary>A polite status line with a severity tag; blocking results are announced assertively.</summary>
