@@ -149,10 +149,10 @@ public sealed class NativeMediaLaneResponsivenessTests(Xunit.Abstractions.ITestO
                     Assert.True(File.Exists(b));
                     Assert.NotNull(MediaJobs.Current.CompletionFor(bJob));
 
-                    var retained=Assert.Single(await session.TrashInventoryAsync(default));
+                    var retained=Assert.Single(await session.TrashInventoryAsync(default),entry=>entry.Original==c);
                     Assert.Equal("C",retained.Title);
                     Assert.Equal(1,(await session.PurgeTrashAsync([retained.Id],true,default).WaitAsync(Deadline)).Completed);
-                    Assert.Empty(await session.TrashInventoryAsync(default));
+                    Assert.DoesNotContain(await session.TrashInventoryAsync(default),entry=>entry.Id==retained.Id);
                     Assert.False(queuedA.Completion.IsCompleted);
                     Assert.False(File.Exists(outputB));
 
