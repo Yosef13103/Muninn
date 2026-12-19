@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Automation;
@@ -10,333 +9,684 @@ using Muninn.Shell;
 
 namespace Muninn.NativeUi;
 
+/// <summary>What the first-clip guide can truthfully say about recording right now.</summary>
+internal enum FirstClipReadiness { Off, NeedsTarget, DisplayNotAllowed, Filling, Ready, ShortcutMissing, Failed }
+
+/// <summary>
+/// The only host operations the first-clip guide uses. Production binds them to the admitted <see cref="AppHost"/>;
+/// offscreen tests bind synthetic ones, so no test can reach a real recorder, display grant or shortcut.
+/// </summary>
+internal sealed record FirstClipHost(
+    Func<bool> Admitted,
+    Func<Hotkey> SuggestShortcut,
+    Func<Hotkey?> RegisteredShortcut,
+    Func<RecorderState> State,
+    Func<IReadOnlyList<MonitorInfo>> Displays,
+    Func<string, Hotkey, FirstClipDisplay, CancellationToken, Task<BeginnerSetupResult>> Arm,
+    Func<Task<bool>> TurnOnKept)
+{
+    internal static FirstClipHost From(AppHost host) => new(
+        () => NativeWindow.LiveRecorderAllowed && ReferenceEquals(App.Host, host),
+        host.SuggestBeginnerShortcut,
+        () => host.ActiveSaveShortcut,
+        () => Recorder.Instance.State,
+        Monitors.List,
+        host.RequestBeginnerSetupAsync,
+        () => host.RequestRecordingEnabledAsync(true));
+}
+
 public partial class NativeWindow
 {
-    private ScrollViewer? beginnerSetupView;
-
-    internal void OpenBeginnerSetup()
-    {
-        if (LiveRecorderAllowed && CanNavigateWorkspace("Setup"))
-            _ = ChangeNativeWorkspaceAsync("Setup");
-    }
+    internal void OpenBeginnerSetup() => OpenGuide(GuideDestination.SetupReview);
 
     internal static bool BeginnerCanSave(RecorderState state, Hotkey? shortcut) =>
-        state.Running && state.ReadyEpoch.HasValue && state.Error == null &&
-        state.Mode is not (RecordingMode.Unavailable or RecordingMode.Recovering) && shortcut is { IsEmpty: false };
+        ReadinessOf(true, state, shortcut) == FirstClipReadiness.Ready;
 
-    private ScrollViewer BuildBeginnerSetup()
+    /// <summary>
+    /// Ready only when the recorder is running with a valid ready epoch, no error, and a shortcut Windows actually
+    /// registered. Everything else is reported as what it is, never as ready.
+    /// </summary>
+    internal static FirstClipReadiness ReadinessOf(bool enabled, RecorderState state, Hotkey? registeredShortcut)
+    {
+        if (!enabled) return FirstClipReadiness.Off;
+        if (state.Error != null || state.Mode == RecordingMode.Unavailable) return FirstClipReadiness.Failed;
+        if (!state.Running) return state.DisplayDenied ? FirstClipReadiness.DisplayNotAllowed : FirstClipReadiness.NeedsTarget;
+        if (!state.ReadyEpoch.HasValue || state.Mode == RecordingMode.Recovering) return FirstClipReadiness.Filling;
+        return registeredShortcut is { IsEmpty: false } ? FirstClipReadiness.Ready : FirstClipReadiness.ShortcutMissing;
+    }
+
+    private static string ReplayLengthText(int seconds) =>
+        seconds % 60 == 0 ? GuideText.Plural("guide.replay.minutes", seconds / 60) : GuideText.Plural("guide.replay.seconds", seconds);
+
+    private static string QualityText(RecordingQualityPreferences quality) =>
+        quality == FirstClipGuideState.Factory ? GuideText.Get("guide.records.quality.recommended") :
+        quality.Resolution <= 0 ? GuideText.Format("guide.records.quality.native", quality.Fps) :
+        GuideText.Format("guide.records.quality.custom", quality.Resolution, quality.Fps);
+
+    private static string StepTitleKey(FirstClipGuideStep step) => step switch
+    {
+        FirstClipGuideStep.Records => "guide.records.title",
+        FirstClipGuideStep.Capture => "guide.capture.title",
+        FirstClipGuideStep.Sound => "guide.sound.title",
+        FirstClipGuideStep.Shortcut => "guide.shortcut.title",
+        _ => "guide.check.title",
+    };
+
+    private static string TagKey(GuideSeverity severity) => severity switch
+    {
+        GuideSeverity.Ready => "guide.tag.ready",
+        GuideSeverity.Warning => "guide.tag.warning",
+        GuideSeverity.Blocking => "guide.tag.blocking",
+        _ => "guide.tag.info",
+    };
+
+    private ScrollViewer BuildBeginnerSetup(FirstClipHost? port = null)
     {
         var settings = AppSettings.Current;
-        var host = App.Host!;
-        Hotkey shortcut = host.SuggestBeginnerShortcut();
-        bool listening = false;
+        var host = port ?? FirstClipHost.From(App.Host!);
+        var body = new StackPanel();
+        var scroll = GuideSurface(body, "BeginnerSetup", GuideText.Get("guide.setup.name"));
+        var status = new GuideStatus("BeginnerSetupStatus");
+        Hotkey shortcut = host.SuggestShortcut();
+        string folderText = settings.ClipsFolder;
+        FirstClipDisplay? chosen = null;
+        FirstClipDisplay[] displays = FirstClipDisplay.List(host.Displays());
+        FirstClipGuideStep step = FirstClipGuideState.Step(settings.FirstClipGuideStep);
+        BeginnerSetupResult? outcome = null;
         CancellationTokenSource? checking = null;
-        var panel = new StackPanel { MaxWidth = 600 };
-        var card = new Border
-        {
-            Child = panel, Padding = new Thickness(24), Margin = new Thickness(16),
-            CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1),
-            MaxWidth = 650, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top,
-        };
-        Res(card, Border.BackgroundProperty, "Raised");
-        Res(card, Border.BorderBrushProperty, "Line");
-        var scroll = new ScrollViewer
-        {
-            Content = card, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-        };
-        Auto(scroll, "BeginnerSetup", "Set up Muninn");
+        FirstClipReadiness? shownReadiness = null;
+        bool listening = false, detached = false;
+        Button? primary = null;
 
-        TextBlock Words(string text, double size = 14, string ink = "Fg2")
+        // A refresh never keeps a display that changed; the person must choose again.
+        void ReloadDisplays()
         {
-            var block = T(text, size, ink, size >= 16);
-            block.TextWrapping = TextWrapping.Wrap;
-            block.TextTrimming = TextTrimming.None;
-            return block;
+            displays = FirstClipDisplay.List(host.Displays());
+            if (chosen != null) chosen = displays.FirstOrDefault(chosen.Matches);
         }
-        Button Action(string id, string text, string help, string style = "StandardButton")
+
+        void Move(FirstClipGuideStep next)
         {
-            var button = new Button { Content = text, MinHeight = 32, MinWidth = 76, Margin = new Thickness(0, 0, 8, 6) };
-            Res(button, Control.StyleProperty, style);
-            Res(button, FocusVisualStyleProperty, "SetupFocusRing");
-            Auto(button, id, text);
-            AutomationProperties.SetHelpText(button, help);
+            outcome = null;
+            listening = false;
+            step = next;
+            bool saved = NativeSettingCommit.Change(() => settings.FirstClipGuideStep, v => settings.FirstClipGuideStep = v, (int)next);
+            // A message belongs to the step that produced it; a new step starts from the truthful default.
+            status.Show(GuideText.Get("guide.welcome.off"));
+            Render(focus: true);
+            if (!saved) status.Show(GuideText.Get("guide.progress.not-saved"), GuideSeverity.Warning);
+        }
+
+        void Header(string titleKey, string? stepLine)
+        {
+            var top = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 4) };
+            var close = GuideButton(GuideText.Get("guide.action.save-close"), "BeginnerSetupClose", LeaveGuide, "GhostButton",
+                GuideText.Get("guide.action.save-close.help"));
+            DockPanel.SetDock(close, Dock.Right);
+            top.Children.Add(close);
+            var eyebrow = GuideEyebrow(stepLine ?? GuideText.Get("guide.setup.track"));
+            eyebrow.VerticalAlignment = VerticalAlignment.Center;
+            top.Children.Add(eyebrow);
+            body.Children.Add(top);
+            body.Children.Add(GuideHeading(GuideText.Get(titleKey), 1, 24));
+        }
+
+        Panel Actions()
+        {
+            var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
+            body.Children.Add(actions);
+            return actions;
+        }
+
+        Button Primary(Panel actions, string text, string id, Action run, string? help = null)
+        {
+            var button = GuideButton(text, id, run, "PrimaryButton", help);
+            button.IsDefault = true;
+            actions.Children.Add(button);
+            primary = button;
             return button;
         }
 
-        var heading = Words("Save your first clip", 24, "Fg1");
-        AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level1);
-        panel.Children.Add(heading);
-        var intro = Words("Muninn keeps the most recent gameplay ready to save. Press your clip shortcut after something happens. The video goes into the folder you choose.");
-        intro.Margin = new Thickness(0, 6, 0, 18);
-        panel.Children.Add(intro);
-
-        var fields = new StackPanel();
-        panel.Children.Add(fields);
-        fields.Children.Add(Words("Clip shortcut", 16, "Fg1"));
-        var shortcutField = new WrapPanel { Margin = new Thickness(0, 6, 0, 12) };
-        var keys = new Border { Child = Words(shortcut.ToString(), 14, "Fg1"), CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 8, 6) };
-        var keyText = (TextBlock)keys.Child;
-        Res(keys, Border.BackgroundProperty, "Sunken");
-        var change = Action("BeginnerSetupChangeShortcut", "Change", "Change the keyboard shortcut used to save a clip.");
-        Auto(change, "BeginnerSetupChangeShortcut", "Change clip shortcut");
-        change.Tag = "NativeHotkeyCapture";
-        shortcutField.Children.Add(keys);
-        shortcutField.Children.Add(change);
-        fields.Children.Add(shortcutField);
-
-        fields.Children.Add(Words("Save clips to", 16, "Fg1"));
-        var folder = new TextBox { Text = settings.ClipsFolder, MinHeight = 32, Margin = new Thickness(0, 0, 8, 6),
-            VerticalContentAlignment = VerticalAlignment.Center };
-        Res(folder, FocusVisualStyleProperty, "SetupFocusRing");
-        Auto(folder, "BeginnerSetupFolder", "Save clips to");
-        AutomationProperties.SetHelpText(folder, "Enter a local folder or select Browse.");
-        var browse = Action("BeginnerSetupBrowse", "Browse", "Choose a local folder.");
-        var folderField = new DockPanel { Margin = new Thickness(0, 6, 0, 12) };
-        DockPanel.SetDock(browse, Dock.Right);
-        folderField.Children.Add(browse);
-        folderField.Children.Add(folder);
-        KeyboardNavigation.SetTabIndex(folder, 1);
-        KeyboardNavigation.SetTabIndex(browse, 2);
-        fields.Children.Add(folderField);
-
-        const string discordHelp = "Record Discord windows during calls. Clips can show private messages and video. Choose playback devices and microphones separately in Audio settings.";
-        var discord = new CheckBox
+        void Row(GuideSeverity severity, string text)
         {
-            Content = Words("Discord clips", 14, "Fg1"), MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center,
-        };
-        Res(discord, FocusVisualStyleProperty, "SetupFocusRing");
-        Auto(discord, "BeginnerSetupDiscord", "Discord clips");
-        AutomationProperties.SetHelpText(discord, discordHelp);
-        var discordNote = Words(discordHelp, 12);
-        var discordContent = new StackPanel { Margin = new Thickness(12, 0, 0, 6) };
-        discordContent.Children.Add(discord);
-        discordContent.Children.Add(discordNote);
-        discordContent.Visibility = Visibility.Collapsed;
-        if (settings.RequiresLegacyMigrationReview)
-        {
-            var migrated = Words("Your QuickClip library is here. Setup uses safe recording defaults. Review audio and other capture options in Settings when you need them.");
-            migrated.Margin = new Thickness(0, 2, 0, 10);
-            fields.Children.Add(migrated);
+            var row = new DockPanel { Margin = new Thickness(0, 2, 0, 6) };
+            row.Children.Add(GuideTag(severity));
+            var line = GuideLine(text, 14, "Fg1");
+            line.Margin = new Thickness(0);
+            AutomationProperties.SetName(line, GuideText.Format("guide.status.announce", GuideText.Get(TagKey(severity)), text));
+            row.Children.Add(line);
+            body.Children.Add(row);
         }
-        var oneClick = Words("Keep these choices and select Set up Muninn to start with recommended settings.");
-        oneClick.Margin = new Thickness(0, 2, 0, 0);
-        fields.Children.Add(oneClick);
-        fields.Children.Add(Words("To record sound, choose audio devices in More settings.", 12));
 
-        var footer = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
-        var start = Action("BeginnerSetupSubmit", "Set up Muninn", "Check this PC and turn on replay with the selected settings.", "PrimaryButton");
-        var more = Action("BeginnerSetupMore", "More settings", "Open Settings to choose audio devices and change recording options.", "GhostButton");
-        var discordOptions = Action("BeginnerSetupDiscordOptions", "Show Discord options", "Change whether the optional Discord window capture choice is shown.", "GhostButton");
-        discordOptions.HorizontalAlignment = HorizontalAlignment.Left;
-        discordOptions.Click += (_, _) =>
+        string FolderName()
         {
-            bool show = discordContent.Visibility != Visibility.Visible;
-            discordContent.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            string label = show ? "Hide Discord options" : "Show Discord options";
-            discordOptions.Content = label;
-            AutomationProperties.SetName(discordOptions, label);
-        };
-        var optional = new StackPanel();
-        optional.Children.Add(discordOptions);
-        optional.Children.Add(discordContent);
-        var cancel = Action("BeginnerSetupCancel", "Cancel", "Cancel the setup check.");
-        var recover = Action("BeginnerSetupRecovery", "", "");
-        var openFolder = Action("BeginnerSetupOpenFolder", "Open clip folder", "Open the folder where Muninn saves clips.", "PrimaryButton");
-        var openClips = Action("BeginnerSetupOpenClips", "View clips", "Open your clip library.");
-        KeyboardNavigation.SetTabIndex(start, 4);
-        KeyboardNavigation.SetTabIndex(discord, 3);
-        KeyboardNavigation.SetTabIndex(change, 0);
-        KeyboardNavigation.SetTabIndex(more, 10);
-        start.IsDefault = true;
-        var statusLine = new DockPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 10, 0, 0) };
-        var statusMark = new ContentControl { Margin = new Thickness(0, 1, 8, 0), VerticalAlignment = VerticalAlignment.Top };
-        var status = Words("");
-        Auto(status, "BeginnerSetupStatus", "Setup status");
-        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
-        statusLine.Children.Add(statusMark);
-        statusLine.Children.Add(status);
-        panel.Children.Add(statusLine);
-        panel.Children.Add(footer);
-        foreach (var button in new[] { start, cancel, recover, openFolder, openClips, more }) footer.Children.Add(button);
-        panel.Children.Add(optional);
+            string trimmed = folderText.Trim().TrimEnd('\\', '/');
+            string leaf = Path.GetFileName(trimmed);
+            return leaf.Length > 0 ? leaf : trimmed;
+        }
 
-        BeginnerSetupResult? outcome = null;
-        Action? recoverAction = null;
-        void Status(string message, string? glyph = null, bool error = false)
+        bool HasSound() => settings.UseAudioEndpoints && settings.EndpointTracks.Count > 0;
+
+        Border ReplayTile() => GuideTile("clock", GuideText.Get("guide.tile.replay"), ReplayLengthText(settings.BufferSeconds),
+            GuideText.Get("guide.tile.replay.detail"), "Accent");
+
+        Border ClipsTile() => GuideTile("folder", GuideText.Get("guide.tile.clips"), FolderName(), folderText, "Ok");
+
+        Border ShortcutTile(string ink = "Warn") => GuideTile("kbd", GuideText.Get("guide.tile.shortcut"), shortcut.ToString(),
+            GuideText.Get("guide.tile.shortcut.detail"), ink);
+
+        void FolderField()
         {
-            if (status.Text == message) return;
-            status.Text = message;
-            statusLine.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-            AutomationProperties.SetName(status, message);
-            statusMark.Content = glyph == null ? null : Glyph(glyph, 14, error ? "Err" : "Fg2");
-            statusMark.Visibility = glyph == null ? Visibility.Collapsed : Visibility.Visible;
-            AutomationProperties.SetLiveSetting(status, error ? AutomationLiveSetting.Assertive : AutomationLiveSetting.Polite);
-            if (System.Windows.Automation.Peers.UIElementAutomationPeer.FromElement(status) is { } peer)
-                peer.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
-        }
-        void BeginShortcutChange()
-        {
-            listening = true;
-            Status("Press a new shortcut. Press Esc to keep your current shortcut.");
-            change.Focus();
-        }
-        void ChooseFolder()
-        {
-            var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Choose a clips folder" };
-            if (Directory.Exists(folder.Text)) dialog.InitialDirectory = folder.Text;
-            if (dialog.ShowDialog(this) == true) folder.Text = dialog.FolderName;
-            folder.Focus();
-        }
-        void Refresh()
-        {
-            bool busy = checking != null;
-            bool complete = !settings.CanRunBeginnerSetup;
-            fields.Visibility = complete ? Visibility.Collapsed : Visibility.Visible;
-            fields.IsEnabled = !busy;
-            start.Visibility = !complete && !busy ? Visibility.Visible : Visibility.Collapsed;
-            start.IsEnabled = !listening;
-            cancel.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-            recover.Visibility = Visibility.Collapsed;
-            more.IsEnabled = !busy;
-            openFolder.Visibility = Visibility.Collapsed;
-            openClips.Visibility = complete ? Visibility.Visible : Visibility.Collapsed;
-            optional.Visibility = complete ? Visibility.Collapsed : Visibility.Visible;
-            optional.IsEnabled = !busy;
-            if (busy)
+            var folder = new TextBox { Text = folderText, MinHeight = 34, Margin = new Thickness(0, 0, 8, 8),
+                VerticalContentAlignment = VerticalAlignment.Center, FlowDirection = FlowDirection.LeftToRight };
+            Res(folder, FocusVisualStyleProperty, "SetupFocusRing");
+            Auto(folder, "BeginnerSetupFolder", GuideText.Get("guide.records.folder"));
+            AutomationProperties.SetHelpText(folder, GuideText.Get("guide.records.folder.help"));
+            folder.TextChanged += (_, _) => folderText = folder.Text;
+            // Enter in a text field never runs the primary action.
+            folder.GotKeyboardFocus += (_, _) => { if (primary != null) primary.IsDefault = false; };
+            folder.LostKeyboardFocus += (_, _) => { if (primary != null) primary.IsDefault = true; };
+            var browse = GuideButton(GuideText.Get("guide.records.browse"), "BeginnerSetupBrowse", () =>
             {
-                Status("Checking your PC. This usually takes a few seconds.", "clock");
-                return;
-            }
-            if (listening) return;
-            if (outcome is { Accepted: false } issue)
+                var dialog = new Microsoft.Win32.OpenFolderDialog { Title = GuideText.Get("guide.records.browse.title") };
+                if (Directory.Exists(folder.Text)) dialog.InitialDirectory = folder.Text;
+                if (dialog.ShowDialog(this) == true) folder.Text = dialog.FolderName;
+                folder.Focus();
+            });
+            var line = new DockPanel();
+            DockPanel.SetDock(browse, Dock.Right);
+            line.Children.Add(browse);
+            line.Children.Add(folder);
+            body.Children.Add(line);
+        }
+
+        // Each display is a real radio button drawn as a monitor in its own aspect ratio; choosing one is the grant.
+        void DisplayChoices(bool automatic)
+        {
+            var tiles = new WrapPanel { Margin = new Thickness(-4, 0, -4, 0) };
+            AutomationProperties.SetName(tiles, GuideText.Get("guide.capture.art"));
+            foreach (var display in displays)
             {
-                start.Visibility = Visibility.Collapsed;
-                Status(issue.Message ?? "Could not finish setup.", "info", error: true);
-                (string Label, Action Run) recovery = issue.Recovery switch
+                bool selected = chosen != null && chosen.Matches(display);
+                string label = GuideText.Format("guide.capture.allow", display.Monitor.Label);
+                var face = new StackPanel { Width = 184 };
+                face.Children.Add(GuideMonitor(display.Monitor.Width, display.Monitor.Height, selected));
+                var name = GuideCaption(display.Monitor.FriendlyName, "Fg1", 13);
+                name.FontWeight = FontWeights.SemiBold;
+                name.TextAlignment = TextAlignment.Center;
+                name.Margin = new Thickness(0, 8, 0, 0);
+                face.Children.Add(name);
+                var size = GuideCaption(GuideText.Format(display.Monitor.IsPrimary ? "guide.capture.size.main" : "guide.capture.size",
+                    display.Monitor.Width, display.Monitor.Height));
+                size.TextAlignment = TextAlignment.Center;
+                face.Children.Add(size);
+                // Only the chosen display carries a filled mark; the others say so quietly and never look like buttons.
+                FrameworkElement mark = selected ? GuidePill(GuideText.Get("guide.capture.allowed"), "Accent", true)
+                    : GuideCaption(GuideText.Get("guide.capture.not-allowed"), "Fg3", 12.5);
+                if (mark is TextBlock quiet) { quiet.TextAlignment = TextAlignment.Center; quiet.Padding = new Thickness(0, 6, 0, 6); }
+                mark.Margin = new Thickness(24, 8, 24, 0);
+                face.Children.Add(mark);
+                var card = new Border { Child = face, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(selected ? 2 : 1),
+                    Padding = new Thickness(10, 14, 10, 12) };
+                Res(card, Border.BackgroundProperty, "Raised");
+                Res(card, Border.BorderBrushProperty, selected ? "Accent" : "Line");
+                var option = new RadioButton { Content = card, GroupName = "FirstClipDisplay", IsChecked = selected,
+                    Template = GuideBareTemplate(typeof(RadioButton)), Margin = new Thickness(4, 0, 4, 8), Cursor = Cursors.Hand };
+                Res(option, FocusVisualStyleProperty, "SetupFocusRing");
+                Auto(option, "BeginnerSetupDisplay." + display.Device.Replace(@"\\.\", ""), label);
+                option.Checked += (_, _) =>
                 {
-                    BeginnerSetupRecovery.Folder or BeginnerSetupRecovery.Space => ("Choose another folder", ChooseFolder),
-                    BeginnerSetupRecovery.Shortcut => ("Press a new shortcut", BeginShortcutChange),
-                    _ => ("Try again", () => _ = SubmitAsync())
+                    if (chosen != null && chosen.Matches(display)) return;
+                    chosen = display;
+                    outcome = null;
+                    Render(focus: false, keepId: AutomationProperties.GetAutomationId(option));
                 };
-                recoverAction = recovery.Run;
-                recover.Content = recovery.Label;
-                AutomationProperties.SetName(recover, recovery.Label);
-                AutomationProperties.SetHelpText(recover, issue.Message ?? recovery.Label);
-                recover.Visibility = Visibility.Visible;
-                return;
+                tiles.Children.Add(option);
             }
-            if (!complete)
+            var art = new List<UIElement> { tiles };
+            if (displays.Length == 0) art.Add(GuideCaption(GuideText.Get("guide.capture.none-connected"), "Warn", 13));
+            var refresh = GuideButton(GuideText.Get("guide.capture.refresh"), "BeginnerSetupRefreshDisplays", () =>
             {
-                Status("");
-                return;
-            }
-            var state = Recorder.Instance.State;
-            var active = host.ActiveSaveShortcut;
-            if (BeginnerCanSave(state, active))
+                ReloadDisplays();
+                Render(focus: false, keepId: "BeginnerSetupRefreshDisplays");
+                status.Show(GuideText.Plural("guide.capture.refreshed", displays.Length));
+            }, "GhostButton");
+            refresh.Margin = new Thickness(0, 4, 0, 0);
+            refresh.HorizontalAlignment = HorizontalAlignment.Left;
+            art.Add(refresh);
+            body.Children.Add(GuideArt(GuideText.Get("guide.capture.art"), GuideText.Get(automatic ? "guide.automatic.art.note" : "guide.capture.art.note"),
+                "Accent", art.ToArray()));
+            body.Children.Add(GuideCaption(GuideText.Get("guide.capture.privacy"), "Fg2", 13));
+        }
+
+        void BorderNote()
+        {
+            // The Windows border consent lives in Settings and its one-time offer; the guide only points there.
+            var note = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            var text = GuideCaption(GuideText.Get("guide.capture.border"), "Fg3", 12.5);
+            text.VerticalAlignment = VerticalAlignment.Center;
+            text.Margin = new Thickness(0, 0, 4, 0);
+            note.Children.Add(text);
+            note.Children.Add(GuideButton(GuideText.Get("guide.capture.border.open"), "BeginnerSetupBorderSettings",
+                () => OpenGuideSetting("recording.capture.border", "capture"), "GhostButton"));
+            body.Children.Add(note);
+        }
+
+        FrameworkElement SoundArt()
+        {
+            bool mic = settings.RecordMic;
+            return GuideSideBySide(
+                GuideTile("volume", GuideText.Get("guide.tile.sound"), GuideText.Get(HasSound() ? "guide.tile.sound.kept" : "guide.tile.sound.none"),
+                    null, HasSound() ? "Ok" : "Fg3"),
+                GuideTile("mic", GuideText.Get("guide.tile.mic"), GuideText.Get(mic ? "guide.tile.mic.on" : "guide.tile.mic.off"),
+                    mic ? GuideText.Get("guide.tile.mic.on.detail") : null, mic ? "Warn" : "Fg3"));
+        }
+
+        // The settings automatic setup applies, as compact chips under one heading.
+        void SettingsChips()
+        {
+            var chips = new WrapPanel();
+            void Chip(string text, string ink)
             {
-                Status($"Ready. Press {active} to save a clip.", "check");
-                openFolder.Visibility = Visibility.Visible;
+                var pill = GuidePill(text, ink, false);
+                pill.Margin = new Thickness(0, 0, 8, 8);
+                chips.Children.Add(pill);
             }
-            else if (state.Error != null || state.Mode == RecordingMode.Unavailable)
+            Chip(ReplayLengthText(settings.BufferSeconds), "Accent");
+            Chip(QualityText(RecordingQualityPreferences.Read(settings)), "Accent");
+            Chip(GuideText.Get(HasSound() ? "guide.art.with-sound" : "guide.art.video-only"), "Ok");
+            Chip(GuideText.Get(settings.RecordMic ? "guide.art.mic-on" : "guide.art.mic-off"), settings.RecordMic ? "Warn" : "Ok");
+            Chip(shortcut.ToString(), "Warn");
+            Chip(FolderName(), "Ok");
+            body.Children.Add(GuideArt(GuideText.Get("guide.automatic.applied"), null, "Fg3", chips));
+        }
+
+        void ShortcutField()
+        {
+            // Only the keycap area changes while listening, so the focused button that receives the keys survives.
+            var face = new ContentControl { Focusable = false, IsTabStop = false, Margin = new Thickness(0, 6, 0, 6) };
+            void ShowKeys()
             {
-                Status("Muninn could not start recording. Check Capture & displays.", "info", error: true);
-                const string label = "Open capture settings";
-                recover.Content = label;
-                AutomationProperties.SetName(recover, label);
-                AutomationProperties.SetHelpText(recover, "Review capture methods and allowed displays.");
-                recoverAction = () => OpenPopoverSettings("capture");
-                recover.Visibility = Visibility.Visible;
+                if (!listening)
+                {
+                    face.Content = GuideKeycaps(shortcut.ToString());
+                    return;
+                }
+                var prompt = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(2), Padding = new Thickness(18, 10, 18, 10),
+                    HorizontalAlignment = HorizontalAlignment.Center, Child = GuideCaption(GuideText.Get("guide.shortcut.press"), "Accent", 16) };
+                Res(prompt, Border.BorderBrushProperty, "Accent");
+                face.Content = prompt;
             }
+            ShowKeys();
+            body.Children.Add(GuideArt(GuideText.Get("guide.shortcut.art"), GuideText.Get("guide.shortcut.art.note"), "Warn", face));
+            var keys = new WrapPanel();
+            var change = GuideButton(GuideText.Get("guide.shortcut.change"), "BeginnerSetupChangeShortcut", () =>
+            {
+                listening = true;
+                ShowKeys();
+                status.Show(GuideText.Get("guide.shortcut.listening"));
+            }, help: GuideText.Get("guide.shortcut.change.help"));
+            change.Tag = "NativeHotkeyCapture";
+            change.LostKeyboardFocus += (_, _) =>
+            {
+                if (!listening) return;
+                listening = false;
+                ShowKeys();
+            };
+            change.PreviewKeyDown += (_, e) =>
+            {
+                if (!listening) return;
+                var key = e.Key == Key.System ? e.SystemKey : e.Key;
+                if (key == Key.Tab) return;
+                e.Handled = true;
+                if (key == Key.Escape)
+                {
+                    listening = false;
+                    ShowKeys();
+                    status.Show(GuideText.Format("guide.shortcut.kept", shortcut));
+                    return;
+                }
+                if (e.IsRepeat || Hotkey.IsModifierKey(key)) return;
+                var candidate = Hotkey.FromWpf(Keyboard.Modifiers, key);
+                if (RecordingHotkeys.Validate(candidate) != HotkeyRegistration.Registered)
+                {
+                    status.Show(GuideText.Format("guide.shortcut.reserved", candidate, shortcut), GuideSeverity.Warning);
+                    return;
+                }
+                shortcut = candidate;
+                listening = false;
+                outcome = null;
+                ShowKeys();
+                status.Show(GuideText.Format("guide.shortcut.chosen", shortcut));
+            };
+            keys.Children.Add(change);
+            body.Children.Add(keys);
+            body.Children.Add(GuideCaption(GuideText.Get("guide.shortcut.note"), "Fg3", 12.5));
+        }
+
+        void ShowOutcome()
+        {
+            if (outcome is not { Accepted: false } failure) return;
+            status.Show(failure.Recovery == BeginnerSetupRecovery.Display
+                ? GuideText.Get("guide.check.display-changed")
+                : failure.Message ?? GuideText.Get("guide.check.failed"), GuideSeverity.Blocking);
+        }
+
+        void TurnOn(Panel actions, bool automatic)
+        {
+            // Automatic setup with exactly one display names it on the button: one explicit, named grant.
+            FirstClipDisplay? target = chosen ?? (automatic && displays.Length == 1 ? displays[0] : null);
+            string text = target == null ? GuideText.Get("guide.check.turn-on")
+                : GuideText.Format("guide.check.turn-on.display", target.Monitor.Label);
+            var button = Primary(actions, text, "BeginnerSetupSubmit", () => _ = ArmAsync(target),
+                GuideText.Get(target == null ? "guide.check.needs-display" : "guide.check.turn-on.help"));
+            button.IsEnabled = target != null;
+        }
+
+        void RenderWelcome()
+        {
+            Header("guide.welcome.title", null);
+            body.Children.Add(GuideArt(GuideText.Get("guide.welcome.art"), GuideText.Get("guide.welcome.art.note"), "Ok",
+                GuideFlow(
+                    GuideTile("clock", GuideText.Get("guide.flow.replay"), ReplayLengthText(settings.BufferSeconds),
+                        GuideText.Get("guide.flow.replay.detail"), "Accent"),
+                    GuideTile("kbd", GuideText.Get("guide.flow.press"), shortcut.ToString(), GuideText.Get("guide.flow.press.detail"), "Warn"),
+                    GuideTile("film", GuideText.Get("guide.flow.clip"), GuideText.Get("guide.flow.clip.line"), null, "Ok"))));
+            body.Children.Add(status.Root);
+            status.Show(GuideText.Get("guide.welcome.off"));
+            var clip = Actions();
+            Primary(clip, GuideText.Get("guide.welcome.review"), "BeginnerSetupReview", () => Move(FirstClipGuideStep.Records),
+                GuideText.Get("guide.welcome.review.help"));
+            clip.Children.Add(GuideButton(GuideText.Get("guide.welcome.automatic"), "BeginnerSetupSkip",
+                () => Move(FirstClipGuideStep.Automatic), help: GuideText.Get("guide.welcome.automatic.help")));
+            var divider = new Border { Height = 1, Margin = new Thickness(0, 10, 0, 14) };
+            Res(divider, Border.BackgroundProperty, "Line");
+            body.Children.Add(divider);
+            var explore = new WrapPanel();
+            var line = GuideCaption(GuideText.Get("guide.welcome.explore.line"), "Fg2", 13);
+            line.VerticalAlignment = VerticalAlignment.Center;
+            line.Margin = new Thickness(0, 0, 12, 8);
+            explore.Children.Add(line);
+            bool started = settings.ExploreStopsSeen != 0;
+            explore.Children.Add(GuideButton(GuideText.Get(started ? "guide.welcome.explore.resume" : "guide.welcome.explore.start"),
+                "BeginnerSetupExplore", () => OpenGuide(GuideDestination.ExploreFeatures)));
+            explore.Children.Add(GuideButton(GuideText.Get("guide.welcome.later"), "BeginnerSetupLater", () =>
+            {
+                // Not now only stops the guide opening by itself; it stays in Settings and nothing else changes.
+                NativeSettingCommit.Change(() => settings.FirstClipGuideDeferred, v => settings.FirstClipGuideDeferred = v, true);
+                LeaveGuide();
+            }, "GhostButton", GuideText.Get("guide.welcome.later.help")));
+            body.Children.Add(explore);
+        }
+
+        void RenderReview()
+        {
+            Header(StepTitleKey(step), GuideText.Format(step == FirstClipGuideStep.Sound ? "guide.step.optional" : "guide.step",
+                (int)step, FirstClipGuideState.ReviewSteps));
+            switch (step)
+            {
+                case FirstClipGuideStep.Records:
+                    body.Children.Add(GuideArt(GuideText.Get("guide.records.art"),
+                        GuideText.Get(HasSound() ? "guide.art.with-sound" : "guide.art.video-only"), "Ok",
+                        GuideFlow(ReplayTile(),
+                            GuideTile("film", GuideText.Get("guide.tile.video"), QualityText(RecordingQualityPreferences.Read(settings)),
+                                GuideText.Get("guide.tile.video.detail"), "Warn"),
+                            ClipsTile())));
+                    var replay = new WrapPanel();
+                    replay.Children.Add(GuideButton(GuideText.Get("guide.records.change"), "BeginnerSetupReplaySettings",
+                        () => OpenGuideSetting("recording.replay", "recording"), "GhostButton"));
+                    body.Children.Add(replay);
+                    FolderField();
+                    body.Children.Add(GuideCaption(GuideText.Get("guide.records.never"), "Fg3", 12.5));
+                    break;
+                case FirstClipGuideStep.Capture:
+                    DisplayChoices(automatic: false);
+                    BorderNote();
+                    break;
+                case FirstClipGuideStep.Sound:
+                    body.Children.Add(GuideArt(GuideText.Get("guide.sound.art"), null, "Fg3", SoundArt()));
+                    body.Children.Add(GuideCaption(GuideText.Get("guide.sound.windows"), "Fg2", 13));
+                    var audio = new WrapPanel();
+                    audio.Children.Add(GuideButton(GuideText.Get("guide.sound.open"), "BeginnerSetupAudioSettings",
+                        () => OpenGuideSetting("recording.audio", "audio"), "GhostButton"));
+                    body.Children.Add(audio);
+                    break;
+                case FirstClipGuideStep.Shortcut:
+                    ShortcutField();
+                    break;
+                default:
+                    var display = chosen == null
+                        ? GuideTile("display", GuideText.Get("guide.tile.display"), GuideText.Get("guide.tile.display.none"), null, "Err")
+                        : GuideTile("display", GuideText.Get("guide.tile.display"), chosen.Monitor.FriendlyName,
+                            GuideText.Get("guide.tile.display.allowed"), "Ok");
+                    body.Children.Add(GuideArt(GuideText.Get("guide.check.art"), GuideText.Get("guide.check.art.note"), "Fg3",
+                        GuideSideBySide(140, display, ReplayTile(), ShortcutTile(), ClipsTile())));
+                    if (settings.RecordMic) Row(GuideSeverity.Warning, GuideText.Get("guide.summary.mic.on"));
+                    else body.Children.Add(GuideCaption(GuideText.Get(HasSound() ? "guide.check.av.sound" : "guide.check.av.video-only"), "Fg2", 13));
+                    break;
+            }
+            body.Children.Add(status.Root);
+            ShowOutcome();
+            var actions = Actions();
+            var previous = step > FirstClipGuideStep.Records ? step - 1 : FirstClipGuideStep.Welcome;
+            actions.Children.Add(GuideButton(GuideText.Get("guide.action.back"), "BeginnerSetupBack", () => Move(previous)));
+            if (step == FirstClipGuideStep.Sound)
+                actions.Children.Add(GuideButton(GuideText.Get("guide.action.skip"), "BeginnerSetupSkipStep",
+                    () => Move(FirstClipGuideStep.Shortcut), help: GuideText.Get("guide.sound.skip.help")));
+            if (step < FirstClipGuideStep.Check)
+                Primary(actions, GuideText.Format("guide.action.next", GuideText.Get(StepTitleKey(step + 1))), "BeginnerSetupNext",
+                    () => Move(step + 1));
             else
             {
-                string waiting = !settings.RecordingEnabled ? "Replay is off. Turn it on in Settings to save clips." :
-                    state.Running ? "Filling the replay buffer." :
-                    settings.DiscordCaptureEnabled ? "Open a supported game or join a Discord call to start recording." :
-                    "Open a supported game to start recording.";
-                Status(outcome?.Message is { } detail ? $"{waiting} {detail}" : waiting, "clock");
+                if (chosen == null)
+                    actions.Children.Add(GuideButton(GuideText.Get("guide.check.choose"), "BeginnerSetupChooseDisplay",
+                        () => Move(FirstClipGuideStep.Capture)));
+                TurnOn(actions, automatic: false);
             }
         }
-        async Task SubmitAsync()
+
+        void RenderAutomatic()
         {
-            if (!LiveRecorderAllowed || !ReferenceEquals(App.Host, host) || !settings.CanRunBeginnerSetup || checking != null || listening)
-                return;
+            Header("guide.automatic.title", GuideText.Get("guide.automatic.track"));
+            body.Children.Add(GuideCaption(GuideText.Get("guide.automatic.intro"), "Fg2", 14));
+            DisplayChoices(automatic: true);
+            SettingsChips();
+            BorderNote();
+            body.Children.Add(status.Root);
+            ShowOutcome();
+            var actions = Actions();
+            actions.Children.Add(GuideButton(GuideText.Get("guide.automatic.review"), "BeginnerSetupReviewInstead",
+                () => Move(FirstClipGuideStep.Records)));
+            TurnOn(actions, automatic: true);
+        }
+
+        void RenderKept()
+        {
+            Header("guide.kept.title", null);
+            body.Children.Add(GuideLine(GuideText.Get(settings.RequiresLegacyMigrationReview ? "guide.kept.upgraded" : "guide.kept.custom")));
+            body.Children.Add(status.Root);
+            status.Show(GuideText.Get("guide.welcome.off"));
+            var actions = Actions();
+            actions.Children.Add(GuideButton(GuideText.Get("guide.kept.capture"), "BeginnerSetupCaptureSettings",
+                () => OpenGuideSetting("recording.capture.displays", "capture")));
+            Primary(actions, GuideText.Get("guide.kept.turn-on"), "BeginnerSetupTurnOnKept", () => _ = TurnOnKeptAsync(),
+                GuideText.Get("guide.kept.turn-on.help"));
+            actions.Children.Add(GuideButton(GuideText.Get("guide.welcome.explore.start"), "BeginnerSetupExplore",
+                () => OpenGuide(GuideDestination.ExploreFeatures)));
+        }
+
+        string AllowedDisplayLabel()
+        {
+            var allowed = settings.AllowedRecordingDisplays;
+            var match = host.Displays().FirstOrDefault(m => m.CaptureIdentity != null &&
+                allowed.Contains(m.CaptureIdentity, StringComparer.OrdinalIgnoreCase));
+            return match?.FriendlyName ?? GuideText.Get("guide.result.allowed-display");
+        }
+
+        // The truthful pipeline: recording, replay and shortcut each show their own real state.
+        FrameworkElement StatusArt(FirstClipReadiness readiness)
+        {
+            var (recordingKey, recordingInk) = readiness switch
+            {
+                FirstClipReadiness.Off => ("guide.state.off", "Fg3"),
+                FirstClipReadiness.Failed => ("guide.state.failed", "Err"),
+                FirstClipReadiness.DisplayNotAllowed => ("guide.state.blocked", "Err"),
+                FirstClipReadiness.NeedsTarget => ("guide.state.waiting", "Warn"),
+                _ => ("guide.state.on", "Ok"),
+            };
+            var (replayKey, replayInk) = readiness switch
+            {
+                FirstClipReadiness.Ready or FirstClipReadiness.ShortcutMissing => ("guide.state.ready", "Ok"),
+                FirstClipReadiness.Filling => ("guide.state.filling", "Warn"),
+                _ => ("guide.state.not-yet", "Fg3"),
+            };
+            var registered = host.RegisteredShortcut();
+            var (shortcutKey, shortcutInk) = registered is { IsEmpty: false } ? ("guide.state.registered", "Ok")
+                : readiness is FirstClipReadiness.ShortcutMissing ? ("guide.state.not-registered", "Warn") : ("guide.state.not-yet", "Fg3");
+            return GuideFlow(
+                GuideTile("display", GuideText.Get("guide.tile.recording"), GuideText.Get(recordingKey), AllowedDisplayLabel(), recordingInk),
+                GuideTile("loop", GuideText.Get("guide.tile.replay"), GuideText.Get(replayKey), ReplayLengthText(settings.BufferSeconds), replayInk),
+                GuideTile("kbd", GuideText.Get("guide.tile.shortcut"), GuideText.Get(shortcutKey),
+                    (registered is { IsEmpty: false } ? registered : shortcut).ToString(), shortcutInk));
+        }
+
+        void RenderResult()
+        {
+            var readiness = ReadinessOf(settings.RecordingEnabled, host.State(), host.RegisteredShortcut());
+            shownReadiness = readiness;
+            Header(readiness switch
+            {
+                FirstClipReadiness.Ready => "guide.result.ready.title",
+                FirstClipReadiness.Failed => "guide.result.failed.title",
+                FirstClipReadiness.Off => "guide.result.off.title",
+                _ => "guide.result.waiting.title",
+            }, GuideText.Get("guide.setup.track"));
+            body.Children.Add(GuideArt(GuideText.Get("guide.result.art"), null, "Fg3", StatusArt(readiness)));
+            body.Children.Add(status.Root);
+            if (outcome is { Accepted: true, Message: { } note }) body.Children.Add(GuideCaption(note, "Fg2", 13));
+            var actions = Actions();
+            switch (readiness)
+            {
+                case FirstClipReadiness.Ready:
+                    status.Show(GuideText.Format("guide.result.ready", host.RegisteredShortcut()), GuideSeverity.Ready);
+                    Primary(actions, GuideText.Get("guide.result.view-clips"), "BeginnerSetupOpenClips", () => Navigate("Clips"));
+                    break;
+                case FirstClipReadiness.Filling:
+                    status.Show(GuideText.Get("guide.result.filling"));
+                    break;
+                case FirstClipReadiness.NeedsTarget:
+                    status.Show(GuideText.Format("guide.result.needs-game", AllowedDisplayLabel()));
+                    break;
+                case FirstClipReadiness.DisplayNotAllowed:
+                    status.Show(GuideText.Format("guide.result.display-not-allowed", AllowedDisplayLabel()), GuideSeverity.Warning);
+                    actions.Children.Add(GuideButton(GuideText.Get("guide.kept.capture"), "BeginnerSetupCaptureSettings",
+                        () => OpenGuideSetting("recording.capture.displays", "capture")));
+                    break;
+                case FirstClipReadiness.ShortcutMissing:
+                    status.Show(GuideText.Get("guide.result.shortcut-missing"), GuideSeverity.Warning);
+                    actions.Children.Add(GuideButton(GuideText.Get("guide.result.shortcut-settings"), "BeginnerSetupShortcutSettings",
+                        () => OpenGuideSetting("recording.hotkeys.save", "hotkeys")));
+                    break;
+                case FirstClipReadiness.Failed:
+                    status.Show(GuideText.Get("guide.result.failed"), GuideSeverity.Blocking);
+                    actions.Children.Add(GuideButton(GuideText.Get("guide.kept.capture"), "BeginnerSetupCaptureSettings",
+                        () => OpenGuideSetting("recording.capture.methods", "capture")));
+                    break;
+                default:
+                    status.Show(GuideText.Get("guide.result.off"));
+                    actions.Children.Add(GuideButton(GuideText.Get("guide.result.recording-settings"), "BeginnerSetupRecordingSettings",
+                        () => OpenGuideSetting("recording.replay", "recording")));
+                    break;
+            }
+            actions.Children.Add(GuideButton(GuideText.Get("guide.welcome.explore.start"), "BeginnerSetupExplore",
+                () => OpenGuide(GuideDestination.ExploreFeatures)));
+            actions.Children.Add(GuideButton(GuideText.Get("guide.result.done"), "BeginnerSetupDone", LeaveGuide, "GhostButton"));
+        }
+
+        void Render(bool focus, string? keepId = null)
+        {
+            primary = null;
+            body.Children.Clear();
+            if (checking != null)
+            {
+                Header("guide.check.title", GuideText.Get("guide.setup.track"));
+                body.Children.Add(status.Root);
+                status.Show(GuideText.Get("guide.check.running"));
+                Actions().Children.Add(GuideButton(GuideText.Get("guide.check.cancel"), "BeginnerSetupCancel", () => checking?.Cancel()));
+            }
+            else if (!settings.CanRunBeginnerSetup) RenderResult();
+            else if (!FirstClipGuideState.CanArm(settings)) RenderKept();
+            else if (step == FirstClipGuideStep.Welcome) RenderWelcome();
+            else if (step == FirstClipGuideStep.Automatic) RenderAutomatic();
+            else RenderReview();
+            if (!focus && keepId == null) return;
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+            {
+                if (keepId == null) { FocusGuideScreen(scroll, body, primary, "BeginnerSetupClose"); return; }
+                if (closed || !scroll.IsLoaded) return;
+                var kept = Descendants<Control>(body).FirstOrDefault(c => c.IsVisible && c.IsEnabled && c.Focusable &&
+                    AutomationProperties.GetAutomationId(c) == keepId);
+                if (kept != null) FocusInWindow(kept);
+            });
+        }
+
+        async Task ArmAsync(FirstClipDisplay? target)
+        {
+            if (target == null || !host.Admitted() || checking != null || listening ||
+                !FirstClipGuideState.CanArm(settings)) return;
             using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             checking = request;
             outcome = null;
-            Refresh();
+            Render(focus: true);
             try
             {
-                var result = await host.RequestBeginnerSetupAsync(folder.Text.Trim(), shortcut, discord.IsChecked == true, request.Token);
+                var result = await host.Arm(folderText.Trim(), shortcut, target, request.Token);
                 if (!request.IsCancellationRequested) outcome = result;
+                if (result.Recovery == BeginnerSetupRecovery.Display)
+                {
+                    chosen = null;
+                    ReloadDisplays();
+                }
             }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
             finally
             {
                 checking = null;
-                if (scroll.IsLoaded && !closed)
+                if (!closed && !detached)
                 {
-                    Refresh();
-                    if (outcome is { Accepted: false }) recover.Focus();
-                    else if (settings.CanRunBeginnerSetup) start.Focus();
+                    Render(focus: true);
+                    if (outcome == null) status.Show(GuideText.Get("guide.check.cancelled"));
                 }
             }
         }
-        change.Click += (_, _) => { BeginShortcutChange(); Refresh(); };
-        change.LostKeyboardFocus += (_, _) => { listening = false; Refresh(); };
-        change.PreviewKeyDown += (_, e) =>
-        {
-            if (!listening) return;
-            var key = e.Key == Key.System ? e.SystemKey : e.Key;
-            if (key == Key.Tab) return;
-            e.Handled = true;
-            if (key == Key.Escape) { listening = false; Refresh(); return; }
-            if (Hotkey.IsModifierKey(key)) return;
-            var candidate = Hotkey.FromWpf(Keyboard.Modifiers, key);
-            if (RecordingHotkeys.Validate(candidate) != HotkeyRegistration.Registered)
-            {
-                Status("Choose a different shortcut. Windows reserves this one.", "info", error: true);
-                return;
-            }
-            shortcut = candidate;
-            keyText.Text = shortcut.ToString();
-            outcome = null;
-            listening = false;
-            Refresh();
-        };
-        browse.Click += (_, _) => ChooseFolder();
-        folder.TextChanged += (_, _) =>
-        {
-            if (outcome?.Recovery is BeginnerSetupRecovery.Folder or BeginnerSetupRecovery.Space) outcome = null;
-            Refresh();
-        };
-        start.Click += async (_, _) => await SubmitAsync();
-        cancel.Click += (_, _) => checking?.Cancel();
-        recover.Click += (_, _) => recoverAction?.Invoke();
-        more.Click += (_, _) => Navigate("Settings");
-        openClips.Click += (_, _) => Navigate("Clips");
-        openFolder.Click += (_, _) =>
-        {
-            try
-            {
-                using var explorer = Process.Start(new ProcessStartInfo(settings.ClipsFolder) { UseShellExecute = true });
-            }
-            catch (System.ComponentModel.Win32Exception)
-            {
-                Notify("Could not open the clip folder. Check the location in Settings.");
-            }
-        };
 
-        var updates = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-        updates.Tick += (_, _) => { if (!settings.CanRunBeginnerSetup) Refresh(); };
-        scroll.Loaded += (_, _) =>
+        async Task TurnOnKeptAsync()
         {
-            Refresh();
-            updates.Start();
-            if (start.IsVisible) Dispatcher.BeginInvoke(DispatcherPriority.Input, () => FocusInWindow(start));
+            if (!host.Admitted() || checking != null) return;
+            bool accepted = await host.TurnOnKept();
+            if (closed || detached) return;
+            Render(focus: true);
+            if (!accepted) status.Show(GuideText.Get("guide.kept.turn-on.failed"), GuideSeverity.Blocking);
+        }
+
+        // Esc saves and closes, except while choosing new shortcut keys, during the check, or in an open list.
+        scroll.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape || listening || checking != null || e.OriginalSource is ComboBoxItem) return;
+            e.Handled = true;
+            LeaveGuide();
         };
-        scroll.Unloaded += (_, _) => { updates.Stop(); checking?.Cancel(); };
-        Refresh();
+        var updates = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        updates.Tick += (_, _) =>
+        {
+            // Only the result view follows live recorder state; it is rebuilt when the truthful state changes.
+            if (checking != null || settings.CanRunBeginnerSetup) return;
+            if (ReadinessOf(settings.RecordingEnabled, host.State(), host.RegisteredShortcut()) != shownReadiness)
+                Render(focus: false);
+        };
+        scroll.Loaded += (_, _) => { detached = false; Render(focus: true); updates.Start(); };
+        scroll.Unloaded += (_, _) => { detached = true; updates.Stop(); checking?.Cancel(); };
+        Render(focus: false);
         return scroll;
     }
 }
