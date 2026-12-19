@@ -1,0 +1,288 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <!-- English source catalog for the first-clip guide and Explore Muninn. Same conventions as Strings.resx:
+       stable dotted keys, whole sentences, positional placeholders, .one/.other plural suffixes.
+       Translations live in GuideStrings.<culture>.resx with the same keys and placeholders. -->
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="explore.all-stops" xml:space="preserve"><value>All stops</value><comment>Returns to the overview.</comment></data>
+  <data name="explore.autoframe.after" xml:space="preserve"><value>Auto Frame</value><comment>Eyebrow of the result sample frame.</comment></data>
+  <data name="explore.autoframe.after.bars" xml:space="preserve"><value>16:9 frame</value><comment>Caption after cropping bars.</comment></data>
+  <data name="explore.autoframe.after.bars.detail" xml:space="preserve"><value>Same picture, bars removed</value><comment>Detail after cropping bars.</comment></data>
+  <data name="explore.autoframe.after.bars.standard" xml:space="preserve"><value>4:3 frame</value><comment>Shape after Crop bars on the 16:9 sample: the 4:3 game only.</comment></data>
+  <data name="explore.autoframe.after.off" xml:space="preserve"><value>Unchanged</value><comment>Caption when Auto Frame is off.</comment></data>
+  <data name="explore.autoframe.after.off.detail" xml:space="preserve"><value>Bars stay in the clip</value><comment>Detail when Auto Frame is off.</comment></data>
+  <data name="explore.autoframe.after.zoom" xml:space="preserve"><value>16:9 frame</value><comment>Caption after dynamic zoom.</comment></data>
+  <data name="explore.autoframe.after.zoom.detail" xml:space="preserve"><value>Zoomed to the action</value><comment>Detail after dynamic zoom.</comment></data>
+  <data name="explore.autoframe.art" xml:space="preserve"><value>Before and after</value><comment>Eyebrow of the Auto Frame comparison.</comment></data>
+  <data name="explore.autoframe.bars" xml:space="preserve"><value>Crop bars</value><comment>Framing option.</comment></data>
+  <data name="explore.autoframe.before" xml:space="preserve"><value>Original</value><comment>Eyebrow of the original sample frame.</comment></data>
+  <data name="explore.autoframe.before.detail" xml:space="preserve"><value>16:9 game, bars on both sides</value><comment>Detail of the original ultrawide sample frame.</comment></data>
+  <data name="explore.autoframe.before.detail.standard" xml:space="preserve"><value>4:3 game, bars on both sides</value><comment>Detail of the original 16:9 sample frame.</comment></data>
+  <data name="explore.autoframe.before.size" xml:space="preserve"><value>21:9 frame</value><comment>Caption of the original sample frame.</comment></data>
+  <data name="explore.autoframe.before.size.standard" xml:space="preserve"><value>16:9 frame</value><comment>Shape of the original sample on a 16:9 screen.</comment></data>
+  <data name="explore.autoframe.goal" xml:space="preserve"><value>Pick a framing and compare it with the original.</value><comment>Stop 1 goal.</comment></data>
+  <data name="explore.autoframe.heading" xml:space="preserve"><value>Frame the action without black bars</value><comment>Stop 1 heading.</comment></data>
+  <data name="explore.autoframe.note" xml:space="preserve"><value>Ultrawide sample</value><comment>Right-hand note: the sample matches the ultrawide display on this PC.</comment></data>
+  <data name="explore.autoframe.note.standard" xml:space="preserve"><value>16:9 sample</value><comment>Right-hand note: the sample matches a standard 16:9 screen.</comment></data>
+  <data name="explore.autoframe.off" xml:space="preserve"><value>Off</value><comment>Framing option.</comment></data>
+  <data name="explore.autoframe.options" xml:space="preserve"><value>Framing</value><comment>Name of the framing choice group.</comment></data>
+  <data name="explore.autoframe.result.bars" xml:space="preserve"><value>Crop bars: the bars are removed, the picture is kept.</value><comment>Framing result.</comment></data>
+  <data name="explore.autoframe.result.off" xml:space="preserve"><value>Off: the clip keeps its black bars.</value><comment>Framing result.</comment></data>
+  <data name="explore.autoframe.result.zoom" xml:space="preserve"><value>Dynamic zoom: the frame follows the action.</value><comment>Framing result.</comment></data>
+  <data name="explore.autoframe.summary" xml:space="preserve"><value>Remove black bars or zoom to the action.</value><comment>Stop 1 summary.</comment></data>
+  <data name="explore.autoframe.title" xml:space="preserve"><value>Auto Frame</value><comment>Stop 1 title.</comment></data>
+  <data name="explore.autoframe.where" xml:space="preserve"><value>In your clips: Frame in the editor. The original file is never altered.</value><comment>Where the real feature is.</comment></data>
+  <data name="explore.autoframe.zoom" xml:space="preserve"><value>Dynamic zoom</value><comment>Framing option.</comment></data>
+  <data name="explore.edit.art" xml:space="preserve"><value>One recording</value><comment>Eyebrow of the trim timeline.</comment></data>
+  <data name="explore.edit.end" xml:space="preserve"><value>End (seconds)</value><comment>Trim end slider.</comment></data>
+  <data name="explore.edit.end.value" xml:space="preserve"><value>End: {0} s</value><comment>Visible label of the trim end slider. {0} is whole seconds.</comment></data>
+  <data name="explore.edit.export" xml:space="preserve"><value>Export sample</value><comment>Simulated export.</comment></data>
+  <data name="explore.edit.export.help" xml:space="preserve"><value>Simulates an export. No file is written anywhere.</value><comment>Help text of the simulated export.</comment></data>
+  <data name="explore.edit.exported.one" xml:space="preserve"><value>Sample export done: {0:N0} second. Nothing was written to your clips or exports.</value><comment>Simulated export result. {0}=seconds.</comment></data>
+  <data name="explore.edit.exported.other" xml:space="preserve"><value>Sample export done: {0:N0} seconds. Nothing was written to your clips or exports.</value><comment>Simulated export result. {0}=seconds.</comment></data>
+  <data name="explore.edit.goal" xml:space="preserve"><value>Choose the part to keep, then try the export.</value><comment>Stop 3 goal.</comment></data>
+  <data name="explore.edit.heading" xml:space="preserve"><value>Trim, then export as a new clip</value><comment>Stop 3 heading.</comment></data>
+  <data name="explore.edit.kept.one" xml:space="preserve"><value>{0:N0} second</value><comment>Span label of the kept part, singular.</comment></data>
+  <data name="explore.edit.kept.other" xml:space="preserve"><value>{0:N0} seconds</value><comment>Span label of the kept part, plural.</comment></data>
+  <data name="explore.edit.lane.sample" xml:space="preserve"><value>Sample</value><comment>Timeline row label for the whole sample.</comment></data>
+  <data name="explore.edit.lane.sample.text" xml:space="preserve"><value>Stays unchanged</value><comment>Span label for the whole sample.</comment></data>
+  <data name="explore.edit.lane.trim" xml:space="preserve"><value>Your trim</value><comment>Timeline row label for the kept part.</comment></data>
+  <data name="explore.edit.length.one" xml:space="preserve"><value>{0:N0} second</value><comment>Length of a sample clip, singular.</comment></data>
+  <data name="explore.edit.length.other" xml:space="preserve"><value>{0:N0} seconds</value><comment>Length of a sample clip, plural.</comment></data>
+  <data name="explore.edit.new" xml:space="preserve"><value>New clip</value><comment>Tile title: the exported sample.</comment></data>
+  <data name="explore.edit.new.detail" xml:space="preserve"><value>Only in this tour</value><comment>Tile detail: nothing was written.</comment></data>
+  <data name="explore.edit.original" xml:space="preserve"><value>Original</value><comment>Tile title: the untouched sample.</comment></data>
+  <data name="explore.edit.original.detail" xml:space="preserve"><value>Unchanged</value><comment>Tile detail of the untouched sample.</comment></data>
+  <data name="explore.edit.range" xml:space="preserve"><value>Keeping {0} s to {1} s of the sample.</value><comment>Trim selection. {0}=start seconds, {1}=end seconds.</comment></data>
+  <data name="explore.edit.result.art" xml:space="preserve"><value>Sample export</value><comment>Eyebrow of the export result.</comment></data>
+  <data name="explore.edit.start" xml:space="preserve"><value>Start (seconds)</value><comment>Trim start slider.</comment></data>
+  <data name="explore.edit.start.value" xml:space="preserve"><value>Start: {0} s</value><comment>Visible label of the trim start slider. {0} is whole seconds.</comment></data>
+  <data name="explore.edit.summary" xml:space="preserve"><value>Trim a sample and export it as new.</value><comment>Stop 3 summary.</comment></data>
+  <data name="explore.edit.tick" xml:space="preserve"><value>{0}s</value><comment>Timeline tick. {0} is whole seconds.</comment></data>
+  <data name="explore.edit.title" xml:space="preserve"><value>Edit and export</value><comment>Stop 3 title.</comment></data>
+  <data name="explore.edit.where" xml:space="preserve"><value>In your clips: Trim and Export in the editor. Export as new keeps the original.</value><comment>Where the real feature is.</comment></data>
+  <data name="explore.finish" xml:space="preserve"><value>Finish tour</value><comment>Returns to the overview after the last stop.</comment></data>
+  <data name="explore.leave" xml:space="preserve"><value>Leave tour</value><comment>Leaves the tour; progress is saved.</comment></data>
+  <data name="explore.leave.help" xml:space="preserve"><value>Leave the tour. Your progress is saved and you can resume later.</value><comment>Help text of Leave tour.</comment></data>
+  <data name="explore.name" xml:space="preserve"><value>Explore Muninn</value><comment>Accessible name of the tour surface.</comment></data>
+  <data name="explore.next" xml:space="preserve"><value>Next: {0}</value><comment>Next stop. {0}=stop title.</comment></data>
+  <data name="explore.overlap.art" xml:space="preserve"><value>Two saves, one session</value><comment>Eyebrow of the overlap timeline.</comment></data>
+  <data name="explore.overlap.combined" xml:space="preserve"><value>Combined</value><comment>Timeline row label for the joined clip.</comment></data>
+  <data name="explore.overlap.end-session" xml:space="preserve"><value>End the sample session</value><comment>Shows the joined result.</comment></data>
+  <data name="explore.overlap.failure" xml:space="preserve"><value>If joining can't finish, both clips stay as they are.</value><comment>Join failure behaviour.</comment></data>
+  <data name="explore.overlap.goal" xml:space="preserve"><value>Press save twice close together and see what Muninn keeps.</value><comment>Stop 2 goal.</comment></data>
+  <data name="explore.overlap.heading" xml:space="preserve"><value>Save again without duplicates</value><comment>Stop 2 heading.</comment></data>
+  <data name="explore.overlap.joined" xml:space="preserve"><value>One clip</value><comment>Label of the joined span.</comment></data>
+  <data name="explore.overlap.joined.detail" xml:space="preserve"><value>40 seconds, no repeats</value><comment>Detail of the joined span.</comment></data>
+  <data name="explore.overlap.pending" xml:space="preserve"><value>After the session ends</value><comment>Placeholder span before the sample session ends.</comment></data>
+  <data name="explore.overlap.range" xml:space="preserve"><value>{0} to {1}</value><comment>Time range inside a span. {0} start and {1} end, as m:ss.</comment></data>
+  <data name="explore.overlap.result.joined" xml:space="preserve"><value>After the session ends: one clip, no repeated footage.</value><comment>Illustration state.</comment></data>
+  <data name="explore.overlap.result.separate" xml:space="preserve"><value>Two saves share 20 seconds of footage.</value><comment>Illustration state.</comment></data>
+  <data name="explore.overlap.save" xml:space="preserve"><value>Save {0}</value><comment>Label of a sample save. {0} is its number.</comment></data>
+  <data name="explore.overlap.settings" xml:space="preserve"><value>Overlap settings</value><comment>Opens overlap settings.</comment></data>
+  <data name="explore.overlap.shared" xml:space="preserve"><value>Same 20 seconds</value><comment>Label of the shared span.</comment></data>
+  <data name="explore.overlap.shared.detail" xml:space="preserve"><value>Kept once</value><comment>Detail of the shared span.</comment></data>
+  <data name="explore.overlap.shared.lane" xml:space="preserve"><value>Overlap</value><comment>Timeline row label for the shared footage.</comment></data>
+  <data name="explore.overlap.show-saves" xml:space="preserve"><value>Show the two saves again</value><comment>Shows the separate saves.</comment></data>
+  <data name="explore.overlap.summary" xml:space="preserve"><value>Two saves, one clip, no repeats.</value><comment>Stop 2 summary.</comment></data>
+  <data name="explore.overlap.title" xml:space="preserve"><value>Overlapping saves</value><comment>Stop 2 title.</comment></data>
+  <data name="explore.overview.art" xml:space="preserve"><value>The tour</value><comment>Eyebrow of the tour overview.</comment></data>
+  <data name="explore.overview.art.note" xml:space="preserve"><value>Sample media only</value><comment>Right-hand note of the tour overview.</comment></data>
+  <data name="explore.overview.goal" xml:space="preserve"><value>Try the standout tools on sample media, in any order.</value><comment>Tour overview goal.</comment></data>
+  <data name="explore.overview.title" xml:space="preserve"><value>What Muninn can do after you clip</value><comment>Tour overview title.</comment></data>
+  <data name="explore.progress.not-saved" xml:space="preserve"><value>Could not save tour progress. The tour still works; your place may not be kept.</value><comment>Warning when tour progress could not be saved.</comment></data>
+  <data name="explore.restart" xml:space="preserve"><value>Start the tour again</value><comment>Restarts a finished tour.</comment></data>
+  <data name="explore.resume" xml:space="preserve"><value>Resume: {0}</value><comment>Resumes the tour. {0}=next unseen stop title.</comment></data>
+  <data name="explore.safety" xml:space="preserve"><value>Sample media only. Your clips, files and settings are never touched.</value><comment>Tour safety statement.</comment></data>
+  <data name="explore.sample.name" xml:space="preserve"><value>Synthetic sample clip</value><comment>Accessible name of the drawn sample.</comment></data>
+  <data name="explore.sample.note" xml:space="preserve"><value>Sample</value><comment>Right-hand note on tour illustrations: synthetic media.</comment></data>
+  <data name="explore.seen.one" xml:space="preserve"><value>Explore Muninn · {0:N0} of 3 stops seen</value><comment>Tour progress. {0}=stops seen.</comment></data>
+  <data name="explore.seen.other" xml:space="preserve"><value>Explore Muninn · {0:N0} of 3 stops seen</value><comment>Tour progress. {0}=stops seen.</comment></data>
+  <data name="explore.start" xml:space="preserve"><value>Start: {0}</value><comment>Starts the tour. {0}=first stop title.</comment></data>
+  <data name="explore.stop.numbered" xml:space="preserve"><value>{0} · {1}</value><comment>Stop heading. {0}=stop number, {1}=stop title.</comment></data>
+  <data name="explore.stop.open" xml:space="preserve"><value>Open {0}</value><comment>Opens a stop. {0}=stop title.</comment></data>
+  <data name="explore.stop.position" xml:space="preserve"><value>Explore Muninn · Stop {0} of {1} · {2}</value><comment>Stop progress. {0}=number, {1}=count, {2}=title.</comment></data>
+  <data name="explore.stop.seen" xml:space="preserve"><value>Seen</value><comment>A visited tour stop.</comment></data>
+  <data name="explore.stop.try" xml:space="preserve"><value>Try it</value><comment>Tile detail of a stop not seen yet.</comment></data>
+  <data name="guide.action.back" xml:space="preserve"><value>Back</value><comment>Previous guide step.</comment></data>
+  <data name="guide.action.next" xml:space="preserve"><value>Next: {0}</value><comment>Primary button to the next step. {0}=next step title.</comment></data>
+  <data name="guide.action.save-close" xml:space="preserve"><value>Save and close</value><comment>Leaves the guide; progress is already saved.</comment></data>
+  <data name="guide.action.save-close.help" xml:space="preserve"><value>Leave the guide. Your progress is saved and you can resume from Settings.</value><comment>Help text of Save and close.</comment></data>
+  <data name="guide.action.skip" xml:space="preserve"><value>Skip</value><comment>Skips an optional step.</comment></data>
+  <data name="guide.art.mic-off" xml:space="preserve"><value>Microphone off</value><comment>Chip: the microphone is not recorded.</comment></data>
+  <data name="guide.art.mic-on" xml:space="preserve"><value>Microphone on</value><comment>Chip: the microphone is recorded.</comment></data>
+  <data name="guide.art.pill" xml:space="preserve"><value>{0}, {1}</value><comment>Accessible name of a timeline span: {0} label, {1} detail.</comment></data>
+  <data name="guide.art.video-only" xml:space="preserve"><value>Video only</value><comment>Chip and note: new clips have no sound.</comment></data>
+  <data name="guide.art.with-sound" xml:space="preserve"><value>With your sound</value><comment>Chip and note: new clips include the sound sources the person chose.</comment></data>
+  <data name="guide.automatic.applied" xml:space="preserve"><value>Settings used</value><comment>Heading of the automatic summary.</comment></data>
+  <data name="guide.automatic.art.note" xml:space="preserve"><value>Your one choice</value><comment>Right-hand note of the display picker on automatic setup.</comment></data>
+  <data name="guide.automatic.intro" xml:space="preserve"><value>Safe defaults. One choice is yours: which display may be recorded.</value><comment>Automatic setup introduction.</comment></data>
+  <data name="guide.automatic.review" xml:space="preserve"><value>Review setup instead</value><comment>Switches to the five-step review.</comment></data>
+  <data name="guide.automatic.title" xml:space="preserve"><value>Set up automatically</value><comment>Automatic setup title.</comment></data>
+  <data name="guide.automatic.track" xml:space="preserve"><value>Get ready to clip · automatic</value><comment>Track label of automatic setup.</comment></data>
+  <data name="guide.capture.allow" xml:space="preserve"><value>Allow game recording on {0}</value><comment>One display option. {0}=display name and size from Windows.</comment></data>
+  <data name="guide.capture.allowed" xml:space="preserve"><value>Allowed</value><comment>Mark on the chosen display.</comment></data>
+  <data name="guide.capture.art" xml:space="preserve"><value>Your displays</value><comment>Eyebrow of the display picker.</comment></data>
+  <data name="guide.capture.art.note" xml:space="preserve"><value>You allow one</value><comment>Right-hand note of the display picker on step 2.</comment></data>
+  <data name="guide.capture.border" xml:space="preserve"><value>Windows may outline captured games in yellow. That is Windows' choice.</value><comment>Capture border note; consent lives in Settings.</comment></data>
+  <data name="guide.capture.border.open" xml:space="preserve"><value>Capture border settings</value><comment>Opens the capture border setting.</comment></data>
+  <data name="guide.capture.none-connected" xml:space="preserve"><value>Muninn could not find a display it can record. Connect a display, then select Refresh displays.</value><comment>No eligible display.</comment></data>
+  <data name="guide.capture.not-allowed" xml:space="preserve"><value>Not allowed</value><comment>Mark on a display that is not chosen.</comment></data>
+  <data name="guide.capture.privacy" xml:space="preserve"><value>An allowed display records what a game shows there, messages included. Nothing is allowed until you choose.</value><comment>Display privacy note.</comment></data>
+  <data name="guide.capture.refresh" xml:space="preserve"><value>Refresh displays</value><comment>Reloads the display list.</comment></data>
+  <data name="guide.capture.refreshed.one" xml:space="preserve"><value>{0:N0} display found. Choose it again if it changed.</value><comment>Result of refreshing displays. {0}=count.</comment></data>
+  <data name="guide.capture.refreshed.other" xml:space="preserve"><value>{0:N0} displays found. Choose one again if it changed.</value><comment>Result of refreshing displays. {0}=count.</comment></data>
+  <data name="guide.capture.size" xml:space="preserve"><value>{0} × {1}</value><comment>Display resolution. {0} width and {1} height in pixels.</comment></data>
+  <data name="guide.capture.size.main" xml:space="preserve"><value>{0} × {1} · main</value><comment>Resolution of the main display. {0} width and {1} height in pixels.</comment></data>
+  <data name="guide.capture.title" xml:space="preserve"><value>Choose what to capture</value><comment>Step 2 title.</comment></data>
+  <data name="guide.check.art" xml:space="preserve"><value>Ready to turn on</value><comment>Eyebrow of the check summary.</comment></data>
+  <data name="guide.check.art.note" xml:space="preserve"><value>Nothing records during the check</value><comment>Right-hand note of the check summary.</comment></data>
+  <data name="guide.check.av.sound" xml:space="preserve"><value>Your sound sources · microphone off</value><comment>Line under the check summary.</comment></data>
+  <data name="guide.check.av.video-only" xml:space="preserve"><value>Video only · microphone off</value><comment>Line under the check summary.</comment></data>
+  <data name="guide.check.cancel" xml:space="preserve"><value>Cancel check</value><comment>Cancels the check.</comment></data>
+  <data name="guide.check.cancelled" xml:space="preserve"><value>Check cancelled. Recording stays off.</value><comment>Status after cancelling.</comment></data>
+  <data name="guide.check.choose" xml:space="preserve"><value>Choose a display</value><comment>Returns to the display step.</comment></data>
+  <data name="guide.check.display-changed" xml:space="preserve"><value>The display you chose changed or was disconnected. Recording stays off. Choose a display again.</value><comment>The chosen display no longer matches.</comment></data>
+  <data name="guide.check.failed" xml:space="preserve"><value>Setup did not finish. Recording stays off and your settings were kept.</value><comment>Generic blocking result.</comment></data>
+  <data name="guide.check.needs-display" xml:space="preserve"><value>Choose a display first. Recording stays off until you allow one.</value><comment>Why the primary action is unavailable.</comment></data>
+  <data name="guide.check.running" xml:space="preserve"><value>Checking this PC. This usually takes a few seconds.</value><comment>Status during the check.</comment></data>
+  <data name="guide.check.title" xml:space="preserve"><value>Check this PC</value><comment>Step 5 title.</comment></data>
+  <data name="guide.check.turn-on" xml:space="preserve"><value>Check this PC and turn on recording</value><comment>Primary action without a chosen display; disabled until one is chosen.</comment></data>
+  <data name="guide.check.turn-on.display" xml:space="preserve"><value>Allow {0} and turn on recording</value><comment>Primary action naming the one display it grants. {0}=display name.</comment></data>
+  <data name="guide.check.turn-on.help" xml:space="preserve"><value>Runs a short encoder check that records nothing, then turns on game recording for this display only.</value><comment>Help text of the primary action.</comment></data>
+  <data name="guide.flow.clip" xml:space="preserve"><value>Clip saved</value><comment>Welcome tile title.</comment></data>
+  <data name="guide.flow.clip.line" xml:space="preserve"><value>In your clips folder</value><comment>Welcome tile line.</comment></data>
+  <data name="guide.flow.press" xml:space="preserve"><value>Press</value><comment>Welcome tile title, followed by the shortcut keys.</comment></data>
+  <data name="guide.flow.press.detail" xml:space="preserve"><value>Your save shortcut</value><comment>Welcome tile detail.</comment></data>
+  <data name="guide.flow.replay" xml:space="preserve"><value>Rolling replay</value><comment>Welcome tile title.</comment></data>
+  <data name="guide.flow.replay.detail" xml:space="preserve"><value>Nothing is saved yet</value><comment>Welcome tile detail under the replay length.</comment></data>
+  <data name="guide.kept.capture" xml:space="preserve"><value>Review capture settings</value><comment>Opens capture settings.</comment></data>
+  <data name="guide.kept.custom" xml:space="preserve"><value>Your recording choices were already changed in Settings, so the guide leaves them exactly as they are. Recording stays off until you turn it on.</value><comment>Customised profile explanation.</comment></data>
+  <data name="guide.kept.title" xml:space="preserve"><value>Your settings were kept</value><comment>Title for returning or customised profiles.</comment></data>
+  <data name="guide.kept.turn-on" xml:space="preserve"><value>Turn on recording with my current settings</value><comment>Explicit master turn-on with kept settings.</comment></data>
+  <data name="guide.kept.turn-on.failed" xml:space="preserve"><value>Recording was not turned on. Your settings were kept. Review capture settings.</value><comment>Kept-settings turn-on failed.</comment></data>
+  <data name="guide.kept.turn-on.help" xml:space="preserve"><value>Turns on recording exactly as configured. Nothing is added or allowed.</value><comment>Help text of the kept-settings turn-on.</comment></data>
+  <data name="guide.kept.upgraded" xml:space="preserve"><value>Muninn was updated from an earlier version and kept your settings. Recording stays off until you turn it on.</value><comment>Upgraded profile explanation.</comment></data>
+  <data name="guide.progress.not-saved" xml:space="preserve"><value>Could not save setup progress. Your choices on this screen are kept until you leave.</value><comment>Warning when the guide step could not be saved.</comment></data>
+  <data name="guide.records.art" xml:space="preserve"><value>What Muninn keeps</value><comment>Eyebrow of the step 1 illustration.</comment></data>
+  <data name="guide.records.browse" xml:space="preserve"><value>Browse</value><comment>Opens the folder picker.</comment></data>
+  <data name="guide.records.browse.title" xml:space="preserve"><value>Choose a clips folder</value><comment>Title of the folder picker.</comment></data>
+  <data name="guide.records.change" xml:space="preserve"><value>Change replay length</value><comment>Opens replay settings.</comment></data>
+  <data name="guide.records.folder" xml:space="preserve"><value>Clips are saved to</value><comment>Label of the clips folder field.</comment></data>
+  <data name="guide.records.folder.help" xml:space="preserve"><value>Enter a local folder, or select Browse.</value><comment>Help text of the clips folder field.</comment></data>
+  <data name="guide.records.never" xml:space="preserve"><value>Never recorded: other displays, your desktop, Discord, your camera, or your microphone unless you turn it on.</value><comment>Privacy statement in step 1.</comment></data>
+  <data name="guide.records.quality.custom" xml:space="preserve"><value>{0}p at {1} fps</value><comment>Video quality the person chose. {0}=height in pixels, {1}=frames per second.</comment></data>
+  <data name="guide.records.quality.native" xml:space="preserve"><value>Native resolution at {0} fps</value><comment>Video quality the person chose. {0}=frames per second.</comment></data>
+  <data name="guide.records.quality.recommended" xml:space="preserve"><value>Recommended for this PC</value><comment>Video quality before the check.</comment></data>
+  <data name="guide.records.title" xml:space="preserve"><value>What Muninn records</value><comment>Step 1 title.</comment></data>
+  <data name="guide.replay.minutes.one" xml:space="preserve"><value>Last {0:N0} minute</value><comment>Replay length. {0}=minutes.</comment></data>
+  <data name="guide.replay.minutes.other" xml:space="preserve"><value>Last {0:N0} minutes</value><comment>Replay length. {0}=minutes.</comment></data>
+  <data name="guide.replay.seconds.one" xml:space="preserve"><value>Last {0:N0} second</value><comment>Replay length. {0}=seconds.</comment></data>
+  <data name="guide.replay.seconds.other" xml:space="preserve"><value>Last {0:N0} seconds</value><comment>Replay length. {0}=seconds.</comment></data>
+  <data name="guide.result.allowed-display" xml:space="preserve"><value>your allowed display</value><comment>Fallback when the allowed display is not connected.</comment></data>
+  <data name="guide.result.art" xml:space="preserve"><value>Recording status</value><comment>Eyebrow of the result pipeline.</comment></data>
+  <data name="guide.result.display-not-allowed" xml:space="preserve"><value>A game is open on a display you have not allowed. Play on {0}, or review capture settings.</value><comment>Game on another display. {0}=allowed display.</comment></data>
+  <data name="guide.result.done" xml:space="preserve"><value>Done</value><comment>Leaves the guide.</comment></data>
+  <data name="guide.result.failed" xml:space="preserve"><value>Recording could not start. Your settings were kept and Muninn will not retry on its own. Gallery, the editor and Explore Muninn still work.</value><comment>Blocking result.</comment></data>
+  <data name="guide.result.failed.title" xml:space="preserve"><value>Recording can't start yet</value><comment>Result title when blocked.</comment></data>
+  <data name="guide.result.filling" xml:space="preserve"><value>Recording is on. The replay is filling, so a clip can be saved in a few seconds.</value><comment>Filling result.</comment></data>
+  <data name="guide.result.needs-game" xml:space="preserve"><value>Recording is on. Open a supported game on {0} to start the replay.</value><comment>Waiting for a game. {0}=allowed display.</comment></data>
+  <data name="guide.result.off" xml:space="preserve"><value>Setup is complete, but recording is off. Turn it on from the replay button or in Settings.</value><comment>Off result.</comment></data>
+  <data name="guide.result.off.title" xml:space="preserve"><value>Recording is off</value><comment>Result title when off.</comment></data>
+  <data name="guide.result.ready" xml:space="preserve"><value>Replay is ready. Press {0} to save a clip.</value><comment>Ready result. {0}=registered shortcut.</comment></data>
+  <data name="guide.result.ready.title" xml:space="preserve"><value>Ready to clip</value><comment>Result title when ready.</comment></data>
+  <data name="guide.result.recording-settings" xml:space="preserve"><value>Recording settings</value><comment>Opens recording settings.</comment></data>
+  <data name="guide.result.shortcut-missing" xml:space="preserve"><value>The replay is ready, but Windows did not register your shortcut. Use Save clip in the app, or choose other keys.</value><comment>Ready without a registered shortcut.</comment></data>
+  <data name="guide.result.shortcut-settings" xml:space="preserve"><value>Shortcut settings</value><comment>Opens shortcut settings.</comment></data>
+  <data name="guide.result.view-clips" xml:space="preserve"><value>View clips</value><comment>Opens the library.</comment></data>
+  <data name="guide.result.waiting.title" xml:space="preserve"><value>Almost ready</value><comment>Result title while waiting.</comment></data>
+  <data name="guide.setup.name" xml:space="preserve"><value>Get ready to clip</value><comment>Accessible name of the first-clip guide surface.</comment></data>
+  <data name="guide.setup.track" xml:space="preserve"><value>Get ready to clip</value><comment>Small track label above a guide title.</comment></data>
+  <data name="guide.shortcut.art" xml:space="preserve"><value>Save clip</value><comment>Eyebrow of the shortcut keycaps.</comment></data>
+  <data name="guide.shortcut.art.note" xml:space="preserve"><value>Works in games</value><comment>Right-hand note of the shortcut keycaps.</comment></data>
+  <data name="guide.shortcut.change" xml:space="preserve"><value>Change shortcut</value><comment>Starts listening for new keys.</comment></data>
+  <data name="guide.shortcut.change.help" xml:space="preserve"><value>Select, then press the new keys. Press Esc to keep the current shortcut.</value><comment>Help text of Change shortcut.</comment></data>
+  <data name="guide.shortcut.chosen" xml:space="preserve"><value>{0} will be registered with Windows when you turn on recording.</value><comment>Status after choosing keys. {0}=shortcut.</comment></data>
+  <data name="guide.shortcut.kept" xml:space="preserve"><value>Kept {0}.</value><comment>Status after Esc. {0}=shortcut.</comment></data>
+  <data name="guide.shortcut.listening" xml:space="preserve"><value>Press the new keys. Press Esc to keep the current shortcut.</value><comment>Status while listening for keys.</comment></data>
+  <data name="guide.shortcut.note" xml:space="preserve"><value>If another app already uses these keys, you can still save clips with Save clip in Muninn.</value><comment>Shortcut fallback note.</comment></data>
+  <data name="guide.shortcut.press" xml:space="preserve"><value>Press the new keys</value><comment>Shown in place of the keycaps while listening.</comment></data>
+  <data name="guide.shortcut.reserved" xml:space="preserve"><value>Windows reserves {0}. Your shortcut is still {1}.</value><comment>Rejected keys. {0}=rejected keys, {1}=current shortcut.</comment></data>
+  <data name="guide.shortcut.title" xml:space="preserve"><value>Save shortcut</value><comment>Step 4 title.</comment></data>
+  <data name="guide.sound.art" xml:space="preserve"><value>In new clips</value><comment>Eyebrow of the sound illustration.</comment></data>
+  <data name="guide.sound.open" xml:space="preserve"><value>Audio settings</value><comment>Opens audio settings.</comment></data>
+  <data name="guide.sound.skip.help" xml:space="preserve"><value>Keep the current sound choices and go to the shortcut step.</value><comment>Help text of Skip on the sound step.</comment></data>
+  <data name="guide.sound.title" xml:space="preserve"><value>Sound</value><comment>Step 3 title.</comment></data>
+  <data name="guide.sound.windows" xml:space="preserve"><value>Choose sources in Audio settings. Windows asks first if it needs microphone access.</value><comment>Sound step explanation.</comment></data>
+  <data name="guide.state.blocked" xml:space="preserve"><value>Display not allowed</value><comment>Recording state: the game is on a display that is not allowed.</comment></data>
+  <data name="guide.state.failed" xml:space="preserve"><value>Stopped</value><comment>Recording state: recording failed.</comment></data>
+  <data name="guide.state.filling" xml:space="preserve"><value>Filling</value><comment>Replay state: collecting the first seconds.</comment></data>
+  <data name="guide.state.not-registered" xml:space="preserve"><value>Not registered</value><comment>Shortcut state: Windows did not register the keys.</comment></data>
+  <data name="guide.state.not-yet" xml:space="preserve"><value>Not yet</value><comment>State of a part that has not started.</comment></data>
+  <data name="guide.state.off" xml:space="preserve"><value>Off</value><comment>Recording state.</comment></data>
+  <data name="guide.state.on" xml:space="preserve"><value>On</value><comment>Recording state.</comment></data>
+  <data name="guide.state.ready" xml:space="preserve"><value>Ready</value><comment>Replay state: a clip can be saved.</comment></data>
+  <data name="guide.state.registered" xml:space="preserve"><value>Registered</value><comment>Shortcut state: Windows registered the keys.</comment></data>
+  <data name="guide.state.waiting" xml:space="preserve"><value>Waiting for a game</value><comment>Recording state: on, but no game window yet.</comment></data>
+  <data name="guide.status.announce" xml:space="preserve"><value>{0}: {1}</value><comment>Screen reader name of a tagged result. {0}=severity word, {1}=message.</comment></data>
+  <data name="guide.step" xml:space="preserve"><value>Step {0} of {1}</value><comment>Review progress. {0}=step number, {1}=step count.</comment></data>
+  <data name="guide.step.optional" xml:space="preserve"><value>Step {0} of {1} · Optional</value><comment>Review progress of an optional step. {0}=step number, {1}=step count.</comment></data>
+  <data name="guide.summary.mic.on" xml:space="preserve"><value>Microphone: on, as you chose in Audio settings.</value><comment>Summary row.</comment></data>
+  <data name="guide.tag.blocking" xml:space="preserve"><value>Blocking</value><comment>Severity word: recording stays off.</comment></data>
+  <data name="guide.tag.info" xml:space="preserve"><value>Info</value><comment>Severity word on a guide tag; shown with text, never colour alone.</comment></data>
+  <data name="guide.tag.ready" xml:space="preserve"><value>Ready</value><comment>Severity word: nothing to do.</comment></data>
+  <data name="guide.tag.warning" xml:space="preserve"><value>Warning</value><comment>Severity word: you can continue.</comment></data>
+  <data name="guide.tile.clips" xml:space="preserve"><value>Clips</value><comment>Tile title: the clips folder. The line is the folder name and the detail its full path.</comment></data>
+  <data name="guide.tile.display" xml:space="preserve"><value>Display</value><comment>Tile title on the check step.</comment></data>
+  <data name="guide.tile.display.allowed" xml:space="preserve"><value>Allowed by you</value><comment>Tile detail under the allowed display name.</comment></data>
+  <data name="guide.tile.display.none" xml:space="preserve"><value>Not chosen</value><comment>Tile line: no display allowed yet.</comment></data>
+  <data name="guide.tile.mic" xml:space="preserve"><value>Microphone</value><comment>Tile title on the sound step.</comment></data>
+  <data name="guide.tile.mic.off" xml:space="preserve"><value>Off</value><comment>Tile line: microphone off.</comment></data>
+  <data name="guide.tile.mic.on" xml:space="preserve"><value>On</value><comment>Tile line: microphone on.</comment></data>
+  <data name="guide.tile.mic.on.detail" xml:space="preserve"><value>Included in new clips</value><comment>Tile detail when the microphone is on.</comment></data>
+  <data name="guide.tile.recording" xml:space="preserve"><value>Recording</value><comment>Tile title on the result screen.</comment></data>
+  <data name="guide.tile.replay" xml:space="preserve"><value>Replay</value><comment>Tile title: the rolling replay.</comment></data>
+  <data name="guide.tile.replay.detail" xml:space="preserve"><value>Kept until you save</value><comment>Tile detail under the replay length.</comment></data>
+  <data name="guide.tile.shortcut" xml:space="preserve"><value>Shortcut</value><comment>Tile title: the save shortcut.</comment></data>
+  <data name="guide.tile.shortcut.detail" xml:space="preserve"><value>Saves a clip</value><comment>Tile detail under the shortcut keys.</comment></data>
+  <data name="guide.tile.sound" xml:space="preserve"><value>Game and PC sound</value><comment>Tile title on the sound step.</comment></data>
+  <data name="guide.tile.sound.kept" xml:space="preserve"><value>Your sources</value><comment>Tile line: the sound sources the person chose are kept.</comment></data>
+  <data name="guide.tile.sound.none" xml:space="preserve"><value>None yet</value><comment>Tile line: no sound source chosen.</comment></data>
+  <data name="guide.tile.video" xml:space="preserve"><value>Video</value><comment>Tile title: video quality.</comment></data>
+  <data name="guide.tile.video.detail" xml:space="preserve"><value>Checked when you turn on</value><comment>Tile detail: the encoder check runs on turn-on.</comment></data>
+  <data name="guide.welcome.art" xml:space="preserve"><value>How it works</value><comment>Eyebrow of the welcome illustration.</comment></data>
+  <data name="guide.welcome.art.note" xml:space="preserve"><value>On this PC</value><comment>Right-hand note of the welcome illustration.</comment></data>
+  <data name="guide.welcome.automatic" xml:space="preserve"><value>Skip and set up automatically</value><comment>Starts automatic setup with safe defaults.</comment></data>
+  <data name="guide.welcome.automatic.help" xml:space="preserve"><value>Uses safe recommended settings. You still choose the one display Muninn may record.</value><comment>Help text of automatic setup.</comment></data>
+  <data name="guide.welcome.explore.line" xml:space="preserve"><value>Optional: a hands-on tour with sample media.</value><comment>Line next to the Explore button on the welcome screen.</comment></data>
+  <data name="guide.welcome.explore.resume" xml:space="preserve"><value>Resume the tour</value><comment>Opens the optional tour where it was left.</comment></data>
+  <data name="guide.welcome.explore.start" xml:space="preserve"><value>Explore Muninn</value><comment>Opens the optional tour.</comment></data>
+  <data name="guide.welcome.later" xml:space="preserve"><value>Not now</value><comment>Closes the first-run guide without changing settings.</comment></data>
+  <data name="guide.welcome.later.help" xml:space="preserve"><value>Close the guide. Recording stays off. You can open the guide again from Settings.</value><comment>Help text of Not now.</comment></data>
+  <data name="guide.welcome.off" xml:space="preserve"><value>Recording is off. Nothing is captured until you turn it on.</value><comment>Truthful status while recording is off.</comment></data>
+  <data name="guide.welcome.review" xml:space="preserve"><value>Review setup</value><comment>Starts the five-step guided setup.</comment></data>
+  <data name="guide.welcome.review.help" xml:space="preserve"><value>Five short steps. Your progress is saved, so you can pause and resume.</value><comment>Help text of Review setup.</comment></data>
+  <data name="guide.welcome.title" xml:space="preserve"><value>Save moments after they happen</value><comment>First-run welcome title.</comment></data>
+</root>
