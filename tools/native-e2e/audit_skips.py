@@ -7,12 +7,12 @@ from pathlib import Path
 import candidate_pin as pin
 
 GATES={
- "QUICKCLIP_TEST_CAPTURE":("capture-hardware",["R-01","S-03"],"Explicit isolated capture lease, synthetic source, hardware and decoded output."),
- "QUICKCLIP_TEST_PROCESS_LOOPBACK":("capture-hardware",["R-01","S-04"],"Isolated generated process audio, compatible OS and explicit capture lease."),
- "QUICKCLIP_TEST_OBS_GAME_BRIDGE":("capture-hardware",["R-01"],"Isolated synthetic game texture, capture lease, pinned OBS runtime."),
- "QUICKCLIP_TEST_OBS_HOST":("obs-host",["R-01","R-02"],"Review exact child host and pinned OBS runtime; private isolated process test, no desktop capture."),
- "QUICKCLIP_TEST_OWNED_WINDOW":("capture-hardware",["R-01"],"Explicit capture lease, exact generated HWND and fresh contained output; native diagnostic, not the automatic game route."),
- "QUICKCLIP_TEST_OWNED_DESKTOP":("capture-hardware",["R-01","R-03"],"Explicit capture lease, authorized stationary display, generated window and tone children; gapless replay and stalled-display retirement."),
+ "MUNINN_TEST_CAPTURE":("capture-hardware",["R-01","S-03"],"Explicit isolated capture lease, synthetic source, hardware and decoded output."),
+ "MUNINN_TEST_PROCESS_LOOPBACK":("capture-hardware",["R-01","S-04"],"Isolated generated process audio, compatible OS and explicit capture lease."),
+ "MUNINN_TEST_OBS_GAME_BRIDGE":("capture-hardware",["R-01"],"Isolated synthetic game texture, capture lease, pinned OBS runtime."),
+ "MUNINN_TEST_OBS_HOST":("obs-host",["R-01","R-02"],"Review exact child host and pinned OBS runtime; private isolated process test, no desktop capture."),
+ "MUNINN_TEST_OWNED_WINDOW":("capture-hardware",["R-01"],"Explicit capture lease, exact generated HWND and fresh contained output; native diagnostic, not the automatic game route."),
+ "MUNINN_TEST_OWNED_DESKTOP":("capture-hardware",["R-01","R-03"],"Explicit capture lease, authorized stationary display, generated window and tone children; gapless replay and stalled-display retirement."),
  "MUNINN_TEST_LIVE_AV_SYNC":("capture-hardware",["R-01","S-04"],"Idle physical display, Personal non-default data root and generated A/V and tone processes; decoded stems compared with fixture logs."),
  "MUNINN_TEST_GENERATED_HARDWARE":("capture-performance",["R-01","R-03"],"Exact owned synthetic window and pinned benchmark lab; hardware route calibration, no display capture."),
  "MUNINN_TEST_GODOT_MATRIX":("capture-performance",["R-01","R-03"],"Pinned independent Godot fixture window and native timing; no display capture, physical input or audio endpoint."),
@@ -26,20 +26,20 @@ GATES={
  "MUNINN_TEST_PHYSICAL_ARCHIVE_RESUME":("physical-archive",["R-01","R-03"],"New-process recovery after the killed placement; physical destination authorization and the manual runner."),
  "MUNINN_TEST_PHYSICAL_ARCHIVE_VERIFY":("physical-archive",["R-01","R-03"],"Decoded audio/video verification of recovered physical archive clips; physical destination authorization and the manual runner."),
  "MUNINN_TEST_OBS_OFFSETS_HELPER":("obs-host",["R-01","R-02"],"Bundled OBS offsets helper in this session: hidden 2x2 window and throwaway D3D9/D3D10 devices; no game, hook, file or setting."),
- "QUICKCLIP_TEST_OWNED_CAPTURE_PERF":("capture-performance",["R-01","R-03"],"Exclusive runtime lease, pinned native DLL, HEVC NVENC and quiet host; generated HWND only, not whole-application performance."),
- "QUICKCLIP_TEST_OBS_LAYOUT":("obs-host",["R-01","R-02"],"Pinned OBS runtime in a private child host; source-free mkdir layout diagnostic, no module, target or capture."),
- "QUICKCLIP_TEST_OBS_MODULE_LOCAL_INIT":("obs-host",["R-01","R-02"],"Exact pinned host/runtime, isolated graphical fixture and module-local initialization; no capture target."),
- "QUICKCLIP_TEST_BUNDLED_OBS_BASELINE":("capture-hardware",["R-01","R-03"],"Exclusive admission and runtime lease, pinned generated D3D11 window and authorized display; decoded recording required."),
- "QUICKCLIP_TEST_OWNER_PORTAL_OBS":("capture-hardware",["R-01"],"Exclusive admission and runtime lease, exact owned window, pinned OBS host and actual recording probe."),
- "QUICKCLIP_TEST_OWNER_PORTAL_MEMORY":("capture-performance",["R-01","R-03","R-05"],"Exclusive admission and runtime lease, generated portal window, controlled OBS preview/recording cycles and resource measurements."),
- "QUICKCLIP_TEST_WGC_REFERENCE_MEMORY":("capture-performance",["R-01","R-03","R-05"],"Exclusive admission and runtime lease, generated WGC source, replay and memory recovery under controlled workload."),
- "QUICKCLIP_TEST_STARTUP_REGISTRY":("registry",["S-01","R-02"],"Explicit permission for an isolated disposable HKCU test key. Never target the Windows Run key."),
- "QUICKCLIP_TEST_RECYCLE_BIN":("recycle-bin",["C-13","C-14"],"Explicit disposition and authorized Windows Recycle Bin fixture operation; no owner data."),
- "QUICKCLIP_TEST_DISCOVERY_SYMLINK":("reparse",["GM-10","R-04","G0-06"],"Contained disposable link target and existing Windows link privilege; no privilege/system change."),
- "QUICKCLIP_TEST_NOTIFICATION_WINDOW":("window",["S-08"],"Explicit isolated window/visual lease; verify fixture notification only."),
- "QUICKCLIP_TEST_FRONTEND_WINDOWS":("window",["R-02","S-07","S-08","A-02"],"Explicit isolated window/physical lease; verify original UI workflow applicability."),
- "QUICKCLIP_TEST_SHARING_WINDOWS":("window",["E-15","S-09"],"Explicit isolated window/physical lease and disposable profile."),
- "QUICKCLIP_TEST_DIAGNOSTIC_BENCHMARK":("diagnostics-benchmark",["R-03","R-02"],"Isolated profile and controlled host load; synthetic producer only, not application performance."),
+ "MUNINN_TEST_OWNED_CAPTURE_PERF":("capture-performance",["R-01","R-03"],"Exclusive runtime lease, pinned native DLL, HEVC NVENC and quiet host; generated HWND only, not whole-application performance."),
+ "MUNINN_TEST_OBS_LAYOUT":("obs-host",["R-01","R-02"],"Pinned OBS runtime in a private child host; source-free mkdir layout diagnostic, no module, target or capture."),
+ "MUNINN_TEST_OBS_MODULE_LOCAL_INIT":("obs-host",["R-01","R-02"],"Exact pinned host/runtime, isolated graphical fixture and module-local initialization; no capture target."),
+ "MUNINN_TEST_BUNDLED_OBS_BASELINE":("capture-hardware",["R-01","R-03"],"Exclusive admission and runtime lease, pinned generated D3D11 window and authorized display; decoded recording required."),
+ "MUNINN_TEST_OWNER_PORTAL_OBS":("capture-hardware",["R-01"],"Exclusive admission and runtime lease, exact owned window, pinned OBS host and actual recording probe."),
+ "MUNINN_TEST_OWNER_PORTAL_MEMORY":("capture-performance",["R-01","R-03","R-05"],"Exclusive admission and runtime lease, generated portal window, controlled OBS preview/recording cycles and resource measurements."),
+ "MUNINN_TEST_WGC_REFERENCE_MEMORY":("capture-performance",["R-01","R-03","R-05"],"Exclusive admission and runtime lease, generated WGC source, replay and memory recovery under controlled workload."),
+ "MUNINN_TEST_STARTUP_REGISTRY":("registry",["S-01","R-02"],"Explicit permission for an isolated disposable HKCU test key. Never target the Windows Run key."),
+ "MUNINN_TEST_RECYCLE_BIN":("recycle-bin",["C-13","C-14"],"Explicit disposition and authorized Windows Recycle Bin fixture operation; no owner data."),
+ "MUNINN_TEST_DISCOVERY_SYMLINK":("reparse",["GM-10","R-04","G0-06"],"Contained disposable link target and existing Windows link privilege; no privilege/system change."),
+ "MUNINN_TEST_NOTIFICATION_WINDOW":("window",["S-08"],"Explicit isolated window/visual lease; verify fixture notification only."),
+ "MUNINN_TEST_FRONTEND_WINDOWS":("window",["R-02","S-07","S-08","A-02"],"Explicit isolated window/physical lease; verify original UI workflow applicability."),
+ "MUNINN_TEST_SHARING_WINDOWS":("window",["E-15","S-09"],"Explicit isolated window/physical lease and disposable profile."),
+ "MUNINN_TEST_DIAGNOSTIC_BENCHMARK":("diagnostics-benchmark",["R-03","R-02"],"Isolated profile and controlled host load; synthetic producer only, not application performance."),
  "VoiceFixtureFact":("voice-fixtures",["R-02","S-08"],"Pinned ONNX models and synthetic WAV fixtures; eval data for VoiceEvalFixtureTests; no private microphone."),
  "VoiceBundledFact":("voice-packaging",["R-04","R-02"],"Build with pinned bundled models and license texts; packaging qualification, no microphone."),
 }
@@ -50,9 +50,9 @@ CONDITIONAL_PASSES={
  "AppVolumeTests.Cached_notification_survives_temporary_STA_and_subscriber_failure":"STA initialization is asserted, but without a render session the mixer notification assertions do not run.",
  "AppVolumeTests.Level_and_mute_reach_the_mixer_and_mixer_changes_are_reported":"No render endpoint/session: no mixer assertion runs.",
  "AppVolumeTests.Apps_with_audio_are_listed":"No render endpoint/session: no assertion runs.",
- "AppVolumeTests.Preview_audio_is_listed_as_QuickClip_in_the_mixer":"No render endpoint/session: no assertion runs.",
+ "AppVolumeTests.Preview_audio_is_listed_as_Muninn_in_the_mixer":"No render endpoint/session: no assertion runs.",
  "CaptureEngineTests.Display_dimensions_use_physical_source_modes_and_report_all_apis":"No native capture DLL: live display assertions do not run.",
- "ClipFeedbackTests.Opt_in_chime_plays_on_an_active_render_endpoint":"QUICKCLIP_TEST_CHIME_OUTPUT unset: plays nothing, should be an explicit opt-in skip.",
+ "ClipFeedbackTests.Opt_in_chime_plays_on_an_active_render_endpoint":"MUNINN_TEST_CHIME_OUTPUT unset: plays nothing, should be an explicit opt-in skip.",
  "CustomNotificationSoundTests.Bundled_pcm_can_be_decoded_as_custom_audio_without_writing_a_conversion_file":"No FFmpeg: no decode runs.",
  "NativeSharedRangeTests.Native_range_includes_previous_IDR_and_all_four_audio_video_stems":"No native capture DLL: no assertion runs.",
  "NativeSharedRangeTests.Native_range_respects_exclusive_after_end_bound_and_source_clear":"No native capture DLL: no assertion runs.",
@@ -61,7 +61,7 @@ CONDITIONAL_PASSES={
  "VoiceTapNativeTests.Without_a_recording_there_is_no_tap_to_open":"No native capture DLL: no assertion runs.",
  "WebmOverlayAnimationTests.Bundled_ffmpeg_decodes_a_real_alpha_webm_without_losing_transparency":"No FFmpeg/FFprobe: no decode runs.",
 }
-SKIP=re.compile(r"^\s{2}Skipped (?:Muninn|QuickClip)\.Tests\.(\w+)\.(\w+)(?:\([^\r\n]*\))?\s+\[.*\]\s*$",re.M)
+SKIP=re.compile(r"^\s{2}Skipped Muninn\.Tests\.(\w+)\.(\w+)(?:\([^\r\n]*\))?\s+\[.*\]\s*$",re.M)
 GATE=re.compile(r'^\s*\[(?:(?:OptInFact|OptInTheory)\("([A-Z0-9_]+)"|(CaptureTheory|DesktopFact|VoiceFixtureFact|VoiceBundledFact)\b|((?:Fact|Theory)\(.*\bSkip\s*=))')
 CLASS=re.compile(r"^\s*(?:(?:public|internal|private|file|sealed|static|abstract|partial)\s+)*class\s+(\w+)")
 METHOD=re.compile(r"\bpublic\s+[^=;(]*?\b(\w+)\s*\(")
@@ -87,7 +87,7 @@ def gated(sources):
             m=GATE.match(line)
             if not m:continue
             gate=m.group(1) or m.group(2) or "Fact(Skip)"
-            if gate=="CaptureTheory":gate="QUICKCLIP_TEST_CAPTURE"
+            if gate=="CaptureTheory":gate="MUNINN_TEST_CAPTURE"
             if gate=="DesktopFact":gate="MUNINN_TEST_TRAY_DESKTOP"
             for j in range(i,len(lines)):
                 text=lines[j].strip()
@@ -115,7 +115,7 @@ def conditional_passes(sources):
             k=j-1
             while k>=0 and lines[k].strip().startswith(("[","//")) and not TEST.match(lines[k]):k-=1
             if k<0 or not TEST.match(lines[k]):continue
-            enforced=".IsAvailable" in m.group(1) and any("QUICKCLIP_CI" in x for x in lines[j:i])
+            enforced=".IsAvailable" in m.group(1) and any("MUNINN_CI" in x for x in lines[j:i])
             test=owner_class(lines,j)+"."+method.group(1)
             rows.append(dict(test=test,source=str(path),line=i+1,condition=m.group(1),gated=bool(GATE.match(lines[k])),
                              strictCiEnforced=enforced,reason=CONDITIONAL_PASSES.get(test),disposition="not-evidence"))

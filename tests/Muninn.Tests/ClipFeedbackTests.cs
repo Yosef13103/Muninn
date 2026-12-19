@@ -114,7 +114,7 @@ public sealed class ClipFeedbackTests
     [Fact]
     public void Opt_in_chime_plays_on_an_active_render_endpoint()
     {
-        if (Environment.GetEnvironmentVariable("QUICKCLIP_TEST_CHIME_OUTPUT") != "1") return;
+        if (Environment.GetEnvironmentVariable("MUNINN_TEST_CHIME_OUTPUT") != "1") return;
         var device = Assert.Single(ClipSoundOutput.Devices().Take(1));
         Assert.False(string.IsNullOrWhiteSpace(device.Name));
         Assert.True(ClipSoundOutput.Play(device.Id));
@@ -278,7 +278,7 @@ public sealed class ClipFeedbackTests
         "21F904000A0000002C0000000001000100000202440100" +
         "21F90400190000002C00000000010001000002024C01003B");
 
-    [OptInFact("QUICKCLIP_TEST_NOTIFICATION_WINDOW")]
+    [OptInFact("MUNINN_TEST_NOTIFICATION_WINDOW")]
     public async Task Opt_in_overlay_replaces_and_cancels_notifications_without_a_frame_timer_left_running()
     {
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -304,7 +304,7 @@ public sealed class ClipFeedbackTests
                         Assert.False(overlay.IsVisible);
                         Assert.False(overlay.IsAnimatingImage);
                     }
-                    var folder = Directory.CreateTempSubdirectory("quickclip-gif-window-");
+                    var folder = Directory.CreateTempSubdirectory("muninn-gif-window-");
                     try
                     {
                         string path = Path.Combine(folder.FullName, "animated.gif");
@@ -344,7 +344,7 @@ public sealed class ClipFeedbackTests
     {
         // A one-pixel, two-frame GIF with 100 and 250 ms delays.
         byte[] gif = GifFixture();
-        var folder = Directory.CreateTempSubdirectory("quickclip-gif-");
+        var folder = Directory.CreateTempSubdirectory("muninn-gif-");
         try
         {
             string path = Path.Combine(folder.FullName, "two-frames.gif");
@@ -362,7 +362,7 @@ public sealed class ClipFeedbackTests
     [Fact]
     public void Overlay_image_decoder_bounds_the_file_and_dimensions_and_freezes_valid_images()
     {
-        var folder = Directory.CreateTempSubdirectory("quickclip-overlay-");
+        var folder = Directory.CreateTempSubdirectory("muninn-overlay-");
         try
         {
             string imagePath = Path.Combine(folder.FullName, "fixture.png");

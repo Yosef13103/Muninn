@@ -340,7 +340,7 @@ public sealed class ExportTests(MediaFixture media)
         Assert.All(outInfo.Audio, a => Assert.Equal("opus", a.Codec));
     }
 
-    /// <summary>A recording laid out like QuickClip's: Desktop, Chat, Music and Mic tracks, named in the MP4 handler.</summary>
+    /// <summary>A recording laid out like Muninn's: Desktop, Chat, Music and Mic tracks, named in the MP4 handler.</summary>
     private async Task<string> RecorderLikeClip()
     {
         string path = media.Out("recorder-like.mp4");

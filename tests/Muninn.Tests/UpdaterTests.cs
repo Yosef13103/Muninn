@@ -121,7 +121,7 @@ public sealed class UpdaterTests
     [Fact]
     public async Task Apply_script_copies_the_new_files_over_the_old_ones()
     {
-        string root = Path.Combine(Path.GetTempPath(), "quickclip-update-test-" + Guid.NewGuid().ToString("N")[..8]);
+        string root = Path.Combine(Path.GetTempPath(), "muninn-update-test-" + Guid.NewGuid().ToString("N")[..8]);
         string source = Path.Combine(root, "new"), target = Path.Combine(root, "app");
         try
         {

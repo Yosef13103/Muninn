@@ -74,7 +74,7 @@ internal static class Containers
     }
 }
 
-/// <summary>A video encoder QuickClip knows how to drive. <paramref name="Export"/>: also offered for editor exports.</summary>
+/// <summary>A video encoder Muninn knows how to drive. <paramref name="Export"/>: also offered for editor exports.</summary>
 internal sealed record VideoEncoder(string Id, string Family, string Label, bool Hardware, bool Export = true);
 
 internal static class VideoEncoders

@@ -10,9 +10,9 @@ internal static class TestSetup
     {
         // Reserve a unique, short disposable profile; volume-GUID staging paths
         // must still satisfy the production 240-character path budget.
-        AppProfile.TestRoot = Directory.CreateTempSubdirectory("quickclip-test-profile-").FullName;
+        AppProfile.TestRoot = Directory.CreateTempSubdirectory("muninn-test-profile-").FullName;
         AppSettings.SaveDisabled = true;
-        if (Environment.GetEnvironmentVariable("QUICKCLIP_CI") == "1")
+        if (Environment.GetEnvironmentVariable("MUNINN_CI") == "1")
         {
             var culture = System.Globalization.CultureInfo.GetCultureInfo("en-US");
             System.Globalization.CultureInfo.DefaultThreadCurrentCulture = culture;

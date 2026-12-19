@@ -15,7 +15,7 @@ public sealed class ClipDetailsEditorClearTests
         {
             try
             {
-                string missingFile = Path.Combine(Path.GetTempPath(), "quickclip-missing-editor-fixture-" +
+                string missingFile = Path.Combine(Path.GetTempPath(), "muninn-missing-editor-fixture-" +
                     Guid.NewGuid().ToString("N") + ".mp4");
                 Assert.False(File.Exists(missingFile));
                 var editor = new ClipDetailsEditor();

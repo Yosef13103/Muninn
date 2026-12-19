@@ -128,36 +128,36 @@ class Skips(unittest.TestCase):
 
 class Parser(unittest.TestCase):
     def source(self,body):return [(Path("X.cs"),"public sealed class XTests\n{\n"+body+"\n}\n")]
-    def test_tray_gate_is_pending_in_current_and_legacy_log_formats(self):
+    def test_tray_gate_is_pending_in_muninn_logs(self):
         src=self.source("    [DesktopFact]\n    public void Restore() { }")
-        for name in ("Muninn","QuickClip"):
-            raw=f"  Skipped {name}.Tests.XTests.Restore [1 ms]\nPassed! - Failed: 0, Passed: 1, Skipped: 1, Total: 2"
-            row,=skips.classify(raw,src)["tests"]
-            self.assertEqual("MUNINN_TEST_TRAY_DESKTOP",row["gate"])
-            self.assertEqual("pending",row["disposition"])
+        raw="  Skipped Muninn.Tests.XTests.Restore [1 ms]\nPassed! - Failed: 0, Passed: 1, Skipped: 1, Total: 2"
+        row,=skips.classify(raw,src)["tests"]
+        self.assertEqual("MUNINN_TEST_TRAY_DESKTOP",row["gate"])
+        self.assertEqual("pending",row["disposition"])
+
     def test_neighbouring_gate_is_not_inherited(self):
-        src=self.source('    [OptInFact("QUICKCLIP_TEST_CAPTURE")]\n    public void A() { }\n\n    [NewGateFact]\n    public void B() { }')
+        src=self.source('    [OptInFact("MUNINN_TEST_CAPTURE")]\n    public void A() { }\n\n    [NewGateFact]\n    public void B() { }')
         self.assertEqual(["XTests.A"],[d["test"] for d in skips.gated(src)])
         with self.assertRaisesRegex(ValueError,"Cannot identify skip source"):
             skips.classify("  Skipped Muninn.Tests.XTests.B [1 ms]\nPassed! - Failed: 0, Passed: 0, Skipped: 1, Total: 1",src)
     def test_nested_helper_does_not_own_the_test(self):
         src=self.source("    private sealed class Rig\n    {\n    }\n\n    [CaptureTheory]\n    [InlineData(1)]\n    public async Task T(int n)\n    {\n    }")
-        self.assertEqual([("XTests.T","QUICKCLIP_TEST_CAPTURE")],[(d["test"],d["gate"]) for d in skips.gated(src)])
+        self.assertEqual([("XTests.T","MUNINN_TEST_CAPTURE")],[(d["test"],d["gate"]) for d in skips.gated(src)])
     def test_unknown_and_static_skips_are_refused(self):
-        for attr in ('[OptInFact("QUICKCLIP_TEST_INVENTED")]','[Fact(Skip = "later")]'):
+        for attr in ('[OptInFact("MUNINN_TEST_INVENTED")]','[Fact(Skip = "later")]'):
             with self.subTest(attr=attr),self.assertRaisesRegex(ValueError,"Unknown declared skip gates"):
                 skips.classify("  Skipped Muninn.Tests.XTests.T [1 ms]\nPassed! - Failed: 0, Passed: 0, Skipped: 1, Total: 1",
                                self.source("    "+attr+"\n    public void T() { }"))
     def test_unobserved_unknown_gate_and_inconsistent_summary_fail_closed(self):
         with self.assertRaises(ValueError):
             skips.classify("Passed! - Failed: 0, Passed: 1, Skipped: 0, Total: 1",
-                           self.source('    [OptInFact("QUICKCLIP_TEST_INVENTED")]\n    public void T() { }'))
+                           self.source('    [OptInFact("MUNINN_TEST_INVENTED")]\n    public void T() { }'))
         for raw in ("Passed! - Failed: 0, Passed: 2, Skipped: 0, Total: 1",
                     "Passed! - Failed: 1, Passed: 0, Skipped: 0, Total: 1",
                     "Passed! - Failed: 0, Passed: 0, Skipped: 0, Total: 0"):
             with self.subTest(raw=raw),self.assertRaises(ValueError):skips.classify(raw,[])
     def test_duplicate_skip_display_is_not_coverage(self):
-        src=self.source('    [OptInFact("QUICKCLIP_TEST_CAPTURE")]\n    public void T() { }')
+        src=self.source('    [OptInFact("MUNINN_TEST_CAPTURE")]\n    public void T() { }')
         raw="  Skipped Muninn.Tests.XTests.T [1 ms]\n"*2+"Passed! - Failed: 0, Passed: 0, Skipped: 2, Total: 2"
         with self.assertRaises(ValueError):skips.classify(raw,src)
     def test_silent_return_reported_but_helper_is_not(self):

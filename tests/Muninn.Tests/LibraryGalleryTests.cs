@@ -145,7 +145,7 @@ public sealed class LibraryGalleryTests
     [Fact]
     public async Task Imports_legacy_annotations_and_saves_one_revision_without_changing_media()
     {
-        var scratch = Directory.CreateTempSubdirectory("quickclip-gallery-index-");
+        var scratch = Directory.CreateTempSubdirectory("muninn-gallery-index-");
         try
         {
             string root = scratch.CreateSubdirectory("clips").FullName;

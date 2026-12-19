@@ -7,7 +7,7 @@ using Xunit.Abstractions;
 namespace Muninn.Tests;
 
 /// <summary>
-/// Plays the test files through libmpv with QuickClip's preview filter graph, records what would be heard
+/// Plays the test files through libmpv with Muninn's preview filter graph, records what would be heard
 /// to a WAV file, and checks that each track is audible only at the volume it was given.
 /// </summary>
 [Collection("media")]

@@ -375,7 +375,7 @@ public sealed class DisplayAndFeedbackAuditTests
             return Task.CompletedTask;
         });
 
-    [OptInFact("QUICKCLIP_TEST_FRONTEND_WINDOWS")]
+    [OptInFact("MUNINN_TEST_FRONTEND_WINDOWS")]
     public Task Space_and_permission_failure_preserve_keyboard_position_across_display_rebuilds() => OnDispatcher(async () =>
     {
         if (!AppProfile.IsPersonal) return;

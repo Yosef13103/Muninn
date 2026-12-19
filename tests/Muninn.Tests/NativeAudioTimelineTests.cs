@@ -32,7 +32,7 @@ public sealed class NativeAudioTimelineTests
     [Fact]
     public void Default_playback_mix_sums_distinct_sources_without_dropping_stems_or_hard_clipping()
     {
-        if (Environment.GetEnvironmentVariable("QUICKCLIP_CI") == "1") Assert.True(CaptureEngine.IsAvailable);
+        if (Environment.GetEnvironmentVariable("MUNINN_CI") == "1") Assert.True(CaptureEngine.IsAvailable);
         if (!CaptureEngine.IsAvailable) return;
         CaptureEngine.Initialize();
         float[] game = [.1f, .25f, .75f, 0, -1f, float.NaN];

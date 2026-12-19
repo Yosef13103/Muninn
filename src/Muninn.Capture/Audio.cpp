@@ -591,7 +591,7 @@ namespace qc
         bool ProcessLoopbackDisabled()
         {
             wchar_t value[8];
-            return GetEnvironmentVariableW(L"QUICKCLIP_NO_PROCESS_LOOPBACK", value, 8) > 0;
+            return GetEnvironmentVariableW(L"MUNINN_NO_PROCESS_LOOPBACK", value, 8) > 0;
         }
 
         int WindowsBuild()

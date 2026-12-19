@@ -5,10 +5,10 @@
 // also checked never to raise Triggered or rewrite the saved samples; models and fixtures are not in
 // this repository and are read only from the folders named below, each file pinned by size and SHA-256.
 //
-// QUICKCLIP_VOICE_MODELS   folder with the three pinned ONNX models (SpeechModels.Pins).
-// QUICKCLIP_VOICE_FIXTURES folder with Kairos 1.1.2's tests/Kairos.Tests/Fixtures/Voice WAVs (synthetic
+// MUNINN_VOICE_MODELS   folder with the three pinned ONNX models (SpeechModels.Pins).
+// MUNINN_VOICE_FIXTURES folder with Kairos 1.1.2's tests/Kairos.Tests/Fixtures/Voice WAVs (synthetic
 //                          Windows text-to-speech, 16 kHz mono; no recorded human voice), pinned below.
-// QUICKCLIP_VOICE_EVAL     optional folder made by Kairos tools/make-voice-eval.ps1 (generated locally, not pinned).
+// MUNINN_VOICE_EVAL     optional folder made by Kairos tools/make-voice-eval.ps1 (generated locally, not pinned).
 // Without them every test here is skipped: default runs stay model- and microphone-free.
 
 using System.Security.Cryptography;
@@ -21,18 +21,18 @@ internal sealed class VoiceFixtureFactAttribute : FactAttribute
     public VoiceFixtureFactAttribute(bool eval = false)
     {
         if (VoiceFixtures.ModelsDir is null || VoiceFixtures.FixturesDir is null)
-            Skip = "Set QUICKCLIP_VOICE_MODELS and QUICKCLIP_VOICE_FIXTURES to run the voice model tests.";
+            Skip = "Set MUNINN_VOICE_MODELS and MUNINN_VOICE_FIXTURES to run the voice model tests.";
         else if (eval && VoiceFixtures.EvalDir is null)
-            Skip = "Set QUICKCLIP_VOICE_EVAL to a folder made by Kairos tools/make-voice-eval.ps1.";
+            Skip = "Set MUNINN_VOICE_EVAL to a folder made by Kairos tools/make-voice-eval.ps1.";
     }
 }
 
 internal static class VoiceFixtures
 {
     static string? Env(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } v ? v : null;
-    public static string? ModelsDir => Env("QUICKCLIP_VOICE_MODELS");
-    public static string? FixturesDir => Env("QUICKCLIP_VOICE_FIXTURES");
-    public static string? EvalDir => Env("QUICKCLIP_VOICE_EVAL");
+    public static string? ModelsDir => Env("MUNINN_VOICE_MODELS");
+    public static string? FixturesDir => Env("MUNINN_VOICE_FIXTURES");
+    public static string? EvalDir => Env("MUNINN_VOICE_EVAL");
 
     /// <summary>
     /// The test collection of every class that uses the shared <see cref="Models"/>: one instance answers one thread at a

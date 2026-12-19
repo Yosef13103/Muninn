@@ -145,7 +145,7 @@ public sealed class AvSyncOracleTests
     [Fact]
     public void Native_fixture_stem_arming_is_validated_one_shot_and_expires()
     {
-        if (Environment.GetEnvironmentVariable("QUICKCLIP_CI") == "1")
+        if (Environment.GetEnvironmentVariable("MUNINN_CI") == "1")
             Assert.True(CaptureEngine.IsAvailable, "Strict CI requires the bundled native capture DLL.");
         if (!CaptureEngine.IsAvailable) return;
         CaptureEngine.Initialize();
@@ -155,7 +155,7 @@ public sealed class AvSyncOracleTests
     [Fact]
     public void Armed_fixture_stems_never_join_a_graph_with_endpoints_or_legacy_routing()
     {
-        if (Environment.GetEnvironmentVariable("QUICKCLIP_CI") == "1")
+        if (Environment.GetEnvironmentVariable("MUNINN_CI") == "1")
             Assert.True(CaptureEngine.IsAvailable, "Strict CI requires the bundled native capture DLL.");
         if (!CaptureEngine.IsAvailable) return;
         CaptureEngine.Initialize();

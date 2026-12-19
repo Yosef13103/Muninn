@@ -7,7 +7,7 @@ namespace Muninn.Recording.Obs;
 internal enum ObsHostOutcome { Ready, Exited, TimedOut }
 
 /// <summary>
-/// Owns one Muninn.ObsHost process: libobs never loads into QuickClip, and the host cannot outlive its owner.
+/// Owns one Muninn.ObsHost process: libobs never loads into Muninn, and the host cannot outlive its owner.
 /// The host is started in a fresh empty working directory, joined to a kill-on-close job before it is told to
 /// start, given a bounded start-up deadline and a bounded cooperative stop, then killed.
 /// </summary>

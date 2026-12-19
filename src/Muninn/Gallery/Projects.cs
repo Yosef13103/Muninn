@@ -329,7 +329,7 @@ internal static class ProjectLibrary
             RecycleBin.TrySend(old);
     }
 
-    /// <summary>Plain copies (to a folder outside QuickClip). Existing files of the same name are kept; the copy gets a new name.</summary>
+    /// <summary>Plain copies (to a folder outside Muninn). Existing files of the same name are kept; the copy gets a new name.</summary>
     public static async Task CopyToFolderAsync(IReadOnlyList<string> files, string folder, IProgress<int>? progress = null)
     {
         for (int i = 0; i < files.Count; i++)

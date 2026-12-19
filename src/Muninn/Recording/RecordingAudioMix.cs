@@ -5,7 +5,7 @@ namespace Muninn.Recording;
 
 /// <summary>
 /// Captures user mix defaults once per newly saved replay. The encoded source stems remain
-/// unchanged; only QuickClip's initial editor/preview/export mix uses these preferences.
+/// unchanged; only Muninn's initial editor/preview/export mix uses these preferences.
 /// Imported/older media without an attached snapshot always start at 100%.
 /// </summary>
 internal static class RecordingAudioMix
@@ -33,7 +33,7 @@ internal static class RecordingAudioMix
     }
 
     /// <summary>
-    /// Match QuickClip's editable-track order, not the raw MP4 audio ordinal.
+    /// Match Muninn's editable-track order, not the raw MP4 audio ordinal.
     /// Hybrid clips prepend a non-editable Full Mix audio stream, shifting the
     /// native FFprobe ordinals by one. The saved track title still must match.
     /// </summary>

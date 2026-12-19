@@ -44,7 +44,7 @@ missing evidence (4), a real failing command (1), unknown stage (2).
 
 ## Limits / not covered
 Real SSD->HDD physical writes, hotkey/packaged live saves, pixel parity and screenshots are never run by a preset (no destination or capture-desktop
-authorization). `full` skips opt-in gated facts because the wrapper forces QUICKCLIP_CI=1. Skip reasons per test are not in the wrapper console output; the
+authorization). `full` skips opt-in gated facts because the wrapper forces MUNINN_CI=1. Skip reasons per test are not in the wrapper console output; the
 report carries the count and labeled categories. The wrapper has no logger option, so counts come from the console summary line (no TRX).
 Remote workflows: none exist in this checkout (no `.github`); other refs/remotes were not inspected or changed.
 

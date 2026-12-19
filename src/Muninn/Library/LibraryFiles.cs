@@ -88,7 +88,7 @@ internal static partial class LibraryFiles
             ManagedLibraryArea.Contains(path) ||
             relative.Split(Path.DirectorySeparatorChar).Any(part => ExcludedNames.Contains(part)
             || part.Equals("QuickClip", StringComparison.OrdinalIgnoreCase)) ||
-            // Settings written by QuickClip may use forward or trailing separators.
+            // Settings written by Muninn may use forward or trailing separators.
             exclusions.Any(directory => Within(relative, directory.Replace('/', '\\').TrimEnd('\\')));
     }
 

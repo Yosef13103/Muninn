@@ -43,7 +43,7 @@ public sealed class NativeExplorerDragOutTests
                     calls++;
                     Assert.Equal(DragDropEffects.Copy,effects);
                     Assert.Equal(new[]{a,b},Assert.IsType<string[]>(data.GetData(DataFormats.FileDrop,false)));
-                    Assert.False(data.GetDataPresent("QuickClipLogicalClips",false));
+                    Assert.False(data.GetDataPresent("MuninnLogicalClips",false));
                     using var mutate=MediaOwnership.Current.TryReserveVisibility([original[a].Item1,original[b].Item1]);
                     Assert.Null(mutate);
                     Assert.False(LibraryFiles.TryDeleteVerified(a,original[a].Item1.Stamp,true));

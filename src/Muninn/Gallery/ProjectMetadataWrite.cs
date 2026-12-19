@@ -20,7 +20,7 @@ internal static class ProjectMetadataWrite
 
         string final = Path.Combine(fixedDirectory, Path.GetFileName(destination));
         SharedReplaySourceProtection.RequireMutable(final);
-        string staged = Path.Combine(fixedDirectory, ".quickclip-project-" + Guid.NewGuid().ToString("N") + ".tmp");
+        string staged = Path.Combine(fixedDirectory, ".muninn-project-" + Guid.NewGuid().ToString("N") + ".tmp");
         FileStamp? owned = null;
         try
         {

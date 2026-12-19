@@ -457,7 +457,7 @@ public sealed class VoiceTapNativeTests(ITestOutputHelper output)
     [Fact]
     public void The_native_tap_is_bounded_never_blocks_the_audio_thread_and_fails_closed()
     {
-        if (Environment.GetEnvironmentVariable("QUICKCLIP_CI") == "1") Assert.True(CaptureEngine.IsAvailable);
+        if (Environment.GetEnvironmentVariable("MUNINN_CI") == "1") Assert.True(CaptureEngine.IsAvailable);
         if (!CaptureEngine.IsAvailable) return;
         CaptureEngine.Initialize();
         Assert.Equal(1, qc_test_voice_tap(out double openNs, out double closedNs));

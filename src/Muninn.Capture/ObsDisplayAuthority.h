@@ -56,7 +56,7 @@ namespace qc
         }
     };
 
-    // Cached display membership for the OBS consumer (QuickClip / Muninn DXGI
+    // Cached display membership for the OBS consumer (Muninn DXGI
     // work placement). The full identity + clone check (two display
     // enumerations) runs only in Verify: at admission, from the existing 250 ms
     // WatchLoop, at Save boundaries, and on the video worker only when the cache

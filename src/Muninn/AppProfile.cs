@@ -4,12 +4,12 @@ using System.Text;
 namespace Muninn;
 
 /// <summary>
-/// Separates Muninn's (the personal build's) persisted data and process identity from upstream QuickClip and from
-/// the earlier QuickClip Personal install. Nothing is migrated from either.
+/// Separates Muninn's (the personal build's) persisted data and process identity from the upstream recorder and from
+/// the earlier personal install. Nothing is migrated from either.
 /// </summary>
 internal static class AppProfile
 {
-#if QUICKCLIP_PERSONAL
+#if MUNINN_PERSONAL
     public static bool IsPersonal => true;
 #else
     public static bool IsPersonal => false;
@@ -44,7 +44,7 @@ internal static class AppProfile
         Environment.GetEnvironmentVariable(LegacyPersonalDataVariable));
 
     /// <summary>
-    /// Muninn's own variable wins. A process that only has the earlier QuickClip Personal variable stays inside that
+    /// Muninn's own variable wins. A process that only has the earlier personal variable stays inside that
     /// scratch root (never the real default profile), in a subfolder so the two apps' files are never shared.
     /// </summary>
     internal static string? ResolvePortableRoot(string? own, string? legacy)

@@ -754,7 +754,7 @@ def verify_staged_obs_package(package, head, manifest_sha, strict_receipt, stric
     require(m.get("obsHookEnabled") is False and m.get("obsRuntimeFiles")==120 and m.get("obsHostFiles")==4,
             "Unexpected OBS runtime or enabled hook")
     launcher=pin.contained(package/"Launch-Owner-Capture-Smoke.ps1",package)
-    require(pin.sha(launcher)==m["launcherSha256"] and "QUICKCLIP_OBS_TRIAL='0'" in
+    require(pin.sha(launcher)==m["launcherSha256"] and "MUNINN_OBS_TRIAL='0'" in
             launcher.read_text(encoding="utf-8-sig"),"Hook-off launcher pin differs")
     rows=m["files"]
     paths={}

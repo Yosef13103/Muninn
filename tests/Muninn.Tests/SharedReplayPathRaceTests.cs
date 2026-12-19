@@ -38,7 +38,7 @@ public sealed class SharedReplayPathRaceTests
         var project = ProjectLibrary.Create(fixture.Root, "Safe project");
         ProjectLibrary.Save(project);
         ProjectLibrary.Save(project);
-        Assert.Empty(Directory.GetFiles(project.Folder, ".quickclip-project-*.tmp"));
+        Assert.Empty(Directory.GetFiles(project.Folder, ".muninn-project-*.tmp"));
         Assert.NotEmpty(Directory.GetFiles(project.Folder, "*.json"));
     }
 
@@ -87,7 +87,7 @@ public sealed class SharedReplayPathRaceTests
         string? altered = null;
         Assert.Throws<IOException>(() => ProjectLibrary.Save(project, () =>
         {
-            string staged = Assert.Single(Directory.GetFiles(project.Folder, ".quickclip-project-*.tmp"));
+            string staged = Assert.Single(Directory.GetFiles(project.Folder, ".muninn-project-*.tmp"));
             File.Move(staged, staged + ".saved");
             Assert.True(CreateHardLinkW(staged, pooled.Source, IntPtr.Zero));
             altered = staged;
@@ -113,7 +113,7 @@ public sealed class SharedReplayPathRaceTests
                 throw new InvalidOperationException("Synthetic serializer failure.");
             }, null, project.StableDirectory, project.DirectoryIdentity));
         Assert.Equal(previous, File.ReadAllBytes(metadata));
-        Assert.Empty(Directory.GetFiles(project.Folder, ".quickclip-project-*.tmp"));
+        Assert.Empty(Directory.GetFiles(project.Folder, ".muninn-project-*.tmp"));
     }
     [Fact]
     public async Task Destructive_edit_guard_refuses_shared_sources_and_remappable_device_names()

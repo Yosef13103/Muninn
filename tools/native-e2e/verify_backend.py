@@ -124,7 +124,7 @@ def main():
     require(ticks is not None and abs(ticks/10_000_000-duration)<.2,"Indexed duration mismatch")
     # This runs AFTER the UI runner exits and cleans up its owned preview.
     # Workflow success alone must never mask a dispatcher exception on Close.
-    errors=profile/"local/quickclip-errors.log"
+    errors=profile/"local/muninn-errors.log"
     if errors.exists():
         ordinary(errors)
         require(errors.stat().st_size==0,"Owned preview emitted application errors (including possible shutdown failure): "+str(errors))

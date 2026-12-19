@@ -9,7 +9,7 @@
     The app is published self-contained, so neither needs .NET installed. Needs the tools from
     scripts\get-deps.ps1 (FFmpeg, libmpv, Inno Setup) and Visual Studio's C++ tools for the recording engine.
 .PARAMETER LocalPortableRun
-    Existing checkout-local evidence run under .quickclip-local/agent. A new portable directory holds the output.
+    Existing checkout-local evidence run under .muninn-local/agent. A new portable directory holds the output.
 #>
 param([switch]$Upstream, [switch]$Personal, [string]$FixtureVersion, [string]$ObsRuntimeSource, [switch]$PortableOnly,
       [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\z')][string]$LocalPortableRun)
@@ -73,7 +73,7 @@ if ($local) {
     $lease = [IO.File]::Open((Join-Path $shared "Locks\$hash.lock"),'OpenOrCreate','ReadWrite','None')
     if ($LocalPortableRun) {
         $run = $root
-        foreach ($part in @('.quickclip-local','agent',$LocalPortableRun)) {
+        foreach ($part in @('.muninn-local','agent',$LocalPortableRun)) {
             $run = Join-Path $run $part
             $dir = Get-Item -LiteralPath $run -Force -ErrorAction Stop
             if (!$dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -201,8 +201,8 @@ if ($Personal -and $PortableOnly) {
         'setlocal',
         'set "MUNINN_DATA_DIR=%~dp0Data"',
         'set "QUICKCLIP_PERSONAL_DATA_DIR="',
-        'set "QUICKCLIP_CI=0"',
-        'set "QUICKCLIP_OBS_TRIAL=0"',
+        'set "MUNINN_CI=0"',
+        'set "MUNINN_OBS_TRIAL=0"',
         '"%~dp0Muninn.exe" --native-ui'
     ) | Set-Content -LiteralPath (Join-Path $app 'Launch-Muninn-Portable.cmd') -Encoding ASCII
     @(

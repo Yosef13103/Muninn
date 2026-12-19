@@ -75,7 +75,7 @@ public sealed class ShareRetentionTests
     [Fact]
     public void Sweep_removes_only_expired_unchanged_unprotected_owned_files()
     {
-        var temp = Directory.CreateTempSubdirectory("quickclip-share-retention-");
+        var temp = Directory.CreateTempSubdirectory("muninn-share-retention-");
         try
         {
             string root = Path.Combine(temp.FullName, "shared");

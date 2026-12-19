@@ -534,7 +534,7 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
                 space.GetValueOrDefault(r.Id)?.FreeBytes)).ToArray(),
             inventory.AvailableGroups.Select(g => new InventoryGroup(g.Category switch
             {
-                MediaCategory.QuickClipOriginal => InventoryCategory.Originals,
+                MediaCategory.MuninnOriginal => InventoryCategory.Originals,
                 MediaCategory.Export => InventoryCategory.Exports,
                 _ => InventoryCategory.Finished,
             }, g.Game, g.Clips, g.LogicalBytes)).ToArray(),

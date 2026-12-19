@@ -251,7 +251,7 @@ public sealed class NativeOverlapReviewTests
     public Task Real_review_selects_combines_reports_and_undoes_generated_replays() => Run(async () =>
     {
         Assert.True(AppSettings.SaveDisabled);
-        Assert.False(string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("QUICKCLIP_PERSONAL_DATA_DIR")));
+        Assert.False(string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MUNINN_DATA_DIR")));
         var scratch = Directory.CreateTempSubdirectory("muninn-overlap-review-");
         var settings = AppSettings.Current;
         var previous = (settings.ClipsFolder, settings.AdditionalClipSources, settings.LibraryExclusions,

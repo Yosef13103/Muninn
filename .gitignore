@@ -9,6 +9,8 @@ test-media/
 *.user
 *.suo
 TestResults/
+/.muninn-local/
+# Keep old SDK and cache directories out of source control.
 /.quickclip-local/
 
 

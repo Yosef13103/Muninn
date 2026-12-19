@@ -115,7 +115,7 @@ public partial class DiagnosticsView : UserControl
         long session = _cursor.Session;
         var dialog = new SaveFileDialog
         {
-            Filter = "Text log (*.txt)|*.txt", DefaultExt = ".txt", FileName = "quickclip-diagnostics.txt",
+            Filter = "Text log (*.txt)|*.txt", DefaultExt = ".txt", FileName = "muninn-diagnostics.txt",
             AddExtension = true, OverwritePrompt = false,
         };
         if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;

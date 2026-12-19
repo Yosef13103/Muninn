@@ -22,7 +22,7 @@ New-Item -ItemType Directory $e|Out-Null
 $locks=Join-Path $root '4. Shared\Locks'
 $admit=$null;$runtime=$null;$checkout=$null
 function Assert-NoCompetingWork {
-    $busy=@(Get-Process -Name Muninn,QuickClip,Muninn.ObsHost,Muninn.ObsHost,testhost,ffmpeg,dotnet,MSBuild,VBCSCompiler,cl,link,ninja,cmake -ErrorAction SilentlyContinue)
+    $busy=@(Get-Process -Name Muninn,QuickClip,Muninn.ObsHost,testhost,ffmpeg,dotnet,MSBuild,VBCSCompiler,cl,link,ninja,cmake -ErrorAction SilentlyContinue)
     if($busy.Count){$busy|Select-Object Id,ProcessName|ConvertTo-Json|Set-Content "$e\busy.json" -Encoding UTF8;throw 'Competing application/build/test/media process; no capture admitted'}
 }
 try {
@@ -35,9 +35,9 @@ try {
     $env:DOTNET_ROOT=Join-Path $root '4. Shared\SDK';$sdk=Join-Path $env:DOTNET_ROOT 'dotnet.exe'
     $env:NUGET_PACKAGES=Join-Path $root '4. Shared\NuGet';$env:DOTNET_CLI_HOME=Join-Path $e 'dotnet-home';$env:NUGET_HTTP_CACHE_PATH=Join-Path $e 'nuget-http'
     $env:DOTNET_GENERATE_ASPNET_CERTIFICATE='false';$env:DOTNET_CLI_TELEMETRY_OPTOUT='1';$env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE='1';$env:MSBUILDDISABLENODEREUSE='1'
-    $env:QUICKCLIP_TEST_CAPTURE='0';$env:QUICKCLIP_TEST_RECYCLE_BIN='0';$env:QUICKCLIP_TEST_DISCOVERY_SYMLINK='0';$env:QUICKCLIP_TEST_OBS_GAME_BRIDGE='0';$env:QUICKCLIP_OBS_TRIAL='0';$env:QUICKCLIP_TEST_OWNED_WINDOW='0';$env:QUICKCLIP_TEST_OWNED_CAPTURE_PERF='0';$env:QUICKCLIP_TEST_PROCESS_LOOPBACK='0'
-    $env:QUICKCLIP_DEV_DIAGNOSTICS='0';$env:QUICKCLIP_REPLAY_MEMORY_DIAGNOSTICS='0';$env:MUNINN_DATA_DIR=$null
-    $env:QUICKCLIP_PERSONAL_DATA_DIR=Join-Path $temp 'profile';$env:QUICKCLIP_CI='1'
+    $env:MUNINN_TEST_CAPTURE='0';$env:MUNINN_TEST_RECYCLE_BIN='0';$env:MUNINN_TEST_DISCOVERY_SYMLINK='0';$env:MUNINN_TEST_OBS_GAME_BRIDGE='0';$env:MUNINN_OBS_TRIAL='0';$env:MUNINN_TEST_OWNED_WINDOW='0';$env:MUNINN_TEST_OWNED_CAPTURE_PERF='0';$env:MUNINN_TEST_PROCESS_LOOPBACK='0'
+    $env:MUNINN_DEV_DIAGNOSTICS='0';$env:MUNINN_REPLAY_MEMORY_DIAGNOSTICS='0';$env:MUNINN_DATA_DIR=$null
+    $env:MUNINN_DATA_DIR=Join-Path $temp 'profile';$env:MUNINN_CI='1'
     $ErrorActionPreference='Continue'
     & powershell.exe -NoProfile -NonInteractive -File (Join-Path $w 'scripts\workspace.ps1') -Action Build -Checkout (Split-Path $w -Leaf) -WorkspaceRoot $root -Profile Personal *> "$e\build.log"
     $code=$LASTEXITCODE;$ErrorActionPreference='Stop';$code|Set-Content "$e\build-exit.txt"
@@ -54,7 +54,7 @@ try {
     if($BuildOnly){return}
     Assert-NoCompetingWork
     $data=Join-Path $e 'capture';New-Item -ItemType Directory $data|Out-Null
-    $env:QUICKCLIP_CI='0';$env:QUICKCLIP_TEST_OWNED_CAPTURE_PERF='1'
+    $env:MUNINN_CI='0';$env:MUNINN_TEST_OWNED_CAPTURE_PERF='1'
     $env:MUNINN_CAPTURE_PERF_NATIVE_SHA256=$hash;$env:MUNINN_CAPTURE_PERF_OUTPUT=$data
     # Child acquires and holds its own runtime lease before window creation.
     # Another cooperating job winning this gap causes a fail-closed test failure.

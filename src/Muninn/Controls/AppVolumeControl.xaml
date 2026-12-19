@@ -4,7 +4,7 @@
     <UserControl.Resources>
         <ResourceDictionary Source="../Themes/Styles.xaml" />
     </UserControl.Resources>
-    <!-- QuickClip's level in the Windows volume mixer -->
+    <!-- Muninn's level in the Windows volume mixer -->
     <StackPanel Orientation="Horizontal">
         <Button x:Name="MuteButton" Style="{StaticResource IconButton}" Content="&#xE995;" Margin="0,0,2,0" Click="Mute_Click" />
         <Slider Style="{StaticResource ThemedMediaSlider}" x:Name="LevelSlider" Width="90" Minimum="0" Maximum="100" SmallChange="1" LargeChange="10" Focusable="False"
