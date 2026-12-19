@@ -118,22 +118,32 @@ internal sealed class MediaJobs
     private (Guid Id, Task<MediaJobView> Completion) Enqueue(
         MediaJobRequest request, string kind, string? sources)
     {
-        lock (_gate)
+        // Reservation construction checks path/volume/identity. It can block on a slow
+        // drive, so never keep the queue lock across it (Snapshots and Cancel need it).
+        string? destination = request.Destination;
+        IDisposable? lease = null;
+        try
         {
-            if (_stopping) throw new ExportException($"{AppProfile.Name} is closing.");
-            if (_entries.Count(e => e.Active) >= MaxPending)
-                throw new ExportException("The media queue is full. Cancel a job or wait for one to finish.");
-            string? destination = request.Destination;
-            if (destination != null && request.Replace == null && Path.Exists(destination))
-                throw new ExportException("The destination already exists. Choose a new filename.");
-            var lease = destination == null ? null :
-                _ownership.TryAcquire(request.Sources, [destination, .. request.AdditionalDestinations]) ??
+            if (destination != null)
+            {
+                if (request.Replace == null && Path.Exists(destination))
+                    throw new ExportException("The destination already exists. Choose a new filename.");
+                lease = _ownership.TryAcquire(request.Sources, [destination, .. request.AdditionalDestinations]) ??
                     throw new ExportException("A source or destination is reserved by another media operation.");
-            var entry = new Entry(request, lease, kind, sources);
-            _entries.Add(entry);
-            Pump();
-            return (entry.Id, entry.Completion.Task);
+            }
+            lock (_gate)
+            {
+                if (_stopping) throw new ExportException($"{AppProfile.Name} is closing.");
+                if (_entries.Count(e => e.Active) >= MaxPending)
+                    throw new ExportException("The media queue is full. Cancel a job or wait for one to finish.");
+                var entry = new Entry(request, lease, kind, sources);
+                _entries.Add(entry);
+                lease = null; // the entry owns it now
+                Pump();
+                return (entry.Id, entry.Completion.Task);
+            }
         }
+        finally { lease?.Dispose(); }
     }
 
     internal Task<MediaJobView>? CompletionFor(Guid id)
@@ -220,13 +230,18 @@ internal sealed class MediaJobs
 
     internal Task<MediaJobView>? Retry(Guid id)
     {
+        Entry? entry;
         lock (_gate)
         {
-            var entry = _entries.Find(e => e.Id == id && !e.Dismissed && e.CanRetry);
+            entry = _entries.Find(e => e.Id == id && !e.Dismissed && e.CanRetry);
             if (entry == null) return null;
-            var retry = Submit(entry.Request);
             entry.RetrySubmitted = entry.Request.Share;
-            return retry.Completion;
+        }
+        try { return Submit(entry.Request).Completion; }
+        catch
+        {
+            lock (_gate) entry.RetrySubmitted = false;
+            throw;
         }
     }
 

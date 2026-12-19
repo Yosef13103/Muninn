@@ -17,7 +17,12 @@ public partial class NativeWindow
             NativePreviewGate.Protected || Application.Current is not App { NativeProduction: true }) return;
         var editor = profile == null ? session.Editor : MediaEditor;
         profile ??= new SharingProfile(Guid.NewGuid(), "Phone", 4000, ShareDestination.Phone);
-        var adapters = LanShareSession.Adapters();
+        int generation=queryGeneration;
+        IReadOnlyList<LanShareSession.Adapter> adapters;
+        try{adapters=await Task.Run(LanShareSession.Adapters,lifetime.Token);}
+        catch(OperationCanceledException)when(lifetime.IsCancellationRequested){return;}
+        catch(Exception){if(!closed)Notify("Network interfaces could not be checked.");return;}
+        if(closed||closingPending||generation!=queryGeneration||modalDepth>0)return;
         if (adapters.Count == 0) { Notify("No available private IPv4 network. Connect to your trusted LAN."); return; }
         LanShareSession? sessionTransfer = null;
         var submitted = new List<Guid>();
@@ -68,25 +73,31 @@ public partial class NativeWindow
                             // The ordinary verified saved-share job also flattens shared replay manifests.
                             if (selection != null)
                             {
-                                var edited = await editor.SubmitAsync(ids[i], selection, cancel.Token, share: true, shareProfile: profile);
+                                var edited=await Task.Run(()=>editor.SubmitAsync(ids[i],selection,cancel.Token,share:true,shareProfile:profile),cancel.Token);
                                 Guid id = Guid.ParseExact(edited.Id, "N");
                                 submitted.Add(id);
                                 var done = MediaJobs.Current.CompletionFor(id) ?? throw new ExportException("Phone share job unavailable.");
                                 return await done.WaitAsync(cancel.Token);
                             }
-                            var job = await editor.QueueSavedShareAsync(ids[i], profile, cancel.Token, phoneCompatible: true);
+                            var job=await Task.Run(()=>editor.QueueSavedShareAsync(ids[i],profile,cancel.Token,phoneCompatible:true),cancel.Token);
                             submitted.Add(job.Id);
                             return await job.Completion.WaitAsync(cancel.Token);
                         }, selected => sessionTransfer = LanShareSession.Start(adapter, selected, true), cancel.Token);
                         cancel.Token.ThrowIfCancellationRequested();
                         // QR content is confined to this overlay; never emit it in a log, toast or job.
-                        using var generator = new QRCodeGenerator();
-                        using var data = generator.CreateQrCode(sessionTransfer!.Address.AbsoluteUri, QRCodeGenerator.ECCLevel.M);
-                        using var renderer = new PngByteQRCode(data);
-                        using var bytes = new MemoryStream(renderer.GetGraphic(6));
-                        var picture = new BitmapImage();
-                        picture.BeginInit(); picture.CacheOption = BitmapCacheOption.OnLoad; picture.StreamSource = bytes; picture.EndInit(); picture.Freeze();
-                        qr.Source = picture; qr.Visibility = Visibility.Visible;
+                        var address=sessionTransfer!.Address.AbsoluteUri;
+                        var picture=await Task.Run(()=>
+                        {
+                            using var generator=new QRCodeGenerator();
+                            using var data=generator.CreateQrCode(address,QRCodeGenerator.ECCLevel.M);
+                            using var renderer=new PngByteQRCode(data);
+                            using var bytes=new MemoryStream(renderer.GetGraphic(6));
+                            var bitmap=new BitmapImage();
+                            bitmap.BeginInit();bitmap.CacheOption=BitmapCacheOption.OnLoad;bitmap.StreamSource=bytes;bitmap.EndInit();bitmap.Freeze();
+                            return bitmap;
+                        },cancel.Token);
+                        cancel.Token.ThrowIfCancellationRequested();
+                        qr.Source=picture;qr.Visibility=Visibility.Visible;
                         timer.Tick += (_, _) =>
                         {
                             if (sessionTransfer?.Active != true)

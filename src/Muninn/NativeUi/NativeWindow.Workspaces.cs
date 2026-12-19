@@ -70,7 +70,7 @@ public partial class NativeWindow
             return;
         }
         if(transition||((page is "Player" or "Editor")&&!await LeaveMediaAsync(rememberEditor:true)))return;
-        await DrainTrashWorkspaceAsync();LeaveSettingsWorkspace();
+        DetachTrashWorkspace();LeaveSettingsWorkspace();
         StopDiscoveryView();queryGeneration++;queryLifetime?.Cancel();
         PauseGalleryChanges();
         page=target;

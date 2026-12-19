@@ -52,7 +52,7 @@ internal sealed class NativeTrashWorkspace:UserControl
     private bool updatingRetention;
     private Guid[] armed=[];
     private bool armedAll;
-    private bool busy,detached;
+    private bool busy,detached,applyingRows;
     // One inexpensive UI clock for the entire visible workspace, not one
     // timer per clip. The journal remains the authority for retention.
     private readonly DispatcherTimer retentionClock=new(DispatcherPriority.Background){Interval=TimeSpan.FromMinutes(1)};
@@ -164,7 +164,7 @@ internal sealed class NativeTrashWorkspace:UserControl
         var wrap=new FrameworkElementFactory(typeof(WrapPanel));wrap.SetValue(MarginProperty,new Thickness(NativeFocusRing.Gutter));
         list.ItemsPanel=new ItemsPanelTemplate(wrap);
         ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
-        list.SelectionChanged+=(_,_)=>{Disarm();Update();};Grid.SetRow(list,1);root.Children.Add(list);
+        list.SelectionChanged+=(_,_)=>{if(!applyingRows){Disarm();Update();}};Grid.SetRow(list,1);root.Children.Add(list);
         list.SizeChanged+=(_,_)=>{ResizeCards();QueueThumbnails();};
         list.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((_,_)=>QueueThumbnails()));
         var shell=new Grid();shell.Children.Add(root);shell.Children.Add(preview);Content=shell;
@@ -430,7 +430,9 @@ internal sealed class NativeTrashWorkspace:UserControl
     {
         var chosen=Chosen();bool valid=chosen.Length is >=1 and <=256;
         var shown=VisibleRows();int eligibleShown=shown.Count(x=>x.Entry.CanPurge);
-        back.IsEnabled=refresh.IsEnabled=list.IsEnabled=!busy&&previewWork==null;
+        back.IsEnabled=!detached;
+        refresh.IsEnabled=!busy&&previewWork==null;
+        list.IsEnabled=!detached&&previewWork==null;
         search.IsEnabled=games.IsEnabled=dates.IsEnabled=order.IsEnabled=favorite.IsEnabled=!busy;
         select.IsEnabled=!busy&&list.Items.Count is >0 and <=256;
         clearSelection.IsEnabled=!busy&&chosen.Length>0;
@@ -457,7 +459,10 @@ internal sealed class NativeTrashWorkspace:UserControl
     }
     private async Task ReadAsync(CancellationToken ct)
     {
-        allEntries=await inventory(ct);
+        var observed=await inventory(ct);
+        if (detached) return;
+        ct.ThrowIfCancellationRequested();
+        allEntries=observed;
         updatingFilters=true;
         try
         {
@@ -468,19 +473,39 @@ internal sealed class NativeTrashWorkspace:UserControl
             games.ItemsSource=options;games.SelectedItem=options.FirstOrDefault(s=>s==selected)??options[0];
         }
         finally{updatingFilters=false;}
-        ApplyFilters();
+        await ApplyFiltersAsync(ct);
     }
-    private void ApplyFilters()
+    private async Task ApplyFiltersAsync(CancellationToken ct)
     {
         var selected=SelectedIds().ToHashSet();
-        var entries=BetaLibraryPresentation.FilterTrash(allEntries,search.Text,games.SelectedIndex>0?games.SelectedItem as string:null,
-            dates.SelectedItem as string??"All dates",order.SelectedIndex!=1,favorite.IsChecked==true,DateTime.Today);
-        list.Items.Clear();
-        foreach(var entry in entries)
+        var snapshot=allEntries;
+        string query=search.Text, day=dates.SelectedItem as string??"All dates";
+        string? game=games.SelectedIndex>0?games.SelectedItem as string:null;
+        bool descending=order.SelectedIndex!=1, favorites=favorite.IsChecked==true;
+        var today=DateTime.Today;
+        var entries=snapshot.Length<=64
+            ? BetaLibraryPresentation.FilterTrash(snapshot,query,game,day,descending,favorites,today)
+            : await Task.Run(()=>BetaLibraryPresentation.FilterTrash(snapshot,query,game,day,descending,favorites,today),ct);
+        if(detached)return;
+        ct.ThrowIfCancellationRequested();
+        applyingRows=true;
+        try
         {
-            var card=Card(entry);list.Items.Add(card);
-            if(selected.Contains(entry.Id))list.SelectedItems.Add(card);
+            list.Items.Clear();
+            for(int i=0;i<entries.Length;i++)
+            {
+                if(i>0&&i%16==0)
+                {
+                    await Dispatcher.Yield(DispatcherPriority.Background);
+                    if(detached)return;
+                    ct.ThrowIfCancellationRequested();
+                }
+                var entry=entries[i];
+                var card=Card(entry);list.Items.Add(card);
+                if(selected.Contains(entry.Id))list.SelectedItems.Add(card);
+            }
         }
+        finally { applyingRows=false; }
         ResizeCards();QueueThumbnails();totals.Text=allEntries.Length==0?"Recently Deleted is empty.":$"{entries.Length:N0} of {allEntries.Length:N0} retained clips / {Size(entries.Sum(e=>e.RetainedBytes))} logical retained size";
         Update();
     }
@@ -488,8 +513,8 @@ internal sealed class NativeTrashWorkspace:UserControl
     {
         if(busy||detached||updatingFilters||lifetime.IsCancellationRequested)return;
         Disarm();busy=true;Update();
-        try{await StopThumbnailsAsync();await StopPreviewAsync();ApplyFilters();}
-        finally{busy=false;Update();StartThumbnails();}
+        try{await StopThumbnailsAsync();await StopPreviewAsync();if(!detached)await ApplyFiltersAsync(lifetime);}
+        finally{busy=false;if(!detached){Update();StartThumbnails();}}
     }
     private bool thumbnailQueued;
     private void QueueThumbnails()
@@ -616,7 +641,7 @@ internal sealed class NativeTrashWorkspace:UserControl
         await StopThumbnailsAsync();
         await StopPreviewAsync();
     }
-    internal Task LoadAsync()=>RunAsync(async ct=>{await ReadAsync(ct);feedback.Text="";});
+    internal Task LoadAsync()=>RunAsync(async ct=>{await ReadAsync(ct);if(!detached)feedback.Text="";}, mutation:false);
     private async Task ExecuteAsync(bool permanent,Guid[] ids)
     {
         if(permanent){await PurgeAsync(ids,true);return;}
@@ -630,7 +655,9 @@ internal sealed class NativeTrashWorkspace:UserControl
                 (result.Errors.Length>0?$"{result.Errors.Length} blocked: "+string.Join(" / ",result.Errors.Distinct().Take(3)):"");
             // Partial progress is durable. Read with the window lifetime rather
             // than the now-cancelled operation token to show the actual inventory.
-            await ReadAsync(lifetime);
+            if(detached) return;
+            await ReadAsync(ct);
+            if(detached) return;
         });
     }
     // Permanent deletion of exact retained identities, with the confirmation already given by the caller:
@@ -650,7 +677,9 @@ internal sealed class NativeTrashWorkspace:UserControl
                 done+=result.Completed;errors.AddRange(result.Errors);cancelled|=result.Cancelled;
                 if(result.Cancelled)break;
             }
-            await ReadAsync(lifetime);
+            if(detached) return;
+            await ReadAsync(ct);
+            if(detached) return;
             // Whatever is still retained after the attempt failed or never ran: keep it selected so it can be retried.
             var remaining=allEntries.Select(e=>e.Id).ToHashSet();
             var failed=eligible.Where(remaining.Contains).ToArray();
@@ -691,10 +720,12 @@ internal sealed class NativeTrashWorkspace:UserControl
             if(cancelled)sentences.Add(UiText.Get("trash.result.cancelled.changes"));
             if(errors.Count>0)sentences.Add(UiText.Format("trash.stale.failed",errors.Count.ToString("N0"),string.Join(" / ",errors.Distinct().Take(3))));
             feedback.Text=string.Join(" ",sentences);
-            await ReadAsync(lifetime);
+            if(detached) return;
+            await ReadAsync(ct);
+            if(detached) return;
         });
     }
-    private async Task RunAsync(Func<CancellationToken,Task> action)
+    private async Task RunAsync(Func<CancellationToken,Task> action,bool mutation=true)
     {
         if(busy||detached||lifetime.IsCancellationRequested)return;
         Disarm();busy=true;Update();
@@ -702,7 +733,9 @@ internal sealed class NativeTrashWorkspace:UserControl
         {
             // Release retained-file readers and leases before the journal moves or deletes.
             await StopThumbnailsAsync();await StopPreviewAsync();
-            await run(action);
+            if (detached) return;
+            if (mutation) await run(action);
+            else await action(lifetime);
         }
         catch(OperationCanceledException)
         {
@@ -718,6 +751,6 @@ internal sealed class NativeTrashWorkspace:UserControl
             // Do not leave stale actionable rows after an unsuccessful read.
             allEntries=[];list.Items.Clear();totals.Text="Inventory not verified.";
         }
-        finally{busy=false;Update();StartThumbnails();}
+        finally{busy=false;if(!detached){Update();StartThumbnails();}}
     }
 }

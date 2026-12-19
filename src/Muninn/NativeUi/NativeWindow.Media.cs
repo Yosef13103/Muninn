@@ -102,6 +102,7 @@ public partial class NativeWindow
             // before disposing the fullscreen presentation of the old clip.
             if(fullscreen!=null)ToggleVideoFullscreen();
             bool keepWatch=watch!=null&&mode=="Watch"&&target=="Watch"&&ReferenceEquals(OtherWorkspace.Content,watch);
+            DetachTrashWorkspace();
             LeaveSettingsWorkspace();
             StopDiscoveryView();await DisposeMediaAsync(keepWatch);if(closed)return;
             WireMediaTimers();queryGeneration++;queryLifetime?.Cancel();
@@ -571,16 +572,17 @@ public partial class NativeWindow
             return;
         }
         var copyRequest = profile.Destination == ShareDestination.Clipboard ? ClipSharing.BeginClipboardCopy() : null;
-        transition=true;
         try
         {
             var editor=galleryClip==null ? MediaEditor : session.Editor;
-            var job=await editor.SubmitSavedShareAsync(clip.Id,profile,ct);
+            var submit=lifetime.Token;
+            var job=await Task.Run(()=>editor.SubmitSavedShareAsync(clip.Id,profile,submit),submit);
+            if(closed)return;
             _=CompleteDestinationAsync([Guid.ParseExact(job.Id,"N")],profile,copyRequest);
             Notify("Original share copy queued. Open Jobs for actual status.");
         }
-        catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Saved share submission failed",ex);Notify("Share was not queued.");}
-        finally{transition=false;}
+        catch(OperationCanceledException)when(lifetime.IsCancellationRequested){}
+        catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Saved share submission failed",ex);if(!closed)Notify("Share was not queued.");}
     }
     private async Task ExportToFileAsync(ExportSizeChoice? sizeChoice=null)
     {
@@ -959,38 +961,67 @@ public partial class NativeWindow
             profile=await PickDestinationFramingAsync(profile??SharingProfiles.Default(AppSettings.Current));
             if(profile==null||closed||transition||activeClip?.Id!=idBefore||!ReferenceEquals(edit,viewBefore))return;
         }
-         if(share&&edit.Selection.Ranges.Length>1&&!await ConfirmOperationOverlayAsync("Share one combined clip?","The share copy joins every part in order and repeats overlapping footage.","Prepare share copy",confirmId:"ConfirmCombinedShare"))return;
+        if(share&&edit.Selection.Ranges.Length>1&&!await ConfirmOperationOverlayAsync("Share one combined clip?","The share copy joins every part in order and repeats overlapping footage.","Prepare share copy",confirmId:"ConfirmCombinedShare"))return;
+        if(closed||edit==null||activeClip==null||transition)return;
+        var origin=edit;
         var copyRequest = profile?.Destination == ShareDestination.Clipboard ? ClipSharing.BeginClipboardCopy() : null;
-        transition=true;edit.FlushGesture();edit.IsEnabled=false;
+        transition=true;origin.FlushGesture();origin.IsEnabled=false;
+        bool holdsEditor=true;
         int queued=0;
         var afterExport=share?AppSettings.ExportNothing:AppSettings.Current.NativeAfterExport;
         var exportedJobs=new List<Guid>();
+        void ReleaseEditor()
+        {
+            if(!holdsEditor)return;
+            holdsEditor=false;
+            if(ReferenceEquals(edit,origin))origin.IsEnabled=true;
+            transition=false;
+        }
         try
         {
-            if(!await SaveDraftAsync())return;
-            var selection=edit.Selection;var id=activeClip.Id;var token=mediaLife!.Token;
+            if(!await SaveDraftAsync()||closed||!ReferenceEquals(edit,origin)||activeClip==null)return;
+            var selection=origin.Selection;var id=activeClip.Id;var editor=MediaEditor;
             bool mixAudio=AppSettings.Current.NativeExportMixAudio;
-            if (share && profile?.Destination == ShareDestination.Phone)
+            // Only the short draft snapshot needs ownership of this editor. Verification
+            // and queue admission use immutable data, and survive opening another clip.
+            var parts=!share&&exportDestination==null&&origin.SeparateOutputs
+                ? Enumerable.Range(0,selection.Ranges.Length).Select(i=>origin.Parts.Single(selection,i)).ToArray() : null;
+            var token=lifetime.Token;
+            ReleaseEditor();
+            if(share&&profile?.Destination==ShareDestination.Phone)
             {
-                await SendToPhoneAsync([id], profile: profile, selection: selection);
+                await SendToPhoneAsync([id],profile:profile,selection:selection);
                 return;
             }
-            if(!share&&exportDestination==null&&edit.SeparateOutputs)
+            if(parts!=null)
             {
-                for(int i=0;i<selection.Ranges.Length;i++)
+                for(int i=0;i<parts.Length;i++)
                 {
                     token.ThrowIfCancellationRequested();
-                    var job=await MediaEditor.SubmitAsync(id,edit.Parts.Single(selection,i),token,false,i+1,sizeChoice:sizeChoice,mixAudio:mixAudio);
+                    int part=i+1;
+                    var job=await Task.Run(()=>editor.SubmitAsync(id,parts[part-1],token,false,part,
+                        sizeChoice:sizeChoice,mixAudio:mixAudio),token);
                     exportedJobs.Add(Guid.ParseExact(job.Id,"N"));queued++;
                 }
             }
-            else{var job=await MediaEditor.SubmitAsync(id,selection,token,share,shareProfile:profile,exportDestination:exportDestination,sizeChoice:sizeChoice,mixAudio:mixAudio);exportedJobs.Add(Guid.ParseExact(job.Id,"N"));queued++;}
-            if(share && profile != null) _=CompleteDestinationAsync(exportedJobs.ToArray(),profile,copyRequest);
+            else
+            {
+                var job=await Task.Run(()=>editor.SubmitAsync(id,selection,token,share,shareProfile:profile,
+                    exportDestination:exportDestination,sizeChoice:sizeChoice,mixAudio:mixAudio),token);
+                exportedJobs.Add(Guid.ParseExact(job.Id,"N"));queued++;
+            }
+            if(closed)return;
+            if(share&&profile!=null)_=CompleteDestinationAsync(exportedJobs.ToArray(),profile,copyRequest);
             if(afterExport!=AppSettings.ExportNothing)_=CompleteExportActionAsync(exportedJobs.ToArray(),afterExport);
             Notify($"{queued} {(share?"share":"export")} job(s) queued. Open Jobs for actual status.");
         }
-        catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Native export submission failed",ex);Notify(queued==0?(ex is ExportException?ex.Message:"Export was not queued."):$"{queued} part job(s) queued before submission stopped. Check Jobs.");}
-        finally{if(edit!=null)edit.IsEnabled=true;transition=false;}
+        catch(OperationCanceledException)when(lifetime.IsCancellationRequested){}
+        catch(Exception ex)
+        {
+            Log.Failure(DiagnosticCategory.Editor,"Native export submission failed",ex);
+            if(!closed)Notify(queued==0?(ex is ExportException?ex.Message:"Export was not queued."):$"{queued} part job(s) queued before submission stopped. Check Jobs.");
+        }
+        finally{ReleaseEditor();}
     }
     private async Task CompleteExportActionAsync(Guid[] ids,string action)
     {
@@ -1386,7 +1417,10 @@ public partial class NativeWindow
             }
             if(transition&&saveTask is {IsCompleted:false}){NotifyPendingDraft();return false;}
             if(libraryMutation||session.MutationActive||modalDepth>0||!await LeaveMediaAsync())return false;
-            await DrainGalleryHoverAsync();await DrainTrashWorkspaceAsync();closingApproved=true;
+            await DrainGalleryHoverAsync();
+            try{await DrainTrashWorkspaceAsync().WaitAsync(TimeSpan.FromSeconds(8));}
+            catch(TimeoutException){Notify("A file operation is still finishing safely. Try closing again when it settles.");return false;}
+            closingApproved=true;
             try{Close();return closed;}
             finally{if(!closed)closingApproved=false;}
         }

@@ -189,12 +189,12 @@ public partial class NativeWindow
             if(result.RecoveryPending||result.Results.Any(item=>item.Status is LibraryIndex.RemuxStatus.Failed or
                 LibraryIndex.RemuxStatus.Blocked or LibraryIndex.RemuxStatus.OutputUnavailable))
                 ShellActivityHistory.Current.RecordFailure("Remux finished with problems",result.Summary);
-            if(CanPresentRemuxResults)await ShowRemuxResultsAsync(result);
+            // Do not replace normal navigation with a completion modal.
         });
     }
 
-    // In-window only: it never navigates and never activates the window, so it cannot steal focus from another app.
-    private bool CanPresentRemuxResults => RemuxIsForeground && !closingPending && RecoveryAvailable;
+    // Explicit result dialog used only for an immediate, rejected preflight.
+
 
     // Converted clips leave the selection; clips that did not convert, or were never started, stay for a retry.
     private void SettleRemuxSelection(string[]? selected, NativeLibrarySession.RemuxOutcome result)
