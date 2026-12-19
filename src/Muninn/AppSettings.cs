@@ -394,7 +394,13 @@ internal sealed class AppSettings
         }
         catch (Exception ex) when (json is null && (ex is FileNotFoundException or DirectoryNotFoundException))
         {
-            return new AppSettings { _settingsFilePath = filePath, _createSettingsFile = true, BeginnerSetupPending = AppProfile.IsPersonal };
+            // Only a new Personal profile starts video-only. Deserializing an existing
+            // profile must preserve its chosen desktop or endpoint routing.
+            return new AppSettings
+            {
+                _settingsFilePath = filePath, _createSettingsFile = true, BeginnerSetupPending = AppProfile.IsPersonal,
+                UseAudioEndpoints = AppProfile.IsPersonal
+            };
         }
         catch (Exception ex)
         {
@@ -446,7 +452,7 @@ internal sealed class AppSettings
                     settings.DiscordShowCaptureBorder =
                         !root.TryGetProperty(nameof(DiscordCloakedMirror), out _) || !settings.DiscordCloakedMirror;
                 if (!root.TryGetProperty(nameof(GuidedSetupStep), out _)) settings.GuidedSetupStep = null;
-                if (settings.GuidedSetupStep is < 0 or > Recorder.LastSetupStep) settings.GuidedSetupStep = 0;
+                if (settings.GuidedSetupStep is < 0 or > Recorder.LastSetupStep) settings.GuidedSetupStep = Recorder.FirstSetupStep;
                 if (!root.TryGetProperty(nameof(AllowRecordingDisplaysByDefault), out _))
                     settings.AllowRecordingDisplaysByDefault = false;
                 // Only the old exact physical identity is safe to migrate. The former

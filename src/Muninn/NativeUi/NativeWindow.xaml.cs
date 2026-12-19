@@ -1717,6 +1717,13 @@ public partial class NativeWindow : Window
     {
         if(e.Handled||modalDepth>0)return;
         if(IsGallery&&e.Key==Key.Escape&&activeGalleryMenu!=null){CloseGalleryMenu(keyboardDismiss:true);e.Handled=true;return;}
+        if(MediaTourActive && e.Key==Key.Escape && fullscreen==null && videoCrop==null &&
+            Ancestor<ComboBox>(e.OriginalSource as DependencyObject)?.IsDropDownOpen!=true)
+        {
+            EndMediaTour();
+            e.Handled=true;
+            return;
+        }
         if(IsGallery&&e.Key==Key.Escape&&drawer&&width<=1100){drawer=false;ApplyViewport();galleryDrawer?.Focus();e.Handled=true;return;}
         if(IsGallery)SetGalleryKeyboardInput(true);
         if(Ancestor<Button>(e.OriginalSource as DependencyObject)?.Tag as string=="NativeHotkeyCapture")return;if(Ancestor<System.Windows.Controls.Primitives.Thumb>(e.OriginalSource as DependencyObject)!=null)return;if(IsGallery&&Keyboard.Modifiers.HasFlag(ModifierKeys.Control)&&e.Key==Key.K){Search.Focus();Search.SelectAll();e.Handled=true;return;}

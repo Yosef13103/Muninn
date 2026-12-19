@@ -512,11 +512,11 @@ internal sealed partial class NativeSettingsView
             string stepText = GuideText.Format("tour.position", index + 1, count);
             AutomationProperties.SetName(progress, stepText);
             position.Text = summary ? GuideText.Get("tour.setup.summary.position") : stepText;
-            title.Text = completedNow ? "You're ready to make memories." :
+            title.Text = completedNow ? GuideText.Get("tour.setup.complete.title") :
                 summary ? GuideText.Get(settings.ReplayOnboardingCompleted ? "tour.setup.summary.reviewtitle" : "tour.setup.summary.title") :
                 active ? GuideWords(step).Title : "Recording setup";
             title.FontSize = active || completedNow ? 20 : 15;
-            hint.Text = completedNow ? "Never lose a memory. Muninn is the name of Odin's raven, traditionally interpreted as memory." :
+            hint.Text = completedNow ? GuideText.Get("tour.setup.complete.hint") :
                 summary ? GuideText.Get("tour.setup.summary.why") :
                 active ? GuideWords(step).Hint :
                 settings.GuidedSetupStep.HasValue ? GuideText.Format("tour.setup.paused", index + 1, count) :
@@ -568,6 +568,13 @@ internal sealed partial class NativeSettingsView
             ("Picture", PictureLabel(settings)),
             ("Frame rate", settings.RecordFps + " fps"),
             ("Detail", RecordingPresets.Label(settings.RecordQuality)),
+            (GuideText.Get("tour.setup.audio.label"), EndpointAudio.Plan(settings) switch
+            {
+                { Count: 0 } => GuideText.Get("tour.setup.audio.none"),
+                { } tracks => GuideText.Format("tour.setup.audio.tracks", tracks.Count),
+                _ => GuideText.Get(settings.RecordMic && settings.MicDeviceIds.Count > 0
+                    ? "tour.setup.audio.desktopmic" : "tour.setup.audio.desktop")
+            }),
         ];
     }
 

@@ -42,12 +42,28 @@
   <data name="tour.media.clips.why" xml:space="preserve"><value>Every clip you save lands here, newest first.</value><comment>Tour step explanation.</comment></data>
   <data name="tour.media.empty.title" xml:space="preserve"><value>Your clips</value><comment>Tour step title.</comment></data>
   <data name="tour.media.empty.why" xml:space="preserve"><value>Nothing here yet. Save a clip with your shortcut while you play, then take the tour again to see the player and editor.</value><comment>Tour step explanation.</comment></data>
+  <data name="tour.media.parts.title" xml:space="preserve"><value>Parts and overlaps</value></data>
+  <data name="tour.media.parts.why" xml:space="preserve"><value>Keep up to 10 parts from one clip. They can overlap, so you can show the same moment twice with different crops.</value></data>
+  <data name="tour.media.parts.1.term" xml:space="preserve"><value>Kept parts</value></data>
+  <data name="tour.media.parts.1.text" xml:space="preserve"><value>Select a part to trim, crop or remove it. The list sets the playback order for a combined export.</value></data>
+  <data name="tour.media.parts.2.term" xml:space="preserve"><value>Add part</value></data>
+  <data name="tour.media.parts.2.text" xml:space="preserve"><value>Press R to add a part, or right-click the timeline and choose Add part here.</value></data>
+  <data name="tour.media.parts.3.term" xml:space="preserve"><value>Timeline</value></data>
+  <data name="tour.media.parts.3.text" xml:space="preserve"><value>Right-click where parts overlap to select one or change its order.</value></data>
+  <data name="tour.media.crop.title" xml:space="preserve"><value>Crop a part</value></data>
+  <data name="tour.media.crop.why" xml:space="preserve"><value>Keep a wide shot for one part and crop another for a close-up. The original recording stays intact.</value></data>
+  <data name="tour.media.crop.1.term" xml:space="preserve"><value>Selected part</value></data>
+  <data name="tour.media.crop.1.text" xml:space="preserve"><value>Check the part number, then pick an aspect ratio or use Auto Frame.</value></data>
+  <data name="tour.media.crop.2.term" xml:space="preserve"><value>Edit crop on video</value></data>
+  <data name="tour.media.crop.2.text" xml:space="preserve"><value>Drag the handles on the video, then choose Done cropping.</value></data>
+  <data name="tour.media.crop.3.term" xml:space="preserve"><value>Copy crop</value></data>
+  <data name="tour.media.crop.3.text" xml:space="preserve"><value>With more than one part, copy this crop to selected parts or all the others.</value></data>
   <data name="tour.media.export.1.term" xml:space="preserve"><value>File size</value><comment>Marker name; the real control it points at.</comment></data>
-  <data name="tour.media.export.1.text" xml:space="preserve"><value>Standard quality, or fit an upload limit.</value><comment>Marker explanation.</comment></data>
+  <data name="tour.media.export.1.text" xml:space="preserve"><value>Choose Standard quality or Fit an upload limit.</value><comment>Marker explanation.</comment></data>
   <data name="tour.media.export.2.term" xml:space="preserve"><value>Export options</value><comment>Marker name; the real control it points at.</comment></data>
-  <data name="tour.media.export.2.text" xml:space="preserve"><value>Export parts separately or together, or replace the original. Replacing can be undone.</value><comment>Marker explanation.</comment></data>
+  <data name="tour.media.export.2.text" xml:space="preserve"><value>Choose a format and quality. With multiple parts, Separate files keeps each crop in its own file. One file plays parts in order and repeats overlapping footage.</value><comment>Marker explanation.</comment></data>
   <data name="tour.media.export.title" xml:space="preserve"><value>Export</value><comment>Tour step title.</comment></data>
-  <data name="tour.media.export.why" xml:space="preserve"><value>Export as new, at the top right, saves a new file and keeps the original.</value><comment>Tour step explanation.</comment></data>
+  <data name="tour.media.export.why" xml:space="preserve"><value>Open the export menu at the top right and choose Export as new clip to keep the original. The main button may be set to Replace original.</value><comment>Tour step explanation.</comment></data>
   <data name="tour.media.finish" xml:space="preserve"><value>Finish tour</value><comment>Next button on the last tour step.</comment></data>
   <data name="tour.media.frame.1.term" xml:space="preserve"><value>Auto Frame</value><comment>Marker name; the real control it points at.</comment></data>
   <data name="tour.media.frame.1.text" xml:space="preserve"><value>Pick a shape, such as vertical for phones. Crop Bars finds black bars in this part and trims them away; Dynamic Zoom enlarges scenes that have their own bars, like cutscenes, to fill the frame.</value><comment>Marker explanation.</comment></data>
@@ -93,7 +109,7 @@
   <data name="tour.setup.2.title" xml:space="preserve"><value>Save shortcut</value><comment>Setup tour step title.</comment></data>
   <data name="tour.setup.2.why" xml:space="preserve"><value>Press it during a game to save the last moments as a clip.</value><comment>Setup tour step purpose.</comment></data>
   <data name="tour.setup.3.1.term" xml:space="preserve"><value>Recording route</value><comment>Marker name; the real control it points at.</comment></data>
-  <data name="tour.setup.3.1.text" xml:space="preserve"><value>Simple records all desktop audio, plus microphones you choose. Exact endpoints records one track per device.</value><comment>Marker explanation.</comment></data>
+  <data name="tour.setup.3.1.text" xml:space="preserve"><value>Leave the device list empty for video only. Select devices for separate tracks, or choose Simple to include all desktop audio and any microphones you select.</value><comment>Marker explanation.</comment></data>
   <data name="tour.setup.3.title" xml:space="preserve"><value>Audio sources</value><comment>Setup tour step title.</comment></data>
   <data name="tour.setup.3.why" xml:space="preserve"><value>Choose the sounds that go into new clips.</value><comment>Setup tour step purpose.</comment></data>
   <data name="tour.setup.4.1.term" xml:space="preserve"><value>Frame rate</value><comment>Marker name; the real control it points at.</comment></data>
@@ -127,6 +143,13 @@
   <data name="tour.setup.9.title" xml:space="preserve"><value>Discord clips</value><comment>Setup tour step title.</comment></data>
   <data name="tour.setup.9.why" xml:space="preserve"><value>Muninn can record Discord windows you allow, such as calls. Games always come first.</value><comment>Setup tour step purpose.</comment></data>
   <data name="tour.setup.name" xml:space="preserve"><value>Guided setup</value><comment>Accessible name of the setup tour card.</comment></data>
+  <data name="tour.setup.audio.desktop" xml:space="preserve"><value>Desktop audio</value></data>
+  <data name="tour.setup.audio.desktopmic" xml:space="preserve"><value>Desktop audio and microphone</value></data>
+  <data name="tour.setup.audio.label" xml:space="preserve"><value>Audio</value></data>
+  <data name="tour.setup.audio.none" xml:space="preserve"><value>Video only</value></data>
+  <data name="tour.setup.audio.tracks" xml:space="preserve"><value>Selected audio tracks: {0}</value></data>
+  <data name="tour.setup.complete.hint" xml:space="preserve"><value>Check the recording status before saving your first clip. Wait for the replay buffer to fill.</value></data>
+  <data name="tour.setup.complete.title" xml:space="preserve"><value>Setup complete</value></data>
   <data name="tour.setup.paused" xml:space="preserve"><value>Paused at step {0} of {1}. Your progress is saved.</value><comment>Resume card. {0} step, {1} total.</comment></data>
   <data name="tour.setup.state.noshortcut" xml:space="preserve"><value>No shortcut yet. You can still save with Save clip in Muninn.</value><comment>Stored choice.</comment></data>
   <data name="tour.setup.state.overlap" xml:space="preserve"><value>Overlapping saves: {0}</value><comment>Stored value line. {0} is the overlap mode name.</comment></data>
@@ -137,7 +160,7 @@
   <data name="tour.setup.summary.next" xml:space="preserve"><value>Review and finish</value><comment>Next button on the last setup step; opens the summary.</comment></data>
   <data name="tour.setup.summary.position" xml:space="preserve"><value>Summary</value><comment>Card position label for the summary before finishing.</comment></data>
   <data name="tour.setup.summary.reviewtitle" xml:space="preserve"><value>Your recording setup</value><comment>Summary title when reviewing an already finished setup.</comment></data>
-  <data name="tour.setup.summary.title" xml:space="preserve"><value>Ready to record</value><comment>Summary title before recording is turned on.</comment></data>
+  <data name="tour.setup.summary.title" xml:space="preserve"><value>Review before enabling recording</value><comment>Summary title before recording is turned on.</comment></data>
   <data name="tour.setup.summary.why" xml:space="preserve"><value>Muninn records with these choices. Use Back to change any of them.</value><comment>Summary explanation.</comment></data>
   <data name="tour.steps" xml:space="preserve"><value>All steps</value><comment>Opens the list of tour steps.</comment></data>
 </root>

@@ -959,10 +959,13 @@ public sealed partial class NativeSettingsPresentationTests
         Assert.Contains(@"X:\fixture", values);
         Assert.Contains("2 minutes", values);
 
+        Assert.Contains("Desktop audio", values);
+        settings.UseAudioEndpoints = true;
         var firstTile = review.Children[0];
         settings.BufferSeconds = 60;
         card.Show(settings, 8, active: true, busy: true, summary: true);
         Assert.Same(firstTile, review.Children[0]);
+        Assert.Contains("Video only", Walk(review).OfType<TextBlock>().Select(t => t.Text));
         Assert.Contains("1 minute", Walk(review).OfType<TextBlock>().Select(t => t.Text));
         Assert.False(card.Next.IsEnabled || card.Back.IsEnabled || card.Pause.IsEnabled);
         Assert.Equal(2, settings.GuidedSetupStep);
