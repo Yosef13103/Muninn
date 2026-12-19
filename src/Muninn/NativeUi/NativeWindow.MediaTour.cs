@@ -22,7 +22,7 @@ public partial class NativeWindow
         new("trim", "Quick Edit", ["NativeTimeline", "AddRange", "QuickPreviewEdits"]),
         new("frame", "Quick Edit", ["QuickAspect"]),
         new("advanced", "Advanced", ["StemTracks", "InspectorToggle"]),
-        new("parts", "Advanced", ["Part0", "AddRange", "NativeTimeline"], "Part"),
+        new("parts", "Advanced", ["KeptParts", "AddRange", "NativeTimeline"], "Part"),
         new("crop", "Advanced", ["InspectorTabCrop", "AdvancedVideoCrop", "CopyPartCrop"], "Crop"),
         new("export", "Advanced", ["InspectorTabExport", "ExportOptions"], "Export"),
     ];
@@ -96,13 +96,14 @@ public partial class NativeWindow
             watch?.ShowInspector();
         }
 
+        // Let the page lay out so the real controls can be found and measured.
+        // A new inspector body may still be waiting for its first measure under load.
+        await Dispatcher.InvokeAsync(Root.UpdateLayout, DispatcherPriority.Loaded);
+        if (generation != mediaTourGeneration) return;
         string key = clips.Length == 0 ? "tour.media.empty" : "tour.media." + stop.Key;
         bool last = index == MediaTourLength - 1;
         mediaCard.Show(index, MediaTourLength, GuideText.Get(key + ".title"), GuideText.Get(key + ".why"),
             last ? GuideText.Get("tour.media.finish") : GuideText.Format("tour.next", GuideText.Get($"tour.media.{MediaTourStops[index + 1].Key}.title")));
-        // Let the page lay out so the real controls can be found and measured.
-        await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded);
-        if (generation != mediaTourGeneration) return;
         var callouts = new List<TourCallout>();
         if (clips.Length > 0)
             for (int i = 0; i < stop.Anchors.Length; i++)

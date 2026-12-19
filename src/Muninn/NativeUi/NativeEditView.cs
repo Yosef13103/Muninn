@@ -941,6 +941,7 @@ internal sealed partial class NativeEditView : IDisposable
     private FrameworkElement PartTab()
     {
         removePart.SetResourceReference(FrameworkElement.StyleProperty,"EdSmallGhostButton");removePart.HorizontalAlignment=HorizontalAlignment.Left;removePart.Click+=(_,_)=>Remove();
+        AutomationProperties.SetAutomationId(partList,"KeptParts");
         AutomationProperties.SetAutomationId(removePart,"RemoveRange");
         removePart.Foreground=new SolidColorBrush(EditorPalette.Hex("#FF6B6B"));
         return Stack(12,Stack(8,GroupTitle("Kept parts"),partList),
