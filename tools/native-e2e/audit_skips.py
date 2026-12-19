@@ -18,6 +18,9 @@ GATES={
  "MUNINN_TEST_GODOT_MATRIX":("capture-performance",["R-01","R-03"],"Pinned independent Godot fixture window and native timing; no display capture, physical input or audio endpoint."),
  "MUNINN_TEST_GODOT_NATIVE_TIMING":("capture-performance",["R-01","R-03"],"Pinned independent Godot fixture window and native timing; no display capture, physical input or audio endpoint."),
  "MUNINN_TEST_OBS_HOOK_FOCUS":("capture-hardware",["R-01","R-02"],"Exact owned independent game fixture, pinned OBS hook and settled title identity; idle unlocked desktop."),
+ "MUNINN_TEST_TRAY_DESKTOP":("window",["R-02"],"Isolated desktop for opening and restoring the tray window."),
+ "MUNINN_TEST_CROSS_VOLUME":("physical-archive",["R-01","R-03"],"Disposable folder on a separate volume for staging selection and verification."),
+ "MUNINN_TEST_PHYSICAL_SELECTED":("physical-archive",["R-01","R-03"],"Authorized SSD staging and HDD archive roots on separate volumes with disk counters and decoded output."),
  "MUNINN_TEST_PHYSICAL_ARCHIVE":("physical-archive",["R-01","R-03"],"Explicit physical destination authorization: real SSD-to-HDD placement and decode. Same-volume contained runs (MUNINN_PHYSICAL_ARCHIVE_CONTAINED=1) label their limits and are not an SSD-to-HDD measurement."),
  "MUNINN_TEST_PHYSICAL_ARCHIVE_KILL":("physical-archive",["R-01","R-03"],"Physical archive placement interrupted by a killed process; needs the same explicit destination authorization and manual runner."),
  "MUNINN_TEST_PHYSICAL_ARCHIVE_RESUME":("physical-archive",["R-01","R-03"],"New-process recovery after the killed placement; physical destination authorization and the manual runner."),
@@ -58,13 +61,13 @@ CONDITIONAL_PASSES={
  "VoiceTapNativeTests.Without_a_recording_there_is_no_tap_to_open":"No native capture DLL: no assertion runs.",
  "WebmOverlayAnimationTests.Bundled_ffmpeg_decodes_a_real_alpha_webm_without_losing_transparency":"No FFmpeg/FFprobe: no decode runs.",
 }
-SKIP=re.compile(r"^\s{2}Skipped QuickClip\.Tests\.(\w+)\.(\w+)(?:\([^\r\n]*\))?\s+\[.*\]\s*$",re.M)
-GATE=re.compile(r'^\s*\[(?:(?:OptInFact|OptInTheory)\("([A-Z0-9_]+)"|(CaptureTheory|VoiceFixtureFact|VoiceBundledFact)\b|((?:Fact|Theory)\(.*\bSkip\s*=))')
+SKIP=re.compile(r"^\s{2}Skipped (?:Muninn|QuickClip)\.Tests\.(\w+)\.(\w+)(?:\([^\r\n]*\))?\s+\[.*\]\s*$",re.M)
+GATE=re.compile(r'^\s*\[(?:(?:OptInFact|OptInTheory)\("([A-Z0-9_]+)"|(CaptureTheory|DesktopFact|VoiceFixtureFact|VoiceBundledFact)\b|((?:Fact|Theory)\(.*\bSkip\s*=))')
 CLASS=re.compile(r"^\s*(?:(?:public|internal|private|file|sealed|static|abstract|partial)\s+)*class\s+(\w+)")
 METHOD=re.compile(r"\bpublic\s+[^=;(]*?\b(\w+)\s*\(")
 GUARD=re.compile(r"^\s*if\s*\((.*)\)\s*return;")
 PREREQUISITE=re.compile(r"GetEnvironmentVariable|\.IsAvailable\b|\bDeps\.FF|\bAppVolume\.|\b(?:ffmpeg|encoder|monitor)\s*==\s*null")
-TEST=re.compile(r"^\s*\[(?:Fact|Theory|OptInFact|OptInTheory|CaptureTheory|VoiceFixtureFact|VoiceBundledFact)\b")
+TEST=re.compile(r"^\s*\[(?:Fact|Theory|OptInFact|OptInTheory|CaptureTheory|DesktopFact|VoiceFixtureFact|VoiceBundledFact)\b")
 
 def indent(line):return len(line)-len(line.lstrip())
 
@@ -85,6 +88,7 @@ def gated(sources):
             if not m:continue
             gate=m.group(1) or m.group(2) or "Fact(Skip)"
             if gate=="CaptureTheory":gate="QUICKCLIP_TEST_CAPTURE"
+            if gate=="DesktopFact":gate="MUNINN_TEST_TRAY_DESKTOP"
             for j in range(i,len(lines)):
                 text=lines[j].strip()
                 method=METHOD.search(lines[j]) if j==i or not text.startswith(("[","//")) else None

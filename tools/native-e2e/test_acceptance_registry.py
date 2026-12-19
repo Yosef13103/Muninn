@@ -99,10 +99,10 @@ class Skips(unittest.TestCase):
                 self.assertTrue(category.strip() and reason.strip() and ids)
                 self.assertLessEqual(set(ids),coverage.LINKS.keys())
     def test_gate_declarations_are_not_missed(self):
-        raw=sum(len(re.findall(r"^\s*\[(?:OptInFact|OptInTheory|CaptureTheory|VoiceFixtureFact|VoiceBundledFact)\b",s,re.M)) for _,s in self.sources)
+        raw=sum(len(re.findall(r"^\s*\[(?:OptInFact|OptInTheory|CaptureTheory|DesktopFact|VoiceFixtureFact|VoiceBundledFact)\b",s,re.M)) for _,s in self.sources)
         self.assertEqual(raw,len(self.declared))
         custom={m for _,s in self.sources for m in re.findall(r"class (\w+)Attribute\s*:\s*(?:Fact|Theory)Attribute",s)}
-        self.assertEqual({"OptInFact","OptInTheory","CaptureTheory","VoiceFixtureFact","VoiceBundledFact"},custom)
+        self.assertEqual({"OptInFact","OptInTheory","CaptureTheory","DesktopFact","VoiceFixtureFact","VoiceBundledFact"},custom)
     def test_conditional_passes_exactly_reviewed(self):
         rows=skips.conditional_passes(self.sources)
         silent={r["test"] for r in rows if not r["gated"] and not r["strictCiEnforced"]}
@@ -128,6 +128,13 @@ class Skips(unittest.TestCase):
 
 class Parser(unittest.TestCase):
     def source(self,body):return [(Path("X.cs"),"public sealed class XTests\n{\n"+body+"\n}\n")]
+    def test_tray_gate_is_pending_in_current_and_legacy_log_formats(self):
+        src=self.source("    [DesktopFact]\n    public void Restore() { }")
+        for name in ("Muninn","QuickClip"):
+            raw=f"  Skipped {name}.Tests.XTests.Restore [1 ms]\nPassed! - Failed: 0, Passed: 1, Skipped: 1, Total: 2"
+            row,=skips.classify(raw,src)["tests"]
+            self.assertEqual("MUNINN_TEST_TRAY_DESKTOP",row["gate"])
+            self.assertEqual("pending",row["disposition"])
     def test_neighbouring_gate_is_not_inherited(self):
         src=self.source('    [OptInFact("QUICKCLIP_TEST_CAPTURE")]\n    public void A() { }\n\n    [NewGateFact]\n    public void B() { }')
         self.assertEqual(["XTests.A"],[d["test"] for d in skips.gated(src)])
