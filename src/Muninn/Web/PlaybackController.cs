@@ -214,6 +214,9 @@ internal sealed partial class PlaybackController : IDisposable
     private MediaRange[]? _previewRanges;
     private MediaRange? _nativeScope;
     private bool _nativeLoop,_nativeBoundaryReached;
+    // SetNativeScope clears an old scope's EOF with an asynchronous seek to the retained cursor.
+    // While mpv still sits at that cursor, a stale eof-reached is not the new scope's endpoint.
+    private double? _nativeCursorRestoreAt;
     private double? _nativeEndLimit;
     private MediaRange? _nativeDecoderLoop;
     internal double? NativeStoppedScopeEnd=>_nativeBoundaryReached&&!_nativeLoop?_nativeScope?.End:null;
@@ -340,7 +343,7 @@ internal sealed partial class PlaybackController : IDisposable
             case PlaybackAction.Play:
                 if(_nativeScope is { Length: <= 0 })
                     throw new BridgeException(BridgeError.Unavailable("This part starts after the last playable frame."));
-                bool atEof=engine.Get("eof-reached")=="yes";
+                bool atEof=NativeEofReached(engine);
                 MarkNativeBoundary(engine);
                 if(_nativeScope is {} scope&&(_nativeBoundaryReached||atEof||
                     ReadDouble(engine,"time-pos") is double current&&(current<scope.Start||current>=scope.End)))
@@ -491,7 +494,7 @@ internal sealed partial class PlaybackController : IDisposable
         }
         if (selection == null)
         {
-            if(constrainRanges){SetNativeDecoderLoop(engine,null);SetNativeEndLimit(engine,null);_previewPlaying=false;_previewRanges=null;_nativeScope=null;_nativeLoop=false;_nativeBoundaryReached=false;}
+            if(constrainRanges){SetNativeDecoderLoop(engine,null);SetNativeEndLimit(engine,null);_previewPlaying=false;_previewRanges=null;_nativeScope=null;_nativeLoop=false;_nativeBoundaryReached=false;_nativeCursorRestoreAt=null;}
             bool cropChanged=_previewFilters.Length!=0;
             _previewFilters="";
             _previewCrop = null;
@@ -547,7 +550,7 @@ internal sealed partial class PlaybackController : IDisposable
         }
         if(ranges != null)
         {
-            SetNativeDecoderLoop(engine,null);SetNativeEndLimit(engine,null);_nativeScope=null;_nativeLoop=false;_nativeBoundaryReached=false;
+            SetNativeDecoderLoop(engine,null);SetNativeEndLimit(engine,null);_nativeScope=null;_nativeLoop=false;_nativeBoundaryReached=false;_nativeCursorRestoreAt=null;
             _previewRanges = ranges.Length==1 && ranges[0].Start==0 && Math.Abs(ranges[0].End-duration)<.001 ? null : ranges;
             _previewPlaying = _previewRanges!=null && engine.Get("pause") == "no";
         }
@@ -581,7 +584,7 @@ internal sealed partial class PlaybackController : IDisposable
         _previewPlaying=false;
         SetNativeDecoderLoop(engine,null);
         SetNativeEndLimit(engine,null);
-        if(changed)_nativeBoundaryReached=false;
+        if(changed){_nativeBoundaryReached=false;_nativeCursorRestoreAt=null;}
         _nativeScope=scope;_nativeLoop=loop;
         _previewRanges=playable?[scope!.Value]:null;
         if(scope.HasValue&&!playable)
@@ -603,6 +606,7 @@ internal sealed partial class PlaybackController : IDisposable
                 // decoder EOF at the actual retained frame, not at source zero.
                 if(!engine.Command("seek",Format(at),"absolute+exact"))
                     throw new BridgeException(BridgeError.Unavailable("Scope cursor restore failed."));
+                _nativeCursorRestoreAt=at;
             }
         }
         if(wasPlaying)
@@ -636,9 +640,21 @@ internal sealed partial class PlaybackController : IDisposable
         _nativeEndLimit=end;
     }
 
+    private bool NativeEofReached(IPlaybackEngine engine)
+    {
+        bool eof=engine.Get("eof-reached")=="yes";
+        if(_nativeCursorRestoreAt is double at)
+        {
+            // Playback that moved on, or a cleared EOF, ends the restore; a real endpoint is then reported.
+            if(eof&&ReadDouble(engine,"time-pos") is double now&&Math.Abs(now-at)<=.05)return false;
+            _nativeCursorRestoreAt=null;
+        }
+        return eof;
+    }
+
     private void MarkNativeBoundary(IPlaybackEngine engine)
     {
-        if(_nativeScope is not {} r||_nativeLoop||engine.Get("eof-reached")!="yes")return;
+        if(_nativeScope is not {} r||_nativeLoop||!NativeEofReached(engine))return;
         if(_nativeEndLimit==r.End||r.End>=(EffectiveDuration(engine)??double.PositiveInfinity)-.001)
         {
             _nativeBoundaryReached=true;_previewPlaying=false;
@@ -1072,7 +1088,7 @@ internal sealed partial class PlaybackController : IDisposable
         }
         _nativeEndLimit=null;_nativeDecoderLoop=null;
         AutoFitReset();
-        _previewPlaying=false;_previewRanges=null;_nativeScope=null;_nativeLoop=false;_nativeBoundaryReached=false;_previewCrop=null;_previewFilters="";_zoom=default;_pan=null;
+        _previewPlaying=false;_previewRanges=null;_nativeScope=null;_nativeLoop=false;_nativeBoundaryReached=false;_nativeCursorRestoreAt=null;_previewCrop=null;_previewFilters="";_zoom=default;_pan=null;
         _status = PlaybackStateDto.Loading;
         _error = null;
         _cached = null;
