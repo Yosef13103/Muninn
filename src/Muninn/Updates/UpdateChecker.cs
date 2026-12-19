@@ -34,7 +34,8 @@ internal static class UpdateSchedule
     internal static TimeSpan AfterFailure(int failures, DateTime nowUtc, DateTime? retryAtUtc)
     {
         var wait = Backoff[Math.Clamp(failures, 1, Backoff.Length) - 1];
-        if (retryAtUtc is { } at && at - nowUtc is var hinted && hinted > wait) wait = hinted < MaxRateLimitWait ? hinted : MaxRateLimitWait;
+        if (retryAtUtc is { } at && wait < MaxRateLimitWait && at - nowUtc is var hinted && hinted > wait)
+            wait = hinted < MaxRateLimitWait ? hinted : MaxRateLimitWait;
         return wait;
     }
 }
@@ -88,11 +89,11 @@ internal sealed class UpdateChecker(Func<string?, CancellationToken, Task<FeedRe
         {
             Load();
             nextUtc = now + UpdateSchedule.StartupDelay;
-            if (state.LastSuccessUtc is { } last && last + UpdateSchedule.RestartInterval > nextUtc && last <= now)
-                nextUtc = last + UpdateSchedule.RestartInterval;
             if (state.Feed == null) return;
             try { Available = MuninnReleaseFeed.Pick(state.Feed, current()); }
             catch (Exception ex) when (ex is JsonException or InvalidDataException) { state.Feed = null; state.ETag = null; return; }
+            if (state.LastSuccessUtc is { } last && last <= now && last + UpdateSchedule.RestartInterval > nextUtc)
+                nextUtc = last + UpdateSchedule.RestartInterval;
             AvailableIsCached = Available != null;
         }
         if (Available != null) Changed?.Invoke();
@@ -197,10 +198,11 @@ internal sealed class UpdateChecker(Func<string?, CancellationToken, Task<FeedRe
                 LastFailure = UpdateFailure.None;
                 ConsecutiveFailures = 0;
                 state.LastSuccessUtc = now;
-                if (response.Status == HttpStatusCode.OK && json.Length <= CacheLimit)
+                if (response.Status == HttpStatusCode.OK)
                 {
-                    state.Feed = json;
-                    state.ETag = response.ETag;
+                    // Never pair a fresh success timestamp with an older release or validator.
+                    state.Feed = json.Length <= CacheLimit ? json : null;
+                    state.ETag = state.Feed == null ? null : response.ETag;
                 }
                 var seen = state.FirstSeen;
                 foreach (var key in seen.Keys.ToArray())
@@ -264,6 +266,7 @@ internal sealed class UpdateChecker(Func<string?, CancellationToken, Task<FeedRe
             if (!File.Exists(statePath) || new FileInfo(statePath).Length > StateLimit) return;
             PersonalInstaller.RequireOrdinaryPath(statePath);
             state = JsonSerializer.Deserialize<State>(File.ReadAllText(statePath)) is { Format: 1 } read ? read : new State();
+            state.FirstSeen ??= [];
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
         {
