@@ -176,7 +176,7 @@ internal sealed partial class ReplaySegmentCatalog
         // Check the relative path from the actual recorded pool, independently
         // of the .qclip's current Gallery folder.
         string? root = Path.GetDirectoryName(source.Media.Path);
-        while (root != null && !Path.GetFileName(root).Equals(SharedReplayManifest.PoolFolder, StringComparison.OrdinalIgnoreCase))
+        while (root != null && !SharedReplayManifest.IsPoolFolder(Path.GetFileName(root)))
             root = Path.GetDirectoryName(root);
         if (root == null || Path.GetDirectoryName(root) is not { } clipsRoot) return false;
         try

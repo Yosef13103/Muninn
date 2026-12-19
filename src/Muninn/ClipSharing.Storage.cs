@@ -71,7 +71,7 @@ internal static partial class ClipSharing
             foreach (var path in Directory.EnumerateFiles(directory,"*.mp4"))
             {
                 token.ThrowIfCancellationRequested();
-                if (Path.GetFileName(path).StartsWith(".quickclip-tmp-",StringComparison.OrdinalIgnoreCase)) continue;
+                if (ClipNaming.HasStagingPrefix(Path.GetFileName(path))) continue;
                 try
                 {
                     if (LibraryFiles.InspectPath(path,false) == ClipAvailability.Available)

@@ -166,7 +166,7 @@ public sealed class X7EditorSoundStagingTests(MediaFixture media)
             Assert.InRange(error.Peak,3.59,3.61);
             Assert.True(error.Max<.000003,$"Hot stage error {error}");
         }
-        Assert.Empty(Directory.EnumerateFiles(folder,".quickclip-tmp-*.wv"));
+        Assert.Empty(Directory.EnumerateFiles(folder,".muninn-tmp-*.wv"));
         long bytesAtCancel=0;string? cancelledStage=null,receipt=null;
         using(var cancel=new CancellationTokenSource())
         {
@@ -174,7 +174,7 @@ public sealed class X7EditorSoundStagingTests(MediaFixture media)
             var deadline=DateTime.UtcNow.AddSeconds(30);
             while(!render.IsCompleted&&DateTime.UtcNow<deadline)
             {
-                var active=Directory.EnumerateFiles(folder,".quickclip-tmp-*.wv").SingleOrDefault();
+                var active=Directory.EnumerateFiles(folder,".muninn-tmp-*.wv").SingleOrDefault();
                 if(active!=null&&(bytesAtCancel=new FileInfo(active).Length)>0){cancelledStage=active;break;}
                 await Task.Delay(5);
             }
@@ -185,7 +185,7 @@ public sealed class X7EditorSoundStagingTests(MediaFixture media)
             cancel.Cancel();await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>render);
         }
         Assert.False(File.Exists(cancelledStage));Assert.False(File.Exists(receipt));
-        Assert.Empty(Directory.EnumerateFiles(folder,".quickclip-tmp-*.wv"));
+        Assert.Empty(Directory.EnumerateFiles(folder,".muninn-tmp-*.wv"));
         string cappedPath;
         using(var capped=MediaStaging.Reserve(folder,".wv"))
         {
@@ -198,7 +198,7 @@ public sealed class X7EditorSoundStagingTests(MediaFixture media)
         File.AppendAllText(path,"fixture identity change");
         var stale=await Assert.ThrowsAsync<ExportException>(()=>EditorSound.PreparePreviewAsync(selection,duration,folder,default));
         Assert.Contains("source file changed",stale.Message,StringComparison.OrdinalIgnoreCase);
-        Assert.Empty(Directory.EnumerateFiles(folder,".quickclip-tmp-*.wv"));
+        Assert.Empty(Directory.EnumerateFiles(folder,".muninn-tmp-*.wv"));
         Report("x7-cleanup",new{activeCancel=true,bytesAtCancel,receiptRemoved=true,denseBudgetCapBytes=1024*1024,
             cappedOutputRemoved=true,staleSourceRejected=true,staleMessage=stale.Message,remainingStages=0,originalHash=hash});
     }

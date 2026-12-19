@@ -47,7 +47,7 @@ internal sealed partial class LibraryIndex
             using var publicParent = LibraryFiles.OpenSafeDirectory(Path.GetDirectoryName(source.Path)!);
             string storage = ReplayStorageJournal.PrepareManagedDirectory(root.Directory);
             using var pinned = LibraryFiles.OpenSafeDirectory(storage);
-            string scratch = Path.Combine(storage, ".quickclip-tmp-" + Guid.NewGuid().ToString("N") + ".mp4");
+            string scratch = Path.Combine(storage, ClipNaming.StagingPrefix + Guid.NewGuid().ToString("N") + ".mp4");
             string physicalScratch = Path.Combine(LibraryFiles.StablePath(pinned), Path.GetFileName(scratch));
             MediaProcessing.CheckFreeSpace(storage, stage.Output.Stamp.Bytes);
             string retained = ReplayStorageJournal.AllocateManaged(root.Directory, source.Path);

@@ -413,7 +413,7 @@ public sealed class MediaRemuxTests(MediaFixture media)
                 Assert.Equal(proofBefore, receipt.ProofSha256);
                 Assert.Equal(staged.Sha256, receipt.StageSha256);
             }
-            Assert.Empty(Directory.EnumerateFiles(staging, ".quickclip-tmp-*.mp4"));
+            Assert.Empty(Directory.EnumerateFiles(staging, ".muninn-tmp-*.mp4"));
             Assert.False(File.Exists(Path.ChangeExtension(source, ".mp4")));
             Assert.Equal(before, Hash(source));
             Assert.Equal(proofBefore, Hash(proof));
@@ -503,7 +503,7 @@ public sealed class MediaRemuxTests(MediaFixture media)
                 completed++;
             }
             Assert.Equal(1, completed);
-            Assert.Empty(Directory.EnumerateFiles(Path.Combine(AppProfile.LocalDirectory, "media-staging", "remux"), ".quickclip-tmp-*.mp4"));
+            Assert.Empty(Directory.EnumerateFiles(Path.Combine(AppProfile.LocalDirectory, "media-staging", "remux"), ".muninn-tmp-*.mp4"));
             Assert.False(File.Exists(Path.ChangeExtension(source, ".mp4")));
             Assert.Equal(before, Hash(source));
             Assert.Equal(proofBefore, Hash(proof));

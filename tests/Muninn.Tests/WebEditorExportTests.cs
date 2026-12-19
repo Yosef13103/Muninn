@@ -453,7 +453,7 @@ public sealed class WebEditorExportTests(MediaFixture media)
         var dir = media.Out("replace-failure");
         Directory.CreateDirectory(dir);
         var path = Path.Combine(dir,"original.mp4");
-        var stage = Path.Combine(dir,".quickclip-tmp-"+Guid.NewGuid().ToString("N")+".mp4");
+        var stage = Path.Combine(dir,".muninn-tmp-"+Guid.NewGuid().ToString("N")+".mp4");
         File.Copy(media.TwoTracks,path);
         File.Copy(media.ThreeTracks,stage);
         var original = MediaSource.Capture(path);
@@ -626,7 +626,7 @@ public sealed class WebEditorExportTests(MediaFixture media)
             Assert.InRange(mic - game, 3, 10);
             Assert.Equal(hash, Hash(original));
             Assert.Equal("completed", editor.Snapshot().Single(j => j.Id == submitted.Id).State);
-            Assert.DoesNotContain(Directory.EnumerateFiles(directory), p => Path.GetFileName(p).StartsWith(".quickclip-tmp-"));
+            Assert.DoesNotContain(Directory.EnumerateFiles(directory), p => Path.GetFileName(p).StartsWith(".muninn-tmp-"));
         }
         finally { await jobs.StopAsync(); }
     }
@@ -1841,12 +1841,12 @@ public sealed class WebEditorExportTests(MediaFixture media)
         {
             var render=EditorSound.PreparePreviewAsync(selection,3600,folder,cancel.Token);
             var deadline=DateTime.UtcNow.AddSeconds(15);
-            while(!render.IsCompleted&&DateTime.UtcNow<deadline&&!Directory.EnumerateFiles(folder,".quickclip-tmp-*.wv").Any(f=>new FileInfo(f).Length>0))
+            while(!render.IsCompleted&&DateTime.UtcNow<deadline&&!Directory.EnumerateFiles(folder,".muninn-tmp-*.wv").Any(f=>new FileInfo(f).Length>0))
                 await Task.Delay(5);
             Assert.False(render.IsCompleted,"Fixture must cancel an active production staging render.");
             cancel.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>render);
-            Assert.Empty(Directory.EnumerateFiles(folder,".quickclip-tmp-*.wv"));
+            Assert.Empty(Directory.EnumerateFiles(folder,".muninn-tmp-*.wv"));
         }
         Assert.Equal(original,Hash(path));
         File.WriteAllText(Path.Combine(Path.GetTempPath(),"muninn-x2-legacy-preview-proof.json"),

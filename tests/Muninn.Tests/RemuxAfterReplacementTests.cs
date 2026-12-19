@@ -35,7 +35,7 @@ public sealed class RemuxAfterReplacementTests(MediaFixture media, ITestOutputHe
     {
         var replacement = clipsFolder == null ? new EditorReplacement(journal) : new EditorReplacement(journal, _ => EditorReplacement.PrepareStorage(clipsFolder));
         string directory = clipsFolder == null ? Path.GetDirectoryName(source)! : replacement.StagingDirectory(source);
-        string stage = Path.Combine(directory, ".quickclip-tmp-" + Guid.NewGuid().ToString("N") + ".mkv");
+        string stage = Path.Combine(directory, ".muninn-tmp-" + Guid.NewGuid().ToString("N") + ".mkv");
         await MediaFixture.WriteRemuxMkvAsync(stage);
         var details = new ClipDetails(DateTimeOffset.UnixEpoch.AddDays(7), "Desktop", "Original");
         replacement.Commit(MediaSource.Capture(source), source, stage, details, details with { Title = "Edited" }, default);

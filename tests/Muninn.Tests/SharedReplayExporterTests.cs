@@ -57,7 +57,7 @@ public sealed class SharedReplayExporterTests
         string dir = Directory.CreateTempSubdirectory("qc-physical-shared-export-").FullName;
         try
         {
-            string pool = Path.Combine(dir, ".quickclip-sources", "s");
+            string pool = Path.Combine(dir, ".muninn-sources", "s");
             Directory.CreateDirectory(pool);
             string[] inputs = [Path.Combine(pool, "a.mkv"), Path.Combine(pool, "b.mkv")];
             for (int i = 0; i < 2; i++)
@@ -82,7 +82,7 @@ public sealed class SharedReplayExporterTests
             SharedReplayManifest.Slice Part(int i, long start, long end)
             {
                 var stamp = MediaSource.Capture(inputs[i]).Stamp;
-                return new(Guid.NewGuid(), ".quickclip-sources/s/" + (i == 0 ? "a" : "b") + ".mkv",
+                return new(Guid.NewGuid(), ".muninn-sources/s/" + (i == 0 ? "a" : "b") + ".mkv",
                     stamp.Identity!, stamp.Created, stamp.Modified, stamp.Bytes,
                     i == 0 ? 0 : 1_000_000, end, start, end,
                     i == 0 ? 640 : 320, i == 0 ? 360 : 240);
@@ -162,7 +162,7 @@ public sealed class SharedReplayExporterTests
         var session = Guid.NewGuid();
         SharedReplayManifest.Slice One(string leaf, long a, long b, long srcFirst, long srcEnd,
             int width, int height) =>
-            new(Guid.NewGuid(), ".quickclip-sources/s/" + leaf + ".mkv", "identity", 1, 1, 100,
+            new(Guid.NewGuid(), ".muninn-sources/s/" + leaf + ".mkv", "identity", 1, 1, 100,
                 srcFirst, srcEnd, a, b, width, height);
         var parts = multiple
             ? new[] { One("a", 0, 10_000_000, 0, 20_000_000, 3440, 1440),
