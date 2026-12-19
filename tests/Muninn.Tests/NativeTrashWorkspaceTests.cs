@@ -134,7 +134,7 @@ public sealed class NativeTrashWorkspaceTests
         internal readonly List<Guid[]> Forgets=[];
         internal Func<Guid[],NativeLibrarySession.TrashOperation>? PurgeResult;
         internal NativeTrashWorkspace View=null!;
-        internal Harness(NativeTrashJournal.Entry[] entries,bool forgetSupported=false)
+        internal Harness(NativeTrashJournal.Entry[] entries,bool forgetSupported=false,bool deferLoad=false)
         {
             Entries=entries;
             View=new NativeTrashWorkspace(_=>Task.FromResult(Entries),(ids,_)=>
@@ -150,7 +150,7 @@ public sealed class NativeTrashWorkspaceTests
             forget:forgetSupported?(ids,_)=>{Forgets.Add(ids);Entries=Entries.Where(x=>!ids.Contains(x.Id)).ToArray();
                 return Task.FromResult(new NativeLibrarySession.TrashOperation(Guid.Empty,ids.Length,[],false));}:null);
             View.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/Muninn;component/NativeUi/Design.xaml",UriKind.Relative)});
-            View.LoadAsync().GetAwaiter().GetResult();Arrange(View);
+            if(!deferLoad){View.LoadAsync().GetAwaiter().GetResult();Arrange(View);}
         }
         internal ListBox List=>Find<ListBox>(View,"TrashEntries");
         internal TextBlock Warning=>Descendants<TextBlock>(View).First(t=>t.Text.StartsWith("Permanently delete ",StringComparison.Ordinal));
@@ -317,14 +317,20 @@ public sealed class NativeTrashWorkspaceTests
     });
 
     [Fact]
-    public Task Bulk_clear_keeps_filter_hidden_records_and_chunks_visible_stale_ids()=>OnSta(()=>{
+    public Task Bulk_clear_keeps_filter_hidden_records_and_chunks_visible_stale_ids()=>NativeOverlayTests.Sta(async()=>
+    {
         var hidden=Stale("Hidden");
         var shown=Enumerable.Range(1,257).Select(i=>Stale($"Visible {i}")).ToArray();
-        var h=new Harness([hidden,..shown],forgetSupported:true);
+        var h=new Harness([hidden,..shown],forgetSupported:true,deferLoad:true);
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        await h.View.LoadAsync().WaitAsync(deadline.Token);
+        Arrange(h.View);
         Find<TextBox>(h.View,"TrashSearch").Text="Visible";
-        Dispatch(h.View);Arrange(h.View);
-        Assert.Equal("Clear stale entries shown (257)",h.Button("TrashClearStale").Content);
+        while(!h.Button("TrashClearStale").IsEnabled||
+            !Equals("Clear stale entries shown (257)",h.Button("TrashClearStale").Content))
+            await Task.Delay(10,deadline.Token);
         h.Click("TrashClearStale");
+        while(h.Forgets.Count<2)await Task.Delay(10,deadline.Token);
         Assert.Equal(new[]{256,1},h.Forgets.Select(batch=>batch.Length));
         Assert.Equal(shown.Select(e=>e.Id).Order(),h.Forgets.SelectMany(x=>x).Order());
         Assert.Equal(hidden.Id,Assert.Single(h.Entries).Id);
