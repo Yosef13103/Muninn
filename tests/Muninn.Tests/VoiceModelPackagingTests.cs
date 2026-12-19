@@ -123,7 +123,7 @@ public class VoiceModelPackagingTests
     }
 
     [Fact]
-    public void Build_output_carries_the_onnx_runtime_and_quickclip_notices()
+    public void Build_output_carries_the_onnx_runtime_and_muninn_notices()
     {
         string root = AppContext.BaseDirectory;
         Assert.Equal("C250D6278F0B47A6439FB7592B08B58A55EB9F535AA49A1DB63211C3F982B674",

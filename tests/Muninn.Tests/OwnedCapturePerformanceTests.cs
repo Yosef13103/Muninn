@@ -233,7 +233,7 @@ namespace Muninn.Tests
         }
         private static void AssertNoOtherRecorder()
         {
-            foreach (string name in new[] { "Muninn", "Muninn", "testhost", "Muninn.ObsHost", "Muninn.ObsHost" })
+            foreach (string name in new[] { "Muninn", RuntimeAdmissionNames.LegacyRecorder, "testhost", "Muninn.ObsHost" })
                 foreach (var p in Process.GetProcessesByName(name))
                     using (p) Assert.Equal(Environment.ProcessId, p.Id);
         }

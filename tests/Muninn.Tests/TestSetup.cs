@@ -2,6 +2,12 @@ using System.Runtime.CompilerServices;
 
 namespace Muninn.Tests;
 
+// Hardware probes must not run alongside another recorder, including a legacy install.
+internal static class RuntimeAdmissionNames
+{
+    internal const string LegacyRecorder = "QuickClip";
+}
+
 internal static class TestSetup
 {
     /// <summary>Keep logs and all profile paths inside a fresh test directory.</summary>

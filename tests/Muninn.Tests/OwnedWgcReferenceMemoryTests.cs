@@ -33,7 +33,7 @@ public sealed class OwnedWgcReferenceMemoryTests
             Assert.False((dir.Attributes & FileAttributes.ReparsePoint) != 0);
         using var admission = File.Open(Path.Combine(Root, @"4. Shared\Locks\native-preview-admission.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         using var runtime = File.Open(Path.Combine(Root, @"4. Shared\Locks\native-preview-runtime.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-        foreach (string name in new[] { "Muninn", "Muninn", "testhost", "Muninn.ObsHost", "Muninn.ObsHost", "obs64", "MuninnObsFixture" })
+        foreach (string name in new[] { "Muninn", RuntimeAdmissionNames.LegacyRecorder, "testhost", "Muninn.ObsHost", "obs64", "MuninnObsFixture" })
             foreach (var p in Process.GetProcessesByName(name))
                 using (p) Assert.Equal(Environment.ProcessId, p.Id);
         admission.Dispose();
