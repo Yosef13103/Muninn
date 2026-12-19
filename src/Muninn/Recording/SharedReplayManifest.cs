@@ -105,7 +105,7 @@ internal sealed record SharedReplayManifest(
 
     internal static SharedReplayManifest Read(string path)
     {
-        if (!IsManifest(path)) throw new InvalidDataException("Not a QuickClip shared clip.");
+        if (!IsManifest(path)) throw new InvalidDataException("Not a Muninn shared clip.");
         using var source = new FileStream(path, FileMode.Open, FileAccess.Read,
             FileShare.Read, 4096, FileOptions.SequentialScan);
         if (source.Length is < 2 or > MaxBytes)

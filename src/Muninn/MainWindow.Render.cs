@@ -182,7 +182,7 @@ public partial class MainWindow
             }
             else
             {
-                if (Environment.GetEnvironmentVariable("QUICKCLIP_TEST_RECYCLE_BIN") != "1")
+                if (Environment.GetEnvironmentVariable("MUNINN_TEST_RECYCLE_BIN") != "1")
                     throw new InvalidOperationException("The generated-media replacement test needs Recycle Bin opt-in.");
                 await editor.SaveOverForRender(1);
                 await WaitForAsync(() => editor.PreviewReadyForRender, "Replacement preview did not load.");

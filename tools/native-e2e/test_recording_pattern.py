@@ -81,7 +81,7 @@ def generated(root,calibration,candidate):
         frames.append(dict(path=str(path),sha256=pin.sha(path)))
     a="0.15*sin(2*PI*440*t)";b="0.13*sin(2*PI*880*t)"
     silence="0";mix=a+"+"+b
-    std_tracks=[track("QuickClip Full Mix",[440,880],True),track("Game",[440]),
+    std_tracks=[track("Muninn Full Mix",[440,880],True),track("Game",[440]),
                 track("Chat",[880]),track("Inactive",[])]
     std_expr=[(mix,mix),(a,a),(b,b),(silence,silence)]
     cases=[]
@@ -117,7 +117,7 @@ def generated(root,calibration,candidate):
         return result
     p,s=encode("full-mix-stems",0,4,std_expr,std_tracks)
     full=check("full-mix-stems",p,s)
-    p2,s2=encode("overlap-muted-export",10,3,[(a,a)],[track("QuickClip Full Mix",[440],True)],
+    p2,s2=encode("overlap-muted-export",10,3,[(a,a)],[track("Muninn Full Mix",[440],True)],
                  codec="hevc",width=320,height=180,fps=60)
     trim=check("overlap-muted-export",p2,s2)
     overlap=v.verify_overlap(full,trim,1)
@@ -127,7 +127,7 @@ def generated(root,calibration,candidate):
     subprocess.run([str(ff),"-nostdin","-v","error","-n","-ss","1","-i",str(p),
         "-map","0:v:0","-map","0:a:1","-vf","scale=320:180,fps=60","-c:v","libx265",
         "-threads","2","-preset","ultrafast","-x265-params","pools=1:frame-threads=1:log-level=error",
-        "-pix_fmt","yuv420p","-c:a","aac","-metadata:s:a:0","title=QuickClip Full Mix",
+        "-pix_fmt","yuv420p","-c:a","aac","-metadata:s:a:0","title=Muninn Full Mix",
         "-disposition:a:0","default","-t","2",str(derived)],check=True,timeout=60,capture_output=True)
     derived_spec={**s2,"minimum":1.85,"maximum":2.15}
     derived_proof=check("actual-offline-trim",derived,derived_spec)

@@ -141,7 +141,7 @@ internal sealed partial class LibraryIndex
                     JOIN clips o ON o.id=$original JOIN roots rr ON rr.id=o.root_id
                     WHERE c.id=$id AND cr.category=$export AND rr.category=$source);
                 """, ("$original", Id(originalId.Value)), ("$id", id), ("$export", (int)MediaCategory.Export),
-                ("$source", (int)MediaCategory.QuickClipOriginal))) == 0)
+                ("$source", (int)MediaCategory.MuninnOriginal))) == 0)
                 throw new ArgumentException($"An export may reference an indexed {AppProfile.Name} original.", nameof(originalId));
             Execute(connection, transaction, "UPDATE clips SET original_id=$original,session_id=$session WHERE id=$id;",
                 ("$original", originalId?.ToString("N")), ("$session", sessionId?.ToString("N")), ("$id", id));

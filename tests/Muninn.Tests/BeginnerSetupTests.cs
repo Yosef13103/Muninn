@@ -92,7 +92,7 @@ public sealed class BeginnerSetupTests : IDisposable
     }
 
     [Fact]
-    public void QuickClip_transfer_review_does_not_reset_existing_audio_capture_or_folder()
+    public void Legacy_transfer_review_does_not_reset_existing_audio_capture_or_folder()
     {
         string directory = Directory.CreateTempSubdirectory("muninn-transfer-setup-").FullName;
         try

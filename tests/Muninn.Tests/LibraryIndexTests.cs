@@ -11,7 +11,7 @@ namespace Muninn.Tests;
 public sealed class LibraryIndexTests : IDisposable
 {
     private static readonly DateTimeOffset CaptureTime = new(2025, 4, 5, 19, 23, 0, TimeSpan.FromHours(3));
-    private readonly DirectoryInfo _fixture = Directory.CreateTempSubdirectory("quickclip-library-");
+    private readonly DirectoryInfo _fixture = Directory.CreateTempSubdirectory("muninn-library-");
     private string Db => Path.Combine(_fixture.FullName, "catalog.sqlite3");
     private string Media => Path.Combine(_fixture.FullName, "Media");
     private LibraryIndex NewIndex() => new(Db, readHeader: _ => new ClipHeader(30, CaptureTime));
@@ -220,7 +220,7 @@ public sealed class LibraryIndexTests : IDisposable
         Assert.Null(Assert.Single(await index.GetRootsAsync()).LastScanAt);
     }
 
-    [OptInFact("QUICKCLIP_TEST_DISCOVERY_SYMLINK")]
+    [OptInFact("MUNINN_TEST_DISCOVERY_SYMLINK")]
     public async Task Reconcile_NeverFollowsReparseDirectoriesOrFiles()
     {
         var index = NewIndex();
@@ -425,7 +425,7 @@ public sealed class LibraryIndexTests : IDisposable
         string link = Path.Combine(Media, "Game", "second-link.mp4");
         ProjectLibrary.LinkOrCopy(finished, link);
         var importedRoot = await index.RegisterRootAsync(Media);
-        var originalRoot = await index.RegisterRootAsync(Path.Combine(Media, "QuickClip", "Originals"), MediaCategory.QuickClipOriginal);
+        var originalRoot = await index.RegisterRootAsync(Path.Combine(Media, "QuickClip", "Originals"), MediaCategory.MuninnOriginal);
         var exportRoot = await index.RegisterRootAsync(Path.Combine(Media, "QuickClip", "Exports"), MediaCategory.Export);
         foreach (Guid root in new[] { importedRoot, originalRoot, exportRoot }) await index.ReconcileAsync(root);
 
@@ -436,7 +436,7 @@ public sealed class LibraryIndexTests : IDisposable
         Assert.Equal(0, inventory.UnidentifiedLogicalBytes);
         Assert.Equal(1, inventory.OriginalsWithoutExport);
         Assert.All(inventory.RootSpace, volume => Assert.True(volume.FreeBytes > 0));
-        var o = Assert.Single(await index.QueryClipsAsync(new() { Category = MediaCategory.QuickClipOriginal }));
+        var o = Assert.Single(await index.QueryClipsAsync(new() { Category = MediaCategory.MuninnOriginal }));
         var e = Assert.Single(await index.QueryClipsAsync(new() { Category = MediaCategory.Export }));
         await Assert.ThrowsAsync<ArgumentException>(() => index.SetClipAssociationAsync(o.Id, e.Id, null));
         var session = Guid.NewGuid();

@@ -54,7 +54,7 @@ internal static class MediaProcessing
     }
 }
 
-/// <summary>Tracks only QuickClip-created staging files. Recovery matches the same file identity, never file age.</summary>
+/// <summary>Tracks only Muninn-created staging files. Recovery matches the same file identity, never file age.</summary>
 internal sealed class MediaStaging(string path, string receipt, FileStamp initialStamp) : IDisposable
 {
     private static readonly Lazy<bool> Recovery = new(RecoverEntries);

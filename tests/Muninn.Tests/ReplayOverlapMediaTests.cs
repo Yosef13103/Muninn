@@ -1061,7 +1061,7 @@ public sealed partial class ReplayOverlapMediaTests(MediaFixture media)
         Assert.EndsWith(".mp4", packed, StringComparison.OrdinalIgnoreCase);
         await MatchDecodedAsync(master, packed, endUs);
 
-        // If the result becomes unavailable outside QuickClip, visibility
+        // If the result becomes unavailable outside Muninn, visibility
         // falls back to the original clips without moving either set of files.
         string parked = packed + ".parked";
         File.Move(packed, parked);

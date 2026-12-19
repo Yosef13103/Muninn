@@ -90,7 +90,7 @@ public sealed class OfflineReplayJourneyFinishTests(MediaFixture media)
         };
         ClipDetailsStore.Write(original, details);
         var index = new LibraryIndex(media.Out($"finish-{mode}-library.sqlite3"), Path.Combine(AppProfile.LocalDirectory, "clip-details"));
-        Guid root = await index.RegisterRootAsync(dir, MediaCategory.QuickClipOriginal);
+        Guid root = await index.RegisterRootAsync(dir, MediaCategory.MuninnOriginal);
         await index.ReconcileAsync(root);
         var rows = await index.ReadGalleryAsync(root, null);
         Assert.Equal(original, Assert.Single(rows).Path);

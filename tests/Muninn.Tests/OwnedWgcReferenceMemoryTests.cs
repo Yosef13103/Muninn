@@ -17,14 +17,14 @@ public sealed class OwnedWgcReferenceMemoryTests
     [DllImport("user32.dll", EntryPoint = "GetWindowThreadProcessId")]
     private static extern uint WindowThread(nint hwnd, out uint pid);
 
-    [OptInFact("QUICKCLIP_TEST_WGC_REFERENCE_MEMORY")]
+    [OptInFact("MUNINN_TEST_WGC_REFERENCE_MEMORY")]
     public async Task Wgc_reference_replay_and_memory_recovery()
     {
         Assert.True(AppSettings.SaveDisabled);
         Assert.False(AppProfile.UsesDefaultDataRoot);
-        Assert.Equal("0", Environment.GetEnvironmentVariable("QUICKCLIP_TEST_CAPTURE"));
-        Assert.Equal("0", Environment.GetEnvironmentVariable("QUICKCLIP_TEST_OBS_GAME_BRIDGE"));
-        Assert.Equal("0", Environment.GetEnvironmentVariable("QUICKCLIP_OBS_TRIAL"));
+        Assert.Equal("0", Environment.GetEnvironmentVariable("MUNINN_TEST_CAPTURE"));
+        Assert.Equal("0", Environment.GetEnvironmentVariable("MUNINN_TEST_OBS_GAME_BRIDGE"));
+        Assert.Equal("0", Environment.GetEnvironmentVariable("MUNINN_OBS_TRIAL"));
         string output = Path.GetFullPath(Environment.GetEnvironmentVariable("MUNINN_WGC_REFERENCE_OUTPUT") ?? "");
         Assert.StartsWith(Path.Combine(Root, "7. Evidence") + Path.DirectorySeparatorChar, output, StringComparison.OrdinalIgnoreCase);
         Assert.True(Directory.Exists(output));

@@ -492,7 +492,7 @@ public partial class SettingsView
             if (!Directory.Exists(folder) && !string.Equals(folder, AppProfile.ClipsDirectory, StringComparison.OrdinalIgnoreCase))
                 return "The recordings folder is unavailable. Choose another folder.";
             Directory.CreateDirectory(folder);
-            using var probe = new FileStream(Path.Combine(folder, $".quickclip-write-{Guid.NewGuid():N}.tmp"),
+            using var probe = new FileStream(Path.Combine(folder, $".muninn-write-{Guid.NewGuid():N}.tmp"),
                 FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
             probe.WriteByte(0);
             return null;

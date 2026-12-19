@@ -20,7 +20,7 @@
     <Product Condition="'$(MuninnProfile)' == 'Personal'">Muninn</Product>
     <Product Condition="'$(MuninnProfile)' == 'Upstream'">QuickClip</Product>
     <AssemblyTitle Condition="'$(MuninnProfile)' == 'Personal'">Muninn</AssemblyTitle>
-    <DefineConstants Condition="'$(MuninnProfile)' == 'Personal'">$(DefineConstants);QUICKCLIP_PERSONAL</DefineConstants>
+    <DefineConstants Condition="'$(MuninnProfile)' == 'Personal'">$(DefineConstants);MUNINN_PERSONAL</DefineConstants>
     <ApplicationManifest Condition="'$(MuninnProfile)' == 'Personal'">Personal.manifest</ApplicationManifest>
     <!-- Fluent theme (ThemeMode) is still flagged as experimental. -->
     <NoWarn>$(NoWarn);WPF0001</NoWarn>

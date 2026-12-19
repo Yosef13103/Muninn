@@ -67,7 +67,7 @@ public sealed class RecordingVideoOptionsTests
     [Fact]
     public void Exact_encoder_custom_size_and_bitrate_survive_profile_roundtrip()
     {
-        var directory = Directory.CreateTempSubdirectory("quickclip-recording-video-options-");
+        var directory = Directory.CreateTempSubdirectory("muninn-recording-video-options-");
         try
         {
             var store = new GameProfileStore(directory.FullName);

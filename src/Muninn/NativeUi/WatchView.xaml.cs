@@ -221,7 +221,7 @@ public partial class WatchView : UserControl
     private readonly Grid advancedRows=new();
     private readonly StackPanel advancedLeft=new(){Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center},advancedRight=new(){Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Right};
     /// <summary>
-    /// Original QuickClip transport: go to start, frame back, play, frame forward, go to end, time / duration,
+    /// Original Muninn transport: go to start, frame back, play, frame forward, go to end, time / duration,
     /// preview volume and fullscreen; then Set in, Set out, Loop and timeline zoom out / fit / in. The edit
     /// controls move to a second line when the column is too narrow (original Transport_SizeChanged).
     /// Native additions: playback speed and the inspector toggle.

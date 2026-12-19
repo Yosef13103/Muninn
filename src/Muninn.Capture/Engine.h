@@ -18,7 +18,7 @@ namespace qc { enum class CameraConfiguration : int; class ObsTransportLease; }
 
 extern "C"
 {
-    // Layouts are mirrored in QuickClip/Recording/CaptureEngine.cs.
+    // Layouts are mirrored in Muninn/Recording/CaptureEngine.cs.
     struct QcConfig
     {
         const wchar_t* monitorDevice;   // e.g. \\.\DISPLAY1
@@ -215,13 +215,13 @@ namespace qc
             int64_t bytes = 0;
         };
         // Per-save metadata only; existing native callers default to upstream.
-        enum class MetadataProfile : int32_t { QuickClip = 0, Muninn = 1 };
+        enum class MetadataProfile : int32_t { Legacy = 0, Muninn = 1 };
         bool Save(const std::wstring& path, int seconds, const std::wstring& title, std::string& error,
             QcReplaySpan* span = nullptr, QcReplayAnchor* anchors = nullptr, int count = 0, int64_t requestUs = -1,
             QcReplayVideo* savedVideo = nullptr, int64_t requestedFromUs = -1,
             bool* shortenedAtSessionStart = nullptr, int64_t requiredSource = 0, bool roundStartForward = false,
             const wchar_t* packetProof = nullptr, ProofOwnership* proofOwnership = nullptr,
-            MetadataProfile metadata = MetadataProfile::QuickClip);
+            MetadataProfile metadata = MetadataProfile::Legacy);
         void GetReplayPosition(QcReplayPosition& position, int64_t* sourceStartUs = nullptr, int64_t* retainedStartUs = nullptr, int64_t requestClockUs = -1);
         bool IsDiscordReplayEpochCurrent(int64_t session, int64_t source) const;
         bool IsDesktopPublicationEpochCurrent(int64_t session, int64_t source) const;
@@ -241,7 +241,7 @@ namespace qc
         static bool TestStoppedReplayOwnership();
         static bool TestDiscordReplayLayout(const std::wstring& inputPath, const std::wstring& outputPath,
             const wchar_t* secondOutput = nullptr, const wchar_t* firstProof = nullptr, const wchar_t* secondProof = nullptr,
-            MetadataProfile metadata = MetadataProfile::QuickClip);
+            MetadataProfile metadata = MetadataProfile::Legacy);
         /// Records `window` (a game's) instead of the monitor, at this size and bitrate; null goes back to the monitor.
         void SetCaptureWindow(HWND window, int width, int height, int videoKbps);
         bool UpdateCompanionWindows(const QcGameWindow* windows, int count, HWND main);

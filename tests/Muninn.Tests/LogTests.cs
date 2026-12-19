@@ -143,7 +143,7 @@ public sealed class LogTests(ITestOutputHelper output)
         Assert.Null(Log.Read(ref cursor));
     }
 
-    [OptInFact("QUICKCLIP_TEST_DIAGNOSTIC_BENCHMARK")]
+    [OptInFact("MUNINN_TEST_DIAGNOSTIC_BENCHMARK")]
     public void Synthetic_producer_and_lifecycle_cost()
     {
         const int iterations = 1_000_000;

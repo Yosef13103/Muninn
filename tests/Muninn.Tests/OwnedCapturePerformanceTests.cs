@@ -23,12 +23,12 @@ namespace Muninn.Tests
         [DllImport("user32.dll", EntryPoint = "GetWindowThreadProcessId")]
         private static extern uint WindowThread(nint hwnd, out uint pid);
 
-        [OptInFact("QUICKCLIP_TEST_OWNED_CAPTURE_PERF")]
+        [OptInFact("MUNINN_TEST_OWNED_CAPTURE_PERF")]
         public async Task Owned_wgc_hevc_nvenc_bounded_resource_and_pacing()
         {
             Assert.True(AppSettings.SaveDisabled);
-            Assert.Equal("0", Environment.GetEnvironmentVariable("QUICKCLIP_TEST_CAPTURE"));
-            Assert.Equal("0", Environment.GetEnvironmentVariable("QUICKCLIP_TEST_OBS_GAME_BRIDGE"));
+            Assert.Equal("0", Environment.GetEnvironmentVariable("MUNINN_TEST_CAPTURE"));
+            Assert.Equal("0", Environment.GetEnvironmentVariable("MUNINN_TEST_OBS_GAME_BRIDGE"));
             string output = ContainedOutput();
             // The test itself owns admission/runtime, not an inferred lock from another process.
             using var admit = File.Open(Path.Combine(Root, @"4. Shared\Locks\native-preview-admission.lock"),

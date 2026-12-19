@@ -12,7 +12,7 @@ using Muninn.Views;
 namespace Muninn.Shell;
 
 /// <summary>
-/// The part of QuickClip that lives while no window is open: a hidden window that owns the tray icon and
+/// The part of Muninn that lives while no window is open: a hidden window that owns the tray icon and
 /// the global "save clip" hotkey, and drives the recorder.
 /// </summary>
 internal sealed class AppHost : IDisposable
@@ -76,7 +76,7 @@ internal sealed class AppHost : IDisposable
         _readOnlyPreview = readOnlyPreview;
         if (AppProfile.IsPersonal && !readOnlyPreview)
             _recordingIndicator.OpenDesktopDisplayMenu = CreateDesktopDisplayMenu;
-        _window = new HwndSource(new HwndSourceParameters("QuickClip host")
+        _window = new HwndSource(new HwndSourceParameters("Muninn host")
         {
             Width = 0,
             Height = 0,

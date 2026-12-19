@@ -361,7 +361,7 @@ internal sealed class AppSettings
     public string? UpdateChannel { get; set; }
     public string? SeenVersion { get; set; }                      // the version whose "what's new" was last shown
 
-    /// <summary>Read from an existing settings file (QuickClip has run here before).</summary>
+    /// <summary>Read from an existing settings file (Muninn has run here before).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool LoadedFromFile { get; private set; }                   // "stable" or "nightly"; unset = the kind of build this is
     internal bool LoadFailed { get; private set; }
     private string? _settingsFilePath;
@@ -551,7 +551,7 @@ internal sealed class AppSettings
             writer.WriteStringValue(value is { } selected ? Enum.GetName(selected) ?? "Unknown" : "Unknown");
     }
 
-    /// <summary>Debug runs that point QuickClip at test folders must not overwrite the real settings.</summary>
+    /// <summary>Debug runs that point Muninn at test folders must not overwrite the real settings.</summary>
     internal static bool SaveDisabled { get; set; }
 
     public void Save() => TrySave();

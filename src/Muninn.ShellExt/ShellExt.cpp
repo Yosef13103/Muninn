@@ -1,6 +1,6 @@
-// Windows 11 File Explorer context menu entry ("Edit with QuickClip").
+// Windows 11 File Explorer context menu entry ("Edit with Muninn").
 // Explorer loads this through the sparse app package in packaging/AppxManifest.xml; the DLL lives next to
-// QuickClip.exe and launches it with each selected file.
+// Muninn.exe and launches it with each selected file.
 
 #include <windows.h>
 #include <shellapi.h>
@@ -14,24 +14,24 @@ using namespace Microsoft::WRL;
 
 static HMODULE g_module;
 
-static std::wstring QuickClipExe()
+static std::wstring MuninnExe()
 {
     wchar_t path[MAX_PATH]{};
     GetModuleFileNameW(g_module, path, MAX_PATH);
     PathRemoveFileSpecW(path);
-    PathAppendW(path, L"QuickClip.exe");
+    PathAppendW(path, L"Muninn.exe");
     return path;
 }
 
-class __declspec(uuid("EE08DD55-5F4C-4512-9EF5-EF815DA68098")) EditWithQuickClip final
+class __declspec(uuid("EE08DD55-5F4C-4512-9EF5-EF815DA68098")) EditWithMuninn final
     : public RuntimeClass<RuntimeClassFlags<ClassicCom>, IExplorerCommand>
 {
 public:
-    IFACEMETHODIMP GetTitle(IShellItemArray*, PWSTR* name) override { return SHStrDupW(L"Edit with QuickClip", name); }
+    IFACEMETHODIMP GetTitle(IShellItemArray*, PWSTR* name) override { return SHStrDupW(L"Edit with Muninn", name); }
 
     IFACEMETHODIMP GetIcon(IShellItemArray*, PWSTR* icon) override
     {
-        return SHStrDupW((QuickClipExe() + L",0").c_str(), icon);
+        return SHStrDupW((MuninnExe() + L",0").c_str(), icon);
     }
 
     IFACEMETHODIMP GetToolTip(IShellItemArray*, PWSTR* tip) override
@@ -42,7 +42,7 @@ public:
 
     IFACEMETHODIMP GetCanonicalName(GUID* guid) override
     {
-        *guid = __uuidof(EditWithQuickClip);
+        *guid = __uuidof(EditWithMuninn);
         return S_OK;
     }
 
@@ -69,7 +69,7 @@ public:
         if (!items) return S_OK;
         DWORD count = 0;
         items->GetCount(&count);
-        const std::wstring exe = QuickClipExe();
+        const std::wstring exe = MuninnExe();
         for (DWORD i = 0; i < count && i < 16; i++) // one window per file; cap accidental huge selections
         {
             ComPtr<IShellItem> item;
@@ -84,7 +84,7 @@ public:
     }
 };
 
-CoCreatableClass(EditWithQuickClip)
+CoCreatableClass(EditWithMuninn)
 
 STDAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void** instance)
 {

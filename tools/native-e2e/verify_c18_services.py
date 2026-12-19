@@ -38,7 +38,7 @@ def restart(case,restore,boundary):
     actual=pin.contained(receipts[0] if removed else member,folder)
     require(actual.stat().st_size==e["Member"]["Stamp"]["Bytes"] and pin.sha(actual)==e["Member"]["Hash"]==r["memberHash"],"Recovered member bytes differ")
     require(r["soundtrackHash"]==e["Music"]["Hash"],"Soundtrack evidence differs")
-    residues=list(folder.glob(".quickclip-project-*.tmp"))
+    residues=list(folder.glob(".muninn-project-*.tmp"))
     require(len(residues)==r["stagingResidue"]==int(boundary==2),"Unexpected staging residue")
     return dict(case=case.name,order=expected,interruptedPid=e["Pid"],reopenedPid=r["reopenedPid"],memberHash=r["memberHash"],stagingResidue=len(residues))
 
@@ -190,7 +190,7 @@ def overlap(case,ff,fp):
     ref=framemd5(ff,master);actual=framemd5(ff,retained)
     require(len(ref)==270 and actual==ref[start:end+1],"Decoded union frames differ from continuous source")
     streams=[s for s in stream_info(fp,retained)["streams"] if s["codec_type"]=="audio"]
-    require([s.get("tags",{}).get("handler_name") for s in streams]==["QuickClip Full Mix","Game","Chat","Mic"],"Union audio stream layout differs")
+    require([s.get("tags",{}).get("handler_name") for s in streams]==["Muninn Full Mix","Game","Chat","Mic"],"Union audio stream layout differs")
     samples=[]
     for i in range(4):
         a=pcm(ff,retained,i);b=pcm(ff,master,i)

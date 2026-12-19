@@ -1,4 +1,4 @@
-// Shared helpers for the QuickClip capture engine.
+// Shared helpers for the Muninn capture engine.
 #pragma once
 
 #define WIN32_LEAN_AND_MEAN

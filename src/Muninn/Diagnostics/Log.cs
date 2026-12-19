@@ -18,9 +18,9 @@ internal static class Log
 
     internal static void StartDevelopmentDiagnostics(System.Windows.Threading.Dispatcher dispatcher)
     {
-        if (!AppProfile.IsPersonal || Environment.GetEnvironmentVariable("QUICKCLIP_DEV_DIAGNOSTICS") != "1") return;
+        if (!AppProfile.IsPersonal || Environment.GetEnvironmentVariable("MUNINN_DEV_DIAGNOSTICS") != "1") return;
         SetEnabled(true);
-        bool replayMemory = Environment.GetEnvironmentVariable("QUICKCLIP_REPLAY_MEMORY_DIAGNOSTICS") == "1";
+        bool replayMemory = Environment.GetEnvironmentVariable("MUNINN_REPLAY_MEMORY_DIAGNOSTICS") == "1";
         _development = new(Buffer, Path.Combine(AppProfile.LocalDirectory, "diagnostics"), replayMemory);
         _dispatcherProbe = new DispatcherProbe(dispatcher);
         Event(DiagnosticCategory.General, "Development diagnostics enabled");
@@ -65,7 +65,7 @@ internal static class Log
 
     public static bool Enabled => Buffer.Enabled;
     internal static bool IndependentlyEnabled { get { lock (EnableGate) return _independentlyEnabled; } }
-    internal static string EssentialFilePath => Path.Combine(AppProfile.LocalDirectory, "quickclip-errors.log");
+    internal static string EssentialFilePath => Path.Combine(AppProfile.LocalDirectory, "muninn-errors.log");
     public static DiagnosticSnapshot? Read(ref DiagnosticCursor cursor) => Buffer.Read(ref cursor);
     internal static DiagnosticSnapshot? ReadIncremental(ref DiagnosticCursor cursor) => Buffer.Read(ref cursor, incremental: true);
 
@@ -139,7 +139,7 @@ internal static class Log
 
     // The remaining callers belong to other lanes. Compile out the calls and all argument evaluation
     // until those owners migrate to categorized events with safe payloads.
-    [Conditional("QUICKCLIP_REMOVED_LEGACY_LOG")]
+    [Conditional("MUNINN_REMOVED_LEGACY_LOG")]
     public static void Write(string _) { }
 
     // Initialized only on an essential failure. The bounded file is independent of verbose logging.

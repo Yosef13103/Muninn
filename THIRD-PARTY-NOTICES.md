@@ -1,6 +1,6 @@
 # Third-party notices
 
-Muninn is licensed under GPL-3.0 (see LICENSE). It incorporates work from [swiiftex/QuickClip](https://github.com/swiiftex/QuickClip) and the independently maintained QuickClip Personal development history. Original copyright, license and attribution notices remain applicable. Components below retain their own licenses. See [store logo notices](licenses/store-logo-notices.md). FFmpeg, libmpv, Inno Setup, and other dependencies have separate terms; binary redistribution and corresponding-source obligations require the release audit. Source-only development publication does not approve redistribution of the dependency binaries or voice models.
+Muninn is licensed under GPL-3.0 (see LICENSE). Original copyright, license and attribution notices remain applicable. Components below retain their own licenses. See [store logo notices](licenses/store-logo-notices.md). FFmpeg, libmpv, Inno Setup, and other dependencies have separate terms; binary redistribution and corresponding-source obligations require the release audit. Source-only development publication does not approve redistribution of the dependency binaries or voice models.
 
 ## Offline voice clipping (`src/Muninn/Recording/Voice/`)
 
@@ -15,7 +15,7 @@ Muninn is licensed under GPL-3.0 (see LICENSE). It incorporates work from [swiif
   Apache License 2.0 (the embedding is a re-implementation of Google's speech_embedding model, Apache-2.0).
   **Unresolved:** openWakeWord's README states that its code is Apache-2.0 but that "all of the included
   pre-trained models" are CC BY-NC-SA 4.0, and upstream has not said whether these two feature models
-  are covered. CC BY-NC-SA 4.0 is non-commercial and not GPL-compatible. QuickClip therefore does not
+  are covered. CC BY-NC-SA 4.0 is non-commercial and not GPL-compatible. Muninn therefore does not
   redistribute them.
 - **Silero VAD** `silero_vad.onnx` (byte-identical to snakers4/silero-vad v4.0 `files/silero_vad.onnx`,
   as also packaged by openWakeWord v0.5.1), MIT License, Copyright (c) 2020-present Silero Team.

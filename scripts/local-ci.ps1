@@ -277,7 +277,7 @@ switch ($Preset) {
     }
     'full' {
         Add-Stage 'dotnet-full-tests' $true { Dotnet-Stage 'dotnet-full-tests' '' 1800 }
-        $skips.Add(@{ label = 'opt-in Windows side-effect, live-capture and physical archive facts'; category = 'opt-in/hardware'; reason = 'Workspace.ps1 forces QUICKCLIP_CI=1. Registry, capture and other side effects need separate authorization. -Preset qualification -ContainedPhysical covers the contained archive fixture only.' })
+        $skips.Add(@{ label = 'opt-in Windows side-effect, live-capture and physical archive facts'; category = 'opt-in/hardware'; reason = 'Workspace.ps1 forces MUNINN_CI=1. Registry, capture and other side effects need separate authorization. -Preset qualification -ContainedPhysical covers the contained archive fixture only.' })
     }
     'package' {
         Add-Stage 'dotnet-package-tests' $true { Dotnet-Stage 'dotnet-package-tests' $packageFilter 1200 } $packageFilter
@@ -321,8 +321,8 @@ switch ($Preset) {
                 $dll = Join-Path $work 'tests\Muninn.Tests\bin\Release\net10.0-windows\Muninn.Tests.dll'
                 $run = Invoke-Logged 'contained-physical-archive' $sdk @('test', $dll, '--no-build', '--filter', 'FullyQualifiedName~Physical_saves_reach_the_gallery_only_after_exact_placement', '--logger', 'console;verbosity=normal') 1500 @{
                     DOTNET_ROOT = Split-Path -Parent $sdk; DOTNET_CLI_HOME = "$fx\cli"; TEMP = "$fx\tmp"; TMP = "$fx\tmp"; NUGET_PACKAGES = Join-Path $root '4. Shared\NuGet'
-                    DOTNET_CLI_TELEMETRY_OPTOUT = '1'; MSBUILDDISABLENODEREUSE = '1'; DOTNET_CLI_USE_MSBUILD_SERVER = '0'; QUICKCLIP_PERSONAL_DATA_DIR = "$fx\profile"; MUNINN_DATA_DIR = ''
-                    QUICKCLIP_CI = '0'; QUICKCLIP_TEST_CAPTURE = '0'; QUICKCLIP_TEST_RECYCLE_BIN = '0'; QUICKCLIP_TEST_DISCOVERY_SYMLINK = '0'; MUNINN_PHYSICAL_ARCHIVE_CONTAINED = '1'
+                    DOTNET_CLI_TELEMETRY_OPTOUT = '1'; MSBUILDDISABLENODEREUSE = '1'; DOTNET_CLI_USE_MSBUILD_SERVER = '0'; MUNINN_DATA_DIR = "$fx\profile\Muninn"
+                    MUNINN_CI = '0'; MUNINN_TEST_CAPTURE = '0'; MUNINN_TEST_RECYCLE_BIN = '0'; MUNINN_TEST_DISCOVERY_SYMLINK = '0'; MUNINN_PHYSICAL_ARCHIVE_CONTAINED = '1'
                     MUNINN_PHYSICAL_ARCHIVE_ROOT = "$fx\muninn-scratch-ci"; MUNINN_PHYSICAL_ARCHIVE_STATE = "$fx\kill-state"; MUNINN_REPAIR_METRICS = Join-Path $runDir 'metrics'; MUNINN_TEST_PHYSICAL_ARCHIVE = '1' }
                 $c = Parse-DotnetCounts (Read-LogText $run.log)
                 if ($run.exitCode -eq 0 -and $c.total -gt 0) { New-Result 'PASS' "contained: $($c.passed) passed, $($c.skipped) skipped" $run $c } else { New-Result 'FAIL' "exit $($run.exitCode), total $($c.total)" $run $c (Parse-FailedNames (Read-LogText $run.log)) }

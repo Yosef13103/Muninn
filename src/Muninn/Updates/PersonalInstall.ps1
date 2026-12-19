@@ -103,7 +103,7 @@ function Copy-OwnedFiles([string]$From, [string]$To, [string[]]$Files, [bool]$Ov
             try { $copied.Flush($true) } finally { $copied.Dispose() }
             continue
         }
-        $staged = Join-Path ([IO.Path]::GetDirectoryName($target)) ('.quickclip-restore-' + [Guid]::NewGuid().ToString('N'))
+        $staged = Join-Path ([IO.Path]::GetDirectoryName($target)) ('.muninn-restore-' + [Guid]::NewGuid().ToString('N'))
         [IO.File]::Copy($source, $staged, $false)
         try {
             if ([IO.File]::Exists($target)) { [IO.File]::Replace($staged, $target, [NullString]::Value) }

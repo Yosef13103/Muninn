@@ -3,7 +3,7 @@ using Muninn.Discovery;
 namespace Muninn.Library;
 
 /// <summary>
-/// Folders hidden from the Gallery. As in QuickClip, each entry is relative and applies
+/// Folders hidden from the Gallery. As in Muninn, each entry is relative and applies
 /// beneath every Gallery source; files are never moved or deleted.
 /// </summary>
 internal static class ExcludedFolders

@@ -1,4 +1,4 @@
-// Compiled into QuickClip (tests) and, as a linked file, into Muninn.ObsHost. Pure decision logic:
+// Compiled into Muninn (tests) and, as a linked file, into Muninn.ObsHost. Pure decision logic:
 // no OBS, window, process or GPU access. The host supplies observations.
 namespace Muninn.Recording.Obs;
 

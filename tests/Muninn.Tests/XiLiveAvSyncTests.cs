@@ -22,7 +22,7 @@ namespace Muninn.Tests;
 public sealed class XiLiveAvSyncTests
 {
     private const string Root = @"F:\Projects\Codes\Muninn";
-    private const string Evidence = Root + @"\7. Evidence\xii-quickclip-parity-audit-20261206";
+    private const string Evidence = Root + @"\7. Evidence\xii-muninn-parity-audit-20261206";
     // RunSeconds is only the fixtures' upper bound; the test stops them through a stop file.
     private const int Width = 1920, Height = 1080, Fps = 60, FixtureFps = 120, PeriodMs = 1000, RunSeconds = 180, SaveSeconds = 20;
 

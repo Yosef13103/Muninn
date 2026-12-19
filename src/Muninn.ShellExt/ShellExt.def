@@ -1,4 +1,4 @@
-LIBRARY QuickClipShell
+LIBRARY MuninnShell
 EXPORTS
     DllGetClassObject PRIVATE
     DllCanUnloadNow PRIVATE

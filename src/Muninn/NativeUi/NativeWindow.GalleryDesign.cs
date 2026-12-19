@@ -95,7 +95,7 @@ public partial class NativeWindow
         long now=Stopwatch.GetTimestamp();
         double dt=(now-galleryScrollTick)/(double)Stopwatch.Frequency;galleryScrollTick=now;
         galleryScrollTarget=Math.Clamp(galleryScrollTarget,0,scroll.ScrollableHeight);
-        // Reuse the production QuickClip response curve.
+        // Reuse the production Muninn response curve.
         double next=Muninn.Views.GalleryView.SmoothGalleryOffset(scroll.VerticalOffset,galleryScrollTarget,dt);
         scroll.ScrollToVerticalOffset(next);
         if(Math.Abs(galleryScrollTarget-next)<.55){scroll.ScrollToVerticalOffset(galleryScrollTarget);StopGalleryScroll(true);}

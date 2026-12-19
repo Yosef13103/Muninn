@@ -111,9 +111,9 @@ The repository owner, [Yosef13103](https://github.com/Yosef13103), maintains the
 
 Read the [privacy policy](PRIVACY.md) for details on local data, sharing and update checks.
 
-### Moving from QuickClip
+### Moving from the previous recorder
 
-Already using the previous recorder? Its [final 1.3.3 update](https://github.com/Yosef13103/QuickClip/releases/tag/personal-v1.3.3) automatically installs and opens Muninn, transfers settings and the library, and removes the old application once Muninn starts successfully. Existing videos and shared exports stay in place. A recovery copy of the original profile is preserved.
+The previous recorder's final update (1.3.3) automatically installs and opens Muninn, transfers settings and the library, and removes the old application once Muninn starts successfully. Existing videos and shared exports stay in place. A recovery copy of the original profile is preserved.
 
 ## Save your first replay
 

@@ -87,7 +87,7 @@ internal static class Updater
     {
         if (!IsEnabled) return null;
         if (AppProfile.IsPersonal) return Engine.Value.DueTrigger(DateTime.UtcNow);
-        // The legacy QuickClip profile keeps its original once-a-day rhythm.
+        // The legacy upstream profile keeps its original once-a-day rhythm.
         if (DateTime.UtcNow < legacyNextUtc) return null;
         legacyNextUtc = DateTime.UtcNow.AddHours(24);
         return UpdateTrigger.Scheduled;
@@ -108,7 +108,7 @@ internal static class Updater
     private static HttpClient CreateClient()
     {
         var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd($"QuickClip/{AppVersion.Current}");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd($"{AppProfile.Name}/{AppVersion.Current}");
         return http;
     }
 
@@ -308,9 +308,9 @@ internal static class Updater
     }
 
     /// <summary>
-    /// Downloads the update and returns the action that applies it. Run that action as QuickClip exits: it starts
+    /// Downloads the update and returns the action that applies it. Run that action as the upstream recorder exits: it starts
     /// the new installer silently (installed copies) or a file swap that waits for this process to end (portable
-    /// copies); either way QuickClip restarts afterwards.
+    /// copies); either way the upstream recorder restarts afterwards.
     /// </summary>
     public static async Task<Action> PrepareInstallAsync(ReleaseInfo release, bool restartInTray, IProgress<double> progress, CancellationToken ct)
     {
@@ -389,7 +389,7 @@ internal static class Updater
         }
     }
 
-    /// <summary>Waits for QuickClip to exit, copies the new files over it, then starts it again.</summary>
+    /// <summary>Waits for Muninn to exit, copies the new files over it, then starts it again.</summary>
     internal const string ApplyScript = """
         param([int]$ProcessId, [string]$Source, [string]$Target, [string]$Restart = '')
         $log = Join-Path $env:LOCALAPPDATA 'QuickClip\quickclip.log'

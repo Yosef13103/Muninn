@@ -12,7 +12,7 @@ internal static class AudioRouting
 {
     /// <summary>
     /// Voice chat and music on tracks of their own. Off until taking them out of Desktop is ready: Desktop then records
-    /// everything but QuickClip's own previews, and there are no Chat or Music tracks.
+    /// everything but Muninn's own previews, and there are no Chat or Music tracks.
     /// </summary>
     public static readonly bool SeparateTracks = false;
 
@@ -42,7 +42,7 @@ internal static class AudioRouting
     /// <param name="music">Root processes of the music apps recorded on the Music track.</param>
     /// <param name="sessionProcesses">Processes with audio; only asked for when it's needed.</param>
     /// <param name="exePath">Where a process's program is, to tell an app's helper processes from apps it started.</param>
-    /// <param name="self">QuickClip, whose previews shouldn't be recorded.</param>
+    /// <param name="self">Muninn, whose previews shouldn't be recorded.</param>
     public static Plan Make(IReadOnlyList<ProcessScan.Entry> processes, IReadOnlyList<uint> chat, IReadOnlyList<uint> music,
         Func<IReadOnlySet<uint>> sessionProcesses, Func<uint, string?> exePath, uint self)
     {
@@ -131,7 +131,7 @@ internal static class AudioRouting
         if (!separated.Skip(1).Any(firstTree.Contains))
             return new(first, [.. started[first].Order()], chatTrack, musicTrack) { Subtract = Track([.. separated.Skip(1)]) };
 
-        // App by app: every process with audio but the chat and music apps' own and QuickClip's.
+        // App by app: every process with audio but the chat and music apps' own and Muninn's.
         var candidates = Sessions()
             .Where(pid => !own.Contains(pid) && pid != self && !Ancestors(pid).Contains(self))
             .ToHashSet();

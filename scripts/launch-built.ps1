@@ -10,9 +10,9 @@ if ($hostUserPath.Length -ge 8192 -or $hostUserPath -match '(?i)(?:QuickClip|Mun
 $ErrorActionPreference = 'Stop'
 $work = Split-Path -Parent $PSScriptRoot
 $workspace = Split-Path -Parent $work
-$exe = Join-Path $work 'bin\quickclip-personal\dev\Muninn.exe'
+$exe = Join-Path $work 'bin\muninn-personal\dev\Muninn.exe'
 $dataDirectory = Join-Path $workspace '5. Data\Development'
-$vars = @('QUICKCLIP_PERSONAL_DATA_DIR', 'MUNINN_DATA_DIR', 'QUICKCLIP_CI', 'QUICKCLIP_TEST_CAPTURE', 'DOTNET_ROOT')
+$vars = @('MUNINN_DATA_DIR', 'MUNINN_CI', 'MUNINN_TEST_CAPTURE', 'DOTNET_ROOT')
 $previous = @{}
 foreach ($name in $vars) { $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 try {
@@ -20,11 +20,11 @@ try {
     {
         throw 'No compiled Development app found. Build an isolated Muninn development copy first.'
     }
-    $env:QUICKCLIP_PERSONAL_DATA_DIR = $dataDirectory
-    # An inherited MUNINN_DATA_DIR outranks the variable above and would escape the Development profile.
-    $env:MUNINN_DATA_DIR = $null
-    $env:QUICKCLIP_CI = '0'
-    $env:QUICKCLIP_TEST_CAPTURE = '0'
+    $profileRoot = $dataDirectory
+    # An inherited MUNINN_DATA_DIR would outrank a legacy profile override and would escape the Development profile.
+    $env:MUNINN_DATA_DIR = Join-Path $profileRoot 'Muninn'
+    $env:MUNINN_CI = '0'
+    $env:MUNINN_TEST_CAPTURE = '0'
     $env:DOTNET_ROOT = Join-Path $workspace '4. Shared\SDK'
     Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -ErrorAction Stop | Out-Null
 }

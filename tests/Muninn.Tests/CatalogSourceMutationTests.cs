@@ -45,7 +45,7 @@ public sealed class CatalogSourceMutationTests
     [Fact]
     public async Task Adding_a_root_does_not_rescan_the_already_verified_root()
     {
-        var fixture = Directory.CreateTempSubdirectory("quickclip-source-mutation-");
+        var fixture = Directory.CreateTempSubdirectory("muninn-source-mutation-");
         try
         {
             string first = fixture.CreateSubdirectory("First").FullName;
@@ -219,7 +219,7 @@ public sealed class CatalogSourceMutationTests
 
     private sealed class Scratch : IDisposable
     {
-        private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("quickclip-source-");
+        private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("muninn-source-");
 
         public string Install(string name, bool createExecutable = true)
         {

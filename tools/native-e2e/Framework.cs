@@ -451,7 +451,7 @@ internal static class Suite
         double old=page.Position("PlaybackSeek");
         if(Core10.Version>=25){
             // The recovered Watch transport intentionally shows clip navigation;
-            // frame-step is now on the original QuickClip Advanced transport.
+            // frame-step is now on the original Muninn Advanced transport.
             page.Click("ModeAdvanced");page.Get("NativeTimeline",false);
             page.Click("PlaybackstepForward");
             Check.Wait(()=>page.Position("NativeTimeline")>old,"Next frame position");

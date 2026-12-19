@@ -125,7 +125,7 @@ public sealed class GamesSettingsViewTests
         // Realize it in a real WPF window instead of measuring a detached control.
         var window = new Window
         {
-            Title = "QuickClip Sources Small Window Test",
+            Title = "Muninn Sources Small Window Test",
             Content = page, Width = width, Height = height, ShowInTaskbar = false,
         };
         window.Show();
@@ -169,7 +169,7 @@ public sealed class GamesSettingsViewTests
         page.RenderRows(Fixture(120));
         var window = new Window
         {
-            Title = "QuickClip Search Focus Test",
+            Title = "Muninn Search Focus Test",
             Content = page, Width = 900, Height = 680, ShowInTaskbar = false,
         };
         window.Show();
@@ -286,7 +286,7 @@ public sealed class GamesSettingsViewTests
             sources.Search.Clear();
             window.UpdateLayout();
             Assert.Equal(Visibility.Visible, sources.SearchDock.Visibility);
-            var output = Environment.GetEnvironmentVariable("QUICKCLIP_UI_RENDER_OUTPUT");
+            var output = Environment.GetEnvironmentVariable("MUNINN_UI_RENDER_OUTPUT");
             if (!string.IsNullOrEmpty(output))
             {
                 Directory.CreateDirectory(output);
@@ -331,7 +331,7 @@ public sealed class GamesSettingsViewTests
         var page = new GamesSettingsView();
         var window = new Window
         {
-            Title = "QuickClip Sticky Search Test",
+            Title = "Muninn Sticky Search Test",
             Content = page, Width = 900, Height = 680, ShowInTaskbar = false,
         };
         window.Show();
@@ -526,7 +526,7 @@ public sealed class GamesSettingsViewTests
     [Fact]
     public async Task Loose_collection_executable_needs_association_and_dismissal_follows_issue_type()
     {
-        var scratch = Directory.CreateTempSubdirectory("quickclip-collection-");
+        var scratch = Directory.CreateTempSubdirectory("muninn-collection-");
         try
         {
             string path = Path.Combine(scratch.FullName, "Fixture.exe");

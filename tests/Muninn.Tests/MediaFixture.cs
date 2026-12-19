@@ -10,7 +10,7 @@ public sealed class MediaFixture : IAsyncLifetime
     public const int DesktopHz = 2000;
     public const int ThirdHz = 5000;
 
-    public string Dir { get; } = Path.Combine(Path.GetTempPath(), "quickclip-tests-" + Guid.NewGuid().ToString("N")[..8]);
+    public string Dir { get; } = Path.Combine(Path.GetTempPath(), "muninn-tests-" + Guid.NewGuid().ToString("N")[..8]);
     public string TwoTracks => Path.Combine(Dir, "two-tracks.mp4");
     public string ThreeTracks => Path.Combine(Dir, "three-tracks.mkv");
 

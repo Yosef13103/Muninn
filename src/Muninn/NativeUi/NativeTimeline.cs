@@ -30,7 +30,7 @@ internal static class NativeRangeMath
 }
 
 /// <summary>
-/// Range and stem colours. The first range keeps the original QuickClip selection colour (warning amber);
+/// Range and stem colours. The first range keeps the original Muninn selection colour (warning amber);
 /// further retained ranges are independently coloured. Stems use the original AudioTrack palette by ordinal.
 /// </summary>
 internal static class EditorPalette
@@ -140,7 +140,7 @@ internal sealed class TimelineModel
 }
 
 /// <summary>
-/// Time ruler (original QuickClip TimelineBar): ticks and labels, retained ranges drawn as coloured fills with
+/// Time ruler (original Muninn TimelineBar): ticks and labels, retained ranges drawn as coloured fills with
 /// edge handles, outside shade, bookmarks and the playhead. Gestures: drag empty or inside a range = scrub
 /// (intermediate seeks, final on release or capture loss); drag an edge = trim; Shift+drag selected part = move;
 /// Ctrl+drag = pan; Ctrl+wheel = zoom; Shift+wheel = pan; Esc cancels. The playhead is a separate DrawingVisual.
@@ -371,7 +371,7 @@ internal sealed class NativeTimeline : FrameworkElement
     }
     private static void DrawHandle(DrawingContext dc,double x,double top,double bottom,bool isIn,Brush ink,bool selected)
     {
-        // Original QuickClip selected [ ]: 3-DIP spine, 9-DIP inward tabs.
+        // Original Muninn selected [ ]: 3-DIP spine, 9-DIP inward tabs.
         // Inactive parts retain a deliberate paired outline, not solid handles.
         DrawBracket(dc,x,top,bottom,isIn,ink,selected?3:1,selected?9:5);
     }

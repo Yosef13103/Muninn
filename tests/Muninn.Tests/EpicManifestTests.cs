@@ -6,7 +6,7 @@ namespace Muninn.Tests;
 
 public sealed class EpicManifestTests : IDisposable
 {
-    private readonly DirectoryInfo _fixture = Directory.CreateTempSubdirectory("quickclip-epic-");
+    private readonly DirectoryInfo _fixture = Directory.CreateTempSubdirectory("muninn-epic-");
 
     [Theory]
     [InlineData(@"..\Escape.exe")]

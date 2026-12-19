@@ -88,7 +88,7 @@
         </Style.Triggers>
     </Style>
 
-    <!-- Original QuickClip TimelineDivider: 1 DIP rule with a 44x4 grip; accent on hover/focus, 6 DIP while dragging. -->
+    <!-- Original Muninn TimelineDivider: 1 DIP rule with a 44x4 grip; accent on hover/focus, 6 DIP while dragging. -->
     <Style x:Key="EdSplitRows" TargetType="{x:Type Thumb}">
         <Setter Property="OverridesDefaultStyle" Value="True"/>
         <Setter Property="Height" Value="12"/>

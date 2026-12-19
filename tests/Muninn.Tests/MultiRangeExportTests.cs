@@ -157,6 +157,7 @@ public sealed class MultiRangeExportTests(MediaFixture media)
         Assert.Contains("[macat0]", args);
         Assert.Contains("[macat1]", args);
         Assert.Contains("-metadata", args);
+        Assert.Contains("MUNINN_DISCORD_LAYOUT=", args);
         Assert.Contains("QUICKCLIP_DISCORD_LAYOUT=", args);
     }
 

@@ -85,7 +85,7 @@ public sealed class ShareRetryTests(MediaFixture media)
     [Theory]
     [InlineData("none")]
     [InlineData("external copy")]
-    [InlineData("newer QuickClip request")]
+    [InlineData("newer Muninn request")]
     [InlineData("quit")]
     public async Task Initial_share_respects_clipboard_sequence_and_request_ownership(string interveningAction)
     {
@@ -98,7 +98,7 @@ public sealed class ShareRetryTests(MediaFixture media)
             case "external copy":
                 clipboard.Set(expected = "other app's content");
                 break;
-            case "newer QuickClip request":
+            case "newer Muninn request":
                 clipboard.Requests.Begin();
                 break;
             case "quit":

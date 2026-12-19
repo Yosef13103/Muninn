@@ -1,4 +1,4 @@
-// C API used by the QuickClip app (see QuickClip/Recording/CaptureEngine.cs).
+// C API used by the Muninn app (see Muninn/Recording/CaptureEngine.cs).
 #include "Engine.h"
 #include "ObsTransportLease.h"
 #include "CameraCapture.h"
@@ -1082,7 +1082,7 @@ extern "C"
     }
 
     // Metadata is a versioned, call-local value, never a mutable engine setting.
-    // ABI v1: 0 = upstream QuickClip, 1 = Muninn. Unknown values fail closed.
+    // ABI v1: 0 = the upstream recorder, 1 = Muninn. Unknown values fail closed.
     static bool ValidMetadataProfile(int32_t profile) { return profile == 0 || profile == 1; }
 
     __declspec(dllexport) int qc_save_metadata_v1(const wchar_t* path, int seconds, const wchar_t* title,

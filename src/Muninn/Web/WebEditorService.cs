@@ -195,7 +195,7 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
         return new(submission.Id.ToString("N"), Path.GetFileName(destination), "queued", null, null);
     }
 
-    // Original QuickClip offered a saved-source share independently of the draft.
+    // Original Muninn offered a saved-source share independently of the draft.
     internal async Task<WebExportJob> SubmitSavedShareAsync(string id,SharingProfile profile,CancellationToken token)
     {
         var queued = await QueueSavedShareAsync(id, profile, token);

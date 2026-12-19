@@ -4,11 +4,11 @@ using Muninn.Recording;
 
 namespace Muninn.Shell;
 
-/// <summary>Adds/removes the "Edit with QuickClip" entry in Explorer's right-click menu (per user, no admin needed).</summary>
+/// <summary>Adds/removes the "Edit with Muninn" entry in Explorer's right-click menu (per user, no admin needed).</summary>
 internal static class ShellIntegration
 {
-    private const string VerbName = "QuickClip";
-    private const string MenuText = "Edit with QuickClip";
+    private const string VerbName = "Muninn";
+    private const string MenuText = "Edit with Muninn";
 
     public static readonly string[] Extensions =
     [
@@ -32,9 +32,9 @@ internal static class ShellIntegration
 
     /// <summary>
     /// Family name of the sparse package (packaging/AppxManifest.xml) that puts the entry on Windows 11's main
-    /// menu. The suffix is derived from the publisher "CN=QuickClip Local".
+    /// menu. The suffix is derived from the publisher "CN=Muninn Local".
     /// </summary>
-    public const string MenuPackageFamily = "Muninn.ContextMenu_qvamj0bx9jvkt";
+    public const string MenuPackageFamily = "Muninn.ContextMenu_v1m2fv6n37dhr";
 
     /// <summary>True when scripts\add-win11-menu.ps1 registered the Windows 11 menu package for this user.</summary>
     public static bool IsMenuPackageInstalled()

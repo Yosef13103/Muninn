@@ -1,4 +1,4 @@
-# Local QuickClip workspace orchestration. CI and release packaging use their own clean inputs.
+# Local Muninn workspace orchestration. CI and release packaging use their own clean inputs.
 [CmdletBinding()]
 param(
     [ValidateSet('Prepare','Native','Build','Test','Launch','Watch','Snapshot')][string]$Action = 'Build',
@@ -84,7 +84,7 @@ function Native-Key {
     $native = Join-Path $work 'src\Muninn.Capture'
     $build = Join-Path $work 'scripts\build-capture.ps1'
     $entries = [Collections.Generic.List[string]]::new()
-    $entries.Add('quickclip-local-native-cache-v1;x64')
+    $entries.Add('muninn-local-native-cache-v1;x64')
     $entries.Add('build-script=' + (Hash-File $build))
     $entries.Add('dependency-recipe=' + (Hash-File (Join-Path $work 'scripts\get-deps.ps1')))
     foreach ($f in (Get-ChildItem -LiteralPath $native -File | Sort-Object Name)) {
@@ -154,7 +154,7 @@ function Prepare-Native {
 $locks = Join-Path $shared 'Locks'
 New-Item -ItemType Directory -Path $locks -Force | Out-Null
 $lease = [IO.File]::Open((Join-Path $locks ((Hash-Text $work.ToUpperInvariant())+'.lock')), 'OpenOrCreate','ReadWrite','None')
-$vars = @('DOTNET_ROOT','NUGET_PACKAGES','DOTNET_CLI_HOME','TEMP','TMP','MSBUILDDISABLENODEREUSE','DOTNET_CLI_USE_MSBUILD_SERVER','DOTNET_CLI_TELEMETRY_OPTOUT','QUICKCLIP_PERSONAL_DATA_DIR','MUNINN_DATA_DIR','QUICKCLIP_CI','QUICKCLIP_TEST_CAPTURE','QUICKCLIP_TEST_RECYCLE_BIN','QUICKCLIP_TEST_DISCOVERY_SYMLINK')
+$vars = @('DOTNET_ROOT','NUGET_PACKAGES','DOTNET_CLI_HOME','TEMP','TMP','MSBUILDDISABLENODEREUSE','DOTNET_CLI_USE_MSBUILD_SERVER','DOTNET_CLI_TELEMETRY_OPTOUT','MUNINN_DATA_DIR','MUNINN_CI','MUNINN_TEST_CAPTURE','MUNINN_TEST_RECYCLE_BIN','MUNINN_TEST_DISCOVERY_SYMLINK')
 $previous = @{}
 foreach ($v in $vars) { $previous[$v]=[Environment]::GetEnvironmentVariable($v,'Process') }
 $profileLease = $null
@@ -164,7 +164,7 @@ try {
         $running = @(Get-Process -Name QuickClip,Muninn -ErrorAction SilentlyContinue | Where-Object {
             $_.Path -and $_.Path.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)
         })
-        if ($running) { throw 'Close the running shared-development QuickClip normally before switching builds or snapshotting.' }
+        if ($running) { throw 'Close the running shared-development Muninn normally before switching builds or snapshotting.' }
     }
     if ($Action -eq 'Snapshot') {
         $snapshots = Join-Path $root '5. Data\Snapshots'
@@ -204,15 +204,15 @@ try {
     $env:DOTNET_ROOT = Split-Path -Parent $sdk
     $env:NUGET_PACKAGES = Join-Path $shared 'NuGet'
     $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
-    $env:QUICKCLIP_PERSONAL_DATA_DIR = if ($Action -in @('Launch','Watch')) { $data } else {
+    $profileRoot = if ($Action -in @('Launch','Watch')) { $data } else {
         Join-Path $root ('5. Data\Fixtures\run-'+[Guid]::NewGuid().ToString('N'))
     }
-    # An inherited MUNINN_DATA_DIR outranks the variable above and would escape this isolated profile.
-    $env:MUNINN_DATA_DIR = $null
-    $env:QUICKCLIP_CI = '1'
-    $env:QUICKCLIP_TEST_CAPTURE = '0'
-    $env:QUICKCLIP_TEST_RECYCLE_BIN = '0'
-    $env:QUICKCLIP_TEST_DISCOVERY_SYMLINK = '0'
+    # An inherited MUNINN_DATA_DIR would outrank a legacy profile override and would escape this isolated profile.
+    $env:MUNINN_DATA_DIR = Join-Path $profileRoot 'Muninn'
+    $env:MUNINN_CI = '1'
+    $env:MUNINN_TEST_CAPTURE = '0'
+    $env:MUNINN_TEST_RECYCLE_BIN = '0'
+    $env:MUNINN_TEST_DISCOVERY_SYMLINK = '0'
     # A running branch build must not be overwritten. The production installation lives outside this workspace.
     $active = @(Get-Process -Name QuickClip,Muninn -ErrorAction SilentlyContinue | Where-Object {$_.Path -and $_.Path.StartsWith($work+'\',[StringComparison]::OrdinalIgnoreCase)})
     if ($active) { throw 'Close this development build normally before rebuilding.' }
@@ -223,7 +223,7 @@ try {
         if ($Action -in @('Launch','Watch')) {
             if ($Profile -ne 'Personal') { throw 'Shared development launch supports only isolated Personal builds.' }
             # All development checkouts receive the canonical profile path. Existing app IPC/mutex prevents two Personal writers.
-            $env:QUICKCLIP_CI = '0'
+            $env:MUNINN_CI = '0'
             if ($Action -eq 'Watch') { & (Join-Path $work 'scripts\dev.ps1') -Watch }
             else { & (Join-Path $work 'scripts\dev.ps1') }
             return

@@ -41,7 +41,7 @@ public sealed class XiGodotNativeTimingTests
     public async Task Independent_window_native_timing()
     {
         Assert.True(AppProfile.IsPersonal&&!AppProfile.UsesDefaultDataRoot&&AppSettings.SaveDisabled&&Idle());
-        foreach(var n in new[]{"QUICKCLIP_TEST_CAPTURE","QUICKCLIP_TEST_OBS_GAME_BRIDGE","QUICKCLIP_OBS_TRIAL","QUICKCLIP_TEST_RECYCLE_BIN"})
+        foreach(var n in new[]{"MUNINN_TEST_CAPTURE","MUNINN_TEST_OBS_GAME_BRIDGE","MUNINN_OBS_TRIAL","MUNINN_TEST_RECYCLE_BIN"})
             Assert.Equal("0",Environment.GetEnvironmentVariable(n));
         var api=Environment.GetEnvironmentVariable("MUNINN_X_API")??"";
         var route=Environment.GetEnvironmentVariable("MUNINN_X_ROUTE")??"";

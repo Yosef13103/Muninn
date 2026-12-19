@@ -13,9 +13,9 @@ public sealed class ProfileTests
     public void Tests_use_separate_settings_logs_and_clip_directories()
     {
         string root = Path.GetDirectoryName(AppProfile.SettingsDirectory)!;
-        Assert.StartsWith("quickclip-test-profile-", Path.GetFileName(root));
+        Assert.StartsWith("muninn-test-profile-", Path.GetFileName(root));
         Assert.Equal(Path.Combine(root, "settings", "settings.json"), AppSettings.FilePath);
-        Assert.Equal(Path.Combine(root, "local", "quickclip-errors.log"), Log.EssentialFilePath);
+        Assert.Equal(Path.Combine(root, "local", "muninn-errors.log"), Log.EssentialFilePath);
         Assert.Equal(Path.Combine(root, "clips"), AppSettings.Current.ClipsFolder);
         Assert.Equal(Path.Combine(root, "shared"), ClipSharing.Folder);
         Assert.Equal(Path.Combine(root, "temp"), AppProfile.TempDirectory);
