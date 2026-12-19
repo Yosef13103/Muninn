@@ -148,7 +148,7 @@ internal sealed class SharedReplayStore
             throw new ArgumentException("Invalid shared replay session or interval.");
         directory = Path.GetFullPath(directory);
         if (!LibraryFiles.Within(directory, _root) ||
-            LibraryFiles.Within(directory, SharedReplayManifest.Pool(_root)) ||
+            ClipLibrary.IsSourcePoolPath(directory) ||
             ClipLibrary.IsMomentsPath(directory))
             throw new InvalidDataException("Shared replay must publish inside the selected clips root.");
         MediaProcessing.RequireSafeDirectory(directory);
@@ -345,7 +345,7 @@ internal sealed class SharedReplayStore
                      new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = false,
                          AttributesToSkip = FileAttributes.ReparsePoint }))
         {
-            if (LibraryFiles.Within(path, SharedReplayManifest.Pool(_root))) continue;
+            if (ClipLibrary.IsSourcePoolPath(path)) continue;
             var manifest = SharedReplayManifest.Read(path); // fail closed on corrupt metadata
             foreach (var source in manifest.VerifiedPaths(_root).Distinct(StringComparer.OrdinalIgnoreCase))
                 counts[source] = counts.GetValueOrDefault(source) + 1;

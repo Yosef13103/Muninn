@@ -7,16 +7,19 @@ namespace Muninn.Tests;
 
 public sealed class SharedReplayManifestTests
 {
-    [Fact]
-    public void Manifest_references_shared_MKV_without_copying_and_rejects_mutation()
+    [Theory]
+    [InlineData(".muninn-sources")]
+    [InlineData(".quickclip-sources")]
+    public void Manifest_references_shared_MKV_without_copying_and_rejects_mutation(string poolFolder)
     {
         string root = Directory.CreateTempSubdirectory("qc-shared-manifest-").FullName;
         try
         {
             var session = Guid.NewGuid();
-            string sourceDir = Path.Combine(SharedReplayManifest.Pool(root), session.ToString("N"));
+            string sourceDir = Path.Combine(root, poolFolder, session.ToString("N"));
             Directory.CreateDirectory(sourceDir);
             string a = Path.Combine(sourceDir, "a.mkv"), b = Path.Combine(sourceDir, "b.mkv");
+            Assert.False(ClipLibrary.IsClipFile(a));
             File.WriteAllText(a, "source1");
             File.WriteAllText(b, "source2");
             var sources = new[]
@@ -155,6 +158,9 @@ public sealed class SharedReplayManifestTests
     [InlineData("../steal.mkv")]
     [InlineData("..\\steal.mkv")]
     [InlineData("C:/Windows/System32/steal.mkv")]
+    [InlineData(".muninn-sources/../outside.mkv")]
+    [InlineData(".muninn-sources/../.quickclip-sources/other.mkv")]
+    [InlineData(".quickclip-sources/../.muninn-sources/other.mkv")]
     [InlineData(".quickclip-sources/../outside.mkv")]
     [InlineData(".quickclip-sources/../../private.mkv")]
     [InlineData(".quickclip-sources/session.mp4")]
@@ -176,6 +182,8 @@ public sealed class SharedReplayManifestTests
         Assert.Throws<InvalidDataException>(wrong.Validate);
         var gap = wrong with { Slices = [p, p with { FirstUs = 51, LastUs = 100 }] };
         Assert.Throws<InvalidDataException>(gap.Validate);
+        var mixed = wrong with { Slices = [p, p with { RelativePath = ".muninn-sources/s/file.mkv", FirstUs = 50, LastUs = 100 }] };
+        Assert.Throws<InvalidDataException>(mixed.Validate);
     }
 
     private static string OpenInput(string path, AppSettings settings)

@@ -46,7 +46,7 @@ public sealed class ShareRetentionTests
             Assert.Equal(folder,Path.GetDirectoryName(first));
             File.WriteAllText(first,"tracked");
             File.WriteAllText(second,"user");
-            File.WriteAllText(Path.Combine(folder,".quickclip-tmp-123.mp4"),"unfinished");
+            File.WriteAllText(Path.Combine(folder,".muninn-tmp-123.mp4"),"unfinished");
             var legacy = Directory.CreateDirectory(Path.Combine(folder,"share-"+Guid.NewGuid().ToString("N")));
             File.WriteAllText(Path.Combine(legacy.FullName,"old.mp4"),"old");
             var unrelated = Directory.CreateDirectory(Path.Combine(folder,"other"));

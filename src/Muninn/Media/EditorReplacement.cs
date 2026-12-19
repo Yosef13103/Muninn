@@ -203,8 +203,7 @@ internal sealed class EditorReplacement(string journal, Func<string, string>? st
         }
         string ext = Path.GetExtension(r.Output).ToLowerInvariant();
         if (ext is not (".mkv" or ".mp4") || Path.GetExtension(r.Stage).ToLowerInvariant() != ext ||
-            !Path.GetFileNameWithoutExtension(r.Stage).StartsWith(".quickclip-tmp-", StringComparison.Ordinal) ||
-            !Guid.TryParseExact(Path.GetFileNameWithoutExtension(r.Stage)[".quickclip-tmp-".Length..], "N", out _) ||
+            !ClipNaming.IsStagingStem(Path.GetFileNameWithoutExtension(r.Stage)) ||
             Paths.Equals(r.Stage,r.Original) || Paths.Equals(r.Stage,r.Output) ||
             (!Paths.Equals(r.Original,r.Output) && (!SharedReplayManifest.IsManifest(r.Original) ||
                 !Paths.Equals(Path.GetFileNameWithoutExtension(r.Original), Path.GetFileNameWithoutExtension(r.Output)))))

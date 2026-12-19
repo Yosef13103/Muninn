@@ -236,7 +236,7 @@ public sealed class ManagedReplayStorageTests : IDisposable
         foreach (string destination in new[]
         {
             Path.Combine(storage, "original.mkv"),
-            Path.Combine(storage, ".quickclip-tmp-" + id),
+            Path.Combine(storage, ".muninn-tmp-" + id),
             Path.Combine(storage, Path.ChangeExtension(id, ".txt")),
             Path.Combine(storage, "nested", id),
             Path.Combine(area, "..", "Game", ReplayStorageJournal.Folder, id),
@@ -255,7 +255,7 @@ public sealed class ManagedReplayStorageTests : IDisposable
 
         // Remux supports managed retained originals, but not arbitrary named files there.
         string legacy = ReplayStorageJournal.PrepareDirectory(_root);
-        string scratchPath = Path.Combine(legacy, ".quickclip-tmp-fixture.mp4");
+        string scratchPath = Path.Combine(legacy, ".muninn-tmp-fixture.mp4");
         File.WriteAllText(scratchPath, "remux fixture");
         var output = MediaSource.Capture(scratchPath);
         RejectsBeforeMoving(new(Guid.NewGuid(), true,
@@ -270,7 +270,7 @@ public sealed class ManagedReplayStorageTests : IDisposable
         var original=Media("original.mkv");
         string retained=ReplayStorageJournal.AllocateManaged(_root,original.Path);
         string storage=Path.GetDirectoryName(retained)!;
-        var scratch=Media(Path.GetRelativePath(_root,Path.Combine(storage,".quickclip-tmp-"+Guid.NewGuid().ToString("N")+".mp4")),"generated output");
+        var scratch=Media(Path.GetRelativePath(_root,Path.Combine(storage,".muninn-tmp-"+Guid.NewGuid().ToString("N")+".mp4")),"generated output");
         string output=Path.Combine(_root,"published.mp4");
         Assert.False(ReplayStorageJournal.IsRecordedRetentionPath(_root,scratch.Path));
         RejectsBeforeMoving(new(Guid.NewGuid(),true,[new(_root,original,scratch.Path)]));

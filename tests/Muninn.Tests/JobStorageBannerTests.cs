@@ -130,7 +130,7 @@ public sealed class JobStorageBannerTests(MediaFixture media)
         string original = Path.Combine(game, "first.mp4");
         File.WriteAllBytes(original, new byte[120]);
         File.WriteAllBytes(Path.Combine(hidden, "other.mkv"), new byte[90]);
-        File.WriteAllBytes(Path.Combine(game, ".quickclip-tmp-in-progress.mkv"), new byte[100]);
+        File.WriteAllBytes(Path.Combine(game, ".muninn-tmp-in-progress.mkv"), new byte[100]);
         File.WriteAllBytes(Path.Combine(game, "details.json"), new byte[100]);
         foreach (int threshold in new[] { 5, 10, 15, 20, 25 })
         {

@@ -128,7 +128,7 @@ internal sealed class NativeGalleryWatcher:IDisposable
         {
             if(!LibraryFiles.Within(path,root))return false;
             string relative=Path.GetRelativePath(root,path);
-            return relative!="."&&!relative.Contains(".quickclip-tmp",StringComparison.OrdinalIgnoreCase)
+            return relative!="."&&!ClipNaming.ContainsStagingMarker(relative)
                 &&!ClipLibrary.IsExcluded(relative,exclusions)&&!LibraryFiles.IsExcluded(root,path,[..exclusions]);
         }
         catch(ArgumentException){return false;}

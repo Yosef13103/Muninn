@@ -523,7 +523,7 @@ public partial class GalleryView : UserControl
                 IncludeSubdirectories = true,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite,
             };
-            bool Relevant(string path) => !Path.GetFileName(path).StartsWith(".quickclip-tmp", StringComparison.OrdinalIgnoreCase) &&
+            bool Relevant(string path) => !ClipNaming.ContainsStagingMarker(Path.GetFileName(path)) &&
                 !ClipLibrary.IsExcluded(Path.GetRelativePath(root, path), AppSettings.Current.LibraryExclusions) &&
                 !ManagedLibraryArea.Contains(path);
             void Changed(string path)

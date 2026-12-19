@@ -58,7 +58,7 @@ public sealed class StandardReplayPublicationTests : IDisposable
         Assert.Equal(media, File.ReadAllBytes(path));
         Assert.False(File.Exists(receipt.Path));
         Assert.False(File.Exists(SharedReplayStore.ProofPath(receipt.Path)));
-        Assert.Empty(Directory.EnumerateFiles(directory, ".quickclip-tmp-*"));
+        Assert.Empty(Directory.EnumerateFiles(directory, ".muninn-tmp-*"));
     }
 
     [Theory]
