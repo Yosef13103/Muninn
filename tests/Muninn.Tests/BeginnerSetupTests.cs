@@ -49,7 +49,7 @@ public sealed class BeginnerSetupTests : IDisposable
             string file = Path.Combine(directory, "settings.json");
             var settings = AppSettings.Load(file);
             var quality = new RecordingQualityPreferences(1080, 60, RecordingQuality.High, "h264_nvenc");
-            var preferences = new BeginnerSetupPreferences(directory, ["fixture-display"], quality);
+            var preferences = new BeginnerSetupPreferences(directory, "fixture-display", quality);
             Assert.True(settings.CanRunBeginnerSetup);
             Assert.True(settings.TrySave());
             settings = AppSettings.Load(file);
@@ -73,7 +73,7 @@ public sealed class BeginnerSetupTests : IDisposable
     }
 
     [Fact]
-    public void QuickClip_transfer_lands_on_first_clip_guide_and_setup_keeps_folder_and_keyboard_shortcut()
+    public void QuickClip_transfer_review_does_not_reset_existing_audio_capture_or_folder()
     {
         string directory = Directory.CreateTempSubdirectory("muninn-transfer-setup-").FullName;
         try
@@ -93,13 +93,18 @@ public sealed class BeginnerSetupTests : IDisposable
             Assert.Equal(directory, settings.ClipsFolder);
             Assert.Equal(0x78, settings.HotkeyKey);
             var quality = new RecordingQualityPreferences(1080, 60, RecordingQuality.High, "h264_nvenc");
-            Assert.True(settings.TrySave(beginnerSetup: new(settings.ClipsFolder, ["fixture-display"], quality)));
+            Assert.False(FirstClipGuideState.CanArm(settings));
+            Assert.False(settings.TrySave(beginnerSetup: new(settings.ClipsFolder, "fixture-display", quality)));
+            // "Not now" only stops the guide opening by itself; every transferred choice stays as it was.
+            settings.FirstClipGuideDeferred = true;
+            Assert.True(settings.TrySave());
             var restarted = AppSettings.Load(file);
-            Assert.False(restarted.CanRunBeginnerSetup);
-            Assert.False(restarted.LegacyMigrationReview);
-            Assert.True(restarted.RecordingEnabled);
-            Assert.False(restarted.DiscordCaptureEnabled);
-            Assert.False(restarted.RecordMic);
+            restarted.ApplyReplayStartupPreference(windowsStartup: true);
+            Assert.False(restarted.ShouldShowFirstClipGuide);
+            Assert.True(restarted.LegacyMigrationReview);
+            Assert.False(restarted.RecordingEnabled);
+            Assert.True(restarted.DiscordCaptureEnabled);
+            Assert.True(restarted.RecordMic);
             Assert.Equal(0x78, restarted.HotkeyKey);
             Assert.Equal(3, restarted.HotkeyModifiers);
             Assert.Equal(directory, restarted.ClipsFolder);
@@ -119,7 +124,7 @@ public sealed class BeginnerSetupTests : IDisposable
             // Another process created the profile after this instance loaded it.
             File.WriteAllText(file, "{}");
             var quality = new RecordingQualityPreferences(1080, 60, RecordingQuality.High, "h264_nvenc");
-            Assert.False(settings.TrySave(beginnerSetup: new(directory, ["fixture-display"], quality)));
+            Assert.False(settings.TrySave(beginnerSetup: new(directory, "fixture-display", quality)));
             Assert.True(settings.CanRunBeginnerSetup);
             Assert.False(settings.RecordingEnabled);
             Assert.Equal(originalFolder, settings.ClipsFolder);
@@ -139,7 +144,7 @@ public sealed class BeginnerSetupTests : IDisposable
             var settings = AppSettings.Load(file);
             var quality = new RecordingQualityPreferences(1080, 60, RecordingQuality.High, "h264_nvenc");
             Assert.False(settings.CanRunBeginnerSetup);
-            Assert.False(settings.TrySave(beginnerSetup: new(Path.GetTempPath(), [], quality)));
+            Assert.False(settings.TrySave(beginnerSetup: new(Path.GetTempPath(), "fixture-display", quality)));
             Assert.Equal(json, File.ReadAllText(file));
         }
         finally { File.Delete(file); }
