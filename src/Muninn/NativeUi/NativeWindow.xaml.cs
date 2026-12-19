@@ -166,7 +166,7 @@ public partial class NativeWindow : Window
         Loaded += async (_, _) =>
         {
             ApplyViewport();
-            if (LiveRecorderAllowed && AppSettings.Current.CanRunBeginnerSetup && IsGallery)
+            if (LiveRecorderAllowed && AppSettings.Current.ShouldShowFirstClipGuide && IsGallery)
                 await ChangeNativeWorkspaceAsync("Setup");
             await InitializeLibraryAsync();
         };

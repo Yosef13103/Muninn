@@ -82,7 +82,11 @@ public partial class NativeWindow
         Heading.Children.Clear();GalleryActions.Children.Clear();Append(Heading,T(target,16,"Fg1",true));
         if (target == "Setup")
         {
-            OtherWorkspace.Content = beginnerSetupView ??= BuildBeginnerSetup();
+            OtherWorkspace.Content = BuildBeginnerSetup();
+        }
+        else if (target == "Explore")
+        {
+            OtherWorkspace.Content = BuildExploreGuide();
         }
         else if(target=="Editor")
         {

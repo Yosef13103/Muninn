@@ -1216,10 +1216,13 @@ internal sealed class AppHost : IDisposable
     }
 
     internal async Task<BeginnerSetupResult> RequestBeginnerSetupAsync(string folder, Hotkey shortcut,
-        bool discord, CancellationToken token)
+        FirstClipDisplay display, CancellationToken token)
     {
-        if (!RecorderCommandsAllowed || !AppSettings.Current.CanRunBeginnerSetup)
+        if (!RecorderCommandsAllowed || !FirstClipGuideState.CanArm(AppSettings.Current))
             return BeginnerSetupResult.SettingsUnavailable;
+        // Never broaden to another display when the chosen one disappeared or changed identity.
+        if (!display.IsConnected(Monitors.List()))
+            return new(BeginnerSetupRecovery.Display);
         if (RecordingHotkeys.Validate(shortcut) != HotkeyRegistration.Registered)
             return new(BeginnerSetupRecovery.Shortcut, "Choose another clip shortcut.");
         var registration = SetHotkey(RecordingCommand.SaveClip, shortcut);
@@ -1230,7 +1233,7 @@ internal sealed class AppHost : IDisposable
         BeginnerSetupResult result = BeginnerSetupResult.SettingsUnavailable;
         await QueueRecorderSetting(async () =>
         {
-            try { result = await Recorder.Instance.BeginnerSetupAsync(folder, discord, token); }
+            try { result = await Recorder.Instance.BeginnerSetupAsync(folder, display, token); }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return false; }
             return result.Accepted;
         });
