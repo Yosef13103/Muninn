@@ -85,7 +85,7 @@ public sealed class XiLiveAvSyncTests
         Assert.InRange(amplitude, 1e-5, 1e-3);
         double skewBoundMs = EnvDouble("MUNINN_X_AV_SKEW_MS", 100), jitterBoundMs = EnvDouble("MUNINN_X_AV_JITTER_MS", 20),
             stemBoundMs = EnvDouble("MUNINN_X_AV_STEM_MS", 20), leakBoundDb = EnvDouble("MUNINN_X_AV_LEAK_DB", -30);
-        foreach (string n in new[] { "Muninn", "Muninn", "Muninn.ObsHost", "Muninn.ObsHost", "obs64", "workload", "AvSyncFixture",
+        foreach (string n in new[] { "Muninn", RuntimeAdmissionNames.LegacyRecorder, "Muninn.ObsHost", "obs64", "workload", "AvSyncFixture",
             "Terraria", "Godot_v4.7.2-stable_win64", "GLTFSample_DX12", "LogonUI" })
             foreach (var p in Process.GetProcessesByName(n)) using (p) Assert.Fail("Competing runtime " + n);
         using var admission = File.Open(Path.Combine(Root, @"4. Shared\Locks\native-preview-admission.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
