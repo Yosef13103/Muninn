@@ -1,6 +1,6 @@
 // Windows 11 File Explorer context menu entry ("Edit with Muninn").
 // Explorer loads this through the sparse app package in packaging/AppxManifest.xml; the DLL lives next to
-// Muninn.exe and launches it with each selected file.
+// the stock executable and launches it with each selected file.
 
 #include <windows.h>
 #include <shellapi.h>
@@ -14,12 +14,12 @@ using namespace Microsoft::WRL;
 
 static HMODULE g_module;
 
-static std::wstring MuninnExe()
+static std::wstring StockExe()
 {
     wchar_t path[MAX_PATH]{};
     GetModuleFileNameW(g_module, path, MAX_PATH);
     PathRemoveFileSpecW(path);
-    PathAppendW(path, L"Muninn.exe");
+    PathAppendW(path, L"QuickClip.exe");
     return path;
 }
 
@@ -31,7 +31,7 @@ public:
 
     IFACEMETHODIMP GetIcon(IShellItemArray*, PWSTR* icon) override
     {
-        return SHStrDupW((MuninnExe() + L",0").c_str(), icon);
+        return SHStrDupW((StockExe() + L",0").c_str(), icon);
     }
 
     IFACEMETHODIMP GetToolTip(IShellItemArray*, PWSTR* tip) override
@@ -69,7 +69,7 @@ public:
         if (!items) return S_OK;
         DWORD count = 0;
         items->GetCount(&count);
-        const std::wstring exe = MuninnExe();
+        const std::wstring exe = StockExe();
         for (DWORD i = 0; i < count && i < 16; i++) // one window per file; cap accidental huge selections
         {
             ComPtr<IShellItem> item;

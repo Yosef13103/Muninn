@@ -27,6 +27,18 @@ public sealed class MenuPackageTests
     }
 
     [Fact]
+    public void External_win32_menu_declares_both_required_capabilities()
+    {
+        XNamespace restricted = "http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities";
+        var manifest = LoadManifest();
+        var app = Assert.Single(manifest.Descendants(Foundation + "Application"));
+        Assert.Equal(RuntimeAdmissionNames.LegacyRecorder + ".exe", (string?)app.Attribute("Executable"));
+        var names = manifest.Descendants(restricted + "Capability").Select(e => (string?)e.Attribute("Name"));
+        Assert.Contains("runFullTrust", names);
+        Assert.Contains("unvirtualizedResources", names);
+    }
+
+    [Fact]
     public void Package_family_name_matches_the_manifest_identity()
     {
         var identity = LoadManifest().Root!.Element(Foundation + "Identity")!;
