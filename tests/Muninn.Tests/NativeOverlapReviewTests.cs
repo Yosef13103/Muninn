@@ -763,15 +763,10 @@ public sealed class NativeOverlapReviewTests
             Arrange(root, 1440, 900);
             Click(root, "ConfirmRemux");
             string output = Path.ChangeExtension(source, ".mp4");
-            await Wait(() => Overlay() != null && Tree<Button>(root).Any(b => AutomationProperties.GetAutomationId(b) == "CloseRemuxResults"), "remux results opened");
-            Arrange(root, 1440, 900);
-            var results = Find<TextBox>(root, "RemuxFailureDetails");
-            Assert.True(results.IsReadOnly);
-            Assert.Contains("Output: " + output, results.Text);
-            Assert.Contains("Rejected during preflight", results.Text);
-            Assert.Contains(blocked, results.Text);
-            Click(root, "CloseRemuxResults");
+            // A confirmed batch reports in Recent activity; it never opens a results dialog over the gallery.
             await Wait(() => Idle() && File.Exists(output), "verified remux published");
+            Assert.Null(Overlay());
+            Assert.Contains(ShellActivityHistory.Current.Snapshot(), e => e.Title.StartsWith("1 completed") && e.Title.Contains("1 rejected"));
             var after = await index.ReadGalleryAsync(rootId, null);
             Assert.Equal(2, after.Count);
             Assert.Equal(id, Assert.Single(after, row => row.Path == output).Details.IndexId);
@@ -781,6 +776,8 @@ public sealed class NativeOverlapReviewTests
             var retained = Assert.Single(Directory.GetFiles(Path.Combine(folder, ManagedLibraryArea.PreferredName, ReplayStorageJournal.Folder), "*.mkv"));
             (original with { Path = retained }).Verify();
             var blockedIndexId = Assert.Single(after, row => row.Path == blocked).Details.IndexId;
+            // With no results dialog to close, wait for the Gallery itself to show the converted MP4.
+            await Wait(() => Idle() && ((ClipDto[])Field(window, "clips")!).Any(clip => clip.IndexId == id && !clip.IsMatroska), "gallery shows the converted clip");
             var blockedClip = ((ClipDto[])Field(window, "clips")!).Single(clip => clip.IndexId == blockedIndexId);
             Set(window, "selectMode", true);
             var selected = (HashSet<string>)Field(window, "selection")!;
