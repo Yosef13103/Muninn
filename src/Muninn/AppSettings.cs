@@ -281,6 +281,17 @@ internal sealed class AppSettings
     public bool ReplayOnboardingCompleted { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool BeginnerSetupPending { get; set; }
+    // First-clip guide and Explore Muninn progress. Additive and omitted at their defaults, so older builds
+    // read the same file unchanged. Neither track changes the other or any recording preference.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FirstClipGuideDeferred { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int FirstClipGuideStep { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int ExploreGuideStep { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int ExploreStopsSeen { get; set; }
+    internal bool ShouldShowFirstClipGuide => CanRunBeginnerSetup && !FirstClipGuideDeferred;
     internal bool CanRunBeginnerSetup => AppProfile.IsPersonal && !LoadFailed && !ReplayOnboardingCompleted &&
         (BeginnerSetupPending || LegacyMigrationReview) && !RecordingEnabled;
     // Keep inherited recording disarmed until an explicit master command or
@@ -541,7 +552,7 @@ internal sealed class AppSettings
 
     internal bool TrySave(bool? recordingEnabled = null, CameraOptions? camera = null, AudioRoutingPreferences? audioRouting = null, RecordingEncoderPreferences? encoder = null, bool? recordingDiagnostics = null, Shell.RecordingStartupPreferences? startup = null, bool? desktopCaptureEnabled = null, RecordingQualityPreferences? recommendedQuality = null, AutomaticObsFallback? automaticObsFallback = null, string? persistentDesktopDisplay = null, BeginnerSetupPreferences? beginnerSetup = null)
     {
-        if (LoadFailed || beginnerSetup != null && (SaveDisabled || !CanRunBeginnerSetup)) return false;
+        if (LoadFailed || beginnerSetup != null && (SaveDisabled || !FirstClipGuideState.CanArm(this) || string.IsNullOrWhiteSpace(beginnerSetup.Display))) return false;
         if (SaveDisabled)
         {
             if (recordingEnabled is { } inMemory) RecordingEnabled = inMemory;
