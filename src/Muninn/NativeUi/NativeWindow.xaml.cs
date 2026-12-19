@@ -187,7 +187,33 @@ public partial class NativeWindow : Window
         RailTop.SizeChanged+=(_,_)=>AlignRailIndicator(false);
         RailIndicator.SizeChanged+=(_,_)=>AlignRailIndicator(false);
     }
-    private void OnPublished()=>Dispatcher.BeginInvoke(new Action(async()=>{if(closed||!IsGallery)return;if(recoveryCancellation!=null){recoveryPublicationPending=true;return;}await RefreshAsync(true,preserveScroll:true,background:libraryReady&&!loading);}));
+    private int publicationRefreshPosted;
+    private bool publicationRefreshRunning, publicationRefreshDirty;
+    private void OnPublished()
+    {
+        if(Interlocked.Exchange(ref publicationRefreshPosted,1)!=0)return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>_ = RefreshAfterPublicationAsync()));
+    }
+
+    private async Task RefreshAfterPublicationAsync()
+    {
+        Volatile.Write(ref publicationRefreshPosted,0);
+        if(closed||!IsGallery)return; // the next gallery entry reads the invalidated catalog
+        if(recoveryCancellation!=null){recoveryPublicationPending=true;return;}
+        publicationRefreshDirty=true;
+        if(publicationRefreshRunning)return;
+        publicationRefreshRunning=true;
+        try
+        {
+            while(publicationRefreshDirty&&!closed&&IsGallery)
+            {
+                publicationRefreshDirty=false;
+                if(recoveryCancellation!=null){recoveryPublicationPending=true;return;}
+                await RefreshAsync(true,preserveScroll:true,background:libraryReady&&!loading);
+            }
+        }
+        finally { publicationRefreshRunning=false; }
+    }
     private static T? Ancestor<T>(DependencyObject? d)where T:DependencyObject
     {
         while(d!=null){if(d is T t)return t;d=d is Visual or System.Windows.Media.Media3D.Visual3D?VisualTreeHelper.GetParent(d):LogicalTreeHelper.GetParent(d);}return null;

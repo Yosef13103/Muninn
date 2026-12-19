@@ -17,6 +17,7 @@ public partial class NativeWindow
     private int modalDepth;
     private string defaultOpenMode="Watch";
     private WebLibraryImport? importer;
+    private bool importAdmission, montageAdmission, standaloneOpen;
 
     private async Task InitializeLibraryAsync()
     {
@@ -60,7 +61,7 @@ public partial class NativeWindow
     {
         var launchCard=page is "Player" or "Editor"?galleryLaunchCard:null;
         galleryLaunchCard=null;
-        await DrainTrashWorkspaceAsync();
+        DetachTrashWorkspace();
         LeaveSettingsWorkspace();
         StopDiscoveryView();page="Clips";OtherWorkspace.Content=null;OtherWorkspace.Visibility=Visibility.Collapsed;GalleryHeader.Visibility=Visibility.Visible;
         if(galleryWindow!=null&&!CurrentGalleryScope(galleryWindow))
@@ -97,7 +98,10 @@ public partial class NativeWindow
     internal async Task OpenSelectedFileAsync(string path)
     {
         if(closed||transition||libraryMutation||session.MutationActive||modalDepth>0||!libraryReady)return;
-        libraryMutation=true;
+        if(standaloneOpen)return;
+        standaloneOpen=true;
+        var originalPage=page;int originalGeneration=queryGeneration;
+        var originalClip=activeClip?.Id;
         (ClipDto Clip,NativeLibrarySession.StandaloneMedia? Standalone) selected;
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         deadline.CancelAfter(MediaLoadTimeout);
@@ -112,8 +116,8 @@ public partial class NativeWindow
         {Notify("Opening this file timed out. Check the drive and try again.");return;}
         catch(OperationCanceledException){return;}
         catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Native open rejected",ex);Notify(ex is ExportException?ex.Message:"The selected file could not be verified.");return;}
-        finally{libraryMutation=false;if(ReferenceEquals(mediaRead,deadline))mediaRead=null;}
-        if(closed||closingPending)return;
+        finally{standaloneOpen=false;if(ReferenceEquals(mediaRead,deadline))mediaRead=null;}
+        if(closed||closingPending||page!=originalPage||queryGeneration!=originalGeneration||activeClip?.Id!=originalClip)return;
         string target=activeClip!=null&&mode!="Watch"?mode:AppSettings.Current.NativeDefaultEditorMode;
         await OpenClipAsync(selected.Clip,target,null,selected.Standalone);
         if(standaloneMedia!=null&&activeClip?.Id==selected.Clip.Id&&edit!=null)
@@ -128,21 +132,23 @@ public partial class NativeWindow
             Title="Import a video copy",Filter="Video files|*.mp4;*.mkv;*.mov;*.webm;*.m4v",
             Multiselect=false,CheckFileExists=true,CheckPathExists=true
         };
-        return Task.FromResult(picker.ShowDialog(this)==true?picker.FileName:null);
+        modalDepth++;
+        try { return Task.FromResult(picker.ShowDialog(this)==true?picker.FileName:null); }
+        finally { modalDepth--; }
     }
 
     private async Task ImportAsync()
     {
-        if(!libraryReady||libraryMutation||transition||!IsGallery||closed)return;
-        libraryMutation=true;BuildHeader();
+        if(!libraryReady||libraryMutation||transition||!IsGallery||closed||importAdmission)return;
+        importAdmission=true;
         try
         {
             importer??=session.CreateImporter(SelectImportFileAsync);
             if(await importer.SubmitAsync(lifetime.Token))Notify("Import queued. Follow progress in Jobs.");
         }
         catch(OperationCanceledException){}
-        catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Native import submission rejected",ex);Notify("Import could not be queued. Choose a local video outside the library with a unique filename.");}
-        finally{libraryMutation=false;if(!closed)BuildHeader();}
+        catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Native import submission rejected",ex);if(!closed)Notify("Import could not be queued. Choose a local video outside the library with a unique filename.");}
+        finally{importAdmission=false;if(!closed&&IsGallery)BuildHeader();}
     }
 
     internal static bool MontageTitleValid(string value)
@@ -155,7 +161,9 @@ public partial class NativeWindow
         var ordered = clips.Where(c => selection.Contains(c.Id)).ToList();
         if (ordered.Count != selection.Count || ordered.Count is < 2 or > 16)
         { Notify("Select 2–16 clips on the current page."); return; }
-        libraryMutation = true;
+        if(montageAdmission)return;
+        montageAdmission=true;
+        int generation=queryGeneration;
         try
         {
             string outputTitle="";bool useSoftware=false;
@@ -259,13 +267,17 @@ public partial class NativeWindow
             });
             if (accepted != true) return;
             var afterExport=AppSettings.Current.NativeAfterExport;
-            var job = await session.Editor.SubmitMontageAsync(ordered.Select(c => c.Id).ToArray(), outputTitle, useSoftware, lifetime.Token);
+            var orderedIds=ordered.Select(c=>c.Id).ToArray();
+            var token=lifetime.Token;
+            var job=await Task.Run(()=>session.Editor.SubmitMontageAsync(orderedIds,outputTitle,useSoftware,token),token);
+            if(closed)return;
             if(afterExport!=AppSettings.ExportNothing)_=CompleteExportActionAsync([Guid.ParseExact(job.Id,"N")],afterExport);
-            Notify($"Montage queued: {job.Name}. Follow progress in Jobs.");SettleBulkSelection(ordered.Select(c=>c.Id).ToArray());
+            Notify($"Montage queued: {job.Name}. Follow progress in Jobs.");
+            if(IsGallery&&generation==queryGeneration)SettleBulkSelection(orderedIds);
         }
         catch (OperationCanceledException) {}
-        catch (Exception ex) { Log.Failure(DiagnosticCategory.Library, "Native montage submission rejected", ex); Notify("Could not queue montage. Check the selected recordings and destination."); }
-        finally { libraryMutation = false; if (!closed) BuildHeader(); }
+        catch (Exception ex) { Log.Failure(DiagnosticCategory.Library, "Native montage submission rejected", ex); if(!closed)Notify("Could not queue montage. Check the selected recordings and destination."); }
+        finally { montageAdmission=false; if (!closed&&IsGallery) BuildHeader(); }
     }
 
     private async Task BulkFavoriteAsync(bool value)
@@ -325,22 +337,32 @@ public partial class NativeWindow
     {
         if(standaloneMedia!=null||edit==null||activeClip==null||transition||!recoveryReady)return null;
         transition=true;edit.FlushGesture();edit.IsEnabled=false;
-        bool left=false;
+        bool left=false,released=false;
         try
         {
             if(!await SaveDraftAsync())return null;
             var id=activeClip.Id;var value=edit.Selection;
             if(fullscreen!=null)ToggleVideoFullscreen();
             left=true;await DisposeMediaAsync();
-            var job=await session.ReplaceAsync(id,value,lifetime.Token,sizeChoice);
-            Notify("Replacement queued. The verified original is retained after commit.");
-            return job;
+            var returning=ReturnToLibraryAsync();
+            transition=false;released=true;
+            var token=lifetime.Token;
+            try
+            {
+                var job=await Task.Run(()=>session.ReplaceAsync(id,value,token,sizeChoice),token);
+                if(!closed)Notify("Replacement queued. The verified original is retained after commit.");
+                return job;
+            }
+            finally { await returning; }
         }
-        catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Native replacement submission failed",ex);Notify("Replacement was not queued. Saved draft is retained.");return null;}
+        catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Native replacement submission failed",ex);if(!closed)Notify("Replacement was not queued. Saved draft is retained.");return null;}
         finally
         {
-            try{if(left&&!closed)await ReturnToLibraryAsync();else if(edit!=null)edit.IsEnabled=true;}
-            finally{transition=false;}
+            if(!released)
+            {
+                try{if(left&&!closed)await ReturnToLibraryAsync();else if(edit!=null)edit.IsEnabled=true;}
+                finally{transition=false;}
+            }
         }
     }
 
@@ -723,16 +745,18 @@ public partial class NativeWindow
                 }
                 if(job.CanRetry)
                 {
-                    retryButton=Btn("Retry",()=>
+                    retryButton=Btn("Retry",async()=>
                     {
-                        if(ended||overlay.Busy||MutationBlocksActions())return;
+                        if(ended||overlay.Busy||MutationBlocksActions()||retryButton?.IsEnabled!=true)return;
+                        retryButton.IsEnabled=false;
                         try
                         {
-                            var retry=MediaJobs.Current.Retry(job.Id);
-                            feedback.Text=retry==null?"This job can no longer be retried.":"Retry queued.";
-                            UpdateJobs();
+                            bool queued=await Task.Run(()=>MediaJobs.Current.Retry(job.Id)!=null,viewToken);
+                            if(!ended)feedback.Text=queued?"Retry queued.":"This job can no longer be retried.";
                         }
-                        catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Native job retry rejected",ex);feedback.Text="Retry unavailable. Check source and destination.";}
+                        catch(OperationCanceledException)when(viewToken.IsCancellationRequested){}
+                        catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Native job retry rejected",ex);if(!ended)feedback.Text="Retry unavailable. Check source and destination.";}
+                        finally{if(!ended){retryButton.IsEnabled=!overlay.Busy&&!MutationBlocksActions();UpdateJobs();}}
                     },"refresh","GhostButton",28,"RetryJob"+id);
                     retryButton.IsEnabled=!overlay.Busy&&!MutationBlocksActions();actions.Children.Add(retryButton);
                 }

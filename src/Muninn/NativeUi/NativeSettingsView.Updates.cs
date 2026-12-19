@@ -82,9 +82,12 @@ internal sealed partial class NativeSettingsView
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(10));
         string package = await Updater.DownloadPersonalAsync(release, progress, timeout.Token);
         bool setup = Path.GetExtension(package).Equals(".exe", StringComparison.OrdinalIgnoreCase);
-        string? block = PersonalInstaller.AutomaticInstallBlock;
-        string? manual = PersonalInstaller.ManualFallbackReason(setup, block,
-            setup && block == null && PersonalInstaller.SupportsHandoff(package, release.Version));
+        string? manual=await Task.Run(() =>
+        {
+            string? block=PersonalInstaller.AutomaticInstallBlock;
+            return PersonalInstaller.ManualFallbackReason(setup,block,
+                setup&&block==null&&PersonalInstaller.SupportsHandoff(package,release.Version));
+        },timeout.Token);
         if (manual != null)
         {
             System.Diagnostics.Process.Start(PersonalInstaller.CreatePackageRevealStartInfo(package))?.Dispose();

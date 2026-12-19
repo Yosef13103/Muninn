@@ -46,6 +46,17 @@ internal sealed partial class NativeLibrarySession : IDisposable
         try{return await action();}
         finally{release();}
     }
+    // Ordinary Trash operations already verify/reserve their exact media identities.
+    // Serialize their journal work separately; never wait for unrelated playback or heavy media jobs.
+    private readonly SemaphoreSlim trashLane = new(1, 1);
+
+    private async Task<T> RunTrashMutationAsync<T>(Func<Task<T>> work, CancellationToken ct)
+    {
+        await trashLane.WaitAsync(ct).ConfigureAwait(false);
+        try { return await Task.Run(work, ct).ConfigureAwait(false); }
+        finally { trashLane.Release(); }
+    }
+
     private async Task<IDisposable> EnterReplacementCommitAsync(CancellationToken ct)
     {
         // A retained preview can keep a read slot until the user closes it. Do not
@@ -146,9 +157,8 @@ internal sealed partial class NativeLibrarySession : IDisposable
         if(!NativeTrashSelection.CanConfirm(frozen.Length))throw new ArgumentException(NativeTrashSelection.LimitMessage);
         if(frozen.Distinct(StringComparer.Ordinal).Count()!=frozen.Length)
             throw new ArgumentException("Select distinct clips.");
-        var result=await RunMutationAsync(async()=>{
-            // Admission may have awaited active presentation readers. Recheck
-            // the current policy, not the value at the time the command was queued.
+        var result=await RunTrashMutationAsync(async()=>{
+            // Admission may have awaited another Trash write. Recheck live policy.
             if(!RetentionEnabled())throw new ExportException(disabled);
             Guid batch=Guid.NewGuid();int moved=0;var errors=new List<string>();var movedIds=new List<string>();bool cancelled=false;
             foreach(var id in frozen)
@@ -183,7 +193,7 @@ internal sealed partial class NativeLibrarySession : IDisposable
     {
         if(ids.Length is <1 or >256||ids.Distinct().Count()!=ids.Length)
             throw new ArgumentException("Select up to 256 distinct Trash entries.");
-        var result=await RunMutationAsync(async()=>{
+        var result=await RunTrashMutationAsync(async()=>{
             var batch=await trash.RestoreBatchAsync(ids,RecoveryAllowed,
                 (index,path,before,after,token)=>PersonalLibrary.Current.RebindTrashRestoreAsync(index,path,before,after,token),ct).ConfigureAwait(false);
             Library.Invalidate();return new TrashOperation(Guid.Empty,batch.Completed,batch.Errors,batch.Cancelled);
@@ -195,7 +205,7 @@ internal sealed partial class NativeLibrarySession : IDisposable
         if(!confirmed)throw new ExportException("Confirm irreversible Delete Permanently first.");
         if(ids.Length is <1 or >256||ids.Distinct().Count()!=ids.Length)
             throw new ArgumentException("Select up to 256 distinct Trash entries.");
-        var result=await RunMutationAsync(async()=>{
+        var result=await RunTrashMutationAsync(async()=>{
             var batch=await trash.PurgeBatchAsync(ids,confirmed,RecoveryAllowed,ct).ConfigureAwait(false);
             return new TrashOperation(Guid.Empty,batch.Completed,batch.Errors,batch.Cancelled);
         },ct);
@@ -206,7 +216,7 @@ internal sealed partial class NativeLibrarySession : IDisposable
         if(ids.Length is <1 or >256||ids.Any(id=>id==Guid.Empty)||ids.Distinct().Count()!=ids.Length)
             throw new ArgumentException("Select up to 256 distinct Trash entries.");
         var frozen=ids.ToArray();
-        return await RunMutationAsync(async()=>{
+        return await RunTrashMutationAsync(async()=>{
             var report=await trash.ForgetAsync(frozen,RecoveryAllowed,ct).ConfigureAwait(false);
             return new TrashOperation(Guid.Empty,report.Completed,report.Items.Where(i=>i.Outcome is not ("forgotten" or "skipped"))
                 .Select(i=>i.Reason??"The stale entry could not be cleared.").ToArray(),report.Cancelled);
