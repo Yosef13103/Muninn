@@ -121,6 +121,7 @@ internal sealed partial class NativeEditView : IDisposable
     private readonly RadioButton qualityHigh=new(),qualitySize=new();
     private readonly ComboBox encoderChoice=new(){DisplayMemberPath="Label",SelectedValuePath="Id"};
     private IReadOnlySet<string>? availableExportEncoders;
+    private readonly Dictionary<int,RadioButton> resolutionChoices=new();
     private Border? scopeHost;
     private string? coalesceKey;
     private long coalesceUntil;
@@ -868,12 +869,14 @@ internal sealed partial class NativeEditView : IDisposable
         // .insp-tabs button{flex:1}: equal shares, but never narrower than the tab's own content.
         var tabGrid=new Grid();strip.Child=tabGrid;var tabList=new List<(RadioButton Tab,TextBlock Label)>();
         var panels=new (string Name,string Icon,Func<FrameworkElement> Body)[]{("Clip","info",ClipTab),("Part","split",PartTab),("Audio","wave",AudioTab),("Crop","crop",CropTab),("Export","export",ExportTab)};
+        // The tab key stays "Export" for navigation and automation. Its label names what the section holds: the output file size.
+        static string TabLabel(string name)=>name=="Export"?"File size":name;
         foreach(var (name,icon,build) in panels)
         {
             var body=build();
-            var label=new TextBlock{Text=name,Margin=new Thickness(5,0,0,0),VerticalAlignment=VerticalAlignment.Center};
-            var tab=new RadioButton{GroupName="InspectorTabs"+GetHashCode(),Content=Row(Ink(new VIcon(icon,14)),label),ToolTip=name};tab.SetResourceReference(FrameworkElement.StyleProperty,"MuninnInspectorTab");
-            AutomationProperties.SetAutomationId(tab,"InspectorTab"+name);AutomationProperties.SetName(tab,name+" inspector");
+            var label=new TextBlock{Text=TabLabel(name),Margin=new Thickness(5,0,0,0),VerticalAlignment=VerticalAlignment.Center};
+            var tab=new RadioButton{GroupName="InspectorTabs"+GetHashCode(),Content=Row(Ink(new VIcon(icon,14)),label),ToolTip=name=="Export"?"File size: format, quality and estimated file size":name};tab.SetResourceReference(FrameworkElement.StyleProperty,"MuninnInspectorTab");
+            AutomationProperties.SetAutomationId(tab,"InspectorTab"+name);AutomationProperties.SetName(tab,TabLabel(name)+" inspector");
             tab.Checked+=(_,_)=>tabBody.Content=body;
             tabs[name]=tab;tabGrid.ColumnDefinitions.Add(new ColumnDefinition());Grid.SetColumn(tab,tabList.Count);tabGrid.Children.Add(tab);tabList.Add((tab,label));
         }
@@ -1076,18 +1079,19 @@ internal sealed partial class NativeEditView : IDisposable
         }
         var position=FieldRow("Position",Segment(positionChoices["left"],positionChoices["center"],positionChoices["right"]));
         AutomationProperties.SetAutomationId(customRatio,"CustomCropAspect");customRatio.SetResourceReference(FrameworkElement.StyleProperty,"MuninnInspectorNumber");customRatio.Width=72;customRatio.ToolTip="Custom width:height";ThemeBox(customRatio);
-        var applyRatio=Action(null,"Apply",()=>{if(TryAspect(customRatio.Text,out double ratio))CropAspect(ratio,CurrentPosition());else Report?.Invoke("Enter a positive width:height aspect.");},"ApplyCustomCropAspect","EdSmallButton");applyRatio.Margin=new Thickness(8,0,0,0);
-        var custom=FieldRow("Custom ratio",Row(customRatio,applyRatio));
+        var applyRatio=Action(null,"Apply aspect ratio",()=>{if(TryAspect(customRatio.Text,out double ratio))CropAspect(ratio,CurrentPosition());else Report?.Invoke("Enter a positive width:height aspect.");},"ApplyCustomCropAspect","EdSmallButton");
+        applyRatio.HorizontalAlignment=HorizontalAlignment.Left;applyRatio.ToolTip="Shapes the crop to this width:height. It does not finish cropping; choose Done cropping on the video for that.";
+        var custom=FieldRow("Custom ratio",customRatio);
         var clear=Action(null,"Clear crop",()=>SetCrop(null),"ClearCrop");clear.HorizontalAlignment=HorizontalAlignment.Left;
         var scope=Label("",12,"Fg1",FontWeights.SemiBold);AutomationProperties.SetAutomationId(scope,"CropPartScope");
         var copy=new Button{Content="Copy crop to other part(s)",HorizontalAlignment=HorizontalAlignment.Left};
         copy.SetResourceReference(FrameworkElement.StyleProperty,"EdSmallButton");AutomationProperties.SetAutomationId(copy,"CopyPartCrop");
         copy.Click+=(_,_)=>{var menu=new ContextMenu{PlacementTarget=copy,Placement=PlacementMode.Bottom};var choices=BuildCopyCropMenu();while(choices.Items.Count>0){var item=choices.Items[0];choices.Items.RemoveAt(0);menu.Items.Add(item);}copy.ContextMenu=menu;menu.Closed+=(_,_)=>{if(ReferenceEquals(copy.ContextMenu,menu))copy.ContextMenu=null;};menu.IsOpen=true;};
         syncControls.Add(()=>{scope.Text=$"Selected part {SelectedPart+1} only";copy.IsEnabled=Parts.Parts.Length>1&&selection.Crop!=null;});
-        var note=Label("Crop applies to the selected part only. Copy explicitly to other parts if needed. The recording itself is never cropped.",12,"Fg3");note.TextWrapping=TextWrapping.Wrap;note.TextTrimming=TextTrimming.None;
+        var note=Label("Applying an aspect ratio only shapes the crop. Choose Done cropping on the video to finish cropping and return to the edited preview. Crop applies to the selected part only; copy it explicitly to other parts. The recording itself is never cropped.",12,"Fg3");note.TextWrapping=TextWrapping.Wrap;note.TextTrimming=TextTrimming.None;
         var live=Action("crop","Edit crop on video…",()=>EditVideoCrop?.Invoke(),"AdvancedVideoCrop","EdSmallButton");
         var automatic=automaticCrop=Action("crop","Auto Frame",ShowFrameChoices,"AdvancedAutoCrop","EdSmallButton");
-        return Stack(12,scope,automatic,GroupTitle("Aspect ratio"),grid,position,custom,live,clear,copy,note);
+        return Stack(12,scope,automatic,GroupTitle("Aspect ratio"),grid,position,custom,applyRatio,live,clear,copy,note);
     }
     internal MenuItem BuildCopyCropMenu()
     {
@@ -1139,7 +1143,7 @@ internal sealed partial class NativeEditView : IDisposable
         separate.IsChecked=true;separate.Checked+=(_,_)=>OutputChanged();combined.Checked+=(_,_)=>OutputChanged();
         void OutputChanged(){SyncAll();if(previewEdits)Preview?.Invoke(true);}
         scopeHost=FullSegment(separate,combined);
-        qualityHigh.Content=OptionContent("Standard quality","Selected format and codec at the source size and frame rate where applicable.");
+        qualityHigh.Content=OptionContent("Standard quality","Selected format, codec and resolution at the source frame rate where applicable.");
         qualitySize.Content=OptionContent("Fit an upload limit","For chat apps. Re-encodes to stay under the chosen size.");
         foreach(var q in new[]{qualityHigh,qualitySize}){q.GroupName="Quality"+GetHashCode();q.SetResourceReference(FrameworkElement.StyleProperty,"MuninnInspectorOption");}
         AutomationProperties.SetAutomationId(qualityHigh,"ExportQualityStandard");AutomationProperties.SetName(qualityHigh,"Standard quality");
@@ -1189,9 +1193,17 @@ internal sealed partial class NativeEditView : IDisposable
         foreach(var (key,label) in new[]{("best","Best"),("high","High"),("good","Good"),("small","Small")}){var r=Choice("Encode"+GetHashCode(),label,"ExportQuality"+label);r.Checked+=(_,_)=>{if(!syncing)Commit(selection with{Quality=key,SizeMB=null});};qualityChoices[key]=r;}
         optionsPanel.Children.Add(FieldRow("Format",formats));
         optionsPanel.Children.Add(FieldRow("Video encoder",encoderChoice));
+        var resolutions=new WrapPanel();
+        foreach(int side in EditorExportService.ResolutionPresets)
+        {
+            var r=Choice("Resolution"+GetHashCode(),side==0?"Original":side+"p","ExportResolution:"+side);
+            r.Checked+=(_,_)=>{if(!syncing&&r.IsEnabled)Commit(selection with{NativeMaxShortSide=side});};
+            resolutionChoices.Add(side,r);resolutions.Children.Add(r);
+        }
+        optionsPanel.Children.Add(FieldRow("Resolution",resolutions));
         var encode=FieldRow("Picture quality",Segment(qualityChoices["best"],qualityChoices["high"],qualityChoices["good"],qualityChoices["small"]));encode.Margin=new Thickness(0,8,0,0);optionsPanel.Children.Add(encode);
         var audioNote=Label("Audio: enabled stems mixed to one track.",12,"Fg3");audioNote.Margin=new Thickness(0,8,0,0);audioNote.TextWrapping=TextWrapping.Wrap;optionsPanel.Children.Add(audioNote);
-        return Stack(12,Stack(8,GroupTitle("Parts to include"),exportParts),scopeHost,qualityHigh,qualitySize,sizeCaps,est,options,optionsPanel);
+        return Stack(12,Stack(8,GroupTitle("Parts to include"),exportParts),scopeHost,qualityHigh,qualitySize,sizeCaps,GroupTitle("Estimated output size"),est,options,optionsPanel);
     }
     private void SyncOutputEncoder()
     {
@@ -1204,6 +1216,28 @@ internal sealed partial class NativeEditView : IDisposable
         encoderChoice.SelectedValue=choices.Any(e=>e.Id==preferred)?preferred:selection.NativeEncoder==null?choices.FirstOrDefault(e=>!e.Hardware)?.Id:null;
         encoderChoice.ToolTip=selection.NativeEncoder!=null&&!choices.Any(e=>e.Id==selection.NativeEncoder)?"Selected encoder is unavailable. Choose another.":null;
         qualitySize.IsEnabled=EditorExportService.SupportsSize(c);
+    }
+    private int ValidResolution(EditSelection value)
+    {
+        var c=EditorExportService.OutputContainer(value.Format,source.SourceExtension);
+        int limit=EditorExportService.EffectiveExportShortSide(source.Width,source.Height,value,
+            separate.IsChecked==true);
+        return (c.HasVideo||c.IsGif)&&EditorExportService.ResolutionPresets.Contains(value.NativeMaxShortSide)&&
+            value.NativeMaxShortSide<=limit?value.NativeMaxShortSide:0;
+    }
+    private void SyncResolutionChoices()
+    {
+        var c=EditorExportService.OutputContainer(selection.Format,source.SourceExtension);
+        int limit=EditorExportService.EffectiveExportShortSide(source.Width,source.Height,selection,SeparateOutputs);
+        int valid=ValidResolution(selection);
+        if(selection.NativeMaxShortSide!=valid)selection=selection with{NativeMaxShortSide=valid};
+        foreach(var (side,item) in resolutionChoices)
+        {
+            item.IsEnabled=(c.HasVideo||c.IsGif)&&side<=limit;
+            item.IsChecked=side==valid;
+            item.ToolTip=side>limit?"This resolution is larger than the edited clip.":null;
+            ToolTipService.SetShowOnDisabled(item,true);
+        }
     }
     private static FrameworkElement OptionContent(string title,string detail)
     {
@@ -1247,7 +1281,8 @@ internal sealed partial class NativeEditView : IDisposable
         if(!EditorSound.ValidCollection(next.ExternalSounds,source.Duration))
         {Report?.Invoke("Added sound requires valid placement.");Update();return;}
         next=parts.Project(next);
-        if(next.Sound==selection.Sound&&(next.Sounds==null)==(selection.Sounds==null)&&next.ExternalSounds.SequenceEqual(selection.ExternalSounds)&&next.Format==selection.Format&&next.NativeEncoder==selection.NativeEncoder&&next.Quality==selection.Quality&&next.SizeMB==selection.SizeMB&&parts.SelectedId==Parts.SelectedId&&parts.Parts.SequenceEqual(Parts.Parts)&&next.Tracks.SequenceEqual(selection.Tracks)&&next.DisabledTrackGains.OrderBy(t=>t.Key).SequenceEqual(selection.DisabledTrackGains.OrderBy(t=>t.Key)))return;
+        next=next with{NativeMaxShortSide=ValidResolution(next)};
+        if(next.Sound==selection.Sound&&(next.Sounds==null)==(selection.Sounds==null)&&next.ExternalSounds.SequenceEqual(selection.ExternalSounds)&&next.Format==selection.Format&&next.NativeEncoder==selection.NativeEncoder&&next.NativeMaxShortSide==selection.NativeMaxShortSide&&next.Quality==selection.Quality&&next.SizeMB==selection.SizeMB&&parts.SelectedId==Parts.SelectedId&&parts.Parts.SequenceEqual(Parts.Parts)&&next.Tracks.SequenceEqual(selection.Tracks)&&next.DisabledTrackGains.OrderBy(t=>t.Key).SequenceEqual(selection.DisabledTrackGains.OrderBy(t=>t.Key)))return;
         long now=Environment.TickCount64;bool merge=coalesce!=null&&coalesce==coalesceKey&&now<coalesceUntil&&undo.Count>0;
         coalesceKey=coalesce;coalesceUntil=now+700;
         if(!restoring&&!merge){undo.Push(selection);redo.Clear();if(undo.Count>50){var keep=undo.Take(50).Reverse().ToArray();undo.Clear();foreach(var v in keep)undo.Push(v);}}
@@ -1255,7 +1290,7 @@ internal sealed partial class NativeEditView : IDisposable
         if(!selection.ExternalSounds.Select(ExternalSoundWaveform.Key).SequenceEqual(next.ExternalSounds.Select(ExternalSoundWaveform.Key)))soloSounds.Clear();
         selection=next;Update();Changed?.Invoke();HistoryChanged?.Invoke();if(rangesChanged)RangeSelectionChanged?.Invoke();
     }
-    private void SyncAll(){syncing=true;try{foreach(var sync in syncControls)sync();}finally{syncing=false;}SyncSoundRows();RefreshEstimate();}
+    private void SyncAll(){syncing=true;try{foreach(var sync in syncControls)sync();SyncResolutionChoices();}finally{syncing=false;}SyncSoundRows();RefreshEstimate();}
     private void Update()
     {
         model.SetParts(Parts);
@@ -1265,7 +1300,7 @@ internal sealed partial class NativeEditView : IDisposable
             string aspect=CurrentAspect();foreach(var (k,r) in aspectChoices)r.IsChecked=k==aspect;
             string pos=CurrentPosition();foreach(var (k,r) in positionChoices){r.IsChecked=k==pos;r.IsEnabled=selection.Crop!=null&&aspect!="orig";}
             foreach(var (k,r) in formatChoices)r.IsChecked=k==selection.Format;
-            SyncOutputEncoder();
+            SyncOutputEncoder();SyncResolutionChoices();
             foreach(var (k,r) in qualityChoices)r.IsChecked=k==selection.Quality;
             qualityHigh.IsChecked=selection.Quality!="size";qualitySize.IsChecked=selection.Quality=="size";
             foreach(var (k,r) in capChoices)r.IsChecked=selection.Quality=="size"&&selection.SizeMB is double mb&&Math.Abs(mb-double.Parse(k,CultureInfo.InvariantCulture))<.001;

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -51,9 +52,25 @@ internal sealed partial class ClipNotificationOverlay
         var prior = SetThreadDpiAwarenessContext(new IntPtr(-4));
         try
         {
-            var bounds = new Rect(pill.PointToScreen(new Point(0, 0)),
-                pill.PointToScreen(new Point(pill.ActualWidth, pill.ActualHeight)));
-            if (bounds == _desktopPickerBounds) return;
+            // WPF's screen origin can lag behind a native anchor repair on another DPI
+            // monitor. Map the actual arranged pill into the current HUD client pixels.
+            if (_surface is not { ActualWidth: > 0, ActualHeight: > 0 } surface ||
+                !GetClientRect(_handle, out var client)) return;
+            var origin = new PickerPoint();
+            if (!ClientToScreen(_handle, ref origin)) return;
+            var inside = pill.TransformToAncestor(surface).TransformBounds(
+                new Rect(0, 0, pill.ActualWidth, pill.ActualHeight));
+            if (!GetWindowRect(_handle, out var hud)) return;
+            var clientPixels = new Rect(origin.X, origin.Y, client.Right - client.Left, client.Bottom - client.Top);
+            var bounds = PickerPixels(inside, new Size(surface.ActualWidth, surface.ActualHeight), clientPixels);
+            // On mixed DPI, client and outer bounds can round one pixel apart. Keep the
+            // independent hit HWND inside this exact outer frame, with a pixel of tolerance.
+            bounds.Intersect(new Rect(hud.Left, hud.Top, Math.Max(0, hud.Right - hud.Left - 1),
+                Math.Max(0, hud.Bottom - hud.Top - 1)));
+            if (bounds.IsEmpty) return;
+            if (bounds == _desktopPickerBounds && VisibleDesktopPickerHandle is var current && current != IntPtr.Zero &&
+                GetWindowRect(current, out var currentBounds) && currentBounds.Left == bounds.Left &&
+                currentBounds.Top == bounds.Top && currentBounds.Right == bounds.Right && currentBounds.Bottom == bounds.Bottom) return;
             if (_desktopPickerWindow == null)
             {
                 _desktopPickerTarget = new Border
@@ -100,4 +117,19 @@ internal sealed partial class ClipNotificationOverlay
         }
         finally { if (prior != IntPtr.Zero) SetThreadDpiAwarenessContext(prior); }
     }
+
+    internal static Rect PickerPixels(Rect pill, Size surface, Rect client)
+    {
+        if (surface.Width <= 0 || surface.Height <= 0 || client.Width < 1 || client.Height < 1) return Rect.Empty;
+        double scaleX = client.Width / surface.Width, scaleY = client.Height / surface.Height;
+        double left = Math.Clamp(Math.Round(client.Left + pill.Left * scaleX), client.Left, client.Right);
+        double top = Math.Clamp(Math.Round(client.Top + pill.Top * scaleY), client.Top, client.Bottom);
+        double right = Math.Clamp(Math.Round(client.Left + pill.Right * scaleX), client.Left, client.Right);
+        double bottom = Math.Clamp(Math.Round(client.Top + pill.Bottom * scaleY), client.Top, client.Bottom);
+        return right > left && bottom > top ? new Rect(left, top, right - left, bottom - top) : Rect.Empty;
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct PickerPoint { public int X, Y; }
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr window, out NativeRect rect);
+    [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr window, ref PickerPoint point);
 }

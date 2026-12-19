@@ -12,6 +12,10 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
     private static readonly SemaphoreSlim WaveformSlots = new(2, 2);
     private readonly VerifiedWaveformCache _waveforms = new();
 
+    /// <summary>Optional: held only while a replacement or undo swaps files and refreshes the index,
+    /// never during the encode. A host that drains its own readers before a swap supplies it.</summary>
+    internal Func<CancellationToken, Task<IDisposable>>? CommitExclusivity { get; init; }
+
     internal async Task<float[]> WaveformAsync(string id, int index, CancellationToken token)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -372,8 +376,14 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
             if (!library.CanEditPath(source.Path) || !library.CanUseSharedSources(sources)) throw new ExportException("The source is no longer available.");
             using var prepared = shared ? await Muninn.Recording.SharedReplayMaterializer.PrepareAsync(source.Path,job,ct,sources) : null;
             var physical = prepared == null ? plan : EditorExportService.RemapMaterialized(plan,await MediaInfo.ProbeAsync(prepared.Path,ct,localOnly:true));
-            MediaProcessing.CheckFreeSpace(Path.GetDirectoryName(destination)!,physical.SizeCeilingBytes ?? physical.Media.Size);
-            staging = MediaStaging.Reserve(Path.GetDirectoryName(destination)!,ext);
+            // Stage in Muninn storage, never beside the clip. A cross-volume replacement also
+            // keeps a verified copy of the original there and writes the edit back to the clip's volume.
+            long ceiling = physical.SizeCeilingBytes ?? physical.Media.Size;
+            string storage = replacement.StagingDirectory(source.Path);
+            bool sameVolume = Muninn.Library.LibraryFiles.RootVolume(storage) == Muninn.Library.LibraryFiles.RootVolume(Path.GetDirectoryName(destination)!);
+            MediaProcessing.CheckFreeSpace(storage, sameVolume ? ceiling : ceiling + source.Stamp.Bytes);
+            if (!sameVolume) MediaProcessing.CheckFreeSpace(Path.GetDirectoryName(destination)!, ceiling);
+            staging = MediaStaging.Reserve(storage,ext);
             await EditorExportService.EncodeExportAsync(physical with { OutputPath = staging.Path },physical.SizeCeilingBytes ?? physical.Media.Size,null,job,ct);
             return staging.Path;
         })
@@ -382,6 +392,7 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
             Cleanup = () => staging?.Dispose(),
             Replace = async (stage,ct) =>
             {
+                using var exclusive = CommitExclusivity is { } gate ? await gate(ct) : null;
                 if (!library.CanEditPath(source.Path) || !library.CanUseSharedSources(sources)) throw new ExportException("The source is no longer available.");
                 var receipt = replacement.Commit(source,destination,stage,originalDetails,exported,ct);
                 await RefreshReplacementAsync(destination,receipt);
@@ -412,6 +423,7 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
             AdditionalDestinations = [r.Output,r.Backup],
             Replace = async (_,ct) =>
             {
+                using var exclusive = CommitExclusivity is { } gate ? await gate(ct) : null;
                 if (!library.CanEditPath(r.Output)) throw new ExportException("The edited clip is no longer available.");
                 replacement.Undo(r,ct);
                 await RefreshReplacementAsync(r.Original,r);

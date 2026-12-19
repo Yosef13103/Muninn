@@ -84,7 +84,10 @@ public partial class NativeWindow
     {
         if(closed||transition||libraryMutation||modalDepth>0)return;
         if(page!="Settings")await ShowNativeWorkspaceAsync("Settings");
-        if(OtherWorkspace.Content is NativeSettingsView settings)settings.SelectFromShell(category);
+        if(OtherWorkspace.Content is NativeSettingsView settings)
+        {
+            if(category=="updates")settings.SelectUpdatesFromShell();else settings.SelectFromShell(category);
+        }
     }
 }
 
@@ -112,6 +115,10 @@ internal sealed class ReplayPopoverBody
     {
         this.panel=panel;this.command=command;this.openSettings=openSettings;this.close=close;
         primaryStyle=owner.TryFindResource("PrimaryButton") as Style;standardStyle=owner.TryFindResource("StandardButton") as Style;
+        // The pinned popover can live in a separate window; source tokens still come from its owner.
+        foreach(string key in new[]{"CaptureLiveIndicator","CaptureSourceGame","CaptureSourceDesktop","CaptureSourceDiscord","CaptureSourceOther",
+            "CaptureSourceGameTint","CaptureSourceDesktopTint","CaptureSourceDiscordTint","CaptureSourceOtherTint"})
+            if(owner.TryFindResource(key) is Brush paint)body.Resources[key]=paint;
         var heading=new DockPanel{LastChildFill=true};
         mark=new Ellipse{Width=10,Height=10,StrokeThickness=1.6,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,10,0)};
         DockPanel.SetDock(mark,Dock.Left);heading.Children.Add(mark);
@@ -122,7 +129,7 @@ internal sealed class ReplayPopoverBody
         progress=new ProgressBar{Height=4,Maximum=1,Visibility=Visibility.Collapsed,Margin=new Thickness(0,0,0,10)};
         progress.SetResourceReference(Control.ForegroundProperty,"AccentFg");AutomationProperties.SetAutomationId(progress,"RecordingPopoverProgress");body.Children.Add(progress);
         liveHeader=new DockPanel{LastChildFill=true,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,0,10)};
-        var liveDot=new Ellipse{Width=7,Height=7,Fill=Brush("#ef4444"),VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,6,0)};liveHeader.Children.Add(liveDot);
+        var liveDot=new Ellipse{Width=7,Height=7,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,6,0)};liveDot.SetResourceReference(Shape.FillProperty,"CaptureLiveIndicator");liveHeader.Children.Add(liveDot);
         
         sourceText=Text("",11,"Fg1",true);sourceChip=new Border{Height=20,CornerRadius=new CornerRadius(10),Padding=new Thickness(8,0,8,0),BorderThickness=new Thickness(1),Child=sourceText,Margin=new Thickness(8,0,0,0)};
         AutomationProperties.SetAutomationId(sourceChip,"RecordingPopoverSource");DockPanel.SetDock(sourceChip,Dock.Right);liveHeader.Children.Add(sourceChip);liveHeader.Children.Add(Text("Live recording preview",12,"Fg1",true));body.Children.Add(liveHeader);
@@ -147,7 +154,6 @@ internal sealed class ReplayPopoverBody
         if(owner.TryFindResource("StandardButton") is Style s)b.Style=s;
         AutomationProperties.SetAutomationId(b,id);return b;
     }
-    private static SolidColorBrush Brush(string value){var b=new SolidColorBrush((Color)ColorConverter.ConvertFromString(value));b.Freeze();return b;}
     internal void Apply(ReplayPopoverSnapshot snapshot)
     {
         if(current==snapshot)return;current=snapshot;
@@ -165,9 +171,11 @@ internal sealed class ReplayPopoverBody
             "No preview while recording is off. Nothing is captured.":"No current preview. No recording frame is being displayed.";
         string? source=snapshot.Source switch{NativeWindow.ReplaySource.Game=>"Game",NativeWindow.ReplaySource.Desktop=>"Desktop",NativeWindow.ReplaySource.Discord=>"Discord",NativeWindow.ReplaySource.Utility=>"App",_=>null};
         sourceChip.Visibility=source==null?Visibility.Collapsed:Visibility.Visible;sourceText.Text=source??"";
-        var hue=Brush(snapshot.Source switch{NativeWindow.ReplaySource.Game=>"#36b9a5",NativeWindow.ReplaySource.Desktop=>"#60a5fa",NativeWindow.ReplaySource.Discord=>"#5865f2",_=>"#a1a1aa"});
-        sourceText.Foreground=hue;sourceChip.BorderBrush=hue;
-        var tint=hue.Clone();tint.Opacity=.16;tint.Freeze();sourceChip.Background=tint;
+        var hue=snapshot.Source switch{NativeWindow.ReplaySource.Game=>"CaptureSourceGame",NativeWindow.ReplaySource.Desktop=>"CaptureSourceDesktop",
+            NativeWindow.ReplaySource.Discord=>"CaptureSourceDiscord",_=>"CaptureSourceOther"};
+        sourceText.SetResourceReference(TextBlock.ForegroundProperty,hue);
+        sourceChip.SetResourceReference(Border.BorderBrushProperty,hue);
+        sourceChip.SetResourceReference(Border.BackgroundProperty,hue+"Tint");
         sourceChip.ToolTip="Current capture source (read-only)";
         primary.Style=snapshot.Action is ReplayPopoverAction.Enable or ReplayPopoverAction.RetrySave or ReplayPopoverAction.RetryRecording ? primaryStyle:standardStyle;
         primary.Content=snapshot.ActionLabel;primary.IsEnabled=!changing&&snapshot.ActionEnabled&&command!=null;

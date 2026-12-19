@@ -44,7 +44,7 @@ public sealed class BetaLibraryPresentationTests
             // Read the index directly, before requesting a Gallery page or summary.
             var indexed=await PersonalLibrary.Current.ReadIndexedClipsAsync(default,folders:[a,b],exclusions:[]);
             Assert.Equal(2,indexed!.Count);
-            Assert.Equal(2,history.Snapshot(ShellEventFilter.Indexing).Length);
+            Assert.Empty(history.Snapshot(ShellEventFilter.Indexing)); // completed passes are not recorded; only an incomplete one is
             var after=(await service.PageAsync(query,1,default)).Items;
             Assert.Equal(before.Id,after.Single(c=>c.Title=="first").Id);
             Assert.Contains(after,c=>c.Title=="second");

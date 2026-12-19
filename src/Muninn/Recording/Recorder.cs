@@ -1116,8 +1116,7 @@ internal sealed partial class Recorder
             bool gameWindow = backend == CaptureEngine.MonitorBackend.GameWindowGraphics || obsGame;
             if (obsGame && (!AppProfile.IsPersonal || gameOwner is null || companion is not null))
                 return new("Bundled OBS game capture is not authorized.");
-            bool cloakedMirror = companion != null && s.DiscordCloakedMirror &&
-                Environment.OSVersion.Version.Build < 20348;
+            bool cloakedMirror = companion != null && s.DiscordCloakedMirror;
             var (sourceWidth, sourceHeight) = companion == null ? (monitor!.Width, monitor.Height)
                 : (discordComposition ?? Companion.DiscordCompositionOptions.Default).InitialCanvas(companion,
                     videoOptions.Resolution, Companion.ActivityProbe.IsDrawable,
@@ -1250,7 +1249,7 @@ internal sealed partial class Recorder
             _actualMonitorName = companion != null ? "Discord" :
                 string.IsNullOrWhiteSpace(monitor!.FriendlyName) ? monitor.DeviceName : monitor.FriendlyName;
             _monitorTarget = obsGame ? "Game window · OBS Game Capture" : gameWindow ? "Game window · Windows Graphics Capture" :
-                cloakedMirror ? "Discord - authorized windows (experimental DWM mirror)" :
+                cloakedMirror ? "Discord - authorized windows (window mirror)" :
                 companion != null ? "Discord - authorized windows" : _desktopSource?.Backend switch
             {
                 ReplayCaptureBackend.DesktopDuplication => $"Desktop · {monitor!.Label} · Desktop Duplication",

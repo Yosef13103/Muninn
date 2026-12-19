@@ -69,10 +69,12 @@
                   <TextBlock x:Name="PartText" Style="{StaticResource StageBadgeText}" Margin="6,0,0,0"/>
                 </StackPanel>
               </Border>
-              <Button x:Name="CropDone" Style="{DynamicResource EdSmallButton}" Margin="4,4,4,0" Visibility="Collapsed"
-                      AutomationProperties.AutomationId="VideoCropDone" Content="Done cropping" ToolTip="Return to edited preview"/>
+              <Button x:Name="CropDone" Style="{DynamicResource PrimaryButton}" Margin="4,4,4,0" Padding="14,0" MinHeight="28" Visibility="Collapsed"
+                      AutomationProperties.AutomationId="VideoCropDone" Content="Done cropping"
+                      ToolTip="Finish cropping, keep this crop and return to the edited preview. Applying an aspect ratio only shapes the crop; it does not finish cropping."/>
               <Button x:Name="CropLock" Style="{DynamicResource EdSmallButton}" Margin="4,4,4,0" Visibility="Collapsed"
-                      AutomationProperties.AutomationId="VideoCropLock" Content="Aspect: free" ToolTip="Lock or unlock the current crop aspect"/>
+                      AutomationProperties.AutomationId="VideoCropLock" Content="Aspect: free"
+                      ToolTip="Lock or unlock the current crop aspect while you drag. Choose Done cropping to finish."/>
               <Button x:Name="ResolutionBadge" Style="{DynamicResource EdSmallButton}" Margin="4,4,4,0" Visibility="Collapsed"
                       AutomationProperties.AutomationId="VideoZoomReset" AutomationProperties.Name="Reset video zoom"
                       ToolTip="Reset video magnification and pan (Ctrl+0)">

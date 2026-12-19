@@ -725,7 +725,8 @@ public sealed class NativeOverlapReviewTests
             await index.ReconcileAsync(rootId);
             var rows = await index.ReadGalleryAsync(rootId, null);
             var id = Assert.Single(rows, row => row.Path == source).Details.IndexId;
-            window = new NativeWindow();
+            bool foreground=false;
+            window = new NativeWindow { RemuxForegroundProbe=()=>foreground };
             var root = (FrameworkElement)window.Content;
             window.Width = 1440; window.Height = 900;
             Set(window, "libraryReady", true);
@@ -740,9 +741,15 @@ public sealed class NativeOverlapReviewTests
             ((HashSet<string>)Field(window, "selection")!).UnionWith(clips.Select(c => c.Id));
             Call(window, "UpdateGallerySelection");
             NativeOverlaySession? Overlay() => (NativeOverlaySession?)Field(window, "activeOverlay");
-            // The mutation flag drops before the background refresh replaces the old MKV rows.
-            bool Idle() => Overlay() == null && Field(window, "recoveryIdle") == null &&
+            // Wait for both the independent remux batch and the published Gallery refresh.
+            bool Idle() => Overlay() == null && Field(window, "manualRemuxWork") == null &&
                 !(bool)Field(window, "libraryMutation")! && !(bool)Field(window, "loading")!;
+            Click(toolbar, "RemuxClips");
+            await Wait(Idle, "background planning returned without confirmation");
+            Assert.Null(Overlay());
+            original.Verify();
+            Assert.False(File.Exists(Path.ChangeExtension(source, ".mp4")));
+            foreground=true;
             Click(toolbar, "RemuxClips");
             await Wait(() => Overlay() != null, "remux confirmation opened");
             Arrange(root, 1440, 900);

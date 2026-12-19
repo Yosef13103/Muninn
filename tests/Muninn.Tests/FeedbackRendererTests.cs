@@ -482,32 +482,51 @@ public sealed class FeedbackRendererTests
     });
 
     [Fact]
+    public void Picker_bounds_are_relative_to_the_native_HUD_on_a_negative_scaled_monitor()
+    {
+        var client = new Rect(-2000, -1200, 150, 42);
+        var surface = new Size(100, 28);
+        Assert.Equal(new Rect(-1880, -1197, 30, 36),
+            ClipNotificationOverlay.PickerPixels(new Rect(80, 2, 25, 24), surface, client));
+        Assert.True(ClipNotificationOverlay.PickerPixels(new Rect(102, 2, 20, 24), surface, client).IsEmpty);
+    }
+
+    [Fact]
     public Task Only_live_desktop_source_pill_gets_a_non_activating_hit_target() => NativeOverlayTests.Sta(async () =>
     {
-        using var overlay = OffScreen(new Rect(-26000, -26000, 1920, 1080));
-        var menu = () => new System.Windows.Controls.ContextMenu();
-        overlay.ShowRecordingIndicator("fixture", OverlayAnchor.TopRight, MicrophoneIndicatorState.Quiet,
-            mode: RecordingMode.ManualDesktop, desktopDisplayMenu: menu);
-        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        var picker = overlay.VisibleDesktopPickerHandle;
-        Assert.NotEqual(IntPtr.Zero, picker);
-        Assert.Equal(0x08000000, GetWindowLong(picker, -20) & (0x08000000 | 0x20));
-        Assert.NotEqual(0, GetWindowLong(overlay.WindowHandle, -20) & 0x20);
-        Assert.True(GetWindowRect(picker, out var target));
-        Assert.True(GetWindowRect(overlay.WindowHandle, out var hud));
-        Assert.InRange(target.Right - target.Left, 1, hud.Right - hud.Left - 1);
-        Assert.InRange(target.Left, hud.Left, hud.Right - 1);
-        foreach (var mode in new[] { RecordingMode.Companion, RecordingMode.Utility, RecordingMode.GameTriggered })
+        var awareness = SetThreadDpiAwarenessContext(new IntPtr(-4));
+        try
         {
+            using var overlay = OffScreen(new Rect(-26000, -26000, 1920, 1080));
+            var menu = () => new System.Windows.Controls.ContextMenu();
             overlay.ShowRecordingIndicator("fixture", OverlayAnchor.TopRight, MicrophoneIndicatorState.Quiet,
-                mode: mode, desktopDisplayMenu: menu);
+                mode: RecordingMode.ManualDesktop, desktopDisplayMenu: menu);
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            SetThreadDpiAwarenessContext(new IntPtr(-4)); // Compare HWND bounds in physical pixels for both windows.
+            var picker = overlay.VisibleDesktopPickerHandle;
+            Assert.NotEqual(IntPtr.Zero, picker);
+            Assert.Equal(0x08000000, GetWindowLong(picker, -20) & (0x08000000 | 0x20));
+            Assert.NotEqual(0, GetWindowLong(overlay.WindowHandle, -20) & 0x20);
+            Assert.True(GetWindowRect(picker, out var target));
+            Assert.True(GetWindowRect(overlay.WindowHandle, out var hud));
+            Assert.InRange(target.Right - target.Left, 1, hud.Right - hud.Left - 1);
+            Assert.InRange(target.Left, hud.Left, hud.Right - 1);
+            Assert.InRange(target.Right, target.Left + 1, hud.Right);
+            Assert.InRange(target.Top, hud.Top, hud.Bottom - 1);
+            Assert.InRange(target.Bottom, target.Top + 1, hud.Bottom);
+            foreach (var mode in new[] { RecordingMode.Companion, RecordingMode.Utility, RecordingMode.GameTriggered })
+            {
+                overlay.ShowRecordingIndicator("fixture", OverlayAnchor.TopRight, MicrophoneIndicatorState.Quiet,
+                    mode: mode, desktopDisplayMenu: menu);
+                Assert.Equal(IntPtr.Zero, overlay.VisibleDesktopPickerHandle);
+            }
+            overlay.ShowRecordingIndicator("fixture", OverlayAnchor.TopRight, MicrophoneIndicatorState.Quiet,
+                mode: RecordingMode.ManualDesktop);
             Assert.Equal(IntPtr.Zero, overlay.VisibleDesktopPickerHandle);
+            overlay.Hide();
+            Assert.False(overlay.IsVisible);
         }
-        overlay.ShowRecordingIndicator("fixture", OverlayAnchor.TopRight, MicrophoneIndicatorState.Quiet,
-            mode: RecordingMode.ManualDesktop);
-        Assert.Equal(IntPtr.Zero, overlay.VisibleDesktopPickerHandle);
-        overlay.Hide();
-        Assert.False(overlay.IsVisible);
+        finally { if (awareness != IntPtr.Zero) SetThreadDpiAwarenessContext(awareness); }
     });
 
     // A rectangle far outside every monitor: the real window is created, styled and placed,
@@ -559,8 +578,11 @@ public sealed class FeedbackRendererTests
 
         // Expiry hides the window and stops every clock.
         await overlay.ShowAsync(new ClipOverlayOptions { Enabled = true, Seconds = .6 }, "Clip not saved", false, null, "Fixture");
-        await Task.Delay(1000);
-        Assert.False(overlay.IsVisible);
+        Assert.True(overlay.IsVisible);
+        var expiry = System.Diagnostics.Stopwatch.StartNew();
+        while (overlay.IsVisible && expiry.Elapsed < TimeSpan.FromSeconds(5))
+            await Task.Delay(25); // Yield the STA so the Background-priority dispatcher timer can tick under load.
+        Assert.False(overlay.IsVisible, "The .6-second notification remained visible past the bounded dispatcher wait.");
         await overlay.ShowAsync(new ClipOverlayOptions { Enabled = true, HideSavedBannerFromCapture = true }, "Clip saved", true, Details, saved: true);
         Assert.False(overlay.IsVisible);
         if (awareness != IntPtr.Zero) SetThreadDpiAwarenessContext(awareness);

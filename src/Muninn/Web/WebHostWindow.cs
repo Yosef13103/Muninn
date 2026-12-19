@@ -144,7 +144,9 @@ internal sealed class WebHostWindow : Window, IWebHostWindow, IBridgeTransport, 
                 _playback = new PlaybackController(CreateEngine, library.OpenPlaybackAsync, _surfaceState, this, Post);
                 _playback.NativeReady += () => _surfaceHost?.RefreshInput();
             }
-            var replacements = new Muninn.Media.EditorReplacement(Path.Combine(AppProfile.LocalDirectory,"editor-replacements"));
+            // Retained originals, parked edits and export stages live in the clips folder's Muninn folder.
+            var replacements = new Muninn.Media.EditorReplacement(Path.Combine(AppProfile.LocalDirectory,"editor-replacements"),
+                _ => Muninn.Media.EditorReplacement.PrepareStorage(AppSettings.Current.ClipsFolder));
             bool RecoveryAllowed(string path) =>
                 LibraryPageService.EligibleRoots(AppSettings.Current) is { Length: > 0 } roots &&
                 roots.Any(root => LibraryPageService.IsUnderRoot(path,[root]) &&

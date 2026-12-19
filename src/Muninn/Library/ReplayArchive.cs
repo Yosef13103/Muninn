@@ -18,26 +18,67 @@ internal sealed record ReplayArchiveJob(Guid Id, string Root, string Directory, 
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unpublished = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CleanupOnly = false);
 
+// Receipts always live in the private profile (Root\jobs). Staged media lives either in
+// Root\media or, when the owner selects a verified SSD folder, in that folder's
+// "Muninn Replay Staging\media". A bound instance (For) fixes the media folder for one
+// save, so a settings change between planning and staging cannot redirect the file.
 internal sealed class ReplayArchiveStore(string root, ReplaySegmentCatalog catalog, Func<AppSettings> settings,
-    Func<string, bool> reserved)
+    Func<string, bool> reserved, string? mediaDirectory = null)
 {
+    internal const string SelectedStagingFolder = "Muninn Replay Staging";
+    internal const string StagingMarker = ".muninn-replay-staging.json";
     internal bool PreferShortcut { get; set; }
     private const int MaxManifestBytes = 1 << 20;
     internal string Root { get; } = Path.GetFullPath(root);
-    internal string MediaDirectory => Path.Combine(Root, "media");
+    private string DefaultMediaDirectory => Path.Combine(Root, "media");
+    internal string MediaDirectory { get; } = mediaDirectory == null ? Path.Combine(Path.GetFullPath(root), "media") : Path.GetFullPath(mediaDirectory);
     private string JobsDirectory => Path.Combine(Root, "jobs");
     private string Manifest(Guid id) => Path.Combine(JobsDirectory, $"{id:N}.json");
     private string Media(Guid id) => Path.Combine(MediaDirectory, $"{id:N}.mkv");
 
+    /// <summary>The owned staging area inside a selected folder; null when the folder is not a plain local path.</summary>
+    internal static string? SelectedStagingRoot(string? folder) =>
+        CatalogPaths.LocalPath(folder) is { } local ? Path.Combine(local, SelectedStagingFolder) : null;
+
+    /// <summary>The same receipt queue with new staged media written to <paramref name="stagingRoot"/>\media.</summary>
+    internal ReplayArchiveStore For(string stagingRoot) =>
+        new(Root, catalog, settings, reserved, Path.Combine(Path.GetFullPath(stagingRoot), "media")) { PreferShortcut = PreferShortcut };
+
+    // A receipt may name media in the default folder or in any marked selected staging area,
+    // including one the owner has since deselected: pending transfers must still drain.
+    private bool IsStagedMedia(ReplayArchiveJob job)
+    {
+        string path = job.Original.Path;
+        if (!Path.IsPathFullyQualified(path) || Path.GetFullPath(path) != path ||
+            !string.Equals(Path.GetFileName(path), $"{job.Id:N}.mkv", StringComparison.Ordinal))
+            return false;
+        string? directory = Path.GetDirectoryName(path);
+        if (directory == null || LibraryFiles.Within(directory, job.Root)) return false;
+        if (SavedRecordingFolders.Paths.Equals(directory, DefaultMediaDirectory) ||
+            SavedRecordingFolders.Paths.Equals(directory, MediaDirectory)) return true;
+        string? area = Path.GetDirectoryName(directory);
+        return area != null && string.Equals(Path.GetFileName(directory), "media", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(Path.GetFileName(area), SelectedStagingFolder, StringComparison.OrdinalIgnoreCase) &&
+            LibraryFiles.InspectPath(Path.Combine(area, StagingMarker), false) == ClipAvailability.Available;
+    }
+
     internal void EnsureDirectories()
     {
-        foreach (string directory in new[] { Root, MediaDirectory, JobsDirectory })
+        string? selectedArea = SavedRecordingFolders.Paths.Equals(MediaDirectory, DefaultMediaDirectory) ? null : Path.GetDirectoryName(MediaDirectory);
+        foreach (string directory in new[] { Root, JobsDirectory, selectedArea, MediaDirectory })
         {
-            if (ClipLibrary.IsMomentsPath(directory) ||
+            if (directory == null) continue;
+            if (ClipLibrary.IsMomentsPath(directory) || ManagedLibraryArea.Contains(directory) ||
                 LibraryFiles.InspectPath(directory, true) == ClipAvailability.Unavailable)
                 throw new IOException("The replay staging directory is unavailable or linked.");
             Directory.CreateDirectory(directory);
             using var pin = LibraryFiles.OpenSafeDirectory(directory);
+            if (directory == selectedArea && LibraryFiles.InspectPath(Path.Combine(directory, StagingMarker), false) == ClipAvailability.Missing)
+            {
+                using var marker = new FileStream(Path.Combine(directory, StagingMarker), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                JsonSerializer.Serialize(marker, new { Product = "Muninn", Kind = "replay-staging", Version = 1 });
+                marker.Flush(flushToDisk: true);
+            }
         }
     }
 
@@ -63,7 +104,7 @@ internal sealed class ReplayArchiveStore(string root, ReplaySegmentCatalog catal
         return Path.GetDirectoryName(target) == job.Directory && CatalogPaths.SafeLeaf(Path.GetFileName(target)) &&
             Path.GetExtension(target) == ".mkv" && !LibraryFiles.IsExcluded(job.Root, target, [.. current.LibraryExclusions ?? []]) &&
             job.Id != Guid.Empty && job.Original is { Stamp.Identity: not null, Stamp.Bytes: > 0 } &&
-            job.Original.Path == Media(job.Id) && job.Receipt is { SessionId: var session, FirstSourceId: > 0 } &&
+            IsStagedMedia(job) && job.Receipt is { SessionId: var session, FirstSourceId: > 0 } &&
             job.Receipt.Path == job.Original.Path && !job.Receipt.SpansCaptureEpochs && session != Guid.Empty &&
             job.Details?.RecordingSessionId == session && job.Details.Game == job.Receipt.Game &&
             (job.Pending == null || job.Pending.Stamp.Identity != null &&
@@ -208,7 +249,7 @@ internal sealed class ReplayArchiveStore(string root, ReplaySegmentCatalog catal
         using var receipts = LibraryFiles.OpenSafeDirectory(JobsDirectory);
         _ = VerifyManifest(job);
         bool resumed = job.VerifiedCopy != null;
-        using var sourceDirectory = LibraryFiles.OpenSafeDirectory(MediaDirectory);
+        using var sourceDirectory = LibraryFiles.OpenSafeDirectory(Path.GetDirectoryName(job.Original.Path)!);
         using var rootDirectory = LibraryFiles.OpenSafeDirectory(job.Root);
         string expectedDirectory = Path.Combine(LibraryFiles.StablePath(rootDirectory), Path.GetRelativePath(job.Root, job.Directory));
         if (!string.Equals(job.PhysicalDirectory, expectedDirectory, StringComparison.OrdinalIgnoreCase))

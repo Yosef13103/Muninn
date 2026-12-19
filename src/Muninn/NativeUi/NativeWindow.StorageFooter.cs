@@ -42,28 +42,23 @@ public partial class NativeWindow
         SideFoot.Children.Add(storageFooter);
     }
 
-    internal void ApplyStorageFooter(ShellStorageValue? value,string destination)
+    private readonly StorageFooterState storageFooterState=new();
+    internal void ApplyStorageFooter(ShellStorageValue? value,string destination,bool refreshing=true)
     {
         if(footerClips==null||footerFree==null||footerBar==null||footerPath==null||footerLegend==null)return;
-        var clips=value?.Clips;
-        var volume=value?.Volume;
-        footerClips.Text=clips?.LogicalBytes is long bytes
-            ? "Clips · "+(clips.Partial?"at least ":"")+Bytes(bytes)+" · "+clips.Files.ToString("N0")+" files"
-            : "Clips · "+(value==null?"measuring":"unavailable");
-        footerFree.Text=volume==null?"Free space · "+(value==null?"measuring":"unavailable")
-            : $"{Bytes(volume.FreeBytes)} free · {volume.FreeFraction:P0}";
+        // Resolve the whole card first, then write every control: a refresh never shows a half-updated card.
+        var view=storageFooterState.Next(value,destination,refreshing);
+        footerClips.Text=view.Clips;
+        footerFree.Text=view.Free;
         footerPath.Text=destination;
         footerPath.ToolTip=destination;
-        var split=StorageSplit(value);
-        footerBar.ColumnDefinitions[0].Width=new GridLength(split.Clips,GridUnitType.Star);
-        footerBar.ColumnDefinitions[1].Width=new GridLength(split.Other,GridUnitType.Star);
-        footerBar.ColumnDefinitions[2].Width=new GridLength(split.Free,GridUnitType.Star);
-        footerLegend.Text=value?.PublicAllocationEstimate is long
-            ? $"Clips / Other / Free"
-            : volume!=null?"Used / Free":"Capacity unavailable";
-        footerBar.ToolTip=value?.PublicAllocationEstimate is long?"Public clips / Other used (including retained/internal) / Free · estimated allocation":footerLegend.Text;
-        footerLegend.ToolTip=footerBar.ToolTip;
-        Res(footerFree,TextBlock.ForegroundProperty,volume?.FreeFraction<.05?"Warn":"Fg2");
+        footerBar.ColumnDefinitions[0].Width=new GridLength(view.Split.Clips,GridUnitType.Star);
+        footerBar.ColumnDefinitions[1].Width=new GridLength(view.Split.Other,GridUnitType.Star);
+        footerBar.ColumnDefinitions[2].Width=new GridLength(view.Split.Free,GridUnitType.Star);
+        footerLegend.Text=view.Legend;
+        footerBar.ToolTip=view.BarTip;
+        footerLegend.ToolTip=view.BarTip;
+        Res(footerFree,TextBlock.ForegroundProperty,view.LowSpace?"Warn":view.Stale?"Fg3":"Fg2");
     }
 
     internal static (double Clips,double Other,double Free) StorageSplit(ShellStorageValue? value)
@@ -78,7 +73,7 @@ public partial class NativeWindow
     {
         shellStorageFeed??=session.CreateShellStorageFeed();
         var sample=shellStorageFeed.Poll();
-        ApplyStorageFooter(sample.Value,sample.Destination);
+        ApplyStorageFooter(sample.Value,sample.Destination,sample.Refreshing);
         return sample;
     }
 

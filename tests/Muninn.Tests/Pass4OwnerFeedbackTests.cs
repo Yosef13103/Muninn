@@ -39,17 +39,15 @@ public sealed class Pass4OwnerFeedbackTests
     }
 
     [Fact]
-    public void Discord_first_enable_choice_is_windows10_only_and_persists_standard_too()
+    public void Discord_can_switch_from_default_mirror_to_standard_capture()
     {
-        var settings = new AppSettings { DiscordCaptureEnabled = false, DiscordCloakedMirror = false };
-        Assert.True(NativeDiscordSettings.ShouldOfferBorderChoice(settings, true));
-        Assert.False(NativeDiscordSettings.ShouldOfferBorderChoice(settings, false));
+        var settings = new AppSettings();
         var before = DiscordConfiguration.FromSettings(settings);
-        var requested = before with { BorderChoiceMade = true };
+        Assert.True(before.CloakedMirror);
+        var requested = before with { CloakedMirror = false };
         Assert.False(Recorder.TryUpdateDiscordConfiguration(settings, before, requested, _ => false));
-        Assert.True(NativeDiscordSettings.ShouldOfferBorderChoice(settings, true));
+        Assert.True(settings.DiscordCloakedMirror);
         Assert.True(Recorder.TryUpdateDiscordConfiguration(settings, before, requested, _ => true));
-        Assert.False(NativeDiscordSettings.ShouldOfferBorderChoice(AppSettings.Parse(settings.ToJson()), true));
-        Assert.False(settings.DiscordCloakedMirror);
+        Assert.False(AppSettings.Parse(settings.ToJson()).DiscordCloakedMirror);
     }
 }

@@ -261,7 +261,7 @@ public partial class NativeWindow
             var afterExport=AppSettings.Current.NativeAfterExport;
             var job = await session.Editor.SubmitMontageAsync(ordered.Select(c => c.Id).ToArray(), outputTitle, useSoftware, lifetime.Token);
             if(afterExport!=AppSettings.ExportNothing)_=CompleteExportActionAsync([Guid.ParseExact(job.Id,"N")],afterExport);
-            Notify($"Montage queued: {job.Name}. Follow progress in Jobs.");
+            Notify($"Montage queued: {job.Name}. Follow progress in Jobs.");SettleBulkSelection(ordered.Select(c=>c.Id).ToArray());
         }
         catch (OperationCanceledException) {}
         catch (Exception ex) { Log.Failure(DiagnosticCategory.Library, "Native montage submission rejected", ex); Notify("Could not queue montage. Check the selected recordings and destination."); }
@@ -271,7 +271,7 @@ public partial class NativeWindow
     private async Task BulkFavoriteAsync(bool value)
     {
         if(!libraryReady||libraryMutation||transition||!IsGallery||selection.Count==0)return;
-        libraryMutation=true;var ids=selection.ToArray();int changed=0,unchanged=0,failed=0;
+        libraryMutation=true;var ids=selection.ToArray();int changed=0,unchanged=0,failed=0;var failedIds=new List<string>();
         try
         {
             foreach(var id in ids)
@@ -279,8 +279,10 @@ public partial class NativeWindow
                 lifetime.Token.ThrowIfCancellationRequested();
                 try{if(await session.SetFavoriteAsync(id,value,lifetime.Token))changed++;else unchanged++;}
                 catch(OperationCanceledException){throw;}
-                catch(Exception ex){failed++;Log.Failure(DiagnosticCategory.Library,"Bulk annotation item rejected",ex);}
+                catch(Exception ex){failed++;failedIds.Add(id);Log.Failure(DiagnosticCategory.Library,"Bulk annotation item rejected",ex);}
             }
+            // Applied clips leave the selection; clips that were rejected stay for a retry.
+            SettleBulkSelection(ids,failedIds.Count==0?null:failedIds);
             await RefreshAsync(true,preserveScroll:true,background:true);Notify($"{changed} updated, {unchanged} unchanged, {failed} not updated.");
         }
         catch(OperationCanceledException){}
@@ -909,7 +911,7 @@ public partial class NativeWindow
         },null,"GhostButton",30,"ClearCompletedJobs");
         clear.ToolTip="Clear completed entries from the list. Files are kept.";
         footer.Children.Add(clear);
-        recheck=Btn("Recheck recovery",async()=>await UpdateInventoryAsync(true),"refresh","GhostButton",30,"RecheckRecovery");footer.Children.Add(recheck);UpdateRecoveryAvailability();
+        recheck=Btn("Recheck recovery",async()=>await UpdateInventoryAsync(true),"refresh","GhostButton",30,"RecheckRecovery");recheck.Margin=new Thickness(8,0,0,0);footer.Children.Add(recheck);UpdateRecoveryAvailability();
         var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(500)};
         timer.Tick+=async(_,_)=>{if(ended)return;UpdateJobs();if(inventoryDirty)await UpdateInventoryAsync();};
         var requestedJob=bannerJobToOpen;bannerJobToOpen=null;

@@ -13,7 +13,7 @@ An open-source game recorder, replay library and clip editor for Windows. Press 
 [![License](https://img.shields.io/badge/license-GPL--3.0-526073)](LICENSE)
 [![Support Muninn on Ko-fi](https://img.shields.io/badge/Ko--fi-Support-8868dc?logo=ko-fi&logoColor=white)](https://ko-fi.com/yosef13103)
 
-**[Download installer](https://github.com/Yosef13103/Muninn/releases/download/v0.1.0/Muninn-0.1.0-setup.exe)** &nbsp; / &nbsp; **[Portable ZIP](https://github.com/Yosef13103/Muninn/releases/download/v0.1.0/Muninn-0.1.0-win-x64.zip)** &nbsp; / &nbsp; [Release notes](https://github.com/Yosef13103/Muninn/releases/tag/v0.1.0) &nbsp; / &nbsp; [Code signing policy](#code-signing-policy)
+**[Download Muninn](https://github.com/Yosef13103/Muninn/releases/latest)** &nbsp; / &nbsp; [Code signing policy](#code-signing-policy)
 
 [Features](#features) &nbsp; / &nbsp; [Installation](#installation) &nbsp; / &nbsp; [First replay](#save-your-first-replay) &nbsp; / &nbsp; [Compatibility](#compatibility) &nbsp; / &nbsp; [Under the hood](#make-muninn-yours) &nbsp; / &nbsp; [Why Muninn?](#why-muninn)
 
@@ -94,7 +94,7 @@ Muninn includes discovery providers for Steam, Epic Games, GOG, Xbox, EA, Riot, 
 
 **Windows 10 22H2 (build 19045) or Windows 11, x64.** The downloads include the .NET runtime.
 
-| [Installer](https://github.com/Yosef13103/Muninn/releases/download/v0.1.0/Muninn-0.1.0-setup.exe) | [Portable ZIP](https://github.com/Yosef13103/Muninn/releases/download/v0.1.0/Muninn-0.1.0-win-x64.zip) |
+| Installer | Portable ZIP |
 | --- | --- |
 | Run setup for your Windows account. Launch **Muninn** from Start. | Extract the entire ZIP to a writable folder. Run **Launch-Muninn-Portable.cmd**. |
 | Installs to `%LOCALAPPDATA%\Programs\Muninn` by default. | Settings, cache and default recordings live under `Data` beside the app. Back it up before replacing the folder. |
@@ -103,9 +103,9 @@ Installed copies can check for and install updates in **Settings → General →
 
 ### Code signing policy
 
-**Muninn 0.1.0 is unsigned.** We are applying to the [SignPath Foundation](https://signpath.org/apply) for free code signing through [SignPath.io](https://signpath.io/). The current installer and portable Muninn executable have no digital signature.
+**The Muninn installer and portable executable are unsigned.** We are applying to the [SignPath Foundation](https://signpath.org/apply) for free code signing through [SignPath.io](https://signpath.io/).
 
-Download Muninn from [official GitHub Releases](https://github.com/Yosef13103/Muninn/releases). Compare your download with the [published SHA-256 hashes](docs/releases/v0.1.0.md). A matching hash verifies the file against the published download. It does not establish the publisher’s identity.
+Download Muninn from [official GitHub Releases](https://github.com/Yosef13103/Muninn/releases). Compare your download with the SHA-256 hashes in the release notes. A matching hash verifies the file against the published download. It does not establish the publisher’s identity.
 
 The repository owner, [Yosef13103](https://github.com/Yosef13103), maintains the project and reviews contributions. Under the proposed signing process, the owner would manually approve each signing request for an official build from reviewed source. Any future signed release will identify the signed files and signer in its release notes.
 
@@ -132,7 +132,7 @@ Already using the previous recorder? Its [final 1.3.3 update](https://github.com
 | **Window capture** | Captures the selected window. Windows 10 shows the system capture border when this method is selected explicitly. |
 | **Display capture** | Requires permission for that display. Other windows, overlays and notifications visible there can appear in the clip. |
 
-Audio follows the selected devices. Apps sharing one output can end up on the same track. Hardware encoding depends on your GPU and driver. Windows 11 behavior still needs independent verification for 0.1.0.
+Audio follows the selected devices. Apps sharing one output can end up on the same track. Hardware encoding depends on your GPU and driver.
 
 ## Make Muninn yours
 

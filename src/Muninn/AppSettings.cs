@@ -177,10 +177,9 @@ internal sealed class AppSettings
         get => discordEdition;
         set => discordEdition = Recording.Companion.ActivityProbe.IsSupportedEdition(value) ? value : "";
     }
-    // Explicit opt-in for the Windows 10 experimental cloaked DWM mirror.
-    // Does not alter standard WGC or Windows 11 capture.
-    public bool DiscordCloakedMirror { get; set; }
-    public bool DiscordBorderChoiceMade { get; set; }
+    // The DWM mirror is the default source for authorized Discord windows.
+    // Discord capture itself still requires separate opt-in.
+    public bool DiscordCloakedMirror { get; set; } = true;
     public bool DiscordShowCaptureBorder { get; set; }
     public Recording.Companion.DiscordCaptureMode DiscordCaptureMode { get; set; } =
         Recording.Companion.DiscordCaptureMode.DuringCalls;
@@ -304,6 +303,12 @@ internal sealed class AppSettings
     public int ClipStorageWarningPercent { get; set; } = 10;
     public bool ShareMotionBlur { get; set; } = true;             // sharing a 120 fps clip blends it into 60 fps motion blur
     public string ClipsFolder { get; set => SetPublicationPolicy(ref field, value); } = AppProfile.ClipsDirectory;
+    // Optional owner-selected SSD folder. When the clips folder is on a verified HDD and this folder is on a
+    // different, verified SSD volume, each saved replay is finalized here first, then moved to the clips
+    // folder in the background; the SSD copy is kept until the HDD copy is verified. Null saves directly.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReplayStagingFolder { get; set => field = Discovery.CatalogPaths.LocalPath(value); }
+    public bool ReplayStagingDisabled { get; set; }
     public int ReplayCombinationLimitSeconds { get; set; } = Recording.ReplayOverlap.DefaultLimitSeconds;
     public string[] AdditionalClipSources { get; set; } = [];
     public string ClipFilenameTemplate { get; set; } = Gallery.ClipNaming.DefaultTemplate;
@@ -426,7 +431,8 @@ internal sealed class AppSettings
                     settings.AllowRecordingIconsInCapture = false;
                 if (!root.TryGetProperty(nameof(BasicSettings), out _)) settings.BasicSettings = false;
                 if (!root.TryGetProperty(nameof(DiscordShowCaptureBorder), out _))
-                    settings.DiscordShowCaptureBorder = !settings.DiscordCloakedMirror;
+                    settings.DiscordShowCaptureBorder =
+                        !root.TryGetProperty(nameof(DiscordCloakedMirror), out _) || !settings.DiscordCloakedMirror;
                 if (!root.TryGetProperty(nameof(GuidedSetupStep), out _)) settings.GuidedSetupStep = null;
                 if (settings.GuidedSetupStep is < 0 or > 9) settings.GuidedSetupStep = 0;
                 if (!root.TryGetProperty(nameof(AllowRecordingDisplaysByDefault), out _))

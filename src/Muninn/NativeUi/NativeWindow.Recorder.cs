@@ -319,7 +319,7 @@ public partial class NativeWindow
         RequestSourceReconciliation();
     }
     internal void OpenRecordingSettings()=>Navigate("Settings");
-    internal void OpenUpdateSettings()=>OpenPopoverSettings("general");
+    internal void OpenUpdateSettings()=>OpenPopoverSettings("updates");
     // AppHost already records the durable "Saved ..." / "Saved on SSD" Activity row (and the one toast) for every
     // successful save, so the on-screen button must not add a second row. Only a missing receipt needs words here.
     internal static string? OnScreenSaveNotice(SavedClip? saved)=>

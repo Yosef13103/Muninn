@@ -12,6 +12,10 @@ public sealed class WebEditorExportTests(MediaFixture media)
 {
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
 
+    // Production replacements always keep their artifacts in the clips folder's Muninn area.
+    private static EditorReplacement Replacements(string clips) =>
+        new(Path.Combine(clips, "journal"), _ => EditorReplacement.PrepareStorage(clips));
+
     private static async Task<(LibraryPageService Library, string Id)> Indexed(string path,ClipDetails? details=null)
     {
         var file = new FileInfo(path);
@@ -33,6 +37,43 @@ public sealed class WebEditorExportTests(MediaFixture media)
             await Task.Delay(50);
         }
         throw new TimeoutException("Export did not settle.");
+    }
+
+    [Fact]
+    public async Task Resolution_bounds_apply_to_save_as_separate_and_replacement_and_output_dimensions_are_real()
+    {
+        string dir=Directory.CreateDirectory(media.Out("resolution-gate")).FullName;
+        string original=Path.Combine(dir,"source.mkv"), saveAs=Path.Combine(dir,"custom.mp4");
+        await MediaFixture.Run(["-f","lavfi","-i","color=red:s=640x480:r=20:d=2.5",
+            "-c:v","libx264","-pix_fmt","yuv420p",original]);
+        var (library,id)=await Indexed(original);
+        var jobs=new MediaJobs(new MediaOwnership(),()=>1);
+        var editor=new WebEditorService(library,jobs,replacement:Replacements(dir));
+        var parts=EditorParts.FromLegacy([new(0,1.25),new(1.25,2.5)],null)
+            .WithCrop(new(0,0,480,400)).Select(1).WithCrop(new(0,0,320,320)).Select(0);
+        var draft=parts.Project(new EditSelection(parts.Ranges,parts.Selected.Crop,[],"mp4","high",null));
+        Assert.Equal(400,EditorExportService.EffectiveExportShortSide(640,480,draft));
+        Assert.Equal(320,EditorExportService.EffectiveExportShortSide(640,480,draft,true));
+        await Assert.ThrowsAsync<ExportException>(()=>editor.SubmitAsync(id,draft with{NativeMaxShortSide=480},default,exportDestination:saveAs));
+        await Assert.ThrowsAsync<ExportException>(()=>editor.ReplaceAsync(id,draft with{NativeMaxShortSide=480},default));
+        await Assert.ThrowsAsync<ExportException>(()=>editor.SubmitAsync(id,parts.Single(draft,1) with{NativeMaxShortSide=360},default,partNumber:2));
+        Assert.Empty(jobs.Snapshot());
+        Assert.False(File.Exists(saveAs));
+        var saved=await editor.SubmitAsync(id,draft with{NativeMaxShortSide=360},default,exportDestination:saveAs);
+        var done=await Terminal(jobs,saved.Id);
+        Assert.True(done.State==MediaJobState.Completed,done.Message);
+        var output=(await MediaInfo.ProbeAsync(saveAs,localOnly:true)).Video!;
+        Assert.Equal((432,360),(output.Width,output.Height));
+        var part=await editor.SubmitAsync(id,parts.Single(draft,1),default,partNumber:2);
+        done=await Terminal(jobs,part.Id);
+        Assert.True(done.State==MediaJobState.Completed,done.Message);
+        var small=(await MediaInfo.ProbeAsync(done.Output!,localOnly:true)).Video!;
+        Assert.Equal((320,320),(small.Width,small.Height));
+        var replace=await editor.ReplaceAsync(id,draft with{NativeMaxShortSide=360},default);
+        done=await Terminal(jobs,replace.Id);
+        Assert.True(done.State==MediaJobState.Completed,done.Message);
+        var replaced=(await MediaInfo.ProbeAsync(done.Output!,localOnly:true)).Video!;
+        Assert.Equal((432,360),(replaced.Width,replaced.Height));
     }
 
     private sealed class CropProgress(Action<double> update) : IProgress<double>
@@ -220,7 +261,7 @@ public sealed class WebEditorExportTests(MediaFixture media)
         // The index may expose a snapshot (e.g. a metadata-backed library) or only annotations.
         var (library,id)=await Indexed(original,details);
         var jobs=new MediaJobs(new MediaOwnership(),()=>1);
-        var journal=new EditorReplacement(Path.Combine(dir,"journal"));
+        var journal=Replacements(dir);
         try
         {
             var editor=new WebEditorService(library,jobs,replacement:journal);
@@ -373,7 +414,7 @@ public sealed class WebEditorExportTests(MediaFixture media)
         var before = Hash(path);
         var (library,id) = await Indexed(path);
         var jobs = new MediaJobs(new MediaOwnership(),()=>1);
-        var store = new EditorReplacement(Path.Combine(dir,"journal"));
+        var store = Replacements(dir);
         try
         {
             var editor = new WebEditorService(library,jobs,replacement:store);
@@ -419,7 +460,7 @@ public sealed class WebEditorExportTests(MediaFixture media)
         var before = Hash(path);
         var after = Hash(stage);
         var details = new ClipDetails(DateTimeOffset.UtcNow,"Fixture","Original");
-        var store = new EditorReplacement(Path.Combine(dir,"journal"));
+        var store = new EditorReplacement(Path.Combine(dir,"journal"));   // Legacy receipt: a sibling stage.
         Assert.ThrowsAny<OperationCanceledException>(()=>store.Commit(original,path,stage,details,details,new CancellationToken(true)));
         Assert.Equal(before,Hash(path));
         Assert.Throws<IOException>(()=>store.Commit(original,path,stage,details,details,default,()=>throw new IOException("Injected")));
@@ -458,7 +499,7 @@ public sealed class WebEditorExportTests(MediaFixture media)
         var manifestHash = Hash(manifest);
         var (library,id) = await Indexed(manifest);
         var jobs = new MediaJobs(new MediaOwnership(),()=>1);
-        var store = new EditorReplacement(Path.Combine(Path.GetDirectoryName(manifest)!,"journal"));
+        var store = Replacements(Path.GetDirectoryName(manifest)!);
         try
         {
             var editor = new WebEditorService(library,jobs,replacement:store);
@@ -481,6 +522,57 @@ public sealed class WebEditorExportTests(MediaFixture media)
         }
         finally { await jobs.StopAsync(); }
     }
+
+    // Host readers are drained only for the file swap: the encode runs without the exclusive hook,
+    // and the original is untouched until the hook is granted.
+    [Fact]
+    public async Task Replacement_and_undo_take_commit_exclusivity_only_after_the_encode()
+    {
+        string dir = media.Out("editor-commit-exclusivity"); Directory.CreateDirectory(dir);
+        string original = Path.Combine(dir, "clip.mp4");
+        await MediaFixture.Run(["-f","lavfi","-i","testsrc2=s=320x240:r=30:d=3","-f","lavfi","-i","sine=frequency=440:duration=3",
+            "-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac",original]);
+        string before = Hash(original);
+        var (library, id) = await Indexed(original);
+        var jobs = new MediaJobs(new MediaOwnership(), () => 1);
+        var store = Replacements(dir);
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously),
+            release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int grants = 0, held = 0;
+        var editor = new WebEditorService(library, jobs, replacement: store)
+        {
+            CommitExclusivity = async ct =>
+            {
+                Interlocked.Increment(ref grants);
+                Interlocked.Exchange(ref held, 1);
+                entered.TrySetResult();
+                await release.Task.WaitAsync(ct);
+                return new Released(() => Interlocked.Exchange(ref held, 0));
+            }
+        };
+        try
+        {
+            var queued = await editor.ReplaceAsync(id, new([new(.5, 2)], null, [], "mp4", "high", null), default);
+            await entered.Task.WaitAsync(TimeSpan.FromMinutes(1));
+            Assert.Equal(before, Hash(original));
+            Assert.False(jobs.CompletionFor(Guid.ParseExact(queued.Id, "N"))!.IsCompleted);
+            release.SetResult();
+            var result = await Terminal(jobs, queued.Id);
+            Assert.True(result.State == MediaJobState.Completed, result.Message);
+            Assert.NotEqual(before, Hash(original));
+            Assert.Equal((1, 0), (grants, held));
+
+            var r = Assert.Single(store.Available(_ => true));
+            var undo = await editor.UndoReplacementAsync(r.Id.ToString("N"), default);
+            result = await Terminal(jobs, undo.Id);
+            Assert.True(result.State == MediaJobState.Completed, result.Message);
+            Assert.Equal(before, Hash(original));
+            Assert.Equal((2, 0), (grants, held));
+        }
+        finally { release.TrySetResult(); await jobs.StopAsync(); }
+    }
+
+    private sealed class Released(Action release) : IDisposable { public void Dispose() => release(); }
 
     [Theory]
     [InlineData(640, 360, "mp4")]
@@ -732,7 +824,7 @@ public sealed class WebEditorExportTests(MediaFixture media)
         await MediaFixture.Run(["-f","lavfi","-i","testsrc2=size=1280x720:rate=30","-f","lavfi","-i","sine=frequency=500:sample_rate=48000",
             "-t","5","-c:v","libx264","-preset","ultrafast","-crf","15","-c:a","aac",original]);
         string hash=Hash(original);var (library,id)=await Indexed(original);
-        var jobs=new MediaJobs(new MediaOwnership(),()=>1);var journal=new EditorReplacement(Path.Combine(dir,"journal"));
+        var jobs=new MediaJobs(new MediaOwnership(),()=>1);var journal=Replacements(dir);
         try
         {
             var service=new WebEditorService(library,jobs,replacement:journal);
