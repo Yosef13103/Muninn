@@ -315,7 +315,8 @@ internal sealed class NativeGamesView:UserControl
     private string? selectedId;
     private bool busy,refreshing,wide=true,scanning,disposed,compactTable,drawerOpen,initialLoad=true;
     private string filter="all";
-    internal Border SetupGuideSlot { get; } = new() { MaxWidth = 900, Margin = new Thickness(20, 0, 16, 0) };
+    // The guided tour floats over the games workspace and never pushes the table down.
+    internal NativeTourCoach SetupCoach { get; } = new();
 
     internal NativeGamesView(Action onScan,Action onPause,Action refreshAction)
     {
@@ -515,10 +516,9 @@ internal sealed class NativeGamesView:UserControl
         var detailLayer=new Grid();detailLayer.Children.Add(detailDock);detailLayer.Children.Add(detailRing);details.Child=detailLayer;
         details.Visibility=Visibility.Collapsed;body.Children.Add(details);
         Grid.SetRow(body,1);root.Children.Add(body);
-        var workspace = new DockPanel();
-        DockPanel.SetDock(SetupGuideSlot, Dock.Top);
-        workspace.Children.Add(SetupGuideSlot);
+        var workspace = new Grid();
         workspace.Children.Add(shell);
+        workspace.Children.Add(SetupCoach);
         Content = workspace;
 
         SizeChanged+=(_,_)=>ApplyLayout();

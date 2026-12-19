@@ -132,7 +132,7 @@ public partial class App : Application
             return;
         }
         if (AppProfile.IsPersonal && args.Contains("--reset-theme", StringComparer.OrdinalIgnoreCase)) ResetTheme();
-        bool tray = !AppSettings.Current.ShouldShowFirstClipGuide &&
+        bool tray = !AppSettings.Current.ShouldStartSetupTour &&
             (args.Contains("--tray") || (windowsStartup && AppSettings.Current.StartInTray));
         string? file = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
 #if DEBUG

@@ -2,11 +2,36 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using Muninn.NativeUi;
+using Muninn.Recording;
 
 namespace Muninn.Tests;
 
 public sealed class NativeSetupCompletionPresentationTests
 {
+    [Fact]
+    public Task First_run_begins_the_tour_on_displays_without_arming_recording() => NativeOverlayTests.Sta(() =>
+    {
+        var settings = new AppSettings { BeginnerSetupPending = true, RecordingEnabled = false };
+        Assert.Equal(AppProfile.IsPersonal, settings.ShouldStartSetupTour);
+        var routes = new List<int>();
+        var guide = new NativeSettingsView.SetupGuide(settings, () => true,
+            step => { settings.GuidedSetupStep = step; return true; },
+            () => throw new InvalidOperationException("Review was not requested"),
+            () => throw new InvalidOperationException("Completion was not requested"), routes.Add);
+        var coach = new NativeTourCoach();
+        guide.Attach(coach);
+        Assert.Equal(Visibility.Visible, guide.Card.Visibility);
+        guide.Begin();
+        Assert.True(guide.Active);
+        Assert.Equal(Recorder.FirstSetupStep, Assert.Single(routes));
+        Assert.Equal(Recorder.FirstSetupStep, settings.GuidedSetupStep);
+        Assert.False(settings.ShouldStartSetupTour);
+        Assert.False(settings.RecordingEnabled);
+        guide.Begin();
+        Assert.Single(routes);
+        return Task.CompletedTask;
+    });
+
     [Fact]
     public Task First_finish_shows_branded_card_only_after_success_and_done_does_not_change_preferences() =>
         NativeOverlayTests.Sta(() =>
@@ -23,8 +48,17 @@ public sealed class NativeSetupCompletionPresentationTests
                 settings.GuidedSetupStep = null;
                 return Task.FromResult<string?>(null);
             }, _ => routes++);
-        guide.Attach(new Border());
+        guide.Attach(new NativeTourCoach());
         guide.Card.Start.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal("Review and finish", guide.Card.Next.Content);
+        guide.Card.Next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.True(guide.ShowingSummary);
+        Assert.Equal(0, requests);
+        Assert.Equal("Enable recording and finish", guide.Card.Next.Content);
+        guide.Card.Back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.False(guide.ShowingSummary);
+        Assert.Equal(8, settings.GuidedSetupStep);
+        guide.Card.Next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         guide.Card.Next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.True(guide.Active);
         Assert.False(guide.ShowingCompletion);
@@ -46,7 +80,7 @@ public sealed class NativeSetupCompletionPresentationTests
         Assert.Equal(2, requests);
         Assert.Equal(1, routes);
         guide.Attach(null);
-        guide.Attach(new Border());
+        guide.Attach(new NativeTourCoach());
         Assert.Equal(Visibility.Collapsed, guide.Card.Visibility);
         return Task.CompletedTask;
     });

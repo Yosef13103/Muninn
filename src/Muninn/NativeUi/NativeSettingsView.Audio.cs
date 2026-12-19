@@ -105,7 +105,9 @@ internal sealed partial class NativeSettingsView
         var routeCard = new StackPanel();
         routeCard.Children.Add(CardHeader("Recording route", "Choose one route. Switching keeps the other route's saved configuration.", mode));
         routeCard.Children.Add(routes);
-        panel.Children.Add(CardSurface(routeCard));
+        var routeSurface = CardSurface(routeCard);
+        AutomationProperties.SetAutomationId(routeSurface, "AudioRouteCard");
+        panel.Children.Add(routeSurface);
 
         var refresh = ActionButton("Refresh devices", "AudioRefreshDevices");
         var rows = new StackPanel();
@@ -670,20 +672,24 @@ internal sealed partial class NativeSettingsView
 
     private TextBlock? audioCategoryWarning;
 
-    private void ShowAudioCategoryWarning(bool warn)
+    private void ShowAudioCategoryWarning(bool warn) =>
+        ShowCategoryMark("audio", "Audio", ref audioCategoryWarning, "AudioCategoryWarning", warn ? "needs attention" : null);
+
+    /// <summary>A (!) beside a category; <paramref name="attention"/> null hides it. The mark is made on first need.</summary>
+    private void ShowCategoryMark(string key, string title, ref TextBlock? mark, string id, string? attention)
     {
-        if (!guideCategories.TryGetValue("audio", out var nav) || nav.Content is not DockPanel content) return;
-        if (audioCategoryWarning == null)
+        if (!guideCategories.TryGetValue(key, out var nav) || nav.Content is not DockPanel content) return;
+        if (mark == null)
         {
-            if (!warn) return;
-            audioCategoryWarning = Text("!", "Warn", 13, FontWeights.Bold);
-            audioCategoryWarning.VerticalAlignment = VerticalAlignment.Center;
-            AutomationProperties.SetAutomationId(audioCategoryWarning, "AudioCategoryWarning");
-            DockPanel.SetDock(audioCategoryWarning, Dock.Right);
-            content.Children.Insert(content.Children.Count - 1, audioCategoryWarning); // the title stays last to fill
+            if (attention == null) return;
+            mark = Text("!", "Warn", 13, FontWeights.Bold);
+            mark.VerticalAlignment = VerticalAlignment.Center;
+            AutomationProperties.SetAutomationId(mark, id);
+            DockPanel.SetDock(mark, Dock.Right);
+            content.Children.Insert(content.Children.Count - 1, mark); // the title stays last to fill
         }
-        audioCategoryWarning.Visibility = warn ? Visibility.Visible : Visibility.Collapsed;
-        AutomationProperties.SetName(nav, warn ? "Audio, needs attention" : "Audio");
+        mark.Visibility = attention == null ? Visibility.Collapsed : Visibility.Visible;
+        AutomationProperties.SetName(nav, attention == null ? title : title + ", " + attention);
     }
 
     private Button ActionButton(string label, string id)

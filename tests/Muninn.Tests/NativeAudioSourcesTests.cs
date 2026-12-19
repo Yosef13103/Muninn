@@ -340,6 +340,91 @@ public sealed class NativeAudioSourcesTests
         });
 
     [Fact]
+    public Task Available_update_marks_settings_rail_and_general_category_until_it_clears() =>
+        NativeOverlayTests.Sta(async () =>
+        {
+            NativeWindow? window = null;
+            var show = typeof(NativeWindow).GetMethod("ShowSettingsUpdate", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            try
+            {
+                window = new NativeWindow();
+                var rail = (Panel)window.FindName("RailTop");
+                var workspace = (ContentControl)window.FindName("OtherWorkspace");
+                var button = Find<Button>(rail, "NavSettings");
+                var badge = Find<TextBlock>(button, "SettingsAudioWarning");
+                Assert.Equal(Visibility.Collapsed, badge.Visibility);
+
+                show.Invoke(window, ["0.2.3"]);
+                Assert.Equal(Visibility.Visible, badge.Visibility);
+                Assert.Equal("Update 0.2.3 available", AutomationProperties.GetItemStatus(button));
+                Assert.Equal("Settings — Update 0.2.3 available", button.ToolTip);
+
+                // A Settings page opened later picks up the update that is already known.
+                Click(rail, "NavSettings");
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                var view = Assert.IsType<NativeSettingsView>(workspace.Content);
+                var general = Find<RadioButton>(view, "SettingsCategory:general");
+                var mark = Find<TextBlock>(general, "SettingsGeneralUpdate");
+                Assert.Equal("!", mark.Text);
+                Assert.Equal(Visibility.Visible, mark.Visibility);
+                Assert.Equal("General, update 0.2.3 available", AutomationProperties.GetName(general));
+                Assert.Equal("Current workspace, Update 0.2.3 available", AutomationProperties.GetItemStatus(button));
+
+                show.Invoke(window, [null]);
+                Assert.Equal(Visibility.Collapsed, badge.Visibility);
+                Assert.Equal(Visibility.Collapsed, mark.Visibility);
+                Assert.Equal("General", AutomationProperties.GetName(general));
+                Assert.Equal("Settings", button.ToolTip);
+                Assert.Equal("Current workspace", AutomationProperties.GetItemStatus(button));
+            }
+            finally
+            {
+                if (window != null)
+                    typeof(NativeWindow).GetMethod("DisposeWindow", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null);
+            }
+        });
+
+    [Fact]
+    public Task Settings_categories_start_at_the_same_x_with_or_without_a_scrollbar() =>
+        NativeOverlayTests.Sta(async () =>
+        {
+            NativeWindow? window = null;
+            try
+            {
+                window = new NativeWindow();
+                var rail = (Panel)window.FindName("RailTop");
+                Click(rail, "NavSettings");
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                var view = Assert.IsType<NativeSettingsView>(((ContentControl)window.FindName("OtherWorkspace")).Content);
+                var root = (FrameworkElement)window.Content;
+                var scroller = Find<ScrollViewer>(view, "SettingsContentScroll");
+                var page = Find<StackPanel>(view, "SettingsPage");
+                (double Left, Visibility Bar) Measure(string category)
+                {
+                    Find<RadioButton>(view, "SettingsCategory:" + category).IsChecked = true;
+                    for (int pass = 0; pass < 3; pass++)
+                    {
+                        root.Measure(new Size(1440, 900));
+                        root.Arrange(new Rect(0, 0, 1440, 900));
+                        root.UpdateLayout();
+                    }
+                    return (page.TransformToAncestor(root).Transform(new Point()).X, scroller.ComputedVerticalScrollBarVisibility);
+                }
+                var hotkeys = Measure("hotkeys");
+                var notifications = Measure("notifications");
+                Assert.Equal(Visibility.Collapsed, hotkeys.Bar);
+                Assert.Equal(Visibility.Visible, notifications.Bar);
+                Assert.Equal(hotkeys.Left, notifications.Left, 1);
+                Assert.Equal(hotkeys.Left, Measure("hotkeys").Left, 1);
+            }
+            finally
+            {
+                if (window != null)
+                    typeof(NativeWindow).GetMethod("DisposeWindow", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null);
+            }
+        });
+
+    [Fact]
     public async Task Only_fresh_complete_inventory_for_the_saved_route_can_mark_it_missing()
     {
         await Sta(() =>

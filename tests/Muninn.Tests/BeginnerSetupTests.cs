@@ -95,12 +95,14 @@ public sealed class BeginnerSetupTests : IDisposable
             var quality = new RecordingQualityPreferences(1080, 60, RecordingQuality.High, "h264_nvenc");
             Assert.False(FirstClipGuideState.CanArm(settings));
             Assert.False(settings.TrySave(beginnerSetup: new(settings.ClipsFolder, "fixture-display", quality)));
-            // "Not now" only stops the guide opening by itself; every transferred choice stays as it was.
-            settings.FirstClipGuideDeferred = true;
+            // The setup tour opens by itself once; a paused tour waits in Settings and every transferred
+            // choice stays as it was.
+            Assert.True(settings.ShouldStartSetupTour);
+            settings.GuidedSetupStep = Recorder.FirstSetupStep;
             Assert.True(settings.TrySave());
             var restarted = AppSettings.Load(file);
             restarted.ApplyReplayStartupPreference(windowsStartup: true);
-            Assert.False(restarted.ShouldShowFirstClipGuide);
+            Assert.False(restarted.ShouldStartSetupTour);
             Assert.True(restarted.LegacyMigrationReview);
             Assert.False(restarted.RecordingEnabled);
             Assert.True(restarted.DiscordCaptureEnabled);

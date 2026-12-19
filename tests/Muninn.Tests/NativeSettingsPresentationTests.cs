@@ -930,7 +930,7 @@ public sealed partial class NativeSettingsPresentationTests
         string Text(string id) => Find<TextBlock>(card, id).Text;
         var progress = Find<UniformGrid>(card, "NativeSetupProgress");
         var review = Find<NativeSettingsColumnsPanel>(card, "NativeSetupReview");
-        Assert.Equal(9, progress.Children.Count);
+        Assert.Equal(NativeSettingsView.NativeGuideStages.Length, progress.Children.Count);
 
         card.Show(settings, 2, active: false, busy: false);
         Assert.Equal("Recording setup", Text("NativeSetupTitle"));
@@ -938,25 +938,30 @@ public sealed partial class NativeSettingsPresentationTests
         Assert.Equal(Visibility.Collapsed, card.Next.Visibility);
         Assert.Equal(Visibility.Collapsed, progress.Visibility);
 
-        Assert.Equal(new[]{0,4,6,3,5,9,2,7,8},NativeSettingsView.NativeGuideStages);
-        for (int index = 0; index < 9; index++)
+        Assert.Equal(new[] { 6, 5, 9, 0, 10, 11, 4, 3, 2, 8 }, NativeSettingsView.NativeGuideStages);
+        int count = NativeSettingsView.NativeGuideStages.Length;
+        for (int index = 0; index < count; index++)
         {
             int step=NativeSettingsView.NativeGuideStages[index];
             card.Show(settings, step, active: true, busy: false);
-            Assert.Equal($"Step {index + 1} of 9", Text("NativeSetupPosition"));
+            Assert.Equal($"Step {index + 1} of {count}", Text("NativeSetupPosition"));
             Assert.Equal(NativeSettingsView.GuideWords(step).Title, Text("NativeSetupTitle"));
             Assert.Equal(index > 0, card.Back.IsEnabled);
-            Assert.Equal(step == 8, review.Visibility == Visibility.Visible);
-            Assert.Equal(step == 8 ? "Enable recording and finish" : "Next", card.Next.Content);
+            Assert.Equal(Visibility.Collapsed, review.Visibility);
+            Assert.Equal(step == 8 ? "Review and finish" : $"Next: {NativeSettingsView.GuideWords(NativeSettingsView.NativeGuideStages[index + 1]).Title}", card.Next.Content);
             Assert.Equal(Visibility.Collapsed, card.Start.Visibility);
         }
+        card.Show(settings, 8, active: true, busy: false, summary: true);
+        Assert.Equal(Visibility.Visible, review.Visibility);
+        Assert.Equal("Enable recording and finish", card.Next.Content);
+        Assert.True(card.Back.IsEnabled);
         var values = Walk(review).OfType<TextBlock>().Select(t => t.Text).ToArray();
         Assert.Contains(@"X:\fixture", values);
         Assert.Contains("2 minutes", values);
 
         var firstTile = review.Children[0];
         settings.BufferSeconds = 60;
-        card.Show(settings, 8, active: true, busy: true);
+        card.Show(settings, 8, active: true, busy: true, summary: true);
         Assert.Same(firstTile, review.Children[0]);
         Assert.Contains("1 minute", Walk(review).OfType<TextBlock>().Select(t => t.Text));
         Assert.False(card.Next.IsEnabled || card.Back.IsEnabled || card.Pause.IsEnabled);
@@ -966,7 +971,7 @@ public sealed partial class NativeSettingsPresentationTests
         {
             var styled = new NativeSettingsView.SetupGuideCard();
             ApplyTheme(styled, theme);
-            styled.Show(settings, 8, active: true, busy: false);
+            styled.Show(settings, 8, active: true, busy: false, summary: true);
             foreach (int width in new[] { 520, 780 })
             {
                 styled.Measure(new Size(width, 900));
