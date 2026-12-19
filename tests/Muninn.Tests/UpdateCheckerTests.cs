@@ -163,6 +163,7 @@ public sealed class UpdateCheckerTests : IDisposable
         Assert.Equal(UpdateSchedule.MaxRateLimitWait, UpdateSchedule.AfterFailure(1, now, now + TimeSpan.FromHours(5)));
         Assert.Equal(TimeSpan.FromMinutes(2), UpdateSchedule.AfterFailure(1, now, now - TimeSpan.FromMinutes(5)));
         Assert.Equal(TimeSpan.FromHours(6), UpdateSchedule.AfterFailure(99, now, null));
+        Assert.Equal(TimeSpan.FromHours(6), UpdateSchedule.AfterFailure(5, now, now.AddHours(7)));
     }
 
     [Fact]
@@ -271,6 +272,33 @@ public sealed class UpdateCheckerTests : IDisposable
         restarted.RestoreCached();
         Assert.False(restarted.TryClaimNotification(restarted.Available!));
         Assert.True(restarted.TryClaimNotification(release with { Version = new AppVersion(0, 1, 3, null) }));
+    }
+
+    [Theory]
+    [InlineData("{\"FirstSeen\":null}")]
+    [InlineData("{\"Feed\":\"[]\",\"LastSuccessUtc\":\"9999-12-31T23:59:59Z\"}")]
+    public async Task Invalid_cached_fields_do_not_prevent_startup_or_a_successful_refresh(string json)
+    {
+        Directory.CreateDirectory(Path.Combine(dir, "updates"));
+        File.WriteAllText(Path.Combine(dir, "updates", "feed-cache.json"), json);
+        var checker = Checker((_, _) => Ok(Feed()));
+        checker.RestoreCached();
+        Assert.Equal(now + UpdateSchedule.StartupDelay, checker.NextAutomaticUtc);
+        Assert.NotNull(await checker.CheckAsync(UpdateTrigger.Manual));
+        Assert.Equal(now, checker.FirstSeenUtc);
+    }
+
+    [Fact]
+    public async Task A_large_successful_feed_cannot_resurrect_an_obsolete_offer_on_restart()
+    {
+        var checker = Checker((etag, _) => etag == null ? Ok(Feed()) : Ok("[]" + new string(' ', 1024 * 1024)));
+        Assert.NotNull(await checker.CheckAsync(UpdateTrigger.Manual));
+        Assert.Null(await checker.CheckAsync(UpdateTrigger.Manual));
+        var restarted = Checker((etag, _) => { Assert.Null(etag); return Ok("[]"); });
+        restarted.RestoreCached();
+        Assert.Null(restarted.Available);
+        Assert.Equal(now + UpdateSchedule.StartupDelay, restarted.NextAutomaticUtc);
+        Assert.Null(await restarted.CheckAsync(UpdateTrigger.Manual));
     }
 
     [Fact]
