@@ -11,7 +11,7 @@ namespace Muninn.Tests;
 public sealed class NativeTrashPolicyAdmissionTests
 {
     [Fact]
-    public async Task Disabled_while_draining_reads_rejects_move_and_frozen_selection_restores_seen_grouped_clip()
+    public async Task Disabled_while_queued_rejects_move_and_frozen_selection_restores_seen_grouped_clip()
     {
         Assert.True(AppSettings.SaveDisabled);
         var settings=AppSettings.Current;
@@ -50,20 +50,19 @@ public sealed class NativeTrashPolicyAdmissionTests
             Assert.Equal(folder.Id,before.Details.Collection!.Id);
             Assert.Contains(tag.Id,before.Details.TagDefinitions.Select(t=>t.Id));
             Assert.Contains(reference.Id,before.ReferenceCollectionIds);
-            // Actual presentation slot: no sleeps or synthetic admission state.
-            var slots=(SemaphoreSlim)typeof(NativeLibrarySession).GetField("readSlots",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(session)!;
-            async Task<NativeLibrarySession.TrashOperation> SubmitHeld(string[] ids,Action duringDrain)
+            // Hold the actual Trash lane so policy and selection changes occur before admission.
+            var lane=(SemaphoreSlim)typeof(NativeLibrarySession).GetField("trashLane",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(session)!;
+            async Task<NativeLibrarySession.TrashOperation> SubmitHeld(string[] ids,Action whileQueued)
             {
-                await slots.WaitAsync();
+                await lane.WaitAsync();
                 Task<NativeLibrarySession.TrashOperation>? pending=null;
                 try
                 {
                     pending=session.MoveToTrashAsync(ids,default);
-                    Assert.True(session.MutationActive);
                     Assert.False(pending.IsCompleted);
-                    duringDrain();
+                    whileQueued();
                 }
-                finally{slots.Release();}
+                finally{lane.Release();}
                 return await pending!.WaitAsync(TimeSpan.FromSeconds(15));
             }
             var rejected=await Assert.ThrowsAsync<ExportException>(()=>SubmitHeld([ca.Id],()=>settings.TrashRetentionDays=0));

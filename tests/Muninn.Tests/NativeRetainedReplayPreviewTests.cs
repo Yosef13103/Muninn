@@ -81,9 +81,12 @@ public sealed class NativeRetainedReplayPreviewTests
             Assert.Throws<ExportException>(()=>journal.Purge(entry.Id,true,Allowed,default));
             Assert.True(File.Exists(retainedPath));Assert.False(File.Exists(clip));
             Assert.Empty(Directory.EnumerateFiles(fixture.Root,"*.qclip",SearchOption.AllDirectories));
-            // The session mutation also waits for the active reader, without moving the file.
-            using var waitCancel=new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>session.RestoreTrashAsync([entry.Id],waitCancel.Token));
+            // The session rejects the conflicting restore while playback retains the source.
+            var blocked=await session.RestoreTrashAsync([entry.Id],default).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(0,blocked.Completed);
+            Assert.Contains("in use",Assert.Single(blocked.Errors));
+            Assert.False(blocked.Cancelled);
+            Assert.True(File.Exists(retainedPath));Assert.False(File.Exists(clip));
             Assert.False(session.MutationActive);
             stop.Cancel();await play;play=null;
             using(var released=MediaOwnership.Current.TryReserveVisibility([retained,source],[manifest.Id]))
