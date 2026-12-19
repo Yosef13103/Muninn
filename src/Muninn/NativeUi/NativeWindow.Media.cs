@@ -1119,7 +1119,7 @@ public partial class NativeWindow
         }
     }
     /// <summary>
-    /// Original QuickClip editor shortcuts (Space, frame/1 s/5 s seeks, I/O, Shift+I/O, Home/End, L loop, M mute,
+    /// Original Muninn editor shortcuts (Space, frame/1 s/5 s seeks, I/O, Shift+I/O, Home/End, L loop, M mute,
     /// +/- zoom, 0 fit, Ctrl+0 video zoom, Ctrl+E export, Ctrl+S replace, Ctrl+Z undo) plus native workspace keys.
     /// </summary>
     private void HandleMediaKey(KeyEventArgs e)

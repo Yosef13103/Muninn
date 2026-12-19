@@ -18,8 +18,11 @@ internal sealed record SharedReplayManifest(
 {
     internal const string Extension = ".qclip";
     internal const int CurrentVersion = 1;
-    internal const string PoolFolder = ".quickclip-sources";
-    internal const string CombinedPrefix = ".quickclip-combined-";
+    internal const string PoolFolder = ".muninn-sources";
+    internal const string CombinedPrefix = ".muninn-combined-";
+    // Published manifests store relative source paths. Never move or rewrite them on upgrade.
+    internal const string LegacyPoolFolder = ".quickclip-sources";
+    private const string LegacyCombinedPrefix = ".quickclip-combined-";
     internal const int MaxBytes = 262_144;
     internal const int MaxSlices = 128;
 
@@ -38,6 +41,23 @@ internal sealed record SharedReplayManifest(
 
     internal static string Pool(string root) => Path.Combine(Path.GetFullPath(root), PoolFolder);
 
+    internal static bool IsPoolFolder(string name) =>
+        name.Equals(PoolFolder, StringComparison.OrdinalIgnoreCase) ||
+        name.Equals(LegacyPoolFolder, StringComparison.OrdinalIgnoreCase);
+
+    internal static IEnumerable<string> Pools(string root)
+    {
+        yield return Pool(root);
+        yield return Path.Combine(Path.GetFullPath(root), LegacyPoolFolder);
+    }
+
+    private static string SourceFolder(string relative) =>
+        relative.StartsWith(LegacyPoolFolder + "/", StringComparison.OrdinalIgnoreCase) ||
+        relative.StartsWith(LegacyPoolFolder + "\\", StringComparison.OrdinalIgnoreCase)
+            ? LegacyPoolFolder : PoolFolder;
+
+    internal string SourcePool(string root) => Path.Combine(Path.GetFullPath(root), SourceFolder(Slices[0].RelativePath));
+
     /// <summary>Resolve every slice in one local pool proven by its file
     /// identities. An external copy can use a retained Gallery root.</summary>
     internal MediaSource[] ResolveSources(string manifestPath, AppSettings settings)
@@ -46,7 +66,7 @@ internal sealed record SharedReplayManifest(
         foreach (string root in CandidateRoots().Distinct(SavedRecordingFolders.Paths))
         {
             if (ClipLibrary.IsMomentsPath(root) ||
-                LibraryFiles.InspectPath(Pool(root), directory: true) != ClipAvailability.Available)
+                LibraryFiles.InspectPath(SourcePool(root), directory: true) != ClipAvailability.Available)
                 continue;
             try { return CaptureSources(root); }
             catch (Exception ex) when (ex is InvalidDataException or ExportException || LibraryFiles.IsAccessError(ex))
@@ -70,7 +90,8 @@ internal sealed record SharedReplayManifest(
         Path.GetExtension(path).Equals(Extension, StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsCombinedPath(string path) => IsManifest(path) &&
-        Path.GetFileNameWithoutExtension(path).StartsWith(CombinedPrefix, StringComparison.OrdinalIgnoreCase);
+        (Path.GetFileNameWithoutExtension(path).StartsWith(CombinedPrefix, StringComparison.OrdinalIgnoreCase) ||
+         Path.GetFileNameWithoutExtension(path).StartsWith(LegacyCombinedPrefix, StringComparison.OrdinalIgnoreCase));
 
     internal static SharedReplayManifest FromSources(string root, Guid session, long epoch,
         DateTimeOffset capturedAt, string game,
@@ -105,7 +126,7 @@ internal sealed record SharedReplayManifest(
 
     internal static SharedReplayManifest Read(string path)
     {
-        if (!IsManifest(path)) throw new InvalidDataException("Not a QuickClip shared clip.");
+        if (!IsManifest(path)) throw new InvalidDataException("Not a Muninn shared clip.");
         using var source = new FileStream(path, FileMode.Open, FileAccess.Read,
             FileShare.Read, 4096, FileOptions.SequentialScan);
         if (source.Length is < 2 or > MaxBytes)
@@ -128,6 +149,7 @@ internal sealed record SharedReplayManifest(
         foreach (var p in Slices)
         {
             if (p is null || p.Source == Guid.Empty || string.IsNullOrWhiteSpace(p.RelativePath) ||
+                SourceFolder(p.RelativePath) != SourceFolder(Slices[0].RelativePath) ||
                 string.IsNullOrWhiteSpace(p.Identity) || p.Identity.Length > 128 ||
                 p.CreatedTicks <= 0 || p.ModifiedTicks <= 0 || p.Bytes <= 0 ||
                 p.Width <= 0 || p.Height <= 0 ||
@@ -142,10 +164,10 @@ internal sealed record SharedReplayManifest(
 
     internal static string ResolveSource(string root, string relative, bool combined = false)
     {
-        string pool = Pool(root);
         if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative) ||
             relative.Contains(':') || relative.Any(char.IsControl))
             throw new InvalidDataException("Shared source path is not local and relative.");
+        string pool = Path.Combine(Path.GetFullPath(root), SourceFolder(relative));
         string path = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
         bool original = Path.GetExtension(path).Equals(".mkv", StringComparison.OrdinalIgnoreCase);
         bool packed = combined && Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase) &&

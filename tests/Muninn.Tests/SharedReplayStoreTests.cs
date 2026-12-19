@@ -248,7 +248,7 @@ public sealed class SharedReplayStoreTests
                 (_, _) => throw new InvalidOperationException("The existing source covers this save."),
                 () =>
                 {
-                    if (!Directory.EnumerateFiles(game, ".quickclip-tmp-*.qclip").Any()) return true;
+                    if (!Directory.EnumerateFiles(game, ".muninn-tmp-*.qclip").Any()) return true;
                     Assert.True(Monitor.IsEntered(_authorizationGate));
                     if (++publicationAttempts == 1 && collide) return true;
                     if (cancel) cts.Cancel();

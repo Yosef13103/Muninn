@@ -683,9 +683,9 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
     private static string FindPoolRoot(string directory)
     {
         for (string? folder = directory; folder != null; folder = Path.GetDirectoryName(folder))
-            if (Path.GetFileName(folder).Equals(SharedReplayManifest.PoolFolder, StringComparison.OrdinalIgnoreCase))
+            if (SharedReplayManifest.IsPoolFolder(Path.GetFileName(folder)))
                 return Path.GetDirectoryName(folder)!;
-        throw new InvalidDataException("The original source is outside the QuickClip pool.");
+        throw new InvalidDataException("The original source is outside the Muninn pool.");
     }
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]

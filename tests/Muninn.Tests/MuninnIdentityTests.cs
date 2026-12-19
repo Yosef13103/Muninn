@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Muninn.Tests;
 
-/// <summary>Muninn's identity must not overlap QuickClip or QuickClip Personal. No registry, disk or network access.</summary>
+/// <summary>Muninn's identity must not overlap Muninn or Muninn Personal. No registry, disk or network access.</summary>
 public class MuninnIdentityTests
 {
     [Fact]
@@ -41,7 +41,7 @@ public class MuninnIdentityTests
     public void DataRootPrefersMuninnsVariableAndNestsTheLegacyOne()
     {
         string own = Path.Combine(Path.GetTempPath(), "muninn-own");
-        string legacy = Path.Combine(Path.GetTempPath(), "quickclip-legacy");
+        string legacy = Path.Combine(Path.GetTempPath(), "muninn-legacy");
 
         Assert.Null(AppProfile.ResolvePortableRoot(null, null));
         Assert.Null(AppProfile.ResolvePortableRoot("", ""));
@@ -126,20 +126,20 @@ public class MuninnIdentityTests
 
         Assert.Contains("SetOption(\"audio-client-name\", AppProfile.Name);", player);
         Assert.Contains("SetOption(\"title\", AppProfile.Name);", player);
-        // Neither Muninn nor a QuickClip copy running beside it is ever treated as a game.
+        // Neither Muninn nor a Muninn copy running beside it is ever treated as a game.
         Assert.Contains("\"QuickClip\", \"Muninn\",", detector);
     }
 
     [Theory]
     [InlineData("workspace.ps1")]
     [InlineData("launch-built.ps1")]
-    public void IsolatedLaunchersClearAnInheritedMuninnDataRoot(string name)
+    public void IsolatedLaunchersOverrideAnInheritedMuninnDataRoot(string name)
     {
         string script = RepositoryText("scripts", name);
 
         Assert.Contains("'MUNINN_DATA_DIR'", script); // saved and restored with the other variables
-        Assert.Contains("$env:MUNINN_DATA_DIR = $null", script);
-        Assert.Contains("$env:QUICKCLIP_PERSONAL_DATA_DIR = ", script);
+        Assert.Contains("$env:MUNINN_DATA_DIR = Join-Path $profileRoot 'Muninn'", script);
+        Assert.DoesNotContain("$env:MUNINN_DATA_DIR = $null", script);
     }
 
     [Fact]

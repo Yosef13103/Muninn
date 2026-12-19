@@ -66,7 +66,7 @@ internal static partial class Program
         var state=JsonSerializer.Deserialize<State>(File.ReadAllBytes(Path.Combine(dir,"expected.json")))!;
         Need(state.Pid!=Environment.ProcessId,"Expected a distinct process");
         Need(File.Exists(Path.Combine(state.Folder,ProjectMemberRecovery.PendingName)),"Missing pending journal");
-        var stage=Directory.EnumerateFiles(state.Folder,".quickclip-project-*.tmp").Select(Capture).ToArray();
+        var stage=Directory.EnumerateFiles(state.Folder,".muninn-project-*.tmp").Select(Capture).ToArray();
         if(state.Boundary==2)Need(stage.Length==1,"Expected interrupted metadata staging file");
         var workspace=new ProjectWorkspace(Path.Combine(dir,"gallery"),()=>true);
         var p=workspace.Open(state.Folder);

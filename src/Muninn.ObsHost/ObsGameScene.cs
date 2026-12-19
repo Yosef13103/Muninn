@@ -68,14 +68,14 @@ internal sealed unsafe class ObsGameScene : IObsTargetCapture
             SetBool("limit_framerate", limitHookFramerate);
             // Keep all other stock hook defaults; no protected-process override.
             if (!stillAdmitted()) throw new InvalidOperationException("Target no longer admitted");
-            WithUtf8("game_capture", id => WithUtf8("QuickClip game", name =>
+            WithUtf8("game_capture", id => WithUtf8("Muninn game", name =>
                 _source = ((delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, IntPtr, IntPtr>)Export("obs_source_create"))(id, name, data, IntPtr.Zero)));
             if (_source == IntPtr.Zero) throw new InvalidOperationException("OBS game source creation failed");
         }
         finally { ((delegate* unmanaged[Cdecl]<IntPtr, void>)Export("obs_data_release"))(data); }
         ConnectHookSignals();
 
-        WithUtf8("QuickClip game scene", name =>
+        WithUtf8("Muninn game scene", name =>
             _scene = ((delegate* unmanaged[Cdecl]<IntPtr, IntPtr>)Export("obs_scene_create"))(name));
         if (_scene == IntPtr.Zero) throw new InvalidOperationException("OBS game scene creation failed");
         var item = ((delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr>)Export("obs_scene_add"))(_scene, _source);

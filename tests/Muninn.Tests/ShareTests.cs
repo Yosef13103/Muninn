@@ -33,7 +33,7 @@ public sealed class SharePlanTests
     [Fact]
     public void A_long_recording_is_compressed_to_30_MB_at_a_smaller_size()
     {
-        // A minute of 1440p60 AV1, as QuickClip records it.
+        // A minute of 1440p60 AV1, as Muninn records it.
         var r = Plan(Clip("av1", 2560, 1440, 60, 60, 290));
         Assert.Equal(VideoMode.Encode, r.VideoMode);
         Assert.Equal("size", r.Quality);

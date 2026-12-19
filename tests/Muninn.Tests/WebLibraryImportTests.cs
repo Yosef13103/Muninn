@@ -57,7 +57,7 @@ public sealed class WebLibraryImportTests : IDisposable
         Assert.Equal(expected, File.ReadAllBytes(Source));
         Assert.Equal(expected, File.ReadAllBytes(Path.Combine(Root, "source.mp4")));
         Assert.Equal(1, notifications);
-        Assert.Empty(Directory.GetFiles(Root, ".quickclip-tmp-*"));
+        Assert.Empty(Directory.GetFiles(Root, ".muninn-tmp-*"));
     }
 
     [Fact]
@@ -86,7 +86,7 @@ public sealed class WebLibraryImportTests : IDisposable
         Assert.Equal(MediaJobState.Failed, (await Settled(jobs)).State);
         Assert.Equal(new byte[] { 42 }, File.ReadAllBytes(destination));
         Assert.Equal(4096, new FileInfo(Source).Length);
-        Assert.Empty(Directory.GetFiles(Root, ".quickclip-tmp-*"));
+        Assert.Empty(Directory.GetFiles(Root, ".muninn-tmp-*"));
     }
 
     [Fact]

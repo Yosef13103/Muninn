@@ -23,7 +23,7 @@ class OverlayPackage(unittest.TestCase):
         self.assertIn("$manifest.sourceKind -cne 'overlay-qualification'",text)
         self.assertIn('"RecordingEnabled":false',text)
         self.assertIn("Disposable profile collision",text)
-        self.assertNotRegex(text,r"(?i)remove-item|appdata|quickclip_personal_data_dir")
+        self.assertNotRegex(text,r"(?i)remove-item|appdata|muninn_data_dir|quickclip_personal_data_dir")
 
     def test_archived_seed_sets_agree_and_cover_every_seed(self):
         signature,count,snapshot=overlay.seed_rows()

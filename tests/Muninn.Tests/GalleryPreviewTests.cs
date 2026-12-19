@@ -60,7 +60,7 @@ public sealed class GalleryPreviewTests
     [Fact]
     public async Task Cache_key_distinguishes_pixel_buckets_and_replaced_files()
     {
-        var root = Directory.CreateTempSubdirectory("quickclip-thumbnail-");
+        var root = Directory.CreateTempSubdirectory("muninn-thumbnail-");
         try
         {
             string clip = Path.Combine(root.FullName, "fixture.mp4");

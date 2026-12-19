@@ -141,10 +141,10 @@ public sealed class ObsModuleLocalUpdaterTests(ITestOutputHelper output)
         finally { Directory.Delete(parent, recursive: true); }
     }
 
-    [OptInFact("QUICKCLIP_TEST_OBS_LAYOUT")]
+    [OptInFact("MUNINN_TEST_OBS_LAYOUT")]
     public async Task Pinned_libobs_denies_module_local_updater_setup_without_startup()
     {
-        string? runtime = Environment.GetEnvironmentVariable("QUICKCLIP_OBS_RUNTIME");
+        string? runtime = Environment.GetEnvironmentVariable("MUNINN_OBS_RUNTIME");
         Assert.True(Path.IsPathFullyQualified(runtime ?? ""));
         string parent = Directory.CreateTempSubdirectory("obs-ml-").FullName;
         try

@@ -19,7 +19,7 @@ public sealed class ExternalPlayerTests
     [Fact]
     public void Custom_player_uses_exact_executable_and_one_media_argument_without_shell()
     {
-        var temp = Directory.CreateTempSubdirectory("quickclip-player-");
+        var temp = Directory.CreateTempSubdirectory("muninn-player-");
         try
         {
             string video = Path.Combine(temp.FullName, "clip & test.mp4");

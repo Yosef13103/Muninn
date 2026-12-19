@@ -16,7 +16,7 @@ public partial class App : Application
     private bool _quitting;
 
     // The window, tracked here rather than through Application.MainWindow, which WPF can point at another window
-    // (and then a second QuickClip window would open beside this one).
+    // (and then a second Muninn window would open beside this one).
     private Muninn.MainWindow? _main;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -60,7 +60,7 @@ public partial class App : Application
 
         bool renderTest = false;
 #if DEBUG
-        // Page renders run beside a normal QuickClip, without recording or touching its settings.
+        // Page renders run beside a normal Muninn, without recording or touching its settings.
         renderTest = args.Any(a => a.StartsWith("--render=", StringComparison.Ordinal));
         if (renderTest)
         {
@@ -96,7 +96,7 @@ public partial class App : Application
             return;
         }
 
-        // One QuickClip per user: a second launch (e.g. "Edit with QuickClip") hands its file to the first.
+        // One Muninn per user: a second launch (e.g. "Edit with Muninn") hands its file to the first.
         if (!renderTest && !SingleInstance.TryBecomePrimary())
         {
             SingleInstance.SendToPrimary(args);
@@ -132,7 +132,7 @@ public partial class App : Application
             return;
         }
         if (AppProfile.IsPersonal && args.Contains("--reset-theme", StringComparer.OrdinalIgnoreCase)) ResetTheme();
-        bool tray = !AppSettings.Current.ShouldShowFirstClipGuide &&
+        bool tray = !AppSettings.Current.ShouldStartSetupTour &&
             (args.Contains("--tray") || (windowsStartup && AppSettings.Current.StartInTray));
         string? file = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
 #if DEBUG
@@ -395,7 +395,7 @@ public partial class App : Application
     /// <summary>Called when the window closes: keep running in the tray, or quit.</summary>
     internal void OnMainWindowClosed(Muninn.MainWindow window)
     {
-        if (window != _main) return; // not the window QuickClip is using
+        if (window != _main) return; // not the window Muninn is using
         _main = null;
         MainWindow = null;
         if (_quitting || !AppSettings.Current.CloseToTray)

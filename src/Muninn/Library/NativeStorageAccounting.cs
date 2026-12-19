@@ -135,11 +135,13 @@ internal static class NativeStorageAccounting
             if(truncated)break;
             token.ThrowIfCancellationRequested();
             if(ClipLibrary.IsMomentsPath(root)||LibraryFiles.InspectPath(root,true)!=ClipAvailability.Available){unavailable++;continue;}
-            var pool=SharedReplayManifest.Pool(root);
-            var state=LibraryFiles.InspectPath(pool,true);
-            if(state==ClipAvailability.Missing)continue;
-            if(state!=ClipAvailability.Available){unavailable++;continue;}
-            Walk(pool,0);
+            foreach(var pool in SharedReplayManifest.Pools(root))
+            {
+                var state=LibraryFiles.InspectPath(pool,true);
+                if(state==ClipAvailability.Missing)continue;
+                if(state!=ClipAvailability.Available){unavailable++;continue;}
+                Walk(pool,0);
+            }
         }
         void Walk(string dir,int depth)
         {

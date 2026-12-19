@@ -198,7 +198,7 @@ public sealed class NativeRecorderSettingsWave2Tests
             Assert.False(Recorder.TryBeginSetupReview(s, _ => false));
             Assert.Null(s.GuidedSetupStep);
             Assert.True(Recorder.TryBeginSetupReview(s, _ => true));
-            Assert.Equal(0, s.GuidedSetupStep);
+            Assert.Equal(Recorder.FirstSetupStep, s.GuidedSetupStep);
             s.GuidedSetupStep = 5;
             Assert.True(Recorder.TryBeginSetupReview(s, _ => throw new Exception("Resume must not write")));
             Assert.Equal(5, s.GuidedSetupStep);

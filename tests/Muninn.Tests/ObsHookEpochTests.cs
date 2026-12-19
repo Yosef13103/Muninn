@@ -129,7 +129,7 @@ public sealed class ObsHookEpochTests
             ObsHookEpoch.Judge(surface, previousMap: 2, keepAlive, sourceWidth, sourceHeight));
     }
 
-    // Work placement guard (QuickClip donor): the OBS render callback must not
+    // Work placement guard (original donor): the OBS render callback must not
     // walk windows, evaluate process/thread admission or call the selector.
     [Fact]
     public void Render_callback_has_no_selector_or_admission_walk()

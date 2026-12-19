@@ -8,28 +8,28 @@ public sealed class StartupTests
     [Fact]
     public void Startup_entry_is_quoted_and_uses_only_the_personal_value()
     {
-        const string installed = @"C:\Applications\QuickClip Personal\QuickClip.exe";
+        const string installed = @"C:\Applications\Muninn\Muninn.exe";
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["QuickClip"] = "upstream",
+            ["LegacyRecorder"] = "upstream",
             ["OtherApp"] = "other"
         };
         void Set(string path, bool enabled) => Startup.SetPersonalEntry(path, enabled,
             (name, value) => values[name] = value, name => values.Remove(name));
 
         Set(installed, true);
-        Assert.Throws<InvalidOperationException>(() => Set("QuickClip.exe", true));
+        Assert.Throws<InvalidOperationException>(() => Set("Muninn.exe", true));
         Assert.Equal($"\"{installed}\" --windows-startup", values["Muninn"]);
         Assert.Equal(3, values.Count);
 
         Set(installed, false);
         Assert.False(values.ContainsKey("Muninn"));
         Assert.Equal(2, values.Count);
-        Assert.Equal("upstream", values["QuickClip"]);
+        Assert.Equal("upstream", values["LegacyRecorder"]);
         Assert.Equal("other", values["OtherApp"]);
     }
 
-    [OptInFact("QUICKCLIP_TEST_STARTUP_REGISTRY")]
+    [OptInFact("MUNINN_TEST_STARTUP_REGISTRY")]
     public void Startup_registry_adapter_round_trips_a_disposable_key()
     {
         // Use a disposable registry key outside the actual Windows Run and install locations.
@@ -37,13 +37,13 @@ public sealed class StartupTests
         try
         {
             using var key = Registry.CurrentUser.CreateSubKey(path);
-            key.SetValue("Muninn", "upstream");
-            const string installed = @"C:\Applications\QuickClip Personal\QuickClip.exe";
+            key.SetValue("LegacyRecorder", "upstream");
+            const string installed = @"C:\Applications\Muninn\Muninn.exe";
             Startup.SetPersonalEntry(key, installed, true);
             Assert.Equal($"\"{installed}\" --windows-startup", key.GetValue(Startup.PersonalValueName));
             Startup.SetPersonalEntry(key, installed, false);
             Assert.Null(key.GetValue(Startup.PersonalValueName));
-            Assert.Equal("upstream", key.GetValue("QuickClip"));
+            Assert.Equal("upstream", key.GetValue("LegacyRecorder"));
         }
         finally { Registry.CurrentUser.DeleteSubKey(path, throwOnMissingSubKey: false); }
     }
@@ -51,11 +51,11 @@ public sealed class StartupTests
     [Fact]
     public void Only_exact_installed_executable_qualifies_and_run_command_is_bounded()
     {
-        Assert.True(Startup.MatchesInstallation(@"C:\App\QuickClip.exe", @"c:\app\quickclip.exe"));
-        Assert.False(Startup.MatchesInstallation(@"C:\App\Old\QuickClip.exe", @"C:\App\QuickClip.exe"));
-        Assert.False(Startup.MatchesInstallation("QuickClip.exe", "QuickClip.exe"));
+        Assert.True(Startup.MatchesInstallation(@"C:\App\Muninn.exe", @"c:\app\muninn.exe"));
+        Assert.False(Startup.MatchesInstallation(@"C:\App\Old\Muninn.exe", @"C:\App\Muninn.exe"));
+        Assert.False(Startup.MatchesInstallation("Muninn.exe", "Muninn.exe"));
         Assert.Null(Startup.PersonalCommand(@"C:\App\" + new string('a', 260) + ".exe"));
-        Assert.Null(Startup.PersonalCommand("QuickClip.exe"));
+        Assert.Null(Startup.PersonalCommand("Muninn.exe"));
     }
 
     [Theory]

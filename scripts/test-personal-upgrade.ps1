@@ -14,7 +14,7 @@ if ((Test-Path 'HKCU:\Software\Muninn\Install') -or
     (Get-Process Muninn,QuickClip -ErrorAction SilentlyContinue)) { throw 'The fixture requires a clean user profile.' }
 
 $repo = Split-Path -Parent $PSScriptRoot
-$scratch = Join-Path $env:RUNNER_TEMP ('quickclip-upgrade-' + [Guid]::NewGuid().ToString('N'))
+$scratch = Join-Path $env:RUNNER_TEMP ('muninn-upgrade-' + [Guid]::NewGuid().ToString('N'))
 $updates = Join-Path $scratch 'updates'
 $work = Join-Path $updates ([Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work -Force | Out-Null

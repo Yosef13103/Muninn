@@ -99,7 +99,7 @@ public sealed class XiObsHookFocusTests
     public async Task Independent_game_hook_focus()
     {
         Assert.True(AppProfile.IsPersonal&&!AppProfile.UsesDefaultDataRoot&&AppSettings.SaveDisabled&&Idle());
-        foreach(var n in new[]{"QUICKCLIP_TEST_CAPTURE","QUICKCLIP_TEST_OBS_GAME_BRIDGE","QUICKCLIP_OBS_TRIAL","QUICKCLIP_TEST_RECYCLE_BIN"})
+        foreach(var n in new[]{"MUNINN_TEST_CAPTURE","MUNINN_TEST_OBS_GAME_BRIDGE","MUNINN_OBS_TRIAL","MUNINN_TEST_RECYCLE_BIN"})
             Assert.Equal("0",Environment.GetEnvironmentVariable(n));
         var api=Environment.GetEnvironmentVariable("MUNINN_X_API")??"";
         var route=Environment.GetEnvironmentVariable("MUNINN_X_ROUTE")??"";
@@ -118,7 +118,7 @@ public sealed class XiObsHookFocusTests
         for(DirectoryInfo? dir=new(output);dir!=null;dir=dir.Parent)Assert.False((dir.Attributes&FileAttributes.ReparsePoint)!=0);
         using var admission=File.Open(Path.Combine(Root,@"4. Shared\Locks\native-preview-admission.lock"),FileMode.Open,FileAccess.ReadWrite,FileShare.None);
         using var runtime=File.Open(Path.Combine(Root,@"4. Shared\Locks\native-preview-runtime.lock"),FileMode.Open,FileAccess.ReadWrite,FileShare.None);
-        foreach(var n in new[]{"Muninn","QuickClip","testhost","Muninn.ObsHost","Muninn.ObsHost","obs64","workload","GLTFSample_DX12","Terraria","Godot_v4.7.2-stable_win64","Godot_v4.7.2-stable_win64_console","PresentMon-2.3.1-x64","LogonUI"})
+        foreach(var n in new[]{"Muninn",RuntimeAdmissionNames.LegacyRecorder,"testhost","Muninn.ObsHost","obs64","workload","GLTFSample_DX12","Terraria","Godot_v4.7.2-stable_win64","Godot_v4.7.2-stable_win64_console","PresentMon-2.3.1-x64","LogonUI"})
             foreach(var p in Process.GetProcessesByName(n))using(p)Assert.Equal(Environment.ProcessId,p.Id);
         using var nativePin=Pin(Path.Combine(AppContext.BaseDirectory,"MuninnCapture.dll"),"820838E2C9AEC448E680F8D95B991F9E485E0904805327023829B34379575CD2");
         string project=Path.Combine(Evidence,"project-1080");

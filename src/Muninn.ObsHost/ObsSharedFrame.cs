@@ -8,7 +8,7 @@ namespace Muninn.ObsHost;
 // encoding, audio, replay retention and muxing. One keyed BGRA slot, never waits
 // for the consumer and never reads gameplay pixels back to the CPU.
 //
-// Work placement (QuickClip donor): the render callback only reads the shared
+// Work placement (original donor): the render callback only reads the shared
 // revocation event, the hook epoch and the cached target hook_info view. The
 // exact selector, title-collision walk, process/thread opens and lifetime checks
 // run on the host's 250 ms control poll, the window destroy watch and the

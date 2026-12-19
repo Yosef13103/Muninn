@@ -10,7 +10,7 @@ public sealed class SettingsExperienceTests
     {
         var fresh = new AppSettings();
         Assert.Equal(AppProfile.IsPersonal, fresh.BasicSettings);
-        Assert.Equal(AppProfile.IsPersonal ? 0 : (int?)null, fresh.GuidedSetupStep);
+        Assert.Null(fresh.GuidedSetupStep); // not started: the setup tour opens on its first step
         if (AppProfile.IsPersonal) Assert.False(fresh.RecordingEnabled);
         var old = AppSettings.Parse("""{"ReplayOnboardingCompleted":true,"RecordFps":120,"BufferSeconds":90}""");
         Assert.False(old.BasicSettings);
@@ -79,7 +79,7 @@ public sealed class SettingsExperienceTests
         var done = AppSettings.Parse(new AppSettings { ReplayOnboardingCompleted = true, GuidedSetupStep = null }.ToJson());
         Assert.Null(done.GuidedSetupStep);
         Assert.True(done.ReplayOnboardingCompleted);
-        Assert.Equal(0, AppSettings.Parse("""{"GuidedSetupStep":999}""").GuidedSetupStep);
+        Assert.Equal(Recorder.FirstSetupStep, AppSettings.Parse("""{"GuidedSetupStep":999}""").GuidedSetupStep);
     }
 
     [Fact]
@@ -117,6 +117,8 @@ public sealed class SettingsExperienceTests
         Assert.False(settings.AllowRecordingDisplaysByDefault);
         Assert.False(settings.RecordingEnabled);
         Assert.False(CaptureSourcePolicy.AllowsRecordingDisplay(settings, "physical-display"));
-        Assert.Equal(0, settings.GuidedSetupStep);
+        // Not started yet: the setup tour opens on its first step.
+        Assert.Null(settings.GuidedSetupStep);
+        Assert.True(settings.ShouldStartSetupTour == settings.CanRunBeginnerSetup);
     }
 }

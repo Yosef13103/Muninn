@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace Muninn.Shell;
 
 /// <summary>
-/// QuickClip's entry in the Windows volume mixer: this process's audio session on the default output device.
+/// Muninn's entry in the Windows volume mixer: this process's audio session on the default output device.
 /// The editor's preview volume is this level, so the slider and the mixer always agree.
 /// </summary>
 internal static class AppVolume

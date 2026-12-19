@@ -16,7 +16,7 @@ public sealed class StandardReplayPublicationTests : IDisposable
     private const int CorEIo = unchecked((int)0x80131620);
 
     private readonly string _root = Directory.CreateDirectory(
-        Path.Combine(Path.GetTempPath(), "quickclip-standard-publish-" + Guid.NewGuid().ToString("N"))).FullName;
+        Path.Combine(Path.GetTempPath(), "muninn-standard-publish-" + Guid.NewGuid().ToString("N"))).FullName;
 
     public void Dispose()
     {
@@ -58,7 +58,7 @@ public sealed class StandardReplayPublicationTests : IDisposable
         Assert.Equal(media, File.ReadAllBytes(path));
         Assert.False(File.Exists(receipt.Path));
         Assert.False(File.Exists(SharedReplayStore.ProofPath(receipt.Path)));
-        Assert.Empty(Directory.EnumerateFiles(directory, ".quickclip-tmp-*"));
+        Assert.Empty(Directory.EnumerateFiles(directory, ".muninn-tmp-*"));
     }
 
     [Theory]

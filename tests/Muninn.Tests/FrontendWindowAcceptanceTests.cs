@@ -20,7 +20,7 @@ public sealed class FrontendWindowAcceptanceTests(ITestOutputHelper output)
         protected override void OnStartup(StartupEventArgs e) => ShutdownMode = ShutdownMode.OnExplicitShutdown;
     }
 
-    [OptInFact("QUICKCLIP_TEST_FRONTEND_WINDOWS")]
+    [OptInFact("MUNINN_TEST_FRONTEND_WINDOWS")]
     public Task Theme_import_switch_and_reopen_preserves_the_saved_picker_library() => OnDispatcher(async () =>
     {
         if (!AppProfile.IsPersonal) return;
@@ -29,7 +29,7 @@ public sealed class FrontendWindowAcceptanceTests(ITestOutputHelper output)
         app.Themes.Attach(app);
         var profile = AppSettings.Current;
         app.Themes.Apply(app, profile);
-        var fixture = Directory.CreateTempSubdirectory("quickclip-theme-window-");
+        var fixture = Directory.CreateTempSubdirectory("muninn-theme-window-");
         var view = new AppearanceSettings();
         var window = new Window
         {
@@ -173,7 +173,7 @@ public sealed class FrontendWindowAcceptanceTests(ITestOutputHelper output)
         }
     });
 
-    [OptInFact("QUICKCLIP_TEST_FRONTEND_WINDOWS")]
+    [OptInFact("MUNINN_TEST_FRONTEND_WINDOWS")]
     public Task Label_manager_keeps_same_overlay_for_several_committed_edits() => OnDispatcher(async () =>
     {
         if (!AppProfile.IsPersonal) return;
@@ -183,7 +183,7 @@ public sealed class FrontendWindowAcceptanceTests(ITestOutputHelper output)
         var settings = AppSettings.Current;
         var originalFolder = settings.ClipsFolder;
         var originalIndex = settings.EnableLibraryIndex;
-        var fixture = Directory.CreateTempSubdirectory("quickclip-label-window-");
+        var fixture = Directory.CreateTempSubdirectory("muninn-label-window-");
         settings.ClipsFolder = fixture.FullName;
         settings.EnableLibraryIndex = true;
         app.Themes.Apply(app, settings);
@@ -319,7 +319,7 @@ public sealed class FrontendWindowAcceptanceTests(ITestOutputHelper output)
         }
     }
 
-    [OptInFact("QUICKCLIP_TEST_FRONTEND_WINDOWS")]
+    [OptInFact("MUNINN_TEST_FRONTEND_WINDOWS")]
     public Task Hud_preview_uses_a_layered_nonactivating_window_without_capture_affinity() => OnDispatcher(async () =>
     {
         var display = Assert.Single(ClipNotificationOverlay.Displays(), item => item.Primary);
@@ -337,7 +337,7 @@ public sealed class FrontendWindowAcceptanceTests(ITestOutputHelper output)
         Assert.False(overlay.IsVisible);
     });
 
-    [OptInFact("QUICKCLIP_TEST_SHARING_WINDOWS")]
+    [OptInFact("MUNINN_TEST_SHARING_WINDOWS")]
     public Task Sharing_profile_modal_adds_a_default_and_uses_the_persisted_limit() => OnDispatcher(async () =>
     {
         var profile = AppSettings.Current;

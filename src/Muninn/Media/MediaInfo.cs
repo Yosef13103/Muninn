@@ -48,7 +48,7 @@ public sealed class AudioStreamInfo
 
     public string DisplayName => !string.IsNullOrWhiteSpace(Title) ? Title! : $"Track {Ordinal + 1}";
 
-    /// <summary>QuickClip's generated default playback mix; never an independently editable stem.</summary>
+    /// <summary>Muninn's generated default playback mix; never an independently editable stem.</summary>
     public bool IsPlaybackMix => ExportBuilder.IsFullMixTitle(Title);
 
     public string Description
@@ -74,7 +74,7 @@ internal sealed class MediaInfo
     public long Size { get; init; }
     /// <summary>The first timestamp in the file; seeking and the timeline count from here.</summary>
     public double StartTime { get; init; }
-    /// <summary>Container creation_time when present. For new QuickClip captures this is the first retained frame in UTC.</summary>
+    /// <summary>Container creation_time when present. For new Muninn captures this is the first retained frame in UTC.</summary>
     public DateTimeOffset? EmbeddedCreationTime { get; init; }
     public VideoStreamInfo? Video { get; init; }
     public List<AudioStreamInfo> Audio { get; } = [];

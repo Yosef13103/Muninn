@@ -1,5 +1,5 @@
 // Voice model packaging and resolution. Default runs need no model and no microphone: they use temporary
-// folders of fake bytes, the project file and the notices the build copies. Set QUICKCLIP_VOICE_BUNDLED=1 after a
+// folders of fake bytes, the project file and the notices the build copies. Set MUNINN_VOICE_BUNDLED=1 after a
 // local build with -p:MuninnVoiceModelsDir=<pinned folder> to also check the bundled copies.
 
 using System.Security.Cryptography;
@@ -12,8 +12,8 @@ internal sealed class VoiceBundledFactAttribute : FactAttribute
 {
     public VoiceBundledFactAttribute()
     {
-        if (Environment.GetEnvironmentVariable("QUICKCLIP_VOICE_BUNDLED") != "1")
-            Skip = "Set QUICKCLIP_VOICE_BUNDLED=1 after building with -p:MuninnVoiceModelsDir to check bundled models.";
+        if (Environment.GetEnvironmentVariable("MUNINN_VOICE_BUNDLED") != "1")
+            Skip = "Set MUNINN_VOICE_BUNDLED=1 after building with -p:MuninnVoiceModelsDir to check bundled models.";
     }
 }
 
@@ -123,7 +123,7 @@ public class VoiceModelPackagingTests
     }
 
     [Fact]
-    public void Build_output_carries_the_onnx_runtime_and_quickclip_notices()
+    public void Build_output_carries_the_onnx_runtime_and_muninn_notices()
     {
         string root = AppContext.BaseDirectory;
         Assert.Equal("C250D6278F0B47A6439FB7592B08B58A55EB9F535AA49A1DB63211C3F982B674",

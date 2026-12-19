@@ -113,7 +113,7 @@ def payload_path(v):
     v = safe_relative(v)
     parts = v.lower().split("/")
     deny = {".git", ".ai", ".env", "models", "fixtures", "test-media", "testresults",
-            "profiles", "userdata", "logs", "node_modules", ".quickclip-local"}
+            "profiles", "userdata", "logs", "node_modules", ".muninn-local"}
     require(not any(p in deny or p.startswith((".env.", "credentials.", "secrets.")) for p in parts),
             "forbidden_payload_path")
     require(not re.search(r"(?i)[.](onnx|pdb|mp4|mkv|mov|avi|webm|db|sqlite3?|log|trx|dmp|pfx|p12|pem|key|har|zip|7z|nupkg)$", v),

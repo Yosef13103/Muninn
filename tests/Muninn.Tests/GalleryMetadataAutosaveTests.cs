@@ -107,7 +107,7 @@ public sealed class GalleryMetadataAutosaveTests
             var dispatcher = Dispatcher.CurrentDispatcher;
             dispatcher.InvokeAsync(async () =>
             {
-                string path = Path.Combine(Path.GetTempPath(), "quickclip-autosave-" + Guid.NewGuid().ToString("N") + ".mp4");
+                string path = Path.Combine(Path.GetTempPath(), "muninn-autosave-" + Guid.NewGuid().ToString("N") + ".mp4");
                 try
                 {
                     File.WriteAllBytes(path, [1]);

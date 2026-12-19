@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace Muninn.Shell;
 
-/// <summary>QuickClip-only external player preference. Never changes Windows associations.</summary>
+/// <summary>Muninn-only external player preference. Never changes Windows associations.</summary>
 internal static class ExternalPlayer
 {
     internal const string ClipUnavailable = "The saved clip is missing or unavailable.";

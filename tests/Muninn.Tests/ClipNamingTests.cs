@@ -22,7 +22,7 @@ public sealed class ClipNamingTests
         // Owner regression: saves seconds apart from a partially filled buffer
         // share their first kept frame and were all named after it, (2)..(5).
         var bufferStart = new DateTimeOffset(2026, 11, 25, 5, 10, 55, TimeSpan.FromHours(3));
-        string dir = Directory.CreateTempSubdirectory("quickclip-naming-").FullName;
+        string dir = Directory.CreateTempSubdirectory("muninn-naming-").FullName;
         try
         {
             string Save(DateTimeOffset requestedAt)

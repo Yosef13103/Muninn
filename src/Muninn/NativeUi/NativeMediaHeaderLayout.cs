@@ -21,7 +21,8 @@ public sealed class NativeMediaHeaderLayout : Panel
         double left=Math.Clamp((width-middle)/2,minLeft,maxLeft);
         identity.Measure(new Size(left,height));
         modes.Measure(new Size(middle,height));
-        actions.Measure(new Size(right,height));
+        // Keep the unconstrained measurement. A second measure at the previous width
+        // can mask the Export buttons appearing and prevent the parent from resizing.
         return (left,middle,right);
     }
     protected override Size MeasureOverride(Size available)

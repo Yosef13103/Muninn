@@ -5,9 +5,9 @@ using ComTypes = System.Runtime.InteropServices.ComTypes;
 namespace Muninn.Shell;
 
 /// <summary>
-/// Copies a file to the clipboard the way Explorer's Copy does: the shell's own data object for it, which QuickClip
+/// Copies a file to the clipboard the way Explorer's Copy does: the shell's own data object for it, which Muninn
 /// keeps serving (apps can ask it for the file's contents as well as its path) until something else is copied or
-/// QuickClip quits.
+/// Muninn quits.
 /// </summary>
 internal static class ShellClipboard
 {
@@ -39,8 +39,8 @@ internal static class ShellClipboard
     }
 
     /// <summary>
-    /// Before quitting: if the clipboard still holds QuickClip's file, leaves a copy of it there that doesn't need
-    /// QuickClip running (the path and file list; apps then read the file itself).
+    /// Before quitting: if the clipboard still holds Muninn's file, leaves a copy of it there that doesn't need
+    /// Muninn running (the path and file list; apps then read the file itself).
     /// </summary>
     public static void KeepAfterExit()
     {

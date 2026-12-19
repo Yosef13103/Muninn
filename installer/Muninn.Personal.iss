@@ -9,13 +9,13 @@
 #endif
 
 [Setup]
-; Muninn's own product identity. Never reuse QuickClip's or QuickClip Personal's AppId: Setup would upgrade it in place.
+; Muninn's own product identity. Never reuse the upstream or earlier personal install's AppId: Setup would upgrade it in place.
 AppId={{6E0B7C3A-52D8-4B1F-9A64-C3F18D2E75B9}
 AppName=Muninn
 AppVersion={#AppVersion}
 AppVerName=Muninn {#DisplayVersion}
 VersionInfoVersion={#NumericVersion}
-; Must equal PersonalInstaller.Protocol, and differ from QuickClip Personal's so its updater rejects this setup.
+; Must equal PersonalInstaller.Protocol, and differ from the earlier install's so its updater rejects this setup.
 VersionInfoDescription=Muninn setup (in-place update v1)
 DefaultDirName={localappdata}\Programs\Muninn
 PrivilegesRequired=lowest
@@ -80,7 +80,7 @@ begin
   { Never install over a legacy QuickClip or unregistered Muninn executable. }
   if FileExists(AddBackslash(Destination) + 'QuickClip.exe') then
   begin
-    Result := 'The selected folder contains a legacy QuickClip installation. Choose a different folder:' + #13#10 + Destination;
+    Result := 'The selected folder contains a legacy recorder installation. Choose a different folder:' + #13#10 + Destination;
     Log(Result);
     exit;
   end;
@@ -90,7 +90,7 @@ begin
     if not RegQueryStringValue(HKCU, InstallKey, 'Executable', NextParent) then NextParent := '';
     if CompareText(NextParent, ProbeFile) <> 0 then
     begin
-      Result := 'The selected folder already contains another copy of QuickClip or an unregistered copy of Muninn. ' +
+      Result := 'The selected folder already contains another recorder installation or an unregistered copy of Muninn. ' +
         'Choose a different folder:' + #13#10 + Destination;
       Log(Result);
       exit;

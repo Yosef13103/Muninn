@@ -46,7 +46,7 @@ public sealed class ShareRetentionTests
             Assert.Equal(folder,Path.GetDirectoryName(first));
             File.WriteAllText(first,"tracked");
             File.WriteAllText(second,"user");
-            File.WriteAllText(Path.Combine(folder,".quickclip-tmp-123.mp4"),"unfinished");
+            File.WriteAllText(Path.Combine(folder,".muninn-tmp-123.mp4"),"unfinished");
             var legacy = Directory.CreateDirectory(Path.Combine(folder,"share-"+Guid.NewGuid().ToString("N")));
             File.WriteAllText(Path.Combine(legacy.FullName,"old.mp4"),"old");
             var unrelated = Directory.CreateDirectory(Path.Combine(folder,"other"));
@@ -75,7 +75,7 @@ public sealed class ShareRetentionTests
     [Fact]
     public void Sweep_removes_only_expired_unchanged_unprotected_owned_files()
     {
-        var temp = Directory.CreateTempSubdirectory("quickclip-share-retention-");
+        var temp = Directory.CreateTempSubdirectory("muninn-share-retention-");
         try
         {
             string root = Path.Combine(temp.FullName, "shared");

@@ -2,9 +2,9 @@
 .SYNOPSIS
     Explicit, bounded video-only benchmark. Captures the chosen desktop into a five-second RAM ring; saves no media.
 .DESCRIPTION
-    Writes diagnostic JSON and optional nvidia-smi samples under the ignored workspace .quickclip-local directory.
+    Writes diagnostic JSON and optional nvidia-smi samples under the ignored workspace .muninn-local directory.
     Does not read user settings, run audio, change device routing or change display/driver settings.
-    Quit any other QuickClip recording instance before running. Launch the regular app separately afterwards.
+    Quit any other Muninn recording instance before running. Launch the regular app separately afterwards.
 #>
 [CmdletBinding()]
 param(
@@ -32,14 +32,14 @@ if ($hostUserPath.Length -ge 8192 -or $hostUserPath -match '(?i)(?:QuickClip|Mun
 $ErrorActionPreference = 'Stop'
 if (!$CaptureDesktop) { throw 'Desktop capture requires -CaptureDesktop. No media or audio will be saved.' }
 if ($AutoVideoBitrate -and $PSBoundParameters.ContainsKey('VideoKbps')) { throw 'Choose either -AutoVideoBitrate or -VideoKbps.' }
-if (Get-Process -Name QuickClip,Muninn -ErrorAction SilentlyContinue) { throw 'Quit QuickClip before benchmarking to avoid overlapping recorders. Also stop other recording tools manually.' }
+if (Get-Process -Name QuickClip,Muninn -ErrorAction SilentlyContinue) { throw 'Quit the recorder before benchmarking to avoid overlapping recorders. Also stop other recording tools manually.' }
 $root = Split-Path -Parent $PSScriptRoot
-$sdk = Join-Path $root '.quickclip-local\dotnet\dotnet.exe'
+$sdk = Join-Path $root '.muninn-local\dotnet\dotnet.exe'
 if (!(Test-Path -LiteralPath $sdk)) { $sdk = (Get-Command dotnet.exe -ErrorAction Stop).Source }
 if ($Build) { & (Join-Path $PSScriptRoot 'dev.ps1') -BuildOnly }
-$dll = Join-Path $root 'bin\quickclip-personal\dev\Muninn.dll'
+$dll = Join-Path $root 'bin\muninn-personal\dev\Muninn.dll'
 if (!(Test-Path -LiteralPath $dll)) { throw 'Build the development application first: .\scripts\dev.ps1 -BuildOnly' }
-$directory = Join-Path $root ('.quickclip-local\benchmarks\' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,6))
+$directory = Join-Path $root ('.muninn-local\benchmarks\' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,6))
 New-Item -ItemType Directory -Path $directory -Force | Out-Null
 $inputFile = Join-Path $directory 'input.json'
 $outputFile = Join-Path $directory 'result.json'
@@ -47,8 +47,8 @@ $targetKbps = if ($AutoVideoBitrate) { $null } else { $VideoKbps }
 @{ AllowDesktopCapture=$true; Seconds=$Seconds; Fps=$Fps; Height=$Height; Encoder=$Encoder; Preset=$Preset; Backend=$Backend;
    VideoKbps=$targetKbps; Monitor=$Monitor; TimingSampling=!$NoTimingSampling; VerboseDiagnostics=[bool]$VerboseDiagnostics } |
     ConvertTo-Json | Set-Content -LiteralPath $inputFile -Encoding UTF8
-$previousProfile = $env:QUICKCLIP_PERSONAL_DATA_DIR
-$env:QUICKCLIP_PERSONAL_DATA_DIR = Join-Path $directory 'profile'
+$previousProfile = $env:MUNINN_DATA_DIR
+$env:MUNINN_DATA_DIR = Join-Path $directory 'profile'
 $process = $null
 try {
     Write-Host "Recording desktop to RAM for $Seconds seconds: $Encoder $Preset, $Backend, ${Fps}fps, height=$Height (0=native). No audio."
@@ -74,5 +74,5 @@ try {
 }
 finally {
     if ($process -and !$process.HasExited) { Stop-Process -Id $process.Id -ErrorAction SilentlyContinue }
-    $env:QUICKCLIP_PERSONAL_DATA_DIR = $previousProfile
+    $env:MUNINN_DATA_DIR = $previousProfile
 }

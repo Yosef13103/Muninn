@@ -228,7 +228,7 @@ internal sealed class TimelineOverview : FrameworkElement
     protected override void OnMouseWheel(MouseWheelEventArgs e){base.OnMouseWheel(e);if(!model.Zoomed)return;model.Pan(-e.Delta/120d*model.ViewSpan*.15);e.Handled=true;}
 }
 
-/// <summary>Divider grip (original QuickClip TimelineDivider / InspectorDivider) with keyboard steps and double-click reset.</summary>
+/// <summary>Divider grip (original Muninn TimelineDivider / InspectorDivider) with keyboard steps and double-click reset.</summary>
 internal sealed class SplitGrip : Thumb
 {
     internal event Action<double>? Moved;

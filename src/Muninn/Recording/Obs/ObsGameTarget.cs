@@ -2,12 +2,12 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 
-// Compiled into QuickClip and, as a linked file, into Muninn.ObsHost: the owner admits a target before it asks,
+// Compiled into Muninn and, as a linked file, into Muninn.ObsHost: the owner admits a target before it asks,
 // and the host admits it again in its own process and keeps re-checking it, so neither side trusts the other's
 // snapshot. Nothing here captures: it only decides whether one exact window of one exact process lifetime may be
 // named to the host. Bundled win-capture runs behind the same target lifetime checks.
 // Kairos (2df7237c) has no counterpart: it runs libobs in-process and names game windows by OBS "window" strings,
-// so this protocol is QuickClip's own; its stock source wiring is reused from Kairos in the later capture slice.
+// so this protocol is Muninn's own; its stock source wiring is reused from Kairos in the later capture slice.
 namespace Muninn.Recording.Obs;
 
 /// <summary>The window's creating thread (and its start time) and class atom: what tells a reused HWND value apart.</summary>

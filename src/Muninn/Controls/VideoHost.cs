@@ -11,7 +11,7 @@ namespace Muninn.Controls;
 /// </summary>
 public sealed class VideoHost : HwndHost
 {
-    private const string ClassName = "QuickClipVideoHost";
+    private const string ClassName = "MuninnVideoHost";
     private static WndProcDelegate? _defProc;
     private static bool _classRegistered;
 

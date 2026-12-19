@@ -180,7 +180,7 @@ internal sealed class RuntimeAdmission : IDisposable
                 // Default and unknown owner apps are never queried for UIA or IPC.
                 Check.That(Parallel,"Another preview/app exists; no owned launch");
                 string path=RecordPath(p);
-                Check.That(File.Exists(path),"Unregistered Muninn/QuickClip process; no owned launch");
+                Check.That(File.Exists(path),"Unregistered recorder process; no owned launch");
                 bool held=false;
                 try{using var probe=File.Open(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None);}
                 catch(IOException ex) when((ex.HResult&0xffff)==32){held=true;}

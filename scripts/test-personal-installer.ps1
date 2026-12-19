@@ -11,13 +11,13 @@ $used = @(Get-PSDrive -PSProvider FileSystem | ForEach-Object Name)
 $letter = @('Q','R','S','T','U','V','W','X','Y','Z') | Where-Object { $_ -notin $used } | Select-Object -First 1
 if (!$letter) { throw 'No available test drive letter.' }
 $drive = "${letter}:"
-$backing = Join-Path $env:RUNNER_TEMP ('quickclip-installer-' + [Guid]::NewGuid().ToString('N'))
+$backing = Join-Path $env:RUNNER_TEMP ('muninn-installer-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $backing | Out-Null
 subst.exe $drive $backing
 if ($LASTEXITCODE) { throw 'Could not create test drive.' }
 try {
     $destination = "$drive\Games With Spaces\Muninn"
-    $log = Join-Path $env:RUNNER_TEMP 'quickclip-install-smoke.log'
+    $log = Join-Path $env:RUNNER_TEMP 'muninn-install-smoke.log'
     $args = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="{0}" /LOG="{1}"' -f $destination, $log
     $setup = Start-Process -FilePath $setups[0].FullName -ArgumentList $args -Wait -PassThru
     if ($setup.ExitCode -ne 0) {

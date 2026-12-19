@@ -949,7 +949,8 @@ public partial class NativeWindow
                 "Storage refresh completes in actual Settings",45);
             var usage=await session.StorageUsageAsync(token);
             var indexedPaths=await session.Library.StoragePathsAsync(token);
-            var poolPaths=Directory.EnumerateFiles(Path.Combine(AppSettings.Current.ClipsFolder,".quickclip-sources"),"*",SearchOption.AllDirectories).ToArray();
+            var poolPaths=Muninn.Recording.SharedReplayManifest.Pools(AppSettings.Current.ClipsFolder).Where(Directory.Exists)
+                .SelectMany(pool=>Directory.EnumerateFiles(pool,"*",SearchOption.AllDirectories)).ToArray();
             // These are synthetic, pinned fixture files. Independently read
             // their lengths and physical identity rather than trusting a sum
             // of the service's category totals (the two sets may overlap).

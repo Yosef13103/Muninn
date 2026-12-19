@@ -84,7 +84,7 @@ internal static partial class Program
     {
         string root=Directory.CreateDirectory(Path.Combine(dir,"gallery")).FullName;
         string master=Path.Combine(dir,"master.mp4");
-        string[] roles=["QuickClip Full Mix","Game","Chat","Mic"];
+        string[] roles=["Muninn Full Mix","Game","Chat","Mic"];
         var args=new List<string>{"-n","-f","lavfi","-i","testsrc2=size=96x64:rate=30:duration=9"};
         for(int i=0;i<roles.Length;i++)args.AddRange(["-f","lavfi","-i",$"sine=frequency={439+247*i}:sample_rate=48000:duration=9"]);
         args.AddRange(["-map","0:v"]);

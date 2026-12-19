@@ -281,8 +281,7 @@ internal sealed class AppSettings
     public bool ReplayOnboardingCompleted { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool BeginnerSetupPending { get; set; }
-    // First-clip guide and Explore Muninn progress. Additive and omitted at their defaults, so older builds
-    // read the same file unchanged. Neither track changes the other or any recording preference.
+    // Retired first-clip guide and Explore progress. Kept so files written by 0.2.2 round-trip unchanged.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool FirstClipGuideDeferred { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -291,7 +290,8 @@ internal sealed class AppSettings
     public int ExploreGuideStep { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int ExploreStopsSeen { get; set; }
-    internal bool ShouldShowFirstClipGuide => CanRunBeginnerSetup && !FirstClipGuideDeferred;
+    // A new install opens on the setup tour until it is started; a paused tour waits in Settings.
+    internal bool ShouldStartSetupTour => CanRunBeginnerSetup && !GuidedSetupStep.HasValue;
     internal bool CanRunBeginnerSetup => AppProfile.IsPersonal && !LoadFailed && !ReplayOnboardingCompleted &&
         (BeginnerSetupPending || LegacyMigrationReview) && !RecordingEnabled;
     // Keep inherited recording disarmed until an explicit master command or
@@ -301,7 +301,8 @@ internal sealed class AppSettings
     internal bool RequiresLegacyMigrationReview => AppProfile.IsPersonal && LegacyMigrationReview && !ReplayOnboardingCompleted;
     // Presentation only. Existing profiles retain Advanced; fresh Personal profiles start in Basic.
     public bool BasicSettings { get; set; } = AppProfile.IsPersonal;
-    public int? GuidedSetupStep { get; set; } = AppProfile.IsPersonal ? 0 : null;
+    // Null until the setup tour starts; a new install opens on it once (see ShouldStartSetupTour).
+    public int? GuidedSetupStep { get; set; }
     public Shell.ClipOverlayOptions ClipOverlay { get; set; } = new() { Enabled = AppProfile.IsPersonal };
     public bool EnableLibraryIndex { get; set; } = AppProfile.IsPersonal;
     public double ShareSizeMB { get; set; } = 30;                // shared copies are made to fit under this
@@ -360,7 +361,7 @@ internal sealed class AppSettings
     public string? UpdateChannel { get; set; }
     public string? SeenVersion { get; set; }                      // the version whose "what's new" was last shown
 
-    /// <summary>Read from an existing settings file (QuickClip has run here before).</summary>
+    /// <summary>Read from an existing settings file (Muninn has run here before).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool LoadedFromFile { get; private set; }                   // "stable" or "nightly"; unset = the kind of build this is
     internal bool LoadFailed { get; private set; }
     private string? _settingsFilePath;
@@ -393,7 +394,13 @@ internal sealed class AppSettings
         }
         catch (Exception ex) when (json is null && (ex is FileNotFoundException or DirectoryNotFoundException))
         {
-            return new AppSettings { _settingsFilePath = filePath, _createSettingsFile = true, BeginnerSetupPending = AppProfile.IsPersonal };
+            // Only a new Personal profile starts video-only. Deserializing an existing
+            // profile must preserve its chosen desktop or endpoint routing.
+            return new AppSettings
+            {
+                _settingsFilePath = filePath, _createSettingsFile = true, BeginnerSetupPending = AppProfile.IsPersonal,
+                UseAudioEndpoints = AppProfile.IsPersonal
+            };
         }
         catch (Exception ex)
         {
@@ -445,7 +452,7 @@ internal sealed class AppSettings
                     settings.DiscordShowCaptureBorder =
                         !root.TryGetProperty(nameof(DiscordCloakedMirror), out _) || !settings.DiscordCloakedMirror;
                 if (!root.TryGetProperty(nameof(GuidedSetupStep), out _)) settings.GuidedSetupStep = null;
-                if (settings.GuidedSetupStep is < 0 or > 9) settings.GuidedSetupStep = 0;
+                if (settings.GuidedSetupStep is < 0 or > Recorder.LastSetupStep) settings.GuidedSetupStep = Recorder.FirstSetupStep;
                 if (!root.TryGetProperty(nameof(AllowRecordingDisplaysByDefault), out _))
                     settings.AllowRecordingDisplaysByDefault = false;
                 // Only the old exact physical identity is safe to migrate. The former
@@ -485,7 +492,6 @@ internal sealed class AppSettings
         if (settings.RequiresLegacyMigrationReview)
         {
             settings.RecordingEnabled = false;
-            settings.GuidedSetupStep ??= 0;
         }
         return settings;
     }
@@ -545,7 +551,7 @@ internal sealed class AppSettings
             writer.WriteStringValue(value is { } selected ? Enum.GetName(selected) ?? "Unknown" : "Unknown");
     }
 
-    /// <summary>Debug runs that point QuickClip at test folders must not overwrite the real settings.</summary>
+    /// <summary>Debug runs that point Muninn at test folders must not overwrite the real settings.</summary>
     internal static bool SaveDisabled { get; set; }
 
     public void Save() => TrySave();

@@ -42,7 +42,7 @@ with sqlite3.connect(p.as_uri()+"?mode=ro",uri=True,timeout=4) as c:
         var temp=Path.Combine(f.Profile,"temp");Directory.CreateDirectory(temp);
         s.Environment["TEMP"]=temp;s.Environment["TMP"]=temp;
         s.Environment["MUNINN_DATA_DIR"]=f.Profile;s.Environment.Remove("QUICKCLIP_PERSONAL_DATA_DIR");
-        s.Environment["DOTNET_ROOT"]=Core10.Sdk;s.Environment["QUICKCLIP_DEV_DIAGNOSTICS"]="0";s.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"]="1";
+        s.Environment["DOTNET_ROOT"]=Core10.Sdk;s.Environment["MUNINN_DEV_DIAGNOSTICS"]="0";s.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"]="1";
     });
     private static void Quit(Process child,Prepared fixture)
     {

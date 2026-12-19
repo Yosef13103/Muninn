@@ -678,7 +678,7 @@ namespace qc
         bool IsObsGame() const { return videoOptions.backend == ObsGameBackend; }
         // Cheap lifetime/revocation: revoke event, producer and game process,
         // exact window thread/process. No display enumeration; safe per frame,
-        // per packet and under videoLock (QuickClip work placement).
+        // per packet and under videoLock (Muninn work placement).
         bool ObsLeaseLive() const { return obsLease && obsLease->Current(); }
         // Admission/worker start: full physical identity + clone verification
         // must positively succeed now. Never call under videoLock.
@@ -1279,7 +1279,7 @@ namespace qc
             bool started = false, sourceEnded = false;
             const bool diagnostics = s->videoOptions.diagnostics != 0;
             ObsConsumerPacing pace;
-            // Work placement (QuickClip / Muninn DXGI precedent): physical
+            // Work placement (Muninn DXGI precedent): physical
             // display identity and clone checks run at admission, in the 250 ms
             // WatchLoop watchdog and at Save boundaries. Per slot attempt the
             // worker uses the cached display gate; inside the keyed-mutex hold
@@ -2388,7 +2388,7 @@ namespace qc
         {
             nativeRate_ = DefaultOutputRate();
             canceller_ = std::make_unique<Canceller>(nativeRate_, std::make_unique<MixerSink>(*tracks_[0]->mixer, nativeRate_));
-            // Until the app reports its chat and music apps: everything except QuickClip's own previews.
+            // Until the app reports its chat and music apps: everything except Muninn's own previews.
             SetAudioProcesses(GetCurrentProcessId(), {}, {}, {}, {});
             std::vector<std::wstring> explicitMicIds;
             for (const auto& mic : mics_)
@@ -3131,7 +3131,7 @@ namespace qc
     {
         if (proofOwnership) *proofOwnership = {};
         ProofOwnership createdProof{};
-        if (metadata != MetadataProfile::QuickClip && metadata != MetadataProfile::Muninn)
+        if (metadata != MetadataProfile::Legacy && metadata != MetadataProfile::Muninn)
         {
             error = "Invalid recording metadata profile.";
             return false;
@@ -3256,7 +3256,7 @@ namespace qc
         if (!title.empty()) av_dict_set(&out->metadata, "title", Narrow(title).c_str(), 0);
         av_dict_set(&out->metadata, "comment", muninn ? "Recorded with Muninn" : "Recorded with QuickClip", 0);
         if (!discordTimeline.empty())
-            av_dict_set(&out->metadata, "QUICKCLIP_DISCORD_LAYOUT", discordTimeline.c_str(), 0);
+            av_dict_set(&out->metadata, muninn ? "MUNINN_DISCORD_LAYOUT" : "QUICKCLIP_DISCORD_LAYOUT", discordTimeline.c_str(), 0);
         // QPC identifies the first retained keyframe. Map it to UTC using the recording session's clock anchor.
         std::time_t capturedAt = static_cast<std::time_t>((shared_->startedUtcUs + startUs) / 1000000);
         std::tm utc{};

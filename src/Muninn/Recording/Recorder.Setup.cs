@@ -92,9 +92,14 @@ internal sealed partial class Recorder
     internal static bool TryBeginSetupReview(AppSettings settings, Func<AppSettings, bool> save)
     {
         if (!settings.ReplayOnboardingCompleted) return false;
-        if (settings.GuidedSetupStep is >= 0 and <= 9) return true;
-        return TrySetReviewStep(settings, 0, save);
+        if (settings.GuidedSetupStep is >= 0 and <= LastSetupStep) return true;
+        return TrySetReviewStep(settings, FirstSetupStep, save);
     }
+
+    /// <summary>The setup tour opens on display capture.</summary>
+    internal const int FirstSetupStep = 6;
+    /// <summary>The highest persisted setup stage ID.</summary>
+    internal const int LastSetupStep = 11;
 
     internal static bool TryFinishSetupReview(AppSettings settings, Func<AppSettings, bool> save) =>
         settings.ReplayOnboardingCompleted && settings.GuidedSetupStep == 8 &&

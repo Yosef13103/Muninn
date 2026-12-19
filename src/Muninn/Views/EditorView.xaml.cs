@@ -2350,7 +2350,7 @@ public partial class EditorView : UserControl
         if (!EditorSource.MatchesLoadedPreview(CurrentFile, original) || !VerifySource(original) || !SourceReady) return;
 
         string dir = Path.GetDirectoryName(_media.Path)!;
-        string temp = UniquePath(dir, Path.GetFileNameWithoutExtension(_media.Path) + ".quickclip-tmp", Path.GetExtension(_media.Path));
+        string temp = UniquePath(dir, Path.GetFileNameWithoutExtension(_media.Path) + ClipNaming.StagingMarker, Path.GetExtension(_media.Path));
         await RunExportAsync(temp, container, overwrite: true, limit);
     }
 
@@ -2582,7 +2582,7 @@ public partial class EditorView : UserControl
             if (!await MetadataEditor.FlushAsync() || !await FlushEditDraftAsync() || !VerifySource(clip)) return;
             await ReleaseFileAsync();
             // Out of the Recycle Bin beside the clip first, so nothing is lost if the edited version can't be moved.
-            parked = UniquePath(dir, name + ".quickclip-restore", ext);
+            parked = UniquePath(dir, name + ".muninn-restore", ext);
             await RetryAsync(() => { RecycleBin.Restore(original, parked); return true; });
             if (!await RetryAsync(() => VerifySource(clip) && RecycleBin.TrySend(clip)))
                 throw new IOException("The edited clip couldn't be moved to the Recycle Bin.");
@@ -2767,7 +2767,7 @@ public partial class EditorView : UserControl
     {
         _timeline.SetIn(newIn);
         string dir = Path.GetDirectoryName(_media!.Path)!;
-        return RunExportAsync(UniquePath(dir, Path.GetFileNameWithoutExtension(_media.Path) + ".quickclip-tmp", Path.GetExtension(_media.Path)),
+        return RunExportAsync(UniquePath(dir, Path.GetFileNameWithoutExtension(_media.Path) + ClipNaming.StagingMarker, Path.GetExtension(_media.Path)),
             CurrentContainer(forOverwrite: true), overwrite: true);
     }
 #endif

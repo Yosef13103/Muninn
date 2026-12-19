@@ -26,7 +26,7 @@ public sealed class GameDiscoveryCountTests
     [Fact]
     public async Task Candidate_visits_exclude_folders_helpers_and_manual_entries()
     {
-        var scratch = Directory.CreateTempSubdirectory("quickclip-discovery-counts-");
+        var scratch = Directory.CreateTempSubdirectory("muninn-discovery-counts-");
         try
         {
             var install = scratch.CreateSubdirectory("TestGame");

@@ -6,7 +6,7 @@ namespace Muninn.Tests;
 
 public sealed class GameRecordingProfileTests : IDisposable
 {
-    private readonly DirectoryInfo _fixture = Directory.CreateTempSubdirectory("quickclip-game-profiles-");
+    private readonly DirectoryInfo _fixture = Directory.CreateTempSubdirectory("muninn-game-profiles-");
 
     [Fact]
     public void Game_values_override_global_values_and_clears_have_explicit_meanings()

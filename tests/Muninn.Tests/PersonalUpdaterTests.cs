@@ -11,7 +11,7 @@ namespace Muninn.Tests;
 
 public sealed class PersonalUpdaterTests : IDisposable
 {
-    private readonly string _scratch = Directory.CreateTempSubdirectory("quickclip-personal-update-").FullName;
+    private readonly string _scratch = Directory.CreateTempSubdirectory("muninn-personal-update-").FullName;
     private static readonly IProgress<double> Progress = new Sink();
 
     [Fact]

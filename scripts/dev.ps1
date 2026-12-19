@@ -27,10 +27,10 @@ if ($hostUserPath.Length -ge 8192 -or $hostUserPath -match '(?i)(?:QuickClip|Mun
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$workspaceSdk = Join-Path $root '.quickclip-local\dotnet\dotnet.exe'
+$workspaceSdk = Join-Path $root '.muninn-local\dotnet\dotnet.exe'
 $candidates = @($workspaceSdk)
 $parent = Split-Path -Parent $root
-if ((Split-Path -Leaf $parent) -eq '.quickclip-local') {
+if ((Split-Path -Leaf $parent) -eq '.muninn-local') {
     $candidates += Join-Path $parent 'dotnet\dotnet.exe'
 }
 if ($env:DOTNET_ROOT) { $candidates += Join-Path $env:DOTNET_ROOT 'dotnet.exe' }
@@ -47,7 +47,7 @@ foreach ($candidate in ($candidates | Select-Object -Unique)) {
     }
 }
 if (!$dotnet) {
-    throw 'The x64 .NET 10 SDK is required. Install it or extract it to .quickclip-local\dotnet.'
+    throw 'The x64 .NET 10 SDK is required. Install it or extract it to .muninn-local\dotnet.'
 }
 
 foreach ($relative in @('deps\libmpv-2.dll', 'deps\ffmpeg\ffmpeg.exe', 'deps\ffmpeg\ffprobe.exe',
@@ -57,7 +57,7 @@ foreach ($relative in @('deps\libmpv-2.dll', 'deps\ffmpeg\ffmpeg.exe', 'deps\ffm
     }
 }
 
-$devRoot = Join-Path $root 'bin\quickclip-personal'
+$devRoot = Join-Path $root 'bin\muninn-personal'
 $project = Join-Path $root 'src\Muninn\Muninn.csproj'
 
 function Get-RunningBuild([string]$directory) {
@@ -186,19 +186,19 @@ if (!$Watch) {
 }
 
 $previousRoot = $env:DOTNET_ROOT
-$previousProfile = $env:QUICKCLIP_PERSONAL_DATA_DIR
-$previousDiagnostics = $env:QUICKCLIP_DEV_DIAGNOSTICS
+$previousProfile = $env:MUNINN_DATA_DIR
+$previousDiagnostics = $env:MUNINN_DEV_DIAGNOSTICS
 try {
     $env:DOTNET_ROOT = Split-Path -Parent $dotnet
-    $env:QUICKCLIP_DEV_DIAGNOSTICS = if ($NoDevelopmentDiagnostics) { '0' } else { '1' }
+    $env:MUNINN_DEV_DIAGNOSTICS = if ($NoDevelopmentDiagnostics) { '0' } else { '1' }
     if (!$previousProfile) {
-        $env:QUICKCLIP_PERSONAL_DATA_DIR = Join-Path $devRoot $(if ($Watch) { 'watch-profile' } else { 'profile' })
+        $env:MUNINN_DATA_DIR = Join-Path $devRoot $(if ($Watch) { 'watch-profile\Muninn' } else { 'profile\Muninn' })
     }
     if ($Watch) { Watch-Personal }
     else { Start-Personal $output | Out-Null }
 }
 finally {
     $env:DOTNET_ROOT = $previousRoot
-    $env:QUICKCLIP_PERSONAL_DATA_DIR = $previousProfile
-    $env:QUICKCLIP_DEV_DIAGNOSTICS = $previousDiagnostics
+    $env:MUNINN_DATA_DIR = $previousProfile
+    $env:MUNINN_DEV_DIAGNOSTICS = $previousDiagnostics
 }

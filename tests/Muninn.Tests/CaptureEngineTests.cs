@@ -14,7 +14,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
     [Fact]
     public void Authorized_replay_discards_native_packets_on_stall_or_source_loss()
     {
-        if (Environment.GetEnvironmentVariable("QUICKCLIP_CI") == "1") Assert.True(CaptureEngine.IsAvailable);
+        if (Environment.GetEnvironmentVariable("MUNINN_CI") == "1") Assert.True(CaptureEngine.IsAvailable);
         if (!CaptureEngine.IsAvailable) return;
         CaptureEngine.Initialize();
         Assert.True(CaptureEngine.TestAuthorizedVideoInvalidation(stall: true));
@@ -24,7 +24,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
     [Fact]
     public void Process_loopback_folds_7_1_to_stereo_with_BS775_weights_and_drops_LFE()
     {
-        if (Environment.GetEnvironmentVariable("QUICKCLIP_CI") == "1") Assert.True(CaptureEngine.IsAvailable);
+        if (Environment.GetEnvironmentVariable("MUNINN_CI") == "1") Assert.True(CaptureEngine.IsAvailable);
         if (!CaptureEngine.IsAvailable) return;
         //                 FL   FR   FC   LFE  BL   BR   SL   SR
         float[] surround = [0.1f, 0.2f, 0.4f, 9f, 0.3f, 0.05f, 0.2f, 0.1f,
@@ -42,7 +42,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
     /// The real Windows round trip: this process plays generated noise at -80 dB and captures only its own process
     /// tree through process loopback (nothing else on the machine is captured). Proves the 19041 gate on this build.
     /// </summary>
-    [OptInFact("QUICKCLIP_TEST_PROCESS_LOOPBACK")]
+    [OptInFact("MUNINN_TEST_PROCESS_LOOPBACK")]
     public void Process_loopback_captures_this_processes_generated_audio()
     {
         Assert.True(CaptureEngine.IsAvailable);
@@ -102,7 +102,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
     [Fact]
     public void Game_source_requires_a_verified_window_and_fixed_authorized_backend()
     {
-        if (Environment.GetEnvironmentVariable("QUICKCLIP_CI") == "1") Assert.True(CaptureEngine.IsAvailable);
+        if (Environment.GetEnvironmentVariable("MUNINN_CI") == "1") Assert.True(CaptureEngine.IsAvailable);
         if (!CaptureEngine.IsAvailable) return;
         CaptureEngine.Initialize();
         var owner = new WindowOwner(IntPtr.Zero, 10, 20, 30);
@@ -125,7 +125,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
         }
     }
 
-    [OptInFact("QUICKCLIP_TEST_CAPTURE")]
+    [OptInFact("MUNINN_TEST_CAPTURE")]
     public async Task Duplication_scales_on_GPU_and_saves_valid_video_only_clip()
     {
         CaptureEngine.Initialize();
@@ -158,7 +158,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
     [Fact]
     public void Lists_both_endpoint_flows_and_rejects_duplicate_ids_before_starting_capture()
     {
-        if (Environment.GetEnvironmentVariable("QUICKCLIP_CI") == "1")
+        if (Environment.GetEnvironmentVariable("MUNINN_CI") == "1")
             Assert.True(CaptureEngine.IsAvailable, "Strict CI requires the bundled native capture DLL.");
         if (!CaptureEngine.IsAvailable) return;
         CaptureEngine.Initialize();
@@ -180,7 +180,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
         Assert.Equal("An audio endpoint can only be recorded once.", error);
     }
 
-    [OptInFact("QUICKCLIP_TEST_CAPTURE")]
+    [OptInFact("MUNINN_TEST_CAPTURE")]
     public async Task Explicit_endpoint_tracks_are_named_ordered_and_do_not_include_desktop()
     {
         Assert.True(CaptureEngine.IsAvailable, "Native capture DLL is required.");
@@ -226,7 +226,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
         Assert.True(game > -65 && game - chat > 20, $"Game {game:0.0} dB, unavailable Chat {chat:0.0} dB.");
     }
 
-    [OptInFact("QUICKCLIP_TEST_CAPTURE")]
+    [OptInFact("MUNINN_TEST_CAPTURE")]
     public async Task Records_and_saves_a_clip_with_named_audio_tracks()
     {
         if (!CaptureEngine.IsAvailable) return;
@@ -315,7 +315,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
     /// sample for sample. Here this test is the "music app", playing noise at -80 dB (too quiet to hear), and a
     /// sleeping process stands in for the chat app: the noise has to be on Music and gone from Desktop.
     /// </summary>
-    [OptInFact("QUICKCLIP_TEST_CAPTURE")]
+    [OptInFact("MUNINN_TEST_CAPTURE")]
     public async Task Desktop_takes_an_apps_sound_out_by_subtracting_it()
     {
         if (!CaptureEngine.IsAvailable) return;
@@ -442,7 +442,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
     /// Above 60 fps the engine records through Windows Graphics Capture: Desktop Duplication tops out around 75 fps of
     /// 120 on some PCs. A tiny window flickering on every screen refresh keeps the picture changing, as a game would.
     /// </summary>
-    [OptInFact("QUICKCLIP_TEST_CAPTURE")]
+    [OptInFact("MUNINN_TEST_CAPTURE")]
     public async Task Records_120_fps_at_full_speed()
     {
         if (!CaptureEngine.IsAvailable) return;
@@ -482,7 +482,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
     /// Recording a game's window records just it: a window on top of it (an overlay) isn't in the picture. Checked by
     /// colour alone: the "game" is blue, the window over a quarter of it red.
     /// </summary>
-    [OptInFact("QUICKCLIP_TEST_CAPTURE")]
+    [OptInFact("MUNINN_TEST_CAPTURE")]
     public async Task A_game_window_is_recorded_without_the_windows_on_top_of_it()
     {
         if (!CaptureEngine.IsAvailable) return;
@@ -518,10 +518,10 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
     // A native exact-window diagnostic; not the Personal automatic game route.
     // Never start monitor capture or switch from a monitor. Endpoint mode with
     // an explicit empty list means no system mix and no microphone tracks.
-    [OptInFact("QUICKCLIP_TEST_OWNED_WINDOW")]
+    [OptInFact("MUNINN_TEST_OWNED_WINDOW")]
     public async Task Owned_window_fixed_graphics_capture_saves_only_generated_pixels()
     {
-        string evidence = Path.Combine(RequireOwnedWindowWorktree(), ".quickclip-local", "agent", "evidence");
+        string evidence = Path.Combine(RequireOwnedWindowWorktree(), ".muninn-local", "agent", "evidence");
         string clip = RequireOwnedWindowOutput(Environment.GetEnvironmentVariable("MUNINN_OWNED_WINDOW_OUTPUT"), evidence);
         Assert.True(CaptureEngine.IsAvailable);
         CaptureEngine.Initialize();
@@ -591,7 +591,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
         Assert.InRange(afterResizeV, 120, 136);
     }
 
-    [OptInTheory("QUICKCLIP_TEST_OWNED_WINDOW")]
+    [OptInTheory("MUNINN_TEST_OWNED_WINDOW")]
     [InlineData("minimize", (int)CaptureEngine.VideoLoss.WindowMinimized)]
     [InlineData("hide", (int)CaptureEngine.VideoLoss.WindowHidden)]
     [InlineData("cloak", (int)CaptureEngine.VideoLoss.WindowHidden)]
@@ -679,12 +679,12 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
     // fps grid), stay saveable and stay in sync with audio. Audio is only two pinned generated tone children
     // (process-loopback INCLUDE at -80 dBFS, periods 1.0 s and 1.7 s so the absolute alignment cannot alias
     // by a whole period); marker colour steps around a 12 s still span measure video timing and A/V skew.
-    [OptInFact("QUICKCLIP_TEST_OWNED_DESKTOP")]
+    [OptInFact("MUNINN_TEST_OWNED_DESKTOP")]
     public async Task Stationary_authorized_display_advances_a_gapless_synchronized_replay()
     {
         string root = RequireOwnedWindowWorktree();
         string evidence = Path.GetDirectoryName(RequireOwnedWindowOutput(Environment.GetEnvironmentVariable("MUNINN_OWNED_DESKTOP_OUTPUT"),
-            Path.Combine(root, ".quickclip-local", "agent", "evidence")))!;
+            Path.Combine(root, ".muninn-local", "agent", "evidence")))!;
         string fixture = Environment.GetEnvironmentVariable("MUNINN_X_AV_FIXTURE") ?? "";
         Assert.True(Path.IsPathFullyQualified(fixture), "MUNINN_X_AV_FIXTURE must name the pinned generated fixture.");
         using var pin = File.Open(fixture, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -890,7 +890,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
 
     // A capture call that stops returning (no polls) is not static content: no repeats, and the
     // authorized replay is retired by the 10 s stall watchdog.
-    [OptInFact("QUICKCLIP_TEST_OWNED_DESKTOP")]
+    [OptInFact("MUNINN_TEST_OWNED_DESKTOP")]
     public async Task Stalled_authorized_display_capture_retires_the_replay_instead_of_repeating()
     {
         RequireOwnedWindowWorktree();
@@ -1056,7 +1056,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
         return (Average("UAVG"), Average("VAVG"));
     }
 
-    [OptInFact("QUICKCLIP_TEST_CAPTURE")]
+    [OptInFact("MUNINN_TEST_CAPTURE")]
     public async Task Saving_during_a_resolution_switch_never_muxes_incompatible_packets()
     {
         Assert.True(CaptureEngine.IsAvailable);
@@ -1160,7 +1160,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
         public void Dispose() => _dispatcher.InvokeShutdown();
     }
 
-    [OptInFact("QUICKCLIP_TEST_CAPTURE")]
+    [OptInFact("MUNINN_TEST_CAPTURE")]
     public async Task Scaled_recordings_crop_before_scaling()
     {
         if (!CaptureEngine.IsAvailable) return;
@@ -1193,7 +1193,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
         File.Delete(clip);
     }
 
-    [OptInFact("QUICKCLIP_TEST_CAPTURE")]
+    [OptInFact("MUNINN_TEST_CAPTURE")]
     public async Task Records_the_center_of_the_monitor_at_full_size()
     {
         if (!CaptureEngine.IsAvailable) return;
@@ -1224,7 +1224,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
         File.Delete(clip);
     }
 
-    [OptInFact("QUICKCLIP_TEST_CAPTURE")]
+    [OptInFact("MUNINN_TEST_CAPTURE")]
     public async Task A_stuck_capture_is_replaced_and_the_picture_comes_back()
     {
         if (await RecordAsync(async () =>
@@ -1241,7 +1241,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
         Assert.True(frames[^1] > 11, $"the picture didn't come back (last frame at {frames[^1]:0.0} s of 12)");
     }
 
-    [OptInFact("QUICKCLIP_TEST_CAPTURE")]
+    [OptInFact("MUNINN_TEST_CAPTURE")]
     public async Task Capture_restarts_on_request_without_losing_the_buffer()
     {
         if (await RecordAsync(async () =>
@@ -1255,7 +1255,7 @@ public sealed class CaptureEngineTests(MediaFixture media, Xunit.Abstractions.IT
         Assert.True(LargestGap(frames) < 1.5, $"gap of {LargestGap(frames):0.00} s");
     }
 
-    [OptInFact("QUICKCLIP_TEST_CAPTURE")]
+    [OptInFact("MUNINN_TEST_CAPTURE")]
     public async Task A_flat_picture_starts_capture_again()
     {
         Log.SetEnabled(true);

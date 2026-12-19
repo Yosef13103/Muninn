@@ -246,7 +246,7 @@ public sealed class WaveBContinuityFixture : IAsyncLifetime
 
         // Bound each raw output. The limits exceed the fixture length, so oversized
         // candidates still fail length checks instead of being trimmed to a match.
-        var decoded = Directory.CreateTempSubdirectory("quickclip-wave-b-decode-");
+        var decoded = Directory.CreateTempSubdirectory("muninn-wave-b-decode-");
         try
         {
             string rawVideo = Path.Combine(decoded.FullName, "video.yuv");
@@ -286,7 +286,7 @@ public sealed class WaveBContinuityFixture : IAsyncLifetime
     internal static async Task<string> RunAsync(string executable, IEnumerable<string> args)
     {
         // Deps.FFmpeg can fall back to PATH. Use the same bundled directory that
-        // QuickClip's build fills from the repository's pinned dependency recipe.
+        // Muninn's build fills from the repository's pinned dependency recipe.
         string tool = Path.Combine(Deps.AppDir, "ffmpeg", executable);
         Assert.True(File.Exists(tool), $"Bundled {executable} is missing. Prepare the repository's pinned dependencies first.");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));

@@ -43,7 +43,7 @@ public sealed class ManagedReplacementTests
             new(Journal, _ => EditorReplacement.PrepareStorage(Clips)) { Halt = halt };
         internal MediaSource Stage(EditorReplacement replacement)
         {
-            string stage = Path.Combine(replacement.StagingDirectory(Clip), ".quickclip-tmp-" + Guid.NewGuid().ToString("N") + ".mp4");
+            string stage = Path.Combine(replacement.StagingDirectory(Clip), ".muninn-tmp-" + Guid.NewGuid().ToString("N") + ".mp4");
             File.WriteAllBytes(stage, EditedBytes);
             return MediaSource.Capture(stage);
         }
@@ -104,7 +104,7 @@ public sealed class ManagedReplacementTests
     {
         using var f = new Fixture(false);
         var replacement = f.Create();
-        string sibling = Path.Combine(f.ClipFolder, ".quickclip-tmp-" + Guid.NewGuid().ToString("N") + ".mp4");
+        string sibling = Path.Combine(f.ClipFolder, ".muninn-tmp-" + Guid.NewGuid().ToString("N") + ".mp4");
         File.WriteAllBytes(sibling, f.EditedBytes);
         Assert.Throws<ExportException>(() => replacement.Commit(MediaSource.Capture(f.Clip), f.Clip, sibling, Details, Details, default));
         Assert.Equal(f.OriginalHash, Fixture.Hash(f.Clip));

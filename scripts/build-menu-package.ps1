@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Builds the Windows 11 context menu handler (QuickClipShell.dll) and the sparse package (QuickClip-menu.msix).
+    Builds the Windows 11 context menu handler (MuninnShell.dll) and the sparse package (Muninn-menu.msix).
 
 .DESCRIPTION
     Needs Visual Studio's C++ tools and the Windows SDK. Output goes to src\Muninn.ShellExt\bin.
@@ -20,8 +20,8 @@ $commands = @(
     "call `"$vcvars`" >nul 2>nul",
     "cd /d `"$src`"",
     "rc /nologo /fo `"$out\ShellExt.res`" ShellExt.rc",
-    "cl /nologo /O2 /EHsc /std:c++17 /W4 /DUNICODE /D_UNICODE /LD /Fo`"$out\\`" ShellExt.cpp `"$out\ShellExt.res`" /link /DEF:ShellExt.def /OUT:`"$out\QuickClipShell.dll`" /IMPLIB:`"$out\ShellExt.lib`" shlwapi.lib shell32.lib ole32.lib runtimeobject.lib",
-    "makeappx pack /o /nv /d `"$root\packaging`" /p `"$out\QuickClip-menu.msix`""
+    "cl /nologo /O2 /EHsc /std:c++17 /W4 /DUNICODE /D_UNICODE /LD /Fo`"$out\\`" ShellExt.cpp `"$out\ShellExt.res`" /link /DEF:ShellExt.def /OUT:`"$out\MuninnShell.dll`" /IMPLIB:`"$out\ShellExt.lib`" shlwapi.lib shell32.lib ole32.lib runtimeobject.lib",
+    "makeappx pack /o /nv /d `"$root\packaging`" /p `"$out\Muninn-menu.msix`""
 ) -join ' && '
 cmd /c $commands
 if ($LASTEXITCODE -ne 0) { throw 'Building the Windows 11 menu entry failed.' }

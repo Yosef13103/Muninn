@@ -6,7 +6,7 @@
 
 namespace qc {
 namespace {
-constexpr wchar_t HostClass[] = L"QuickClipDiscordDwmMirrorHost";
+constexpr wchar_t HostClass[] = L"MuninnDiscordDwmMirrorHost";
 constexpr int MaxDimension = DiscordMaxSourceDimension; // Same pixel-bounded limit as WGC inputs.
 
 int64_t StartTime(HANDLE process)
@@ -89,10 +89,10 @@ bool DiscordDwmHost::Open(const QcGameWindow& source, int width, int height, std
         RECT placement{};
         if(!GetWindowRect(source_.handle,&placement))
             throw std::runtime_error("Discord source has no window rectangle");
-        owner_=CreateWindowExW(0,HostClass,L"QuickClip mirror owner",WS_POPUP,
+        owner_=CreateWindowExW(0,HostClass,L"Muninn mirror owner",WS_POPUP,
             placement.left,placement.top,1,1,nullptr,nullptr,klass.hInstance,nullptr);
         if(!owner_) throw std::runtime_error("Discord mirror owner could not be created");
-        host_=CreateWindowExW(0,HostClass,L"QuickClip Discord mirror",WS_POPUP,
+        host_=CreateWindowExW(0,HostClass,L"Muninn Discord mirror",WS_POPUP,
             placement.left,placement.top,1,1,owner_,nullptr,klass.hInstance,nullptr);
         if(!host_ || IsWindowVisible(host_))
             throw std::runtime_error("Discord mirror capture window did not start hidden");
