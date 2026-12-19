@@ -130,7 +130,7 @@ public partial class NativeWindow
             {
                 if(await EnsureEditorAsync())
                 {
-                    previewEdits=lastEditorPreview;edit!.SetPreview(previewEdits,false);
+                    previewIntent=lastEditorPreview;previewEdits=lastEditorPreview;edit!.SetPreview(previewEdits,false);
                     edit.SetAdvanced(mode=="Advanced");watch.SetMode(mode,edit);
                 }
                 else
@@ -710,8 +710,8 @@ public partial class NativeWindow
             if(fullscreen!=null)ToggleVideoFullscreen();
             FinishVideoCrop();
             bool fromWatch=mode=="Watch";
-            if(target=="Watch"){lastEditorPreview=previewEdits;previewEdits=false;edit?.ClearPreview();}
-            else{lastEditorMode=target;if(fromWatch){previewEdits=lastEditorPreview;edit!.SetPreview(previewEdits,false);}}
+            if(target=="Watch"){lastEditorPreview=previewIntent;previewEdits=false;edit?.ClearPreview();}
+            else{lastEditorMode=target;if(fromWatch){previewIntent=lastEditorPreview;previewEdits=lastEditorPreview;edit!.SetPreview(previewEdits,false);}}
             mode=target;page=mode=="Watch"?"Player":"Editor";edit?.SetAdvanced(mode=="Advanced");watch.SetMode(mode,mode=="Watch"?null:edit,animate:true);
             if(target=="Watch"||fromWatch)ApplyEditPreview();else ApplyPlaybackScope();
             watch.SetMarkers(edit?.Selection.Ranges??[],edit?.Parts);
@@ -776,7 +776,7 @@ public partial class NativeWindow
         view.AutoFrameRequested+=async dynamicZoom=>await ApplyAutomaticCropAsync(dynamicZoom);
         view.Scrub+=OnScrub;
         view.RangeSelectionChanged+=ApplyPlaybackScope;
-        view.Preview+=enabled=>{previewEdits=enabled;ApplyEditPreview();};
+        view.Preview+=enabled=>{previewIntent=enabled;previewEdits=enabled;ApplyEditPreview(explicitRequest:true);};
         view.Report+=Notify;
         view.ResetRequested+=async()=>{if(ReferenceEquals(edit,view))await RequestResetEditsAsync();};
         view.ChooseSoundRequested+=async()=>{if(ReferenceEquals(edit,view))await RequestAddedSoundAsync();};
@@ -883,18 +883,6 @@ public partial class NativeWindow
         finally{if(ReferenceEquals(edit,old))old.IsEnabled=true;transition=false;}
     }
     private bool Ready=>playback?.Status is PlaybackStateDto.Ready or PlaybackStateDto.Ended;
-    private void ApplyEditPreview()
-    {
-        if(!Ready||player==null||activeClip==null)return;
-        try{var selection=previewEdits?edit?.PreviewSelection:null;if(videoCrop!=null&&selection!=null)selection=selection with{Crop=null,NativeParts=null,PreviewCanvas=null};ApplySoundAwarePreview(selection);ApplyPlaybackScope();UpdatePlayback();RefreshVideoCropGeometry();}
-        catch(Exception ex)
-        {
-            Log.Failure(DiagnosticCategory.Editor,"Native edited preview rejected",ex);CancelSoundPreparation();previewEdits=false;edit?.ClearPreview();if(edit?.Selection.HasSounds==true)edit.SetSoundPreviewStatus("Added sound preview unavailable. Re-select or remove the source.");
-            try{player.ApplyEdit(activeClip.Id,null,constrainRanges:false);ApplyPlaybackScope();UpdatePlayback();}
-            catch(Exception restore){Log.Failure(DiagnosticCategory.Editor,"Native source preview restore failed",restore);Notify("Edited preview failed; reopen the clip to restore playback.");return;}
-            Notify("Edited preview rejected; source playback restored.");
-        }
-    }
     private Task<bool> FlushMediaAsync()
     {
         if(watch?.Seek.IsMouseCaptured==true)watch.Seek.ReleaseMouseCapture();
@@ -1360,7 +1348,7 @@ public partial class NativeWindow
             watch=null;mediaActionStrip=null;mediaFavorite=null;mediaMore=null;mediaExport=null;mediaShare=null;mediaIdentity=null;mediaActionTier=null;mediaActionReplace=null;undoButton=null;
             ShowMediaHeader(false);MediaIdentity.Children.Clear();MediaActions.Children.Clear();MediaModes.Content=null;
         }
-        loopPart=false;playback=null;info=null;saveTask=null;draftRevision=null;draftDirty=false;draftWarning=null;previewEdits=false;restoreInitialDraftPosition=false;initialCursor=null;initialPlaying=false;lastEditorMode=null;lastEditorPreview=true;
+        loopPart=false;playback=null;info=null;saveTask=null;draftRevision=null;draftDirty=false;draftWarning=null;previewEdits=false;previewIntent=true;ResetPreviewRecovery();restoreInitialDraftPosition=false;initialCursor=null;initialPlaying=false;lastEditorMode=null;lastEditorPreview=true;
         try{await release;}
         finally{try{soundStage?.Dispose();}finally{if(soundTask!=null)await soundTask;}}
         replayViewerReleased|=hadPlayer;

@@ -17,6 +17,11 @@ internal sealed record MediaJobView(Guid Id, string Name, bool Share, MediaJobSt
     internal bool CanReveal { get; init; }
     internal MediaSource? VerifiedOutput { get; init; }
     internal bool Deferred { get; init; }
+    // Terminal failure contract for the UI (track B): a stable code ("refused", "conflict", "disk-full",
+    // "in-use", "access-denied", "missing", "drive-unavailable", "database", "timeout", "invalid-media",
+    // "storage-guard", "unexpected") and the phase ("sources", "produce", "commit"). Message stays path-free.
+    internal string? FailureCode { get; init; }
+    internal string? FailedPhase { get; init; }
 }
 
 internal sealed record MediaJobRequest(string Name, bool Share, IReadOnlyList<MediaSource> Sources, string? Destination,
@@ -258,6 +263,7 @@ internal sealed class MediaJobs
             (entry.Request.Import ? "Importing clip" : entry.Request.Share ? "Preparing share" : "Exporting clip");
         using var activity = BackgroundActivity.Begin(activityName);
         MediaJobState state = MediaJobState.Completed;
+        string phase = "sources";
         try
         {
             foreach (var source in entry.Request.Sources)
@@ -282,9 +288,11 @@ internal sealed class MediaJobs
                     phase == MediaJobState.Retrying ? "Retrying media encode" :
                     activityName, value);
             }, _hardware);
+            phase = "produce";
             string output = await entry.Request.Run(context, ct);
             if (entry.Request.Replace is { } replace)
             {
+                phase = "commit";
                 foreach (var handle in handles) handle.Dispose();
                 handles.Clear();
                 ct.ThrowIfCancellationRequested();
@@ -329,8 +337,14 @@ internal sealed class MediaJobs
         catch (Exception ex)
         {
             state = MediaJobState.Failed;
-            entry.Message = ex is ExportException ? ex.Message : "Could not process this media. Check the source and available disk space.";
+            var failure = MediaJobFailure.From(ex, phase);
+            entry.Message = failure.Message;
+            entry.Failure = failure;
             Log.Event(DiagnosticCategory.Editor, "Background media job failed", DiagnosticSeverity.Error);
+            // Type, HRESULT, code and phase only: never paths or exception text that may contain them.
+            Log.Structured(DiagnosticCategory.Editor, "media-job", new { stage = "failed", kind = entry.Request.ActivityName ?? "export",
+                phase, failure.Code, type = ex.GetType().Name, hresult = $"0x{ex.HResult:X8}",
+                inner = ex.InnerException?.GetType().Name });
         }
         finally
         {
@@ -387,6 +401,7 @@ internal sealed class MediaJobs
         internal double? Progress;
         internal string? Output, Message;
         internal MediaSource? OutputIdentity;
+        internal MediaJobFailure? Failure;
         internal bool RetrySubmitted, Dismissed;
         internal bool Active => State is MediaJobState.Queued or MediaJobState.Running or MediaJobState.Retrying or MediaJobState.Validating;
         internal bool CanRetry => Request.AllowRetry && !RetrySubmitted && Request.Replace == null &&
@@ -409,7 +424,9 @@ internal sealed class MediaJobs
                         Request.Sources.Count > 1 ? $"{Request.Sources.Count} source files" : null),
                     DestinationLabel = Request.PublishesOutput ? Path.GetFileName(Output ?? Request.Destination) : null,
                     CanReveal = State == MediaJobState.Completed && OutputIdentity != null,
-                    VerifiedOutput = State == MediaJobState.Completed ? OutputIdentity : null
+                    VerifiedOutput = State == MediaJobState.Completed ? OutputIdentity : null,
+                    FailureCode = State == MediaJobState.Failed ? Failure?.Code : null,
+                    FailedPhase = State == MediaJobState.Failed ? Failure?.Phase : null
                 };
         }
     }

@@ -10,6 +10,21 @@
          replace these brushes at runtime.
          ============================================================ -->
 
+    <!-- Capture status + source chips. Source colors are fixed categorical/brand identifiers across themes. -->
+    <SolidColorBrush x:Key="CaptureLiveIndicator" Color="#EF4444"/>
+    <Color x:Key="CaptureSourceGameColor">#36B9A5</Color>
+    <Color x:Key="CaptureSourceDesktopColor">#60A5FA</Color>
+    <Color x:Key="CaptureSourceDiscordColor">#5865F2</Color>
+    <Color x:Key="CaptureSourceOtherColor">#A1A1AA</Color>
+    <SolidColorBrush x:Key="CaptureSourceGame" Color="{StaticResource CaptureSourceGameColor}"/>
+    <SolidColorBrush x:Key="CaptureSourceDesktop" Color="{StaticResource CaptureSourceDesktopColor}"/>
+    <SolidColorBrush x:Key="CaptureSourceDiscord" Color="{StaticResource CaptureSourceDiscordColor}"/>
+    <SolidColorBrush x:Key="CaptureSourceOther" Color="{StaticResource CaptureSourceOtherColor}"/>
+    <SolidColorBrush x:Key="CaptureSourceGameTint" Color="{StaticResource CaptureSourceGameColor}" Opacity="0.16"/>
+    <SolidColorBrush x:Key="CaptureSourceDesktopTint" Color="{StaticResource CaptureSourceDesktopColor}" Opacity="0.16"/>
+    <SolidColorBrush x:Key="CaptureSourceDiscordTint" Color="{StaticResource CaptureSourceDiscordColor}" Opacity="0.16"/>
+    <SolidColorBrush x:Key="CaptureSourceOtherTint" Color="{StaticResource CaptureSourceOtherColor}" Opacity="0.16"/>
+
     <!-- Surfaces -->
     <SolidColorBrush x:Key="Frame"   Color="#0E0E10"/>
     <SolidColorBrush x:Key="Side"    Color="#131315"/>

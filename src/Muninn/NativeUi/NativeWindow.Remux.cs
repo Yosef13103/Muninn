@@ -66,7 +66,7 @@ public partial class NativeWindow
         SetGalleryCountBadge(galleryRemux,count,"RemuxEligibleBadge");
         AutomationProperties.SetName(galleryRemux,count is int n?$"Remux to MP4 ({n:N0})":"Remux to MP4");
         AutomationProperties.SetItemStatus(galleryRemux,count is int eligible?$"{eligible:N0} indexed MKV candidates":"Candidates not yet counted");
-        galleryRemux.IsEnabled = RecoveryAvailable && !loading && PersonalLibrary.Enabled &&
+        galleryRemux.IsEnabled = manualRemuxWork==null && RecoveryAvailable && !loading && PersonalLibrary.Enabled &&
             (selectMode ? clips.Any(SelectedMkv) : count != 0);
         string scope = selectMode ? "selected indexed MKV clips" : "all available indexed clips in configured library folders";
         galleryRemux.ToolTip = "Check " + scope + " for lossless MP4 conversion. Count shows indexed MKV candidates. Conversion eligibility is verified before confirmation. Originals are retained internally.";
@@ -115,35 +115,98 @@ public partial class NativeWindow
         })==true;
     }
 
-    private async Task RemuxClipsAsync(bool selectedOnly=false)
+    private CancellationTokenSource? manualRemuxWork;
+    // Offscreen toolbar tests can exercise the focus rule without activating a window.
+    internal Func<bool>? RemuxForegroundProbe { get; init; }
+    private bool RemuxIsForeground => RemuxForegroundProbe?.Invoke() ?? IsActive;
+
+    // This guard prevents duplicate manual batches without locking navigation, media opens,
+    // or unrelated export admission while the queue is producing and validating an MP4.
+    internal async Task RunManualRemuxAsync(Func<CancellationToken,Task> run)
     {
-        if (!RecoveryAvailable || loading || !PersonalLibrary.Enabled) return;
+        if(closed||manualRemuxWork!=null)return;
+        using var work=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        manualRemuxWork=work;
+        UpdateRemuxAction();
+        try{await run(work.Token);}
+        catch(OperationCanceledException) when(work.IsCancellationRequested){}
+        catch(Exception ex)
+        {
+            Log.Failure(DiagnosticCategory.Library,"Native manual remux failed",ex);
+            if(!closed)ShellActivityHistory.Current.RecordFailure("Remux failed","The conversion could not be completed safely.");
+        }
+        finally{manualRemuxWork=null;if(!closed)UpdateRemuxAction();}
+    }
+
+    internal bool RemuxPromptStillCurrent(int generation,long overlayRevision,bool selectionMode,IReadOnlyCollection<string> originalSelection) =>
+        !closingPending&&RecoveryAvailable&&!loading&&activeOverlay==null&&queryGeneration==generation&&
+        overlayFocusRevision==overlayRevision&&selectMode==selectionMode&&selection.SetEquals(originalSelection);
+
+    private Task RemuxClipsAsync(bool selectedOnly=false)
+    {
+        if(!RecoveryAvailable||loading||!PersonalLibrary.Enabled)return Task.CompletedTask;
         Guid[]? ids = (selectedOnly || selectMode) ? clips.Where(SelectedMkv)
             .Select(c => c.IndexId!.Value).Distinct().ToArray() : null;
-        if (ids is { Length: 0 }) { Notify("Select an indexed MKV clip to remux."); return; }
-        string scope = ids == null ? "all available indexed clips" : "selected indexed MKV clips";
-        await RunGalleryRecoveryAsync("Checking MP4 compatibility", async token =>
+        if (ids is { Length: 0 }) { Notify("Select an indexed MKV clip to remux."); return Task.CompletedTask; }
+        string scope = ids == null ? "all available indexed clips in configured library folders" : "selected indexed MKV clips";
+        var originalSelection=selection.ToArray();
+        string[]? selected=selectedOnly||selectMode?originalSelection:null;
+        int generation=queryGeneration;
+        long overlayRevision=overlayFocusRevision;
+        bool selectionMode=selectMode;
+        return RunManualRemuxAsync(async token =>
         {
-            var plan = await session.PlanRemuxAsync(ids, token);
+            // Read-only planning may involve probing many MKVs. It must not
+            // acquire a mutation gate or drain unrelated gallery previews.
+            var confirmed=await session.PlanRemuxAsync(ids,token);
             token.ThrowIfCancellationRequested();
-            if (plan.Eligible.Length == 0)
+            if(closed)return;
+            if(!RemuxIsForeground||!RemuxPromptStillCurrent(generation,overlayRevision,selectionMode,originalSelection))
             {
-                Notify($"No eligible MKV clips found. {plan.Rejected.Length:N0} rejected during preflight.");
-                if (plan.Rejected.Length > 0 && !closed)
-                    await ShowRemuxResultsAsync(NativeLibrarySession.RemuxOutcome.Create(plan, [], false,
-                        PersonalLibrary.Current.RemuxRecoveryPending));
-                return false;
+                Notify("Remux not started. Run it again from Clips to confirm the current selection.");
+                return;
             }
-            if (!await ConfirmRemuxPlanAsync(plan, scope)) return false;
-            token.ThrowIfCancellationRequested();
-            SetRecoveryBusy(true);
+            if(confirmed.Eligible.Length==0)
+            {
+                Notify($"No eligible MKV clips found. {confirmed.Rejected.Length:N0} rejected during preflight.");
+                if(confirmed.Rejected.Length>0)
+                    await ShowRemuxResultsAsync(NativeLibrarySession.RemuxOutcome.Create(confirmed,[],false,
+                        PersonalLibrary.Current.RemuxRecoveryPending));
+                return;
+            }
+            if(!await ConfirmRemuxPlanAsync(confirmed,scope)||closed||token.IsCancellationRequested)return;
+            if(!RecoveryAvailable)
+            {
+                Notify("Remux not started because the library changed. Run it again from Clips.");
+                return;
+            }
             Notify("Remuxing and verifying clips...");
-            var result = await session.RemuxAsync(plan, token);
+            var result=await session.RemuxAsync(confirmed,token);
+            if(closed)return;
             Notify(result.Summary);
-            if (!closed) await ShowRemuxResultsAsync(result);
-            return result.IndexChanged;
+            // Don't replace a new selection made while the previous batch ran.
+            if(IsGallery&&selected!=null&&selection.SetEquals(selected))SettleRemuxSelection(selected,result);
+            if(result.RecoveryPending||result.Results.Any(item=>item.Status is LibraryIndex.RemuxStatus.Failed or
+                LibraryIndex.RemuxStatus.Blocked or LibraryIndex.RemuxStatus.OutputUnavailable))
+                ShellActivityHistory.Current.RecordFailure("Remux finished with problems",result.Summary);
+            if(CanPresentRemuxResults)await ShowRemuxResultsAsync(result);
         });
-        UpdateRemuxAction();
+    }
+
+    // In-window only: it never navigates and never activates the window, so it cannot steal focus from another app.
+    private bool CanPresentRemuxResults => RemuxIsForeground && !closingPending && RecoveryAvailable;
+
+    // Converted clips leave the selection; clips that did not convert, or were never started, stay for a retry.
+    private void SettleRemuxSelection(string[]? selected, NativeLibrarySession.RemuxOutcome result)
+    {
+        if (selected == null || !result.Results.Any(item => item.Status == LibraryIndex.RemuxStatus.Completed)) return;
+        var unfinished = result.Results.Where(item => item.Status != LibraryIndex.RemuxStatus.Completed).ToArray();
+        // A preflight rejection has no clip identity, so it cannot be attributed to one selected clip.
+        bool unattributed = unfinished.Any(item => item.ClipId == Guid.Empty);
+        var failedIndex = unfinished.Select(item => item.ClipId).ToHashSet();
+        var failed = unattributed ? selected.ToList()
+            : clips.Where(c => selected.Contains(c.Id) && c.IndexId is Guid index && failedIndex.Contains(index)).Select(c => c.Id).ToList();
+        SettleBulkSelection(selected, failed.Count == 0 ? null : failed);
     }
 
     private Task<bool?> ShowRemuxResultsAsync(NativeLibrarySession.RemuxOutcome result) =>

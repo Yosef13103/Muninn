@@ -180,7 +180,12 @@ public class MuninnIdentityTests
         var assembly = typeof(AppProfile).Assembly;
         Assert.Equal("Muninn", assembly.GetCustomAttribute<AssemblyProductAttribute>()?.Product);
         Assert.Equal("Muninn", assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title);
-        Assert.Equal(new Version(0, 1, 1, 0), assembly.GetName().Version);
+        // The release version is declared once (the project's <Version>); the assembly and informational versions
+        // must agree with it, so a release bump cannot leave this test behind (it did for 0.1.2).
+        var running = AppVersion.Current;
+        Assert.False(running.IsPrerelease);
+        Assert.NotEqual(new AppVersion(0, 0, 0, null), running);
+        Assert.Equal(new Version(running.Major, running.Minor, running.Patch, 0), assembly.GetName().Version);
         // The Personal assembly is Muninn; the source namespace stays Muninn.
         Assert.Equal("Muninn", assembly.GetName().Name);
         Assert.Equal("Muninn", typeof(AppProfile).Namespace);

@@ -15,13 +15,61 @@ internal sealed record NativeStorageUsage(long IndexedBytes,long PoolBytes,long 
     internal long PrimaryBytes { get; init; }
     internal long? IndexedAllocationBytes { get; init; }
     internal BetaDiskUsage? Disk { get; init; }
+    // Whether Disk is a coherent single-volume snapshot (UI track B presents it; this only reports).
+    internal DiskValidity DiskValidity { get; init; }
+    internal DateTimeOffset? DiskMeasuredAt { get; init; }
+}
+internal enum DiskValidity
+{
+    /// <summary>No destination, or its volume could not be read: no capacity is shown.</summary>
+    Unavailable,
+    /// <summary>A different volume answered at the end of the scan: nothing from either is shown.</summary>
+    VolumeChanged,
+    /// <summary>Same volume, but free space moved materially during the scan: categories are not attributed.</summary>
+    Changing,
+    /// <summary>Same volume, stable free space, categories measured in this refresh.</summary>
+    Measured,
+    /// <summary>This refresh was not coherent; Disk is the last measured snapshot of the same volume (see DiskMeasuredAt).</summary>
+    Retained,
+}
+// The last coherent snapshot per destination volume, so a refresh during recording or copying never
+// replaces a good same-volume picture with a mixed one, and never shows another volume's numbers.
+internal static class CapacitySnapshots
+{
+    private static readonly object Gate = new();
+    private static readonly Dictionary<string, (BetaDiskUsage Disk, DateTimeOffset At)> Last = new(StringComparer.OrdinalIgnoreCase);
+    internal static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(10);
+    internal static (BetaDiskUsage? Disk, DiskValidity Validity, DateTimeOffset? At) Stabilize(string destination,
+        BetaDiskUsage? disk, DiskValidity validity, DateTimeOffset now)
+    {
+        lock (Gate)
+        {
+            if (validity == DiskValidity.Measured && disk is { Attributed: true })
+            {
+                Last[destination] = (disk, now);
+                return (disk, validity, now);
+            }
+            if (validity is DiskValidity.Unavailable or DiskValidity.VolumeChanged)
+            {
+                Last.Remove(destination);
+                return (null, validity, null);
+            }
+            if (validity == DiskValidity.Changing && disk != null && Last.TryGetValue(destination, out var last) && now - last.At <= MaxAge &&
+                last.Disk.Volume.Identity == disk.Volume.Identity)
+                return (last.Disk, DiskValidity.Retained, last.At);
+            return (disk, validity, disk == null ? null : now);
+        }
+    }
+    internal static void Clear() { lock (Gate) Last.Clear(); }
 }
 internal static class NativeStorageAccounting
 {
     internal static NativeStorageUsage Measure(IEnumerable<string> indexed,IReadOnlyList<string> roots,
         Func<long> recoveryBytes,CancellationToken token,int maxEntries=100_000,bool publicOnly=false,string? requiredVolume=null,
-        string? destination=null,MediaSource[]? replacements=null,MediaSource[]? deleted=null)
+        string? destination=null,MediaSource[]? replacements=null,MediaSource[]? deleted=null,
+        Func<string,ShellVolumeCapacity?>? readVolume=null,Func<DateTimeOffset>? clock=null)
     {
+        readVolume??=NativeVolumeStorage.Read;
         var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var identities=new HashSet<(string,long)>();
         var categoryIdentities=new HashSet<(bool,string,long)>();
@@ -29,7 +77,7 @@ internal static class NativeStorageAccounting
         int clips=0,poolFiles=0,unavailable=0,visited=0;
         bool truncated=false;
         long? allocated=publicOnly?0:null;
-        var volume=destination==null?null:NativeVolumeStorage.Read(destination);
+        var volume=destination==null?null:readVolume(destination);
         var allocationIds=new HashSet<(string,long)>();
         var allocation=new long[3];
         bool allocationPartial=false;
@@ -135,10 +183,22 @@ internal static class NativeStorageAccounting
             }
         }
         AttributeRetained(replacements,1);AttributeRetained(deleted,2);
-        var current=destination==null?null:NativeVolumeStorage.Read(destination);
-        BetaDiskUsage? disk=current==null?null:
-            current.Identity!=volume?.Identity?new(current,0,0,0,true):
-            new(current,allocation[0],allocation[1],allocation[2],allocationPartial||unavailable!=0||truncated||unknown!=0);
-        return new(indexBytes,poolBytes,unique,unknown,clips,poolFiles,unavailable,truncated,recoveryBytes()){PrimaryBytes=primaryBytes,IndexedAllocationBytes=allocated,Disk=disk};
+        var current=destination==null?null:readVolume(destination);
+        // Never mix volumes: a different volume at the end invalidates the whole capacity snapshot.
+        // Free space that moved materially during the scan cannot be attributed to these categories.
+        BetaDiskUsage? disk=null;var validity=DiskValidity.Unavailable;
+        if(volume!=null&&current!=null)
+        {
+            if(current.Identity!=volume.Identity)validity=DiskValidity.VolumeChanged;
+            else
+            {
+                bool drift=Math.Abs(current.FreeBytes-volume.FreeBytes)>Math.Max(64L<<20,current.TotalBytes/2000);
+                disk=new(current,allocation[0],allocation[1],allocation[2],drift||allocationPartial||unavailable!=0||truncated||unknown!=0);
+                validity=drift?DiskValidity.Changing:DiskValidity.Measured;
+            }
+        }
+        DateTimeOffset? measuredAt=null;
+        if(destination!=null)(disk,validity,measuredAt)=CapacitySnapshots.Stabilize(destination,disk,validity,(clock??(()=>DateTimeOffset.UtcNow))());
+        return new(indexBytes,poolBytes,unique,unknown,clips,poolFiles,unavailable,truncated,recoveryBytes()){PrimaryBytes=primaryBytes,IndexedAllocationBytes=allocated,Disk=disk,DiskValidity=validity,DiskMeasuredAt=measuredAt};
     }
 }

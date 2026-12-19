@@ -7,6 +7,8 @@
 
 Optional Discord window capture is off unless you turn it on. Microphone and playback devices are separate choices in **More settings**.
 
+When you enable Discord capture, Muninn normally records hidden copies of your selected Discord windows and combines the main window and selected pop-outs into one clip. This usually keeps the Windows capture outline off the original Discord windows. Turn off **Mirror Discord windows** in **Discord clips** to capture the original windows directly.
+
 ## Troubleshooting
 
 ### The save shortcut did nothing

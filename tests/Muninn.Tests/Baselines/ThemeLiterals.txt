@@ -1,0 +1,34 @@
+# Hardcoded color literals per native-UI file, excluding lines marked "theme-exempt". A file may only go down.
+# Token definitions (Design.xaml, the theme table in NativeWindow.xaml.cs, NativeTheme*.cs) are expected to hold literals.
+Design.xaml=38
+EditorControls.xaml=10
+EditorLayout.cs=3
+NativeBannerSample.cs=1
+NativeCropEditor.cs=4
+NativeDiscordSettings.cs=24
+NativeEditView.cs=2
+NativeExternalSoundLane.cs=1
+NativeGamesView.cs=4
+NativeRecordingPreviewPopover.Presentation.cs=0
+NativeSettingsView.FeedbackSamples.cs=6
+NativeSettingsView.Presentation.cs=19
+NativeSettingsView.Utilities.cs=1
+NativeSettingsView.cs=10
+NativeThemeAuthoring.cs=16
+NativeThemeCardLayout.cs=1
+NativeThemeDraft.cs=1
+NativeThemePreferences.cs=4
+NativeThemeSample.cs=3
+NativeTimeline.cs=34
+NativeWindow.Destination.cs=1
+NativeWindow.Media.cs=2
+NativeWindow.Operations.cs=1
+NativeWindow.OverlapContext.cs=3
+NativeWindow.OverlapReview.cs=1
+NativeWindow.Recorder.cs=1
+NativeWindow.TagOrganization.cs=2
+NativeWindow.xaml.cs=67
+NotificationControls.xaml=5
+VIcon.cs=1
+WatchView.xaml=3
+WatchView.xaml.cs=1

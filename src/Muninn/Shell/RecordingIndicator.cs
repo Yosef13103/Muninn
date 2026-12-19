@@ -38,7 +38,13 @@ internal sealed class RecordingIndicator : IDisposable
         SystemEvents.UserPreferenceChanged += PreferenceChanged;
     }
 
-    private void DisplayChanged(object? sender, EventArgs e) => _dispatcher.BeginInvoke((Action)Refresh);
+    private void DisplayChanged(object? sender, EventArgs e) => _dispatcher.BeginInvoke((Action)(() =>
+    {
+        // Overlay tools (for example the Windows snipping overlay) can reshuffle displays for a moment. A
+        // display that was briefly missing must not exhaust the bounded retries and leave the HUD gone.
+        _showAttempts = 0;
+        Refresh();
+    }));
     private void PreferenceChanged(object sender, UserPreferenceChangedEventArgs e) => DisplayChanged(sender, e);
 
     internal void Refresh() => Refresh(Recorder.Instance.Feedback);

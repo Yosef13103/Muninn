@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Muninn.Discovery;
 using Muninn.Gallery;
 using Muninn.Recording;
 using Muninn.Media;
@@ -40,6 +41,18 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
     // Narrow seams so Plan's route and pressure rules are testable without a real HDD, the native ring or the
     // process-wide opt-in variable. Production defaults read exactly what Plan used to read inline.
     internal Func<bool> OptedIn { get; init; } = () => Environment.GetEnvironmentVariable(OptInVariable) == "1";
+    // The owner-selected SSD folder (Settings, track B UI). When set it replaces the legacy
+    // environment opt-in and is verified as SSD on its own volume before any save uses it.
+    internal Func<string?> SelectedFolder { get; init; } = () => AppSettings.Current.ReplayStagingFolder;
+    internal Func<IEnumerable<string>> LibraryRoots { get; init; } = () =>
+        [AppSettings.Current.ClipsFolder, .. AppSettings.Current.AdditionalClipSources ?? []];
+    // Tests and direct constructors do not automatically stage; production Create wires this policy.
+    internal Func<bool> AutomaticStagingAllowed { get; init; } = static () => false;
+    internal Func<bool> StagingDisabled { get; init; } = static () => false;
+    private enum StagingMode { Off, Custom, Automatic, LegacyOptIn }
+    private StagingMode SelectMode(string? folder) => StagingDisabled() ? StagingMode.Off :
+        folder != null ? StagingMode.Custom : AutomaticStagingAllowed() ? StagingMode.Automatic :
+        OptedIn() ? StagingMode.LegacyOptIn : StagingMode.Off;
     internal Func<long> BufferBytes { get; init; } = () => CaptureEngine.GetStats().BufferBytes;
     internal Func<string, long> FreeBytes { get; init; } = root => new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace;
     private readonly object _gate = new();
@@ -53,13 +66,15 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
     private readonly object _probeGate = new();
     private Task<bool> _probe = Task.FromResult(false);
     private string? _probeRoot;
+    private string? _probeStagingFolder;
+    private StagingMode _probeStagingMode;
     internal Func<string, CancellationToken, Task<RecordingDestinationMedia.BackingMedia>> Classify { get; init; } =
         RecordingDestinationMedia.ClassifyAsync;
     private int _unreadableSeen;
     private bool _queueWasUnavailable;
     private bool _recoverable; // guarded by _gate: the last attempt left a retryable transfer
     private bool _manual;      // guarded by _gate: a user asked for the next attempt
-    private sealed record Route(string Root, string PhysicalRoot, string StagingVolume);
+    private sealed record Route(string Root, string PhysicalRoot, string StagingVolume, string? StagingRoot = null);
     private volatile Route? _route;
     private sealed record Destination(string Root, bool Hdd);
     private volatile Destination? _destination;
@@ -67,7 +82,12 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
     internal static ReplayStagingRuntime Create(Action<ReplaySaveReceipt> archived, Action<string?, IReadOnlyList<Guid?>> attention,
         Action<ReplaySaveReceipt> cleanupCompleted) =>
         new(new(Path.Combine(AppProfile.LocalDirectory, "ReplayStaging"), ReplaySegmentCatalog.Current,
-            () => AppSettings.Current, path => PersonalLibrary.Current.IsReplayPathReserved(path)), archived, attention, cleanupCompleted);
+            () => AppSettings.Current, path => PersonalLibrary.Current.IsReplayPathReserved(path)), archived, attention, cleanupCompleted)
+        {
+            AutomaticStagingAllowed = static () => AppProfile.IsPersonal && AppProfile.UsesDefaultDataRoot &&
+                System.Windows.Application.Current is App { NativeProduction: true },
+            StagingDisabled = static () => AppSettings.Current.ReplayStagingDisabled
+        };
 
     internal void Start()
     {
@@ -89,7 +109,13 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
     }
 
     // Test seam: the route a real HDD probe would have published.
-    internal void AssumeRoute(string root, string physicalRoot, string stagingVolume) => _route = new(root, physicalRoot, stagingVolume);
+    internal void AssumeRoute(string root, string physicalRoot, string stagingVolume, string? stagingRoot = null) =>
+        _route = new(root, physicalRoot, stagingVolume, stagingRoot);
+
+    // A selected staging area must never be library content: no root may contain it or sit inside it.
+    internal static bool OutsideLibraries(string area, IEnumerable<string> roots) =>
+        roots.Where(r => !string.IsNullOrWhiteSpace(r)).All(r =>
+            !LibraryFiles.Within(area, r) && !LibraryFiles.Within(r, area) && !SavedRecordingFolders.Paths.Equals(r, area));
 
     // The storage provider only admits one probe at a time. Share the settings probe and
     // serialize a changed root behind it, without making a save wait for either disk.
@@ -98,21 +124,27 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
         lock (_probeGate)
         {
             if (_shutdown.IsCancellationRequested) return Task.FromResult(false);
-            if (!_probe.IsCompleted && SavedRecordingFolders.Paths.Equals(_probeRoot, root)) return _probe;
+            var selected = SelectedFolder();
+            var mode = SelectMode(selected);
+            if (!_probe.IsCompleted && SavedRecordingFolders.Paths.Equals(_probeRoot, root) && _probeStagingMode == mode &&
+                SavedRecordingFolders.Paths.Equals(_probeStagingFolder, selected)) return _probe;
             _probeRoot = root;
+            _probeStagingFolder = selected;
+            _probeStagingMode = mode;
             var previous = _probe;
             return _probe = Task.Run(async () =>
             {
                 await previous.ConfigureAwait(false);
                 lock (_probeGate)
-                    if (!SavedRecordingFolders.Paths.Equals(_probeRoot, root) || _shutdown.IsCancellationRequested)
+                    if (!SavedRecordingFolders.Paths.Equals(_probeRoot, root) || _probeStagingMode != mode ||
+                        !SavedRecordingFolders.Paths.Equals(_probeStagingFolder, selected) || _shutdown.IsCancellationRequested)
                         return false;
-                return await ProbeAsync(root).ConfigureAwait(false);
+                return await ProbeAsync(root, selected, mode).ConfigureAwait(false);
             });
         }
     }
 
-    private async Task<bool> ProbeAsync(string root)
+    private async Task<bool> ProbeAsync(string root, string? selected, StagingMode mode)
     {
         bool hdd = false;
         try
@@ -123,17 +155,47 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
             if (media == RecordingDestinationMedia.BackingMedia.Unknown || targetVolume != LibraryFiles.RootVolume(root)) return false;
             hdd = media == RecordingDestinationMedia.BackingMedia.Hdd;
             _destination = new(root, hdd);
-            if (!hdd || AppProfile.UsesDefaultDataRoot || !OptedIn()) return hdd;
+            if (!hdd) return hdd;
 
-            string local = AppProfile.LocalDirectory;
-            string? sourceVolume = LibraryFiles.RootVolume(local);
-            if (sourceVolume != null && sourceVolume != targetVolume &&
-                await Classify(local, _shutdown.Token).ConfigureAwait(false) == RecordingDestinationMedia.BackingMedia.Ssd &&
-                sourceVolume == LibraryFiles.RootVolume(local) && targetVolume == LibraryFiles.RootVolume(root))
+            // Custom never silently falls through to another directory. Automatic uses only
+            // the app's own private store; portable opt-in uses its original private profile volume.
+            string? stagingRoot = mode == StagingMode.Custom ? ReplayArchiveStore.SelectedStagingRoot(selected) : null;
+            string? local = mode switch
             {
-                store.EnsureDirectories();
-                _route = new(root, ReplayArchiveStore.Physical(root), sourceVolume);
+                StagingMode.Custom when stagingRoot != null => CatalogPaths.LocalPath(selected),
+                StagingMode.Automatic => AppProfile.LocalDirectory,
+                StagingMode.LegacyOptIn when !AppProfile.UsesDefaultDataRoot => AppProfile.LocalDirectory,
+                _ => null
+            };
+            if (mode == StagingMode.Automatic && local != null && !Directory.Exists(local))
+                local = Path.GetDirectoryName(local); // LocalAppData before the app-owned subdirectory exists.
+            string? area = stagingRoot ?? (mode == StagingMode.Automatic ? store.Root : null);
+            if (local == null || area != null && !OutsideLibraries(area, LibraryRoots()))
+            {
+                if (selected != null)
+                    Log.Structured(DiagnosticCategory.Library, "archive", new { stage = "staging-folder-refused", reason = local == null ? "path" : "library" });
+                return hdd;
             }
+            if (mode == StagingMode.Automatic &&
+                (CatalogPaths.LocalPath(local) == null || new DriveInfo(Path.GetPathRoot(local)!).DriveType != DriveType.Fixed ||
+                 LibraryFiles.InspectPath(local, directory: true) != ClipAvailability.Available)) return hdd;
+            string? sourceVolume = LibraryFiles.RootVolume(local);
+            var stagingMedia = sourceVolume == null ? RecordingDestinationMedia.BackingMedia.Unknown :
+                await Classify(local, _shutdown.Token).ConfigureAwait(false);
+            if (sourceVolume != null && sourceVolume != targetVolume &&
+                stagingMedia == RecordingDestinationMedia.BackingMedia.Ssd &&
+                sourceVolume == LibraryFiles.RootVolume(local) && targetVolume == LibraryFiles.RootVolume(root) &&
+                SavedRecordingFolders.Paths.Equals(SelectedFolder(), selected) && SelectMode(selected) == mode)
+            {
+                var bound = stagingRoot == null ? store : store.For(stagingRoot);
+                bound.EnsureDirectories();
+                if (sourceVolume != LibraryFiles.RootVolume(bound.MediaDirectory)) return hdd;
+                _route = new(root, ReplayArchiveStore.Physical(root), sourceVolume, stagingRoot);
+                Log.Structured(DiagnosticCategory.Library, "archive", new { stage = "route-verified", selected = stagingRoot != null });
+            }
+            else if (selected != null)
+                Log.Structured(DiagnosticCategory.Library, "archive", new { stage = "staging-folder-refused",
+                    reason = sourceVolume == null ? "unavailable" : sourceVolume == targetVolume ? "same-volume" : $"media-{stagingMedia}" });
         }
         catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -146,31 +208,37 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
     internal ReplayArchiveStore? Plan(ReplayAdmissionOrder.Boundary boundary, out string? physicalRoot)
     {
         physicalRoot = null;
+        string? folder = SelectedFolder();
+        var mode = SelectMode(folder);
         if ((!boundary.Combines && boundary.Mode != ReplayOverlapMode.Separate) || _shutdown.IsCancellationRequested ||
-            !OptedIn()) return null;
+            mode == StagingMode.Off) return null;
         try
         {
+            if (mode == StagingMode.Automatic && !OutsideLibraries(store.Root, LibraryRoots())) return null;
             var route = _route;
+            string? selectedRoot = ReplayArchiveStore.SelectedStagingRoot(folder);
+            var bound = route?.StagingRoot is { } stagingRoot ? store.For(stagingRoot) : store;
             if (route == null || !SavedRecordingFolders.Paths.Equals(route.Root, boundary.Root) ||
-                route.StagingVolume != LibraryFiles.RootVolume(store.MediaDirectory))
+                !SavedRecordingFolders.Paths.Equals(route.StagingRoot, selectedRoot) ||
+                route.StagingVolume != LibraryFiles.RootVolume(bound.MediaDirectory))
             {
                 _ = WarmUpAsync(boundary.Root);
                 return null;
             }
-            using var pin = LibraryFiles.OpenSafeDirectory(store.MediaDirectory);
-            var pending = new DirectoryInfo(store.MediaDirectory).EnumerateFiles().Take(ReplayOverlap.MaxClips).ToArray();
+            using var pin = LibraryFiles.OpenSafeDirectory(bound.MediaDirectory);
+            var pending = new DirectoryInfo(bound.MediaDirectory).EnumerateFiles().Take(ReplayOverlap.MaxClips).ToArray();
             // Account for interrupted files too. Two snapshot slots share this
             // soft budget with the direct path. Never evict a durable original.
             long encodedBytes = BufferBytes();
             long bytes = pending.Sum(file => file.Length);
-            long free = FreeBytes(store.Root);
+            long free = FreeBytes(bound.MediaDirectory);
             if (pending.Length < ReplayOverlap.MaxClips && encodedBytes > 0 &&
                 encodedBytes <= CapBytes - bytes && free - encodedBytes >= CapBytes)
             {
                 // The worker must re-pin this exact volume before touching the
                 // destination. No HDD access belongs on the snapshot path.
                 physicalRoot = route.PhysicalRoot;
-                return store;
+                return bound;
             }
             Log.Structured(DiagnosticCategory.Library, "archive", new { stage = "direct-pressure", pending.Length, bytes, free });
         }
@@ -352,7 +420,7 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
                     var clock = Stopwatch.StartNew();
                     try
                     {
-                        await ReplayDiskAdmission.Current.WaitForBackgroundAsync(store.MediaDirectory,
+                        await ReplayDiskAdmission.Current.WaitForBackgroundAsync(Path.GetDirectoryName(job.Original.Path)!,
                             "replay archive", token, deferUntilIdle: true).ConfigureAwait(false);
                         await ReplayDiskAdmission.Current.WaitForBackgroundAsync(job.Directory,
                             "replay archive", token, deferUntilIdle: true).ConfigureAwait(false);

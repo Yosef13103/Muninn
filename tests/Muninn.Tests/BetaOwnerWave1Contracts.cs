@@ -21,16 +21,16 @@ public sealed class BetaOwnerWave1Contracts
         history.RecordSaveFailed(new("fixture recording failure", false));
         history.ObserveStorage(new("fixture", "fixture-volume", 1000, 30, 30));
         history.ObserveUpdate("99.0.0", null);
-        history.RecordIndex(LibraryIndexOutcome.Completed);
+        history.RecordIndex(LibraryIndexOutcome.Completed); // routine passes are not recorded
         var original = history.Snapshot();
-        Assert.Equal(6, original.Length);
-        Assert.Equal(6, original.Select(e => e.Id).Distinct().Count());
+        Assert.Equal(5, original.Length);
+        Assert.Equal(5, original.Select(e => e.Id).Distinct().Count());
         var filters = new (ShellEventFilter Filter, int Count)[]
         {
-            (ShellEventFilter.All, 6), (ShellEventFilter.Recordings, 1),
+            (ShellEventFilter.All, 5), (ShellEventFilter.Recordings, 1),
             (ShellEventFilter.Jobs, 2), (ShellEventFilter.Failures, 2),
             (ShellEventFilter.Storage, 1), (ShellEventFilter.Updates, 1),
-            (ShellEventFilter.Indexing, 1)
+            (ShellEventFilter.Indexing, 0)
         };
         for (int pass = 0; pass < 8; pass++)
             foreach (var (filter, count) in filters.Reverse())
@@ -50,6 +50,6 @@ public sealed class BetaOwnerWave1Contracts
         Assert.Equal(1, history.Snapshot(ShellEventFilter.Jobs).Length);
         Assert.Equal(1, history.Snapshot(ShellEventFilter.Storage).Length);
         Assert.Equal(1, history.Snapshot(ShellEventFilter.Updates).Length);
-        Assert.Equal(1, history.Snapshot(ShellEventFilter.Indexing).Length);
+        Assert.Empty(history.Snapshot(ShellEventFilter.Indexing));
     }
 }

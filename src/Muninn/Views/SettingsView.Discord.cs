@@ -26,16 +26,15 @@ public partial class SettingsView
         try
         {
             var s = AppSettings.Current;
-            DiscordMirrorCheck.Visibility = Environment.OSVersion.Version.Build < 20348
-                ? Visibility.Visible : Visibility.Collapsed;
             // This is a preference, not an action that starts recording.
             // Keep it editable even while the master or Discord capture is off.
-            DiscordMirrorCheck.IsEnabled = Environment.OSVersion.Version.Build < 20348;
+            // Configuration is always editable on supported Windows builds,
+            // irrespective of whether Discord recording or the master is enabled.
+            DiscordMirrorCheck.Visibility = Visibility.Visible;
             DiscordMirrorCheck.IsChecked = s.DiscordCloakedMirror;
-            DiscordBorderNotice.Visibility = Environment.OSVersion.Version.Build < 20348 &&
+            DiscordBorderNotice.Visibility = !CaptureSourcePolicy.SupportsWgcBorderConsent(Environment.OSVersion.Version.Build) &&
                 !s.DiscordCloakedMirror ? Visibility.Visible : Visibility.Collapsed;
-            DiscordMirrorHint.Visibility = Environment.OSVersion.Version.Build < 20348 &&
-                s.DiscordCloakedMirror ? Visibility.Visible : Visibility.Collapsed;
+            DiscordMirrorHint.Visibility = s.DiscordCloakedMirror ? Visibility.Visible : Visibility.Collapsed;
             DiscordEnableCheck.IsChecked = s.DiscordCaptureEnabled;
             DiscordModeCombo.SelectedItem = DiscordModeCombo.Items.Cast<ComboBoxItem>()
                 .FirstOrDefault(item => Equals(item.Tag?.ToString(), s.DiscordCaptureMode.ToString()))
@@ -66,9 +65,6 @@ public partial class SettingsView
     private void RefreshDiscordUi()
     {
         if (!AppProfile.IsPersonal || _discordUiTimer == null) return;
-        // Configuration is always editable on supported Windows builds,
-        // irrespective of whether Discord recording or the master is enabled.
-        DiscordMirrorCheck.IsEnabled = Environment.OSVersion.Version.Build < 20348;
         bool show = IsVisible && GamesSection.IsChecked == true && _discordDialogOpen;
         if (show != _discordLayoutOpen)
         {
@@ -88,10 +84,9 @@ public partial class SettingsView
         _discordUiTimer.Start();
         var s = AppSettings.Current;
         DiscordStatusText.Text = Recorder.Instance.DiscordStatus;
-        bool windows10 = Environment.OSVersion.Version.Build < 20348;
-        DiscordBorderNotice.Visibility = windows10 && !s.DiscordCloakedMirror
+        DiscordBorderNotice.Visibility = !CaptureSourcePolicy.SupportsWgcBorderConsent(Environment.OSVersion.Version.Build) && !s.DiscordCloakedMirror
             ? Visibility.Visible : Visibility.Collapsed;
-        DiscordMirrorHint.Visibility = windows10 && s.DiscordCloakedMirror
+        DiscordMirrorHint.Visibility = s.DiscordCloakedMirror
             ? Visibility.Visible : Visibility.Collapsed;
         bool manual = s.DiscordCaptureMode == DiscordCaptureMode.Manual;
         DiscordManualButton.Visibility = manual && s.DiscordCaptureEnabled ? Visibility.Visible : Visibility.Collapsed;

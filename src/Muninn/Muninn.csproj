@@ -15,7 +15,7 @@
     <!-- The Personal profile ships as Muninn, with its own version line. Namespace, native ABI and clip format are unchanged. -->
     <ApplicationIcon Condition="'$(MuninnProfile)' == 'Personal'">Assets\Muninn.ico</ApplicationIcon>
     <ApplicationIcon Condition="'$(MuninnProfile)' != 'Personal'">Assets\Muninn.ico</ApplicationIcon>
-    <Version Condition="'$(MuninnProfile)' == 'Personal'">0.1.2</Version>
+    <Version Condition="'$(MuninnProfile)' == 'Personal'">0.2.0</Version>
     <Version Condition="'$(MuninnProfile)' != 'Personal'">1.3.2</Version>
     <Product Condition="'$(MuninnProfile)' == 'Personal'">Muninn</Product>
     <Product Condition="'$(MuninnProfile)' == 'Upstream'">QuickClip</Product>

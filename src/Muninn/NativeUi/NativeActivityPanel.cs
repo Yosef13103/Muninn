@@ -74,8 +74,9 @@ internal sealed class NativeActivityPanel : Border
         dismiss.HorizontalAlignment=HorizontalAlignment.Stretch;dismiss.Margin=new Thickness(0,10,0,0);
         DockPanel.SetDock(dismiss,Dock.Bottom);layout.Children.Add(dismiss);
         var content=new StackPanel();content.Children.Add(activeCards);content.Children.Add(feed);
-        scroll=new ScrollViewer{Content=content,MaxHeight=420,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false,CanContentScroll=false};
+        scroll=NativeFocusRing.Scroller(content);
+        scroll.MaxHeight=420+2*NativeFocusRing.Gutter;
+        scroll.CanContentScroll=false;
         Auto(scroll,"ActivityFeed","Recent activity feed");layout.Children.Add(scroll);
         Child=layout;
         PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;close();}};
@@ -136,7 +137,7 @@ internal sealed class NativeActivityPanel : Border
                 if(key=="dismiss"){dismissedActive.Add(notice.Key);Refresh();return null;}
                 return jobAction?.Invoke(notice,key);
             });
-            card.Margin=new Thickness(0,6,0,6);active[notice.Key]=(notice,card);activeCards.Children.Add(card);
+            active[notice.Key]=(notice,card);activeCards.Children.Add(card);
         }
     }
     internal void Refresh()
@@ -182,57 +183,72 @@ internal sealed class NativeActivityPanel : Border
                 if(key=="dismiss"){history.Dismiss(entry.Id);Refresh();changed();return null;}
                 return jobAction?.Invoke(notice,key);
             });
-            card.Margin=new Thickness(0,6,0,6);
             Auto(card,"ActivityEvent"+entry.Id,entry.Title);
             return card;
         }
-        var (glyph,ink)=entry.Outcome switch
+        var (glyph,ink)=entry.Pinned?("refresh","AccentFg"):entry.Outcome switch
         {
             ShellEventOutcome.Failed=>("warn","Err"),ShellEventOutcome.Attention=>("warn","Warn"),
             ShellEventOutcome.Succeeded=>("check","Ok"),_=>("info","Fg3")
         };
-        var row=new DockPanel{LastChildFill=true,Margin=new Thickness(0,8,0,0)};
-        var icon=new VIcon(glyph,15){VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(1,2,8,0)};
-        icon.SetResourceReference(VIcon.InkProperty,ink);DockPanel.SetDock(icon,Dock.Left);row.Children.Add(icon);
-        var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
-        if(entry.Target!=ShellActivityTarget.None)
-            actions.Children.Add(ActionButton(entry.Target==ShellActivityTarget.Storage?"Storage settings":entry.Target==ShellActivityTarget.Jobs?"Open Jobs":"Open","ActivityOpen"+entry.Id,()=>{close();navigate(entry.Target);},25));
+        var surface=ActivityRowSurface.Apply(new Border(),entry.NeedsAttention?ink:"Line");
+        var row=new DockPanel{LastChildFill=true};
+        row.Children.Add(ActivityRowSurface.Icon(glyph,ink));
+        var text=new StackPanel();
+        string heading=entry.Count>1?$"{entry.Title} ×{entry.Count}":entry.Title;
+        text.Children.Add(ActivityRowSurface.Text(heading,13,entry.NeedsAttention?ink:"Fg1",true));
+        if(!string.IsNullOrWhiteSpace(entry.Detail))
+        {
+            var detail=ActivityRowSurface.Text(entry.Detail,12,"Fg2");
+            detail.Margin=new Thickness(0,3,0,0);text.Children.Add(detail);
+        }
         string? retryStatus=null;
+        var actions=new WrapPanel{Margin=new Thickness(0,7,0,0)};
+        void Action(string label,string id,Action click,bool primary=false)
+        {
+            var button=ActionButton(label,id,click,25);button.Margin=new Thickness(0,0,5,3);
+            if(primary)button.SetResourceReference(StyleProperty,"PrimaryButton");
+            actions.Children.Add(button);
+        }
+        if(entry.Target!=ShellActivityTarget.None)
+            Action(entry.Pinned?"Open update settings":entry.Target==ShellActivityTarget.Storage?"Storage settings":entry.Target==ShellActivityTarget.Jobs?"Open Jobs":"Open",
+                "ActivityOpen"+entry.Id,()=>{close();navigate(entry.Target);},entry.Pinned);
         if(entry.ArchiveRetry)
         {
             if(renderedRetry==ArchiveRetryState.Retryable)
-                actions.Children.Add(ActionButton("Retry now","ActivityRetry"+entry.Id,()=>
+                Action("Retry now","ActivityRetry"+entry.Id,()=>
                 {
                     // Honest and idempotent: the runtime starts at most one attempt and says when nothing is waiting.
                     archiveRetry?.Invoke();Refresh();changed();Reveal(entry.Id);
-                },25));
+                });
             else retryStatus=renderedRetry==ArchiveRetryState.Running?"Checking pending Gallery transfers…":"No transfer is waiting to be retried.";
         }
-        var remove=ActionButton("Dismiss","ActivityDismiss"+entry.Id,()=>
-        {
-            history.Dismiss(entry.Id);Refresh();changed();FocusFilter();
-        },25);
-        remove.Margin=new Thickness(4,0,0,0);actions.Children.Add(remove);
-
-        var text=new StackPanel{Margin=new Thickness(0,0,8,0)};
-        var title=Label(entry.Title,13,entry.NeedsAttention?ink:"Fg1",true);title.TextWrapping=TextWrapping.Wrap;
-        text.Children.Add(title);
-        if(!string.IsNullOrWhiteSpace(entry.Detail))
-        {
-            var detail=Label(entry.Detail,12,"Fg2");detail.TextWrapping=TextWrapping.Wrap;
-            detail.Margin=new Thickness(0,3,0,0);text.Children.Add(detail);
-        }
+        // Pending update availability is resolved by the updater, never dismissed from history.
+        if(!entry.Pinned)
+            Action("Dismiss","ActivityDismiss"+entry.Id,()=>{history.Dismiss(entry.Id);Refresh();changed();FocusFilter();});
         if(retryStatus!=null)
         {
-            var status=Label(retryStatus,12,"Fg2");status.TextWrapping=TextWrapping.Wrap;
+            var status=ActivityRowSurface.Text(retryStatus,12,"Fg2");
             status.Margin=new Thickness(0,3,0,0);Auto(status,"ActivityRetryStatus"+entry.Id,retryStatus);text.Children.Add(status);
         }
         text.Children.Add(Label(entry.At.ToLocalTime().ToString("t"),11,"Fg3"));
-        row.Children.Add(text);
-        var block=new StackPanel();block.Children.Add(row);block.Children.Add(actions);
-        var line=Rule();line.Margin=new Thickness(0,8,0,0);block.Children.Add(line);
-        Auto(block,"ActivityEvent"+entry.Id,entry.Title+(entry.Detail==null?"":" - "+entry.Detail));
-        return block;
+        text.Children.Add(actions);
+        row.Children.Add(text);surface.Child=row;
+        Auto(surface,"ActivityEvent"+entry.Id,entry.Title+(entry.Detail==null?"":" - "+entry.Detail));
+        if(entry.Pinned&&entry.Target!=ShellActivityTarget.None)
+        {
+            // The whole availability row leads straight to the update control.
+            surface.Cursor=Cursors.Hand;surface.Focusable=true;
+            surface.MouseLeftButtonUp+=(_,e)=>{if(e.OriginalSource is not Button&&!IsInsideButton(e.OriginalSource)){close();navigate(entry.Target);}};
+            surface.KeyDown+=(_,e)=>{if(e.Key is Key.Enter or Key.Space){e.Handled=true;close();navigate(entry.Target);}};
+        }
+        return surface;
+    }
+    private static bool IsInsideButton(object? source)
+    {
+        for(var node=source as DependencyObject;node!=null;node=node is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D?System.Windows.Media.VisualTreeHelper.GetParent(node):LogicalTreeHelper.GetParent(node))
+            if(node is Button)return true;
+        return false;
     }
     private static TextBlock Label(string text,double size,string ink,bool semi=false)
     {

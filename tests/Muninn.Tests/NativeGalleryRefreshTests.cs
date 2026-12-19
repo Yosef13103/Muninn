@@ -26,7 +26,7 @@ public sealed class NativeGalleryRefreshTests(MediaFixture media)
             async Task<ClipDto[]> Read()=> (await service.PageAsync(query,0,default)).Items;
             var first=await Read();Assert.Equal(3,first.Length);
             Assert.Null(activity.Current);
-            Assert.Equal(ShellEventOutcome.Succeeded,Assert.Single(history.Snapshot(ShellEventFilter.Indexing)).Outcome);
+            Assert.Empty(history.Snapshot(ShellEventFilter.Indexing)); // a routine pass is not an event
             var kept=first.Single(x=>x.Title=="keep");var old=first.Single(x=>x.Title=="changed");
             File.Copy(media.TwoTracks,added);File.Delete(gone);File.SetLastWriteTimeUtc(changed,DateTime.UtcNow.AddMinutes(-10));
             await service.RefreshFromDiskAsync(default);
@@ -36,8 +36,7 @@ public sealed class NativeGalleryRefreshTests(MediaFixture media)
             Assert.NotEqual(old.Id,second.Single(x=>x.Title=="changed").Id);
             await service.RefreshFromDiskAsync(default);var third=await Read();
             Assert.Equal(second.Select(x=>x.Id).Order(),third.Select(x=>x.Id).Order());
-            Assert.Equal(3,history.Snapshot(ShellEventFilter.Indexing).Length);
-            Assert.All(history.Snapshot(ShellEventFilter.Indexing),e=>Assert.Equal(ShellEventOutcome.Succeeded,e.Outcome));
+            Assert.Empty(history.Snapshot(ShellEventFilter.Indexing)); // three completed passes: none is an actionable event
             Assert.Null(activity.Current);
         }
         finally

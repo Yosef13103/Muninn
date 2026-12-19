@@ -247,14 +247,14 @@ public sealed class NativeShellActivityTests
         Assert.Empty(history.Snapshot());
         held.SetResult();await task;
         Assert.Null(activity.Current);
-        Assert.Equal(ShellEventOutcome.Succeeded,Assert.Single(history.Snapshot(ShellEventFilter.Indexing)).Outcome);
+        Assert.Empty(history.Snapshot(ShellEventFilter.Indexing)); // a routine pass is not recorded
         await Assert.ThrowsAsync<IOException>(()=>activity.RunAsync(_=>throw new IOException("fixture failure")));
         await Assert.ThrowsAsync<OperationCanceledException>(()=>activity.RunAsync(_=>throw new OperationCanceledException()));
         Assert.Null(activity.Current);
-        Assert.Equal(new[]{ShellEventOutcome.Cancelled,ShellEventOutcome.Failed,ShellEventOutcome.Succeeded},
-            history.Snapshot(ShellEventFilter.Indexing).Select(e=>e.Outcome));
+        Assert.Equal(new[]{ShellEventOutcome.Failed},
+            history.Snapshot(ShellEventFilter.Indexing).Select(e=>e.Outcome)); // cancellation is not an event
         Assert.Equal(1,history.DismissAll(ShellEventFilter.Failures));
-        Assert.Equal(2,history.DismissAll(ShellEventFilter.Indexing));
+        Assert.Equal(0,history.DismissAll(ShellEventFilter.Indexing));
         Assert.Empty(history.Snapshot());
     }
 
@@ -278,11 +278,13 @@ public sealed class NativeShellActivityTests
         Assert.Empty(history.Snapshot(ShellEventFilter.Updates));
         history.ObserveUpdate("99.0.0",null);history.ObserveUpdate(null,"offline");
         history.ObserveUpdate(null,"offline");history.ObserveUpdate("99.0.0",null);
-        Assert.Equal(new[]{ShellEventOutcome.Failed,ShellEventOutcome.Notice},
+        Assert.Equal(new[]{ShellEventOutcome.Notice,ShellEventOutcome.Failed}, // availability is pinned first
             history.Snapshot(ShellEventFilter.Updates).Select(e=>e.Outcome));
         history.ObserveUpdate(null,"offline");
-        Assert.Equal(3,history.Snapshot(ShellEventFilter.Updates).Length);
-        Assert.Equal(3,history.Snapshot(ShellEventFilter.Failures).Length);
+        var updates=history.Snapshot(ShellEventFilter.Updates);
+        Assert.Equal(2,updates.Length); // the recurring failure collapses into one counted row
+        Assert.Equal(2,updates[1].Count);
+        Assert.Equal(2,history.Snapshot(ShellEventFilter.Failures).Length);
         Assert.Equal(4,history.DismissAll(ShellEventFilter.Storage));
         Assert.Empty(history.Snapshot(ShellEventFilter.Storage));
     }
