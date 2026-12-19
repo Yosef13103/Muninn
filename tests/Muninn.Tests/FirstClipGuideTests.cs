@@ -193,6 +193,7 @@ public sealed class FirstClipGuideTests
         Path.Combine(SourceRoot(), "src", "Muninn", "NativeUi", "NativeWindow.BeginnerSetup.cs"),
         Path.Combine(SourceRoot(), "src", "Muninn", "NativeUi", "NativeWindow.Guides.cs"),
         Path.Combine(SourceRoot(), "src", "Muninn", "NativeUi", "NativeWindow.Explore.cs"),
+        Path.Combine(SourceRoot(), "src", "Muninn", "NativeUi", "NativeWindow.GuideArt.cs"),
     ];
 
     [Fact]
@@ -265,15 +266,26 @@ public sealed class FirstClipGuideTests
         var settings = AppSettings.Current;
         var (step, seen) = (settings.ExploreGuideStep, settings.ExploreStopsSeen);
         string recording = RecordingSnapshot(settings);
+        var displays = NativeWindow.ExploreDisplays;
+        // Auto Frame picks its sample from display geometry: ultrawide PCs see 21:9, others a 4:3 game on 16:9.
+        var variants = new (MonitorInfo[] Displays, string Note)[]
+        {
+            ([new MonitorInfo(@"\\.\DISPLAY1", "Wide", 0, 0, 3440, 1440)], "explore.autoframe.note"),
+            ([new MonitorInfo(@"\\.\DISPLAY1", "Standard", 0, 0, 1920, 1080)], "explore.autoframe.note.standard"),
+        };
         try
         {
             settings.ExploreGuideStep = 0;
             settings.ExploreStopsSeen = 0;
             var window = new NativeWindow();
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            foreach (var variant in variants)
             foreach (double scale in new[] { 1.0, 2.0 })
             foreach (double width in new[] { 1200.0, 360.0 })
             {
+                NativeWindow.ExploreDisplays = () => variant.Displays;
+                (settings.ExploreGuideStep, settings.ExploreStopsSeen) = (0, 0);
+                bool sampled = false;
                 var surface = (ScrollViewer)typeof(NativeWindow).GetMethod("BuildExploreGuide", flags)!.Invoke(window, [])!;
                 var host = new Border { Child = surface, LayoutTransform = new ScaleTransform(scale, scale) };
                 host.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/Muninn;component/NativeUi/Design.xaml", UriKind.Relative) });
@@ -296,6 +308,11 @@ public sealed class FirstClipGuideTests
                         Assert.True(bounds.Right <= surface.ViewportWidth - NativeFocusRing.Reach + 0.5, $"{id} right {bounds.Right} of {surface.ViewportWidth} at {width}/{scale}");
                     }
                     Assert.True(surface.ExtentWidth <= surface.ViewportWidth + 0.5, $"no horizontal overflow at {width}/{scale}");
+                    if (stop == 1)
+                    {
+                        Assert.Contains(Walk(surface).OfType<TextBlock>(), t => t.Text == GuideText.Get(variant.Note).ToUpper(GuideText.Ui));
+                        sampled = true;
+                    }
                     var next = controls.OfType<Button>().FirstOrDefault(b => AutomationProperties.GetAutomationId(b) is "ExploreResume" or "ExploreNext");
                     if (next == null) break;
                     next.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
@@ -305,6 +322,7 @@ public sealed class FirstClipGuideTests
                 foreach (var toggle in Walk(surface).OfType<ToggleButton>().ToArray()) toggle.IsChecked = true;
                 foreach (var button in Walk(surface).OfType<Button>().Where(b => AutomationProperties.GetAutomationId(b) is "ExploreOverlapToggle" or "ExploreExport").ToArray())
                     button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Assert.True(sampled, $"Auto Frame shown at {width}/{scale}");
                 host.Child = null;
             }
             Assert.Equal(7, settings.ExploreStopsSeen);
@@ -313,10 +331,23 @@ public sealed class FirstClipGuideTests
         finally
         {
             (settings.ExploreGuideStep, settings.ExploreStopsSeen) = (step, seen);
+            NativeWindow.ExploreDisplays = displays;
             AppSettings.SaveDisabled = saveDisabled;
         }
         return Task.CompletedTask;
     });
+
+    [Fact]
+    public void Auto_frame_sample_is_ultrawide_only_when_a_display_is_two_to_one_or_wider()
+    {
+        static MonitorInfo Display(int width, int height) => new(@"\\.\DISPLAY1", "Sample", 0, 0, width, height);
+        Assert.False(FirstClipGuideState.HasUltrawide([]));
+        Assert.False(FirstClipGuideState.HasUltrawide([Display(1920, 1080), Display(2560, 1600), Display(1080, 1920)]));
+        Assert.False(FirstClipGuideState.HasUltrawide([Display(3440, 0)]));
+        Assert.True(FirstClipGuideState.HasUltrawide([Display(1920, 1080), Display(3440, 1440)]));
+        Assert.True(FirstClipGuideState.HasUltrawide([Display(2560, 1080)]));
+        Assert.True(FirstClipGuideState.HasUltrawide([Display(5120, 1440)]));
+    }
 
     private sealed class FakeHost
     {

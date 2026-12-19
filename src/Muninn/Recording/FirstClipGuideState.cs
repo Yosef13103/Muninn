@@ -76,7 +76,14 @@ internal static class FirstClipGuideState
 
     internal static bool Seen(int seen, ExploreStop stop) => stop != ExploreStop.Overview && (seen & (1 << ((int)stop - 1))) != 0;
 
-    internal static int SeenCount(int seen) => System.Numerics.BitOperations.PopCount((uint)(seen & AllStops));
+    /// <summary>
+    /// True when a connected display is ultrawide (2:1 or wider). Explore then shows Auto Frame on an ultrawide
+    /// sample; otherwise on a 16:9 screen with a 4:3 game, where black bars also appear. Reads geometry only.
+    /// </summary>
+    internal static bool HasUltrawide(IEnumerable<MonitorInfo> displays) =>
+        displays.Any(d => d.Height > 0 && d.Width >= 2.0 * d.Height);
+
+    internal static int SeenCount(int seen) =>System.Numerics.BitOperations.PopCount((uint)(seen & AllStops));
 
     /// <summary>The first stop not yet seen, so Resume never repeats a finished stop.</summary>
     internal static ExploreStop NextUnseen(int seen)
