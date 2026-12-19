@@ -112,15 +112,56 @@ internal sealed class JobStorageBannerDelivery
     }
 }
 
-internal sealed class JobStorageBannerCard : System.Windows.Controls.Border
+// One flat, full-width notification surface for every activity row: live job progress, completed jobs,
+// storage warnings and plain events all share it. No drop shadow and no fixed narrow width, so a finished
+// export never sits as a floating card above a differently styled replacement notice.
+internal static class ActivityRowSurface
+{
+    internal static Border Apply(Border surface,string ink)
+    {
+        surface.CornerRadius=new CornerRadius(8);surface.BorderThickness=new Thickness(1);
+        surface.Padding=new Thickness(10,8,10,8);surface.Margin=new Thickness(0,0,0,6);
+        surface.HorizontalAlignment=HorizontalAlignment.Stretch;
+        surface.SetResourceReference(Border.BackgroundProperty,"Panel");
+        surface.SetResourceReference(Border.BorderBrushProperty,ink is "Err" or "Warn"?ink:"Line");
+        return surface;
+    }
+    internal static (string Glyph,string Ink) Look(BannerKind kind)=>kind switch
+    {
+        BannerKind.ProposedJobDone=>("check","Ok"),
+        BannerKind.ProposedJobFailed or BannerKind.CriticalSpace=>("warn","Err"),
+        BannerKind.ProposedLowSpace or BannerKind.JobAttention=>("warn","Warn"),
+        BannerKind.JobCancelled=>("info","Fg2"),
+        BannerKind.JobProgress=>("export","AccentFg"),
+        _=>("info","AccentFg")
+    };
+    internal static VIcon Icon(string glyph,string ink)
+    {
+        var icon=new VIcon(glyph,15){VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(1,2,9,0)};
+        icon.SetResourceReference(VIcon.InkProperty,ink);DockPanel.SetDock(icon,Dock.Left);return icon;
+    }
+    internal static TextBlock Text(string text,double size,string ink,bool semi=false)
+    {
+        var block=new TextBlock{Text=text,FontSize=size,TextWrapping=TextWrapping.Wrap,FontWeight=semi?FontWeights.SemiBold:FontWeights.Normal};
+        block.SetResourceReference(TextBlock.ForegroundProperty,ink);return block;
+    }
+}
+
+internal sealed class JobStorageBannerCard : Border
 {
     private readonly TextBlock? percent;
     private readonly System.Windows.Controls.ProgressBar? progress;
     private readonly TextBlock status;
     internal JobStorageBannerCard(JobStorageNotice notice,Func<string,string?>? action=null)
     {
-        var banner=new NotificationBanner(notice.Kind,new ClipOverlayOptions(),notice.Title,null,notice.Detail,themed:true);
-        Child=banner;
+        var (glyph,ink)=ActivityRowSurface.Look(notice.Kind);
+        ActivityRowSurface.Apply(this,notice.Important?ink:"Line");
+        var row=new DockPanel{LastChildFill=true};
+        row.Children.Add(ActivityRowSurface.Icon(glyph,ink));
+        var words=new StackPanel();row.Children.Add(words);
+        Child=row;
+        words.Children.Add(ActivityRowSurface.Text(notice.Title,13,"Fg1",true));
+        var detail=ActivityRowSurface.Text(notice.Detail,12,"Fg2");detail.Margin=new Thickness(0,3,0,0);words.Children.Add(detail);
         AutomationProperties.SetAutomationId(this,"JobStorageBanner:"+notice.Kind);
         AutomationProperties.SetName(this,notice.Title);
         AutomationProperties.SetLiveSetting(this,notice.Important?AutomationLiveSetting.Assertive:AutomationLiveSetting.Polite);
@@ -132,7 +173,7 @@ internal sealed class JobStorageBannerCard : System.Windows.Controls.Border
             AutomationProperties.SetAutomationId(progress,"JobStorageProgress:"+notice.Key);
             AutomationProperties.SetName(progress,notice.Title+" progress");
             NativeWindow.StyleJobProgress(progress);
-            banner.AddContent(percent);banner.AddContent(progress);
+            words.Children.Add(percent);words.Children.Add(progress);
             UpdateProgress(notice);
         }
         var buttons=new WrapPanel{Margin=new Thickness(0,7,0,0)};
@@ -151,7 +192,7 @@ internal sealed class JobStorageBannerCard : System.Windows.Controls.Border
         if(notice.Retry)Add("Retry","retry");
         if(notice.Reveal)Add("Reveal output","reveal");
         Add("Dismiss","dismiss");
-        banner.AddContent(buttons);banner.AddContent(status);
+        words.Children.Add(buttons);words.Children.Add(status);
     }
     internal void UpdateProgress(JobStorageNotice notice)
     {

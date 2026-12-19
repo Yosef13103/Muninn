@@ -81,7 +81,10 @@ public partial class NativeWindow
         if(AppSettings.Current.TrashRetentionDays==0){Notify("Recently Deleted is disabled. Enable retention in Settings.");return;}
         if(!await ConfirmLibraryOverlayAsync("Move to deleted",$"Move {ids.Length} selected clip(s) to Deleted? Original files remain retained and can be restored. This does not free disk space.","Move to deleted"))return;
         await RunGalleryRecoveryAsync("Moving clips",async ct=>{
-            var result=await session.MoveToTrashAsync(ids,ct);if(result.Completed>0)selection.ExceptWith(ids);Notify(TrashResult(result,"moved to Recently deleted"));return result.Completed>0;
+            var result=await session.MoveToTrashAsync(ids,ct);
+            // Moved clips leave the selection; clips that failed or were cancelled stay selected for a retry.
+            if(result.Completed>0){SettleBulkSelection(ids,ids.Except(result.MovedIds).ToArray());selection.ExceptWith(result.MovedIds);}
+            Notify(TrashResult(result,"moved to Recently deleted"));return result.Completed>0;
         });
     }
     private async Task UndoTrashAsync()=>await RunGalleryRecoveryAsync("Restoring last batch",async ct=>{var result=await session.UndoLastTrashAsync(ct);Notify(TrashResult(result,"restored"));return result.Completed>0;});
@@ -96,7 +99,8 @@ public partial class NativeWindow
         session.PurgeTrashAsync,RunTrashWorkspaceAsync,()=>Navigate("Clips"),()=>recoveryCancellation?.Cancel(),lifetime.Token,
         session.TrashThumbnailAsync,(id,publish,ct,controls)=>session.PlayTrashAsync(id,publish,ct,controls),
         ()=>AppSettings.Current.TrashRetentionDays,days=>NativeSettingCommit.Change(
-            ()=>AppSettings.Current.TrashRetentionDays,v=>AppSettings.Current.TrashRetentionDays=v,days));
+            ()=>AppSettings.Current.TrashRetentionDays,v=>AppSettings.Current.TrashRetentionDays=v,days),
+        canForget:entry=>entry.CanForget,forget:session.ForgetTrashAsync);
     private Task DrainTrashWorkspaceAsync()=>OtherWorkspace.Content is NativeTrashWorkspace trash
         ?trash.DrainAsync():Task.CompletedTask;
     private async Task RunTrashWorkspaceAsync(Func<CancellationToken,Task> action)

@@ -16,6 +16,8 @@ internal sealed record EditSelection(MediaRange[] Ranges, EditCrop? Crop, EditTr
     internal IReadOnlyDictionary<int, double> DisabledTrackGains { get; init; } = new Dictionary<int, double>();
     // Native output preference, not a saved draft or a browser-supplied encoder.
     internal string? NativeEncoder { get; init; }
+    // Output-only native preset; not part of the saved draft or Web bridge schema.
+    internal int NativeMaxShortSide { get; init; }
     internal EditorParts? NativeParts { get; init; }
     internal (int W,int H)? PreviewCanvas { get; init; }
     internal EditorSound? Sound { get; init; } // v4 singleton
@@ -129,6 +131,16 @@ internal static partial class EditorExportService
         return id;
     }
     internal static bool SupportsSize(Container c)=>c.HasVideo&&!c.IsGif&&c.VideoFamilies.Length>0;
+    internal static readonly IReadOnlyList<int> ResolutionPresets=Array.AsReadOnly(new[]{0,2160,1440,1080,720,480,360});
+    internal static int EffectiveExportShortSide(int width,int height,EditSelection selection,bool separate=false)
+    {
+        int Short(EditCrop? crop)=>crop is {} c?Math.Min(c.W,c.H):Math.Min(width,height);
+        if(selection.NativeParts is not {Parts.Length:>1} parts)return Short(selection.Crop);
+        var (w,h)=parts.Canvas(width,height);
+        int shortSide=Math.Min(w,h);
+        return separate?Math.Min(shortSide,parts.Parts.Min(part=>Short(part.Crop))):shortSide;
+    }
+
     internal static ExportRequest Plan(MediaInfo media, ClipDetails details, EditSelection selection, string destination, IReadOnlyList<(string Path,AudioStreamInfo Info)>? verifiedSounds=null,ExportSizeChoice? sizeChoice=null,bool mixAudio=true)
     {
         var source = Describe(media);
@@ -172,6 +184,10 @@ internal static partial class EditorExportService
             crop = (c.X, c.Y, c.W, c.H);
         }
         var container=OutputContainer(selection.Format,source.SourceExtension);
+        int maxShort=selection.NativeMaxShortSide;
+        if(!ResolutionPresets.Contains(maxShort)||(maxShort>0&&(!container.HasVideo&&!container.IsGif||
+            maxShort>EffectiveExportShortSide(source.Width,source.Height,selection))))
+            throw new ExportException("Choose a resolution no larger than the edited clip.");
         string encoder=OutputEncoder(container,selection.NativeEncoder,selection.Format=="source"?source.SourceVideoCodec:null);
         if(container.IsAudioOnly&&tracks.Count==0)throw new ExportException("Enable an audio track for audio-only export.");
         if (selection.Quality is not ("high" or "good" or "small" or "best" or "size"))
@@ -196,7 +212,7 @@ internal static partial class EditorExportService
             OrderedPartCrops = parts!=null&&ranges.Length>1?parts.Parts.Select(p=>p.Crop).ToArray():null,
             Crop = parts!=null&&ranges.Length>1?null:crop, Tracks = tracks.ToArray(), MergeAudio = tracks.Count > 1 && (mixAudio || container.SingleAudioTrack), VideoMode = VideoMode.Encode,
             EncoderId = encoder, Quality = selection.Quality == "size" ? "high" : selection.Quality,
-            ForceAudioEncode = true, CaptureTime = details.CapturedAt, ClipTitle = details.Title
+            MaxShortSide = maxShort, ForceAudioEncode = true, CaptureTime = details.CapturedAt, ClipTitle = details.Title
         };
         if (cap is double limit) request = TargetSizeExport.Plan(request, limit, adaptive:sizeChoice?.Adaptive==true);
         _ = ExportBuilder.BuildArgs(request);

@@ -128,6 +128,14 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.Equal(1, checks);
             Assert.Equal("Update available: 9.0.0", status.Text);
             Assert.Contains("Last checked:", Find<TextBlock>(panel, "UpdateLastChecked").Text);
+            observation = new(false, null, "9.0.0", null, IsCached: true);
+            Refresh();
+            Assert.Equal("Update available: 9.0.0 (last known; not checked this session)", status.Text);
+            observation = new(false, DateTime.Now, "9.0.0", "fixture failure", IsCached: true);
+            Refresh();
+            Assert.Contains("Update available: 9.0.0", status.Text);
+            Assert.Contains("fixture failure", status.Text);
+            Assert.True(manual.IsEnabled);
             observation = new(false, DateTime.Now, null, "fixture failure");
             Refresh();
             Assert.Contains("fixture failure", status.Text);

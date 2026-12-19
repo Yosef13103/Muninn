@@ -116,4 +116,286 @@ public sealed class NativeTrashWorkspaceTests
         Assert.False(Find<Button>(view,"TrashDeletePermanent").IsEnabled);
         Assert.Contains("not verified",Find<TextBlock>(view,"TrashTotals").Text);
     });
+
+    // ---- Deleted screen: direct per-item delete, scoped batch delete, stale entries, alignment ----------------
+
+    private static NativeTrashJournal.Entry Fixture(string title,long bytes=42,bool canPurge=true,bool favorite=false,string? game=null,int minutesAgo=0)=>
+        new(Guid.NewGuid(),Guid.NewGuid(),title,@"C:\Fixture\"+title+".mp4",DateTimeOffset.Now.AddMinutes(-minutesAgo),bytes,true,false,null)
+            {CanPurge=canPurge,PurgeBlockReason=canPurge?null:"Shared replay reference",Favorite=favorite,Game=game,ExpiresAt=DateTimeOffset.UtcNow.AddDays(10)};
+    // A clip whose retained file is gone: nothing to restore, play or delete.
+    private static NativeTrashJournal.Entry Stale(string title,int minutesAgo=0)=>
+        new(Guid.NewGuid(),Guid.NewGuid(),title,@"C:\Fixture\"+title+".mp4",DateTimeOffset.Now.AddMinutes(-minutesAgo),0,false,false,"Retained media is unavailable or changed.")
+            {CanPurge=false,PurgeBlockReason="Retained media is unavailable or changed.",ExpiresAt=DateTimeOffset.UtcNow.AddDays(10)};
+
+    private sealed class Harness
+    {
+        internal NativeTrashJournal.Entry[] Entries;
+        internal readonly List<(Guid[] Ids,bool Confirmed)> Purges=[];
+        internal readonly List<Guid[]> Forgets=[];
+        internal Func<Guid[],NativeLibrarySession.TrashOperation>? PurgeResult;
+        internal NativeTrashWorkspace View=null!;
+        internal Harness(NativeTrashJournal.Entry[] entries,bool forgetSupported=false)
+        {
+            Entries=entries;
+            View=new NativeTrashWorkspace(_=>Task.FromResult(Entries),(ids,_)=>
+                Task.FromResult(new NativeLibrarySession.TrashOperation(Guid.Empty,0,[],false)),(ids,confirmed,_)=>
+            {
+                Purges.Add((ids,confirmed));
+                var result=PurgeResult?.Invoke(ids)??new NativeLibrarySession.TrashOperation(Guid.Empty,ids.Length,[],false);
+                // The fake journal removes what it reports as completed, the first N ids of the batch.
+                Entries=Entries.Where(x=>!ids.Take(result.Completed).Contains(x.Id)).ToArray();
+                return Task.FromResult(result);
+            },work=>work(CancellationToken.None),()=>{},()=>{},CancellationToken.None,
+            canForget:forgetSupported?NativeTrashWorkspace.IsStale:null,
+            forget:forgetSupported?(ids,_)=>{Forgets.Add(ids);Entries=Entries.Where(x=>!ids.Contains(x.Id)).ToArray();
+                return Task.FromResult(new NativeLibrarySession.TrashOperation(Guid.Empty,ids.Length,[],false));}:null);
+            View.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/Muninn;component/NativeUi/Design.xaml",UriKind.Relative)});
+            View.LoadAsync().GetAwaiter().GetResult();Arrange(View);
+        }
+        internal ListBox List=>Find<ListBox>(View,"TrashEntries");
+        internal TextBlock Warning=>Descendants<TextBlock>(View).First(t=>t.Text.StartsWith("Permanently delete ",StringComparison.Ordinal));
+        internal void Click(string id){NativeTrashWorkspaceTests.Click(View,id);Arrange(View);}
+        internal Button Button(string id)=>Find<Button>(View,id);
+        internal string Feedback=>Find<TextBlock>(View,"TrashFeedback").Text;
+        internal void SelectTitles(params string[] titles)
+        {
+            List.SelectedItems.Clear();
+            foreach(var item in List.Items.Cast<DependencyObject>())
+                if(titles.Any(t=>AutomationProperties.GetName(item).StartsWith(t+", ",StringComparison.Ordinal)))List.SelectedItems.Add(item);
+        }
+    }
+
+    [Fact]
+    public Task Per_item_red_delete_is_one_click_exact_identity_and_warns_accessibly()=>OnSta(()=>
+    {
+        var keep=Fixture("Keep",minutesAgo:2);var gone=Fixture("Gone",minutesAgo:1);var blocked=Fixture("Blocked",canPurge:false);
+        var h=new Harness([keep,gone,blocked]);
+        var delete=h.Button("TrashDelete:"+gone.Id.ToString("N"));
+        Assert.Contains("cannot be undone",delete.ToolTip.ToString());
+        Assert.Contains("cannot be undone",AutomationProperties.GetHelpText(delete));
+        Assert.Equal("Permanently delete Gone",AutomationProperties.GetName(delete));
+        Assert.Contains(Descendants<TextBlock>(delete),t=>t.Text=="Delete permanently");
+        Assert.False(h.Button("TrashDelete:"+blocked.Id.ToString("N")).IsEnabled);
+        // Other clips being selected changes nothing about which clip this button deletes.
+        h.List.SelectAll();
+        h.Click("TrashDelete:"+gone.Id.ToString("N"));
+        var call=Assert.Single(h.Purges);
+        Assert.Equal(new[]{gone.Id},call.Ids);Assert.True(call.Confirmed);
+        Assert.False(h.Button("TrashConfirmPermanent").IsVisible);                   // no second confirmation for the explicit per-item act
+        Assert.Equal(2,h.List.Items.Count);
+        Assert.Contains("1 permanently deleted",h.Feedback);
+    });
+
+    [Fact]
+    public Task Delete_selected_needs_one_visible_confirmation_with_count_scope_and_size()=>OnSta(()=>
+    {
+        var h=new Harness([Fixture("A",100,minutesAgo:3),Fixture("B",200,minutesAgo:2),Fixture("C",300,minutesAgo:1)]);
+        Assert.False(h.Button("TrashDeletePermanent").IsEnabled);
+        h.SelectTitles("A","B");
+        var batch=h.Button("TrashDeletePermanent");
+        Assert.True(batch.IsEnabled);Assert.Contains("(2)",batch.Content.ToString());
+        h.Click("TrashDeletePermanent");
+        Assert.Empty(h.Purges);                                               // nothing happens before the confirmation
+        Assert.Equal(Visibility.Visible,h.Button("TrashConfirmPermanent").Parent is Panel p?p.Visibility:Visibility.Visible);
+        Assert.Contains("2 clips",h.Warning.Text);Assert.Contains("selected",h.Warning.Text);Assert.Contains("300 bytes",h.Warning.Text);
+        h.Click("TrashKeepFiles");
+        Assert.Empty(h.Purges);
+        h.Click("TrashDeletePermanent");h.Click("TrashConfirmPermanent");
+        var call=Assert.Single(h.Purges);Assert.Equal(2,call.Ids.Length);Assert.True(call.Confirmed);
+        Assert.Single(h.List.Items);
+    });
+
+    [Fact]
+    public Task Delete_all_states_its_scope_skips_blocked_clips_and_honours_filters()=>OnSta(()=>
+    {
+        var fav=Fixture("Fav",favorite:true,game:"G1",minutesAgo:3);var plain=Fixture("Plain",game:"G2",minutesAgo:2);var blocked=Fixture("Shared",canPurge:false,minutesAgo:1);
+        var h=new Harness([fav,plain,blocked]);
+        var all=h.Button("TrashDeleteAll");
+        Assert.Equal("Delete all (2)",all.Content);Assert.DoesNotContain("shown",all.Content.ToString());
+        h.Click("TrashDeleteAll");
+        Assert.Contains("all retained",h.Warning.Text);Assert.Contains("1 blocked clip is skipped",h.Warning.Text);
+        h.Click("TrashKeepFiles");Assert.Empty(h.Purges);
+        // Filtering narrows what "all" means, and the button and the confirmation both say so.
+        Find<CheckBox>(h.View,"TrashFavorites").IsChecked=true;
+        Dispatch(h.View);Arrange(h.View);
+        Assert.Equal("Delete all shown (1)",h.Button("TrashDeleteAll").Content);
+        h.Click("TrashDeleteAll");
+        Assert.Contains("shown by the current filters",h.Warning.Text);Assert.Contains("3 retained in total",h.Warning.Text);
+        h.Click("TrashConfirmPermanent");
+        var call=Assert.Single(h.Purges);
+        Assert.Equal(new[]{fav.Id},call.Ids);                                   // the unfiltered and blocked clips are untouched
+        Assert.Contains(h.Entries,e=>e.Id==plain.Id);Assert.Contains(h.Entries,e=>e.Id==blocked.Id);
+    });
+
+    private static void Dispatch(FrameworkElement view)
+    {
+        // Filter changes run through the dispatcher; drain it deterministically.
+        var frame=new System.Windows.Threading.DispatcherFrame();
+        view.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(()=>frame.Continue=false));
+        System.Windows.Threading.Dispatcher.PushFrame(frame);
+    }
+
+    [Fact]
+    public Task Partial_failure_is_reported_and_only_the_failed_clips_stay_selected_for_retry()=>OnSta(()=>
+    {
+        var a=Fixture("A",minutesAgo:3);var b=Fixture("B",minutesAgo:2);var c=Fixture("C",minutesAgo:1);
+        var h=new Harness([a,b,c]);
+        // The journal deletes the first clip and rejects the other two.
+        h.PurgeResult=ids=>new NativeLibrarySession.TrashOperation(Guid.Empty,1,["Retained media changed."],false);
+        h.List.SelectAll();
+        h.Click("TrashDeletePermanent");h.Click("TrashConfirmPermanent");
+        Assert.Equal(2,h.List.Items.Count);
+        Assert.Equal(2,h.List.SelectedItems.Count);                              // retry selection is exactly what failed
+        Assert.Contains("1 permanently deleted",h.Feedback);Assert.Contains("2 not deleted",h.Feedback);
+        Assert.Contains("kept selected to retry",h.Feedback);Assert.Contains("Retained media changed.",h.Feedback);
+        Assert.True(h.Button("TrashDeletePermanent").IsEnabled);
+    });
+
+    [Fact]
+    public Task Missing_entries_get_a_separate_clear_action_never_a_file_delete()=>OnSta(()=>
+    {
+        var healthy=Fixture("Healthy",minutesAgo:2);var missing=Stale("Missing",minutesAgo:1);
+        // Without a media-service operation the control is shown, explained and disabled.
+        var off=new Harness([healthy,missing],forgetSupported:false);
+        var disabled=off.Button("TrashClearStale:"+missing.Id.ToString("N"));
+        Assert.False(disabled.IsEnabled);Assert.Contains("media service",disabled.ToolTip.ToString());
+        Assert.DoesNotContain(Descendants<Button>(off.View),b=>AutomationProperties.GetAutomationId(b)=="TrashDelete:"+missing.Id.ToString("N"));
+        Assert.Empty(off.Purges);
+        // With it, the click clears exactly that record and never touches the purge path.
+        var on=new Harness([healthy,missing],forgetSupported:true);
+        Assert.True(on.Button("TrashClearStale:"+missing.Id.ToString("N")).IsEnabled);
+        Assert.False(on.Button("TrashDeleteAll").Content.ToString()!.Contains("(2)"));   // missing never counts as deletable
+        on.Click("TrashClearStale:"+missing.Id.ToString("N"));
+        Assert.Equal(new[]{missing.Id},Assert.Single(on.Forgets));
+        Assert.Empty(on.Purges);
+        Assert.Single(on.List.Items);
+        Assert.Contains("1 stale entry cleared",on.Feedback);
+    });
+
+    [Fact]
+    public Task Cards_align_across_healthy_blocked_and_missing_and_no_footer_floats_below()=>OnSta(()=>
+    {
+        var h=new Harness([Fixture("Healthy",minutesAgo:4),Fixture("Blocked",canPurge:false,minutesAgo:3),Stale("Missing",minutesAgo:2),Fixture("Tagged",minutesAgo:1)]);
+        foreach(var width in new[]{1100d,760d,420d})
+        {
+            h.View.Measure(new Size(width,720));h.View.Arrange(new Rect(0,0,width,720));h.View.UpdateLayout();h.View.UpdateLayout();
+            var cards=h.List.Items.Cast<FrameworkElement>().ToArray();
+            Assert.Equal(4,cards.Length);
+            // Same card height everywhere, and the retention box and action row sit at the same offset inside every card.
+            Assert.Single(cards.Select(c=>Math.Round(c.ActualHeight)).Distinct());
+            double Offset(FrameworkElement card,Func<FrameworkElement,bool> pick)
+            {
+                var target=Descendants<FrameworkElement>(card).First(pick);
+                return Math.Round(target.TransformToAncestor(card).Transform(new Point(0,0)).Y);
+            }
+            Assert.Single(cards.Select(c=>Offset(c,e=>AutomationProperties.GetAutomationId(e).StartsWith("TrashRetention:"))).Distinct());
+            Assert.Single(cards.Select(c=>Offset(c,e=>e is Grid g&&g.ColumnDefinitions.Count==2&&g.Children.OfType<Button>().Any())).Distinct());
+            // The action bar sits directly above the cards; nothing is docked below them.
+            var bar=Find<Border>(h.View,"TrashActionBar");var list=h.List;
+            Assert.True(bar.TransformToAncestor(h.View).Transform(new Point(0,bar.ActualHeight)).Y<=list.TransformToAncestor(h.View).Transform(new Point(0,0)).Y+0.5);
+            // The focus ring of every card button fits inside the list's scroll viewport, even in the first column and last row.
+            var viewport=Descendants<ScrollContentPresenter>(list).First();
+            var clip=viewport.TransformToAncestor(h.View).TransformBounds(new Rect(viewport.RenderSize));
+            foreach(var button in cards.SelectMany(c=>Descendants<Button>(c)).Where(b=>AutomationProperties.GetAutomationId(b).StartsWith("TrashRestore:")||AutomationProperties.GetAutomationId(b).StartsWith("TrashDelete:")||AutomationProperties.GetAutomationId(b).StartsWith("TrashClearStale:")))
+            {
+                var ring=button.TransformToAncestor(h.View).TransformBounds(new Rect(button.RenderSize));ring.Inflate(5,5);
+                if(ring.Bottom>clip.Bottom)continue; // below the visible rows: scrolled out, not clipped by an edge
+                Assert.True(clip.Contains(ring),$"width {width}: ring {ring} of {AutomationProperties.GetAutomationId(button)} leaves the viewport {clip}");
+            }
+            // Every action control is in the header above the list; none is docked under the cards.
+            double listTop=list.TransformToAncestor(h.View).Transform(new Point(0,0)).Y;
+            foreach(var id in new[]{"TrashDeletePermanent","TrashDeleteAll","TrashRestoreSelected"})
+            {
+                var control=h.Button(id);
+                Assert.True(control.TransformToAncestor(h.View).Transform(new Point(0,0)).Y<listTop,id+" must sit above the cards at width "+width);
+            }
+            // Filter strip: every control shares one centre line per wrapped row.
+            var strip=new FrameworkElement[]{Find<TextBox>(h.View,"TrashSearch"),Find<ComboBox>(h.View,"TrashGameFilter"),Find<ComboBox>(h.View,"TrashDateFilter"),Find<ComboBox>(h.View,"TrashSort"),Find<CheckBox>(h.View,"TrashFavorites")};
+            foreach(var row in strip.GroupBy(e=>Math.Round(e.TransformToAncestor(h.View).Transform(new Point(0,0)).Y)))
+                Assert.Single(row.Select(e=>Math.Round(e.TransformToAncestor(h.View).Transform(new Point(0,e.ActualHeight/2)).Y)).Distinct());
+        }
+    });
+
+    [Fact]
+    public Task Bulk_clear_keeps_filter_hidden_records_and_chunks_visible_stale_ids()=>OnSta(()=>{
+        var hidden=Stale("Hidden");
+        var shown=Enumerable.Range(1,257).Select(i=>Stale($"Visible {i}")).ToArray();
+        var h=new Harness([hidden,..shown],forgetSupported:true);
+        Find<TextBox>(h.View,"TrashSearch").Text="Visible";
+        Dispatch(h.View);Arrange(h.View);
+        Assert.Equal("Clear stale entries shown (257)",h.Button("TrashClearStale").Content);
+        h.Click("TrashClearStale");
+        Assert.Equal(new[]{256,1},h.Forgets.Select(batch=>batch.Length));
+        Assert.Equal(shown.Select(e=>e.Id).Order(),h.Forgets.SelectMany(x=>x).Order());
+        Assert.Equal(hidden.Id,Assert.Single(h.Entries).Id);
+        Assert.Empty(h.Purges);
+    });
+
+    [Fact]
+    public Task Real_deleted_workspace_clears_exact_missing_record_and_preserves_foreign_bytes()=>NativeOverlayTests.Sta(async()=>{
+        Assert.True(AppSettings.SaveDisabled);
+        var settings=AppSettings.Current;
+        var prior=(settings.ClipsFolder,settings.AdditionalClipSources,settings.LibraryExclusions,settings.TrashRetentionDays);
+        var root=Directory.CreateTempSubdirectory("muninn-trash-ui-").FullName;
+        settings.ClipsFolder=root;
+        settings.AdditionalClipSources=[];settings.LibraryExclusions=[];settings.TrashRetentionDays=7;
+        var window=new NativeWindow();
+        NativeTrashWorkspace? view=null;
+        NativeTrashJournal? journal=null;
+        var fixtureReceipts=new HashSet<Guid>();
+        const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+        try
+        {
+            var session=(NativeLibrarySession)typeof(NativeWindow).GetField("session",flags)!.GetValue(window)!;
+            journal=(NativeTrashJournal)typeof(NativeLibrarySession).GetField("trash",flags)!.GetValue(session)!;
+            async Task<NativeTrashJournal.Receipt> Retain(string name)
+            {
+                var path=Path.Combine(root,name+".mp4");
+                File.WriteAllText(path,"fixture bytes "+name);
+                var receipt=await journal!.MoveAsync(Guid.NewGuid(),Muninn.Media.MediaSource.Capture(path),
+                    new Muninn.Gallery.ClipDetails(DateTimeOffset.UtcNow,"Fixture",name){IndexId=Guid.NewGuid()},
+                    _=>true,(_,_,_,_)=>Task.CompletedTask,default);
+                fixtureReceipts.Add(receipt.Id);
+                return receipt;
+            }
+            var missing=await Retain("Unique Clear Fixture Missing");
+            var foreign=await Retain("Unique Clear Fixture Replaced");
+            File.Delete(missing.Retained);
+            File.Delete(foreign.Retained);
+            File.WriteAllText(foreign.Retained,"foreign bytes");
+            var journalEntries=await session.TrashInventoryAsync(default);
+            Assert.True(journalEntries.Single(e=>e.Id==missing.Id).CanForget);
+            Assert.True(journalEntries.Single(e=>e.Id==foreign.Id).CanForget);
+            Assert.False(journal.Inventory(_=>false,default).Single(e=>e.Id==missing.Id).CanForget);
+            typeof(NativeWindow).GetField("page",flags)!.SetValue(window,"Recently Deleted");
+            view=(NativeTrashWorkspace)typeof(NativeWindow).GetMethod("BuildTrashWorkspace",flags)!.Invoke(window,null)!;
+            view.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/Muninn;component/NativeUi/Design.xaml",UriKind.Relative)});
+            await view.LoadAsync();Arrange(view);
+            var button=Find<Button>(view,"TrashClearStale:"+missing.Id.ToString("N"));
+            Assert.True(button.IsEnabled);
+            var peer=new System.Windows.Automation.Peers.ButtonAutomationPeer(button);
+            ((System.Windows.Automation.Provider.IInvokeProvider)peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.Invoke)!).Invoke();
+            for(int attempt=0;attempt<50&&!Find<TextBlock>(view,"TrashFeedback").Text.Contains("stale entry cleared");attempt++)
+                await Task.Delay(30);
+            Assert.Contains("1 stale entry cleared",Find<TextBlock>(view,"TrashFeedback").Text);
+            var remaining=await session.TrashInventoryAsync(default);
+            Assert.DoesNotContain(remaining,e=>e.Id==missing.Id);
+            Assert.Contains(remaining,e=>e.Id==foreign.Id);
+            Assert.Equal("foreign bytes",File.ReadAllText(foreign.Retained));
+        }
+        finally
+        {
+            if(view!=null)await view.DrainAsync();
+            typeof(NativeWindow).GetMethod("DisposeWindow",flags)!.Invoke(window,null);
+            (settings.ClipsFolder,settings.AdditionalClipSources,settings.LibraryExclusions,settings.TrashRetentionDays)=prior;
+            Directory.Delete(root,true);
+            // The process shares its throwaway profile across many tests. Close only
+            // this fixture's exact receipts, including the intentionally untouched
+            // replaced record, after disposing its private media directory.
+            if(journal!=null)
+                foreach(var entry in journal.Inventory(_=>true,default).Where(x=>fixtureReceipts.Contains(x.Id)))
+                    journal.Forget(entry.Id,_=>true);
+            Assert.DoesNotContain(journal?.Inventory(_=>true,default)??[],e=>fixtureReceipts.Contains(e.Id));
+        }
+    });
 }

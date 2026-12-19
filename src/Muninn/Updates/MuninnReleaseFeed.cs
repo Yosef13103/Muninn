@@ -53,7 +53,8 @@ internal sealed class MuninnReleaseFeed : IDisposable
             && value>0 && id==value.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    internal static ReleaseInfo? Pick(string json,AppVersion current)
+    /// <param name="reject">Called once for each newer stable release that cannot be offered (no verifiable packages yet).</param>
+    internal static ReleaseInfo? Pick(string json,AppVersion current,Action<string>? reject=null)
     {
         using var doc=JsonDocument.Parse(json);
         if(doc.RootElement.ValueKind!=JsonValueKind.Array) throw new InvalidDataException("Invalid Muninn release metadata.");
@@ -62,9 +63,9 @@ internal sealed class MuninnReleaseFeed : IDisposable
         foreach(var release in doc.RootElement.EnumerateArray())
         {
             if(release.ValueKind!=JsonValueKind.Object || !False(release,"draft") || !False(release,"prerelease") ||
-                String(release,"tag_name") is not { } tag || !TryVersion(tag,out var version) || !(version>current) ||
-                String(release,"html_url")!=Page(tag) || !release.TryGetProperty("assets",out var assets) ||
-                assets.ValueKind!=JsonValueKind.Array) continue;
+                String(release,"tag_name") is not { } tag || !TryVersion(tag,out var version) || !(version>current)) continue;
+            if(String(release,"html_url")!=Page(tag) || !release.TryGetProperty("assets",out var assets) ||
+                assets.ValueKind!=JsonValueKind.Array) { reject?.Invoke(tag); continue; }
             if(!seen.Add(tag)) throw new InvalidDataException("Duplicate Muninn release tag.");
             ReleaseAsset? setup=null,portable=null;
             foreach(var asset in assets.EnumerateArray())
@@ -94,7 +95,7 @@ internal sealed class MuninnReleaseFeed : IDisposable
                     portable=found;
                 }
             }
-            if(setup==null && portable==null)continue;
+            if(setup==null && portable==null){reject?.Invoke(tag);continue;}
             var candidate=new ReleaseInfo(version,tag,$"Muninn {version}",Page(tag),setup,portable);
             if(best==null || version>best.Version)best=candidate;
         }
@@ -108,10 +109,11 @@ internal sealed class MuninnReleaseFeed : IDisposable
         return new("Bearer",token);
     }
 
-    private async Task<HttpResponseMessage> SendApiAsync(string url,string accept,string? token,CancellationToken ct)
+    private async Task<HttpResponseMessage> SendApiAsync(string url,string accept,string? token,CancellationToken ct,string? etag=null)
     {
         using var request=new HttpRequestMessage(HttpMethod.Get,url);
         if(token != null)request.Headers.Authorization=Authorization(token);
+        if(etag != null)request.Headers.TryAddWithoutValidation("If-None-Match",etag);
         request.Headers.Accept.ParseAdd(accept);
         request.Headers.TryAddWithoutValidation("X-GitHub-Api-Version","2022-11-28");
         return await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct);
@@ -119,8 +121,17 @@ internal sealed class MuninnReleaseFeed : IDisposable
 
     internal async Task<string> FetchAsync(string? token,CancellationToken ct)
     {
-        using var response=await SendApiAsync(Api+"/releases?per_page=30","application/vnd.github+json",token,ct);
-        if(response.StatusCode!=HttpStatusCode.OK)throw new InvalidOperationException("Muninn release metadata is unavailable.");
+        var response=await FetchConditionalAsync(null,token,ct);
+        return response.Status==HttpStatusCode.OK && response.Json is { } json ? json
+            : throw new InvalidOperationException("Muninn release metadata is unavailable.");
+    }
+
+    /// <summary>Non-success answers are returned (with any server retry hint), not thrown, so callers can back off correctly.</summary>
+    internal async Task<FeedResponse> FetchConditionalAsync(string? etag,string? token,CancellationToken ct)
+    {
+        using var response=await SendApiAsync(Api+"/releases?per_page=30","application/vnd.github+json",token,ct,etag);
+        if(response.StatusCode==HttpStatusCode.NotModified)return new(response.StatusCode,ETag:etag);
+        if(response.StatusCode!=HttpStatusCode.OK)return new(response.StatusCode,RetryAtUtc:RetryAt(response));
         if(response.Content.Headers.ContentLength>MetadataLimit)throw new InvalidDataException("Muninn release metadata is too large.");
         await using var stream=await response.Content.ReadAsStreamAsync(ct);
         using var bytes=new MemoryStream();
@@ -130,7 +141,22 @@ internal sealed class MuninnReleaseFeed : IDisposable
             if(bytes.Length+count>MetadataLimit)throw new InvalidDataException("Muninn release metadata is too large.");
             bytes.Write(buffer,0,count);
         }
-        return new UTF8Encoding(false,true).GetString(bytes.ToArray());
+        string json;
+        try{json=new UTF8Encoding(false,true).GetString(bytes.ToArray());}
+        catch(ArgumentException){throw new InvalidDataException("Invalid Muninn release metadata.");}
+        return new(response.StatusCode,json,response.Headers.ETag?.ToString());
+    }
+
+    private static DateTime? RetryAt(HttpResponseMessage response)
+    {
+        if(response.StatusCode is not (HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests))return null;
+        var retry=response.Headers.RetryAfter;
+        if(retry?.Delta is { } delta)return DateTime.UtcNow+delta;
+        if(retry?.Date is { } date)return date.UtcDateTime;
+        return response.Headers.TryGetValues("X-RateLimit-Remaining",out var left) && left.FirstOrDefault()=="0" &&
+            response.Headers.TryGetValues("X-RateLimit-Reset",out var reset) &&
+            long.TryParse(reset.FirstOrDefault(),System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out long seconds) &&
+            seconds is > 0 and < 253402300799L ? DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime : null;
     }
 
     internal async Task<ReleaseInfo?> CheckAsync(AppVersion current,string? token,CancellationToken ct) =>

@@ -344,7 +344,7 @@ internal static partial class CaptureEngine
                 }).ToArray();
             int count = endpointTracks == null ? -1 : tracks.Length;
             if (video.Backend == MonitorBackend.DiscordDwmMirror && companion == null)
-                return new("Experimental Discord mirroring requires authorized companion windows.");
+                return new("Discord window mirroring requires authorized companion windows.");
             if (companion != null && (game != null || displayIdentity != null || discordMonitor == null || !ValidDiscordGroup(companion)))
                 return new("The authorized companion window group is unavailable.");
             composition ??= DiscordCompositionOptions.Default;

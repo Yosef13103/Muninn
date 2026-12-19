@@ -254,10 +254,10 @@ public partial class NativeWindow
     {
         if(!Ready||player==null||activeClip==null)return;
         try { player.SetNativeScope(activeClip.Id,ActiveScope,loopPart&&mode!="Watch",info?.Duration); }
-        catch(BridgeException ex)
+        catch(Exception ex)when(ex is not OperationCanceledException)
         {
-            Log.Failure(DiagnosticCategory.Editor,"Native playback scope unavailable",ex);
-            Notify(ex.Message);
+            // Dispatcher and stem errors land here too. They are playback-scope incidents, filed once with a count.
+            ReportEditorIncident("Playback scope unavailable",ex);
         }
     }
     private void StopPresentation()

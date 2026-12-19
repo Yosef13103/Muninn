@@ -107,7 +107,7 @@
           <ListBox Grid.Row="1" x:Name="GalleryList" AutomationProperties.AutomationId="Gallery" AutomationProperties.Name="Clip gallery" Background="Transparent" BorderThickness="0" Padding="0" Margin="20,0,0,0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.CacheLength="0.5" VirtualizingPanel.CacheLengthUnit="Page" Focusable="False">
             <ListBox.Template>
               <ControlTemplate TargetType="ListBox">
-                <ScrollViewer x:Name="Viewport" Focusable="False" Padding="0,0,8,0" CanContentScroll="True" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer>
+                <ScrollViewer x:Name="Viewport" Focusable="False" Padding="0,0,8,0" CanContentScroll="True" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"><ItemsPresenter/></ScrollViewer>
                 <ControlTemplate.Triggers>
                   <!-- Reserve room so the floating selection bar never covers the last row. -->
                   <DataTrigger Binding="{Binding Visibility, ElementName=SelectionBar}" Value="Visible"><Setter TargetName="Viewport" Property="Padding" Value="0,0,8,72"/></DataTrigger>
@@ -145,6 +145,7 @@
           <Border Grid.Row="1" x:Name="DatePreview" HorizontalAlignment="Right" VerticalAlignment="Top"
                   Visibility="Collapsed" IsHitTestVisible="False" Panel.ZIndex="4" Padding="12,6"
                   CornerRadius="8" Background="{DynamicResource Raised2}" BorderBrush="{DynamicResource Line2}" BorderThickness="1">
+            <Border.RenderTransform><TranslateTransform x:Name="DatePreviewOffset"/></Border.RenderTransform>
             <TextBlock x:Name="DatePreviewLabel" Foreground="{DynamicResource Fg1}" FontWeight="SemiBold"/>
           </Border>
           <Border Grid.Row="1" x:Name="StickyHeader" Visibility="Collapsed" HorizontalAlignment="Stretch" VerticalAlignment="Top" Height="40" Margin="20,0,20,0" Background="{DynamicResource Panel}" IsHitTestVisible="False" Panel.ZIndex="2"><StackPanel x:Name="StickyText" Orientation="Horizontal" Margin="34,0,0,0" VerticalAlignment="Center"/></Border>

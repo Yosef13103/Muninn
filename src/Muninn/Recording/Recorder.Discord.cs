@@ -77,8 +77,8 @@ internal sealed partial class Recorder
                     return layout.DrawableCount == 0 ? (layout.Placeholder != 0 ? "Recording Discord placeholder" :
                         "Waiting for a Discord window frame") :
                         $"Recording {layout.DrawableCount} Discord window(s)" +
-                        (AppSettings.Current.DiscordCloakedMirror && Environment.OSVersion.Version.Build < 20348
-                            ? " (experimental cloaked mirror)" : "");
+                        (AppSettings.Current.DiscordCloakedMirror
+                            ? " (window mirror)" : "");
                 if (AppSettings.Current.DiscordCaptureMode is DiscordCaptureMode.Disabled ||
                     (AppSettings.Current.DiscordCaptureMode == DiscordCaptureMode.Manual && !_discordManualRequested))
                     return "Waiting for Discord";

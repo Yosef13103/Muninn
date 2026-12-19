@@ -144,7 +144,7 @@ public sealed class NativeDiscordSettingsFinishTests
                 requested => { requests++; manual = requested; return Task.FromResult(true); },
                 () => (manual ? "Fixture manual request active" : "Fixture status", manual),
                 () => selected,
-                source => { decoded++; return DiscordPlaceholderImage.TryLoad(source); }, true);
+                source => { decoded++; return DiscordPlaceholderImage.TryLoad(source); }, 19045);
             try
             {
                 Assert.Equal(0, writes + decoded + requests);
@@ -253,6 +253,39 @@ public sealed class NativeDiscordSettingsFinishTests
         });
     }
 
+    [Theory]
+    [InlineData(19045, false)]
+    [InlineData(26100, true)]
+    public async Task First_enable_uses_the_mirror_by_default_on_both_windows_versions(int windowsBuild, bool supportsBorderConsent)
+    {
+        await Sta(() =>
+        {
+            var settings = new AppSettings { RecordingEnabled = false };
+            DiscordConfiguration? committed = null;
+            int permissionChecks = 0;
+            var root = NativeDiscordSettings.Create(settings,
+                (_, request) => { committed = request; return Task.FromResult(true); },
+                null, null, null, null, windowsBuild,
+                borderPermission: _ =>
+                {
+                    permissionChecks++;
+                    return Task.FromResult(CaptureEngine.DiscordBorderPermission.ConsentRequired);
+                });
+
+            root.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            Assert.Equal(supportsBorderConsent ? 1 : 0, permissionChecks);
+            Assert.Equal(supportsBorderConsent, Find<Button>(root, "DiscordAllowHiddenCaptureBorder").IsEnabled);
+            Assert.False(Find<Button>(root, "ApplyDiscordPolicy").IsEnabled);
+            Assert.True(Find<ToggleButton>(root, "DiscordCloakedMirror").IsChecked == true);
+            Assert.False(Find<ToggleButton>(root, "DiscordCaptureEnabled").IsChecked == true);
+            Toggle(root, "DiscordCaptureEnabled", true);
+            Assert.True(Find<Button>(root, "ApplyDiscordPolicy").IsEnabled);
+            Click(root, "ApplyDiscordPolicy");
+            Assert.NotNull(committed);
+            Assert.True(committed.Enabled && committed.CloakedMirror);
+        });
+    }
+
     [Fact]
     public async Task Protected_popup_preview_does_not_mutate_settings_or_open_devices_or_assets()
     {
@@ -266,7 +299,7 @@ public sealed class NativeDiscordSettingsFinishTests
             string? evidence = Environment.GetEnvironmentVariable("MUNINN_DISCORD_FINISH_EVIDENCE");
             foreach (string theme in new[] { "Dark", "Light", "Onyx", "Custom" })
             {
-                var root = NativeDiscordSettings.Create(settings, null, null, null, null, null, true);
+                var root = NativeDiscordSettings.Create(settings, null, null, null, null, null, 19045);
                 root.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/Muninn;component/NativeUi/Design.xaml", UriKind.Relative) });
                 root.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/Muninn;component/NativeUi/SettingsControls.xaml", UriKind.Relative) });
                 var document = new ThemeDocument(theme, ThemePalette.Get(theme == "Custom" ? ThemeChoice.Slate : ThemeResources.ThemeChoiceFrom(theme)));

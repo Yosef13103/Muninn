@@ -55,10 +55,15 @@ public sealed class NativeVii01ShellTests
         Assert.NotNull(first);
         history.ObserveUpdate(null,"offline");
         history.ObserveUpdate(null,"offline");
-        history.ObserveUpdate("3.0",null);
-        Assert.Equal(first,history.ObserveUpdate("2.0",null));
+        var newer=history.ObserveUpdate("3.0",null);
+        Assert.NotEqual(first,newer);
+        Assert.Equal(newer,history.ObserveUpdate("3.0",null));
         history.ObserveUpdate(null,"offline");
-        Assert.Equal(4,history.Snapshot(ShellEventFilter.Updates).Length);
+        // One pinned availability row (the newest release) and one collapsed failure row.
+        var rows=history.Snapshot(ShellEventFilter.Updates);
+        Assert.Equal(2,rows.Length);
+        Assert.True(rows[0].Pinned);Assert.Equal("Update 3.0 available",rows[0].Title);
+        Assert.Equal(2,rows[1].Count);
         Assert.Equal("Not checked yet",NativeActivityPanel.FormatUpdateState(true,true,false,null,null,false));
         Assert.Equal("Checking for updates...",NativeActivityPanel.FormatUpdateState(true,true,true,null,null,false));
         Assert.Equal("No update available",NativeActivityPanel.FormatUpdateState(true,true,false,null,null,true));

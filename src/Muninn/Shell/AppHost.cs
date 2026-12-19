@@ -41,7 +41,6 @@ internal sealed class AppHost : IDisposable
     private long? _activityBalloonId;
     private string? _lastSourceGuidance;
     private bool _updateBalloonShown;   // the last notification was about an update
-    private AppVersion? _notifiedVersion;
     private readonly ClipNotificationOverlay _clipOverlay = new();
     private ClipNotificationOverlay? _clipImageOverlay;
     private readonly RecordingIndicator _recordingIndicator = new();
@@ -129,19 +128,20 @@ internal sealed class AppHost : IDisposable
             (_, _) => RunLibraryMaintenance(), _dispatcher);
         _dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(RunLibraryMaintenance));
         if (!Updater.IsEnabled) return;
-        // Look for a new release shortly after start (not during it), then once a day while running.
-        _updateTimer = new DispatcherTimer(TimeSpan.FromSeconds(20), DispatcherPriority.Background, async (_, _) =>
+        // Offer what an earlier session found, then ask the schedule once a minute whether a check is due: shortly
+        // after start, every few hours while running, and sooner after a failure. The setting is read at each tick.
+        Updater.RestoreCached();
+        _updateTimer = new DispatcherTimer(UpdateSchedule.StartupDelay, DispatcherPriority.Background, async (_, _) =>
         {
-            _updateTimer!.Interval = TimeSpan.FromHours(24);
-            if (AppSettings.Current.CheckForUpdates) await CheckForUpdateAsync();
+            _updateTimer!.Interval = UpdateSchedule.TickInterval;
+            if (AppSettings.Current.CheckForUpdates && Updater.DueAutomatic() is { } trigger) await CheckForUpdateAsync(trigger);
         }, _dispatcher);
     }
 
-    private async Task CheckForUpdateAsync()
+    private async Task CheckForUpdateAsync(UpdateTrigger trigger)
     {
-        var release = await Updater.CheckAsync(); var activityId=Application.Current is App { NativeProduction: true }?NativeUi.ShellActivityHistory.Current.ObserveUpdate(release?.Version.ToString(),Updater.LastError):null;
-        if (release == null || release.Version == _notifiedVersion) return;
-        _notifiedVersion = release.Version;
+        var release = await Updater.CheckAsync(trigger); var activityId=Application.Current is App { NativeProduction: true }?NativeUi.ShellActivityHistory.Current.ObserveUpdate(release?.Version.ToString(),Updater.LastError):null;
+        if (release == null || !Updater.TryClaimNotification(release)) return;
         Notify("Update available", $"{AppProfile.Name} {release.Version.Display} is ready to install. Click to see what's new.");
         _updateBalloonShown = true; _activityBalloonId=activityId;
     }

@@ -16,6 +16,8 @@ public partial class NativeWindow
             var picker=new Microsoft.Win32.OpenFolderDialog{Title=$"Copy {ids.Length} clip(s) to a folder"};
             if(picker.ShowDialog(this)!=true)return;
             var result=await session.CopyClipsToFolderAsync(ids,picker.FolderName,lifetime.Token);
+            // Queued jobs own their clips now. Per-clip rejections are not attributed, so any rejection keeps the selection.
+            if(!closed&&result.Queued.Length>0)SettleBulkSelection(ids,result.Errors.Length==0?null:ids);
             if(!closed)Notify($"{result.Queued.Length} copy job(s) queued. Follow progress and cancel in Jobs."+
                 (result.Errors.Length>0?$" {result.Errors.Length} not queued: {result.Errors[0]}":""));
         }

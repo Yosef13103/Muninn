@@ -438,7 +438,8 @@ public sealed partial class ReplayOverlapMediaTests
         }
 
         public ReplaySegmentCatalog Catalog { get; }
-        public ReplayArchiveStore Store { get; }
+        // Replaced by a selected staging area's bound store; the receipt queue stays the same.
+        public ReplayArchiveStore Store { get; set; }
 
         public PhysicalClip Snapshot(string master, long first, long last, string? temp = null)
         {

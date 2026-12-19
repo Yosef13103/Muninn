@@ -33,7 +33,11 @@ public sealed class SettingsRailTests
                 Assert.Single(view.GamesPage.Applications.Items);
                 Assert.Equal(AppSettings.Current.DiscordCaptureEnabled,
                     (bool)view.GamesPage.Applications.Items[0]!.GetType().GetProperty("Enabled")!.GetValue(view.GamesPage.Applications.Items[0])!);
-                if (Environment.OSVersion.Version.Build < 20348)
+                Assert.Equal(Visibility.Visible, view.DiscordMirrorCheck.Visibility);
+                bool mirror = AppSettings.Current.DiscordCloakedMirror;
+                Assert.Equal(mirror, view.DiscordMirrorCheck.IsChecked == true);
+                Assert.Equal(mirror ? Visibility.Visible : Visibility.Collapsed, view.DiscordMirrorHint.Visibility);
+                if (Environment.OSVersion.Version.Build < 20348 && !mirror)
                 {
                     Assert.Equal(Visibility.Visible, view.DiscordBorderNotice.Visibility);
                     Assert.NotNull(view.DiscordBorderNotice.GetValue(System.Windows.Controls.TextBlock.ForegroundProperty));
@@ -41,8 +45,6 @@ public sealed class SettingsRailTests
                 else
                 {
                     Assert.Equal(Visibility.Collapsed, view.DiscordBorderNotice.Visibility);
-                    Assert.Equal(Visibility.Collapsed, view.DiscordMirrorHint.Visibility);
-                    Assert.Equal(Visibility.Collapsed, view.DiscordMirrorCheck.Visibility);
                 }
                 Assert.Equal(Visibility.Collapsed, view.GeneralCard.Visibility);
                 Assert.Equal(AppSettings.Current.DiscordCaptureEnabled, view.DiscordEnableCheck.IsChecked == true);
@@ -115,7 +117,7 @@ public sealed class SettingsRailTests
     [Fact]
     public async Task Discord_mirror_stays_editable_with_master_and_companion_disabled()
     {
-        if (!AppProfile.IsPersonal || Environment.OSVersion.Version.Build >= 20348) return;
+        if (!AppProfile.IsPersonal) return;
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
         {

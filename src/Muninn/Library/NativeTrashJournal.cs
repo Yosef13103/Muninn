@@ -40,6 +40,11 @@ internal sealed partial class NativeTrashJournal(string directory,Func<string,st
         // A verified retained file exists and can be previewed without restoring it.
         internal bool CanPlay { get; init; }
         internal MediaSource? AccountingSource { get; init; }
+        // Where the retained bytes stand. Missing/Changed/Interrupted rows can be forgotten without touching media;
+        // Offline rows stay until their drive returns, because their bytes may still exist.
+        internal RetainedState State { get; init; }
+        internal bool CanForget { get; init; }
+        internal FileStamp? RetainedStamp { get; init; }
     }
     private string ReceiptPath(Guid id)=>Path.Combine(directory,id.ToString("N")+".json");
     private string Marker(Receipt r,string phase)=>Path.Combine(directory,r.Id.ToString("N")+"."+phase);
@@ -104,7 +109,7 @@ internal sealed partial class NativeTrashJournal(string directory,Func<string,st
         {
             if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out var id) || Read(id) is not { } receipt)
                 return true;
-            if (Marked(receipt, "done") || Marked(receipt, "purged")) continue;
+            if (Closed(receipt)) continue;
             bool sameSource = SavedRecordingFolders.Paths.Equals(receipt.Original, source);
             if (receipt.IndexId != clipId && !sameSource && !SavedRecordingFolders.Paths.Equals(receipt.Original, destination))
                 continue;
@@ -153,8 +158,14 @@ internal sealed partial class NativeTrashJournal(string directory,Func<string,st
     internal Task<BatchResult> PurgeBatchAsync(Guid[] ids,bool confirmed,Func<string,bool> allowed,CancellationToken token)
     {
         if(!confirmed)throw new ExportException("Confirm irreversible Delete Permanently first.");
-        return ExecuteBatchAsync(ids,(id,ct)=>{Purge(id,true,allowed,ct);return Task.CompletedTask;},
-            "Permanent Trash deletion rejected","Permanent deletion could not be verified; review recovery inventory.",token);
+        if(ids.Length is <1 or >256||ids.Any(id=>id==Guid.Empty)||ids.Distinct().Count()!=ids.Length)
+            throw new ArgumentException("Select up to 256 distinct Trash entries.");
+        // Same exact per-entry engine as PurgeAsync; errors keep their entry's own reason.
+        return PurgeAsync(ids.Select(id=>new Target(id)).ToArray(),true,allowed,token).ContinueWith(t=>{
+            var report=t.Result;
+            return new BatchResult(report.Completed,report.Items.Where(i=>i.Outcome is not ("purged" or "skipped"))
+                .Select(i=>i.Reason??"Permanent deletion could not be verified; review recovery inventory.").ToArray(),report.Cancelled);
+        },TaskContinuationOptions.ExecuteSynchronously);
     }
     // The same bounded, sequential batch implementation backs the native commands
     // and fixture tests. Each receipt is atomic; successful earlier entries survive
@@ -272,7 +283,7 @@ internal sealed partial class NativeTrashJournal(string directory,Func<string,st
     internal (MediaSource Source,Receipt Receipt) RetainedSource(Guid id,Func<string,bool> allowed)
     {
         var r=Read(id);
-        if(r==null||Marked(r,"done")||Marked(r,"purged")||Marked(r,"purging")||Marked(r,"restoring")||!allowed(r.Original))
+        if(r==null||Closed(r)||Marked(r,"purging")||Marked(r,"restoring")||!allowed(r.Original))
             throw new ExportException("Retained clip is unavailable.");
         if(r.ReplayId!=null||SharedReplayManifest.IsManifest(r.Original))
             RequireSharedPreviewRoot(r);
@@ -293,14 +304,15 @@ internal sealed partial class NativeTrashJournal(string directory,Func<string,st
         foreach(var file in Directory.EnumerateFiles(directory,"*.json",SearchOption.TopDirectoryOnly))
         {
             token.ThrowIfCancellationRequested();
-            if(!Guid.TryParseExact(Path.GetFileNameWithoutExtension(file),"N",out var id)||Read(id) is not {} r||Marked(r,"done")||Marked(r,"purged"))continue;
-            var retained=Match(r.Retained,r.Before);
+            if(!Guid.TryParseExact(Path.GetFileNameWithoutExtension(file),"N",out var id)||Read(id) is not {} r||Closed(r))continue;
+            var stateNow=Classify(r,out var retained);
             bool pending=retained==null&&Marked(r,"restoring")&&Missing(r.Retained)&&Match(r.Original,r.Before)!=null;
             if(retained==null&&!pending&&!Marked(r,"trashed")&&!Marked(r,"purging"))continue;
             bool eligible=allowed(r.Original);
             bool can=eligible&&(pending||retained!=null&&Missing(r.Original));
             var expiry=TrashRetentionPolicy.ExpiresAt(r.TrashedAt,retentionDays);
             string? purgeBlock=PurgeBlock(r,eligible,retained);
+            if(purgeBlock!=null&&eligible&&retained==null&&StateReason(stateNow,Marked(r,"purging")) is {} why)purgeBlock=why;
             result.Add(new(r.Id,r.BatchId,r.Details.Title??Path.GetFileNameWithoutExtension(r.Original),r.Original,
                 r.TrashedAt,retained?.Bytes??0,can,pending,can?null:!eligible?"Original location is no longer allowed.":retained==null?"Retained media is unavailable or changed.":"Original location is occupied or unavailable.")
             {
@@ -308,6 +320,7 @@ internal sealed partial class NativeTrashJournal(string directory,Func<string,st
                 CanPurge=purgeBlock==null,PurgeBlockReason=purgeBlock,
                 Game=r.Details.Game,Favorite=r.Details.IsFavorite,Tags=r.Details.Tags,DurationSeconds=r.Details.RecordedDurationSeconds,
                 AccountingSource=eligible&&retained is {} verified?new MediaSource(r.Retained,verified):null,
+                State=stateNow,RetainedStamp=retained,CanForget=eligible&&!pending&&CanForgetState(stateNow),
                 CanPlay=eligible&&retained!=null&&!Marked(r,"purging")&&!Marked(r,"restoring")&&RetainedStorageValid(r)&&
                     (r.ReplayId==null?!SharedReplayManifest.IsManifest(r.Original):CanPreviewRetainedReplay(r.Id,allowed,token))
             });
@@ -340,30 +353,14 @@ internal sealed partial class NativeTrashJournal(string directory,Func<string,st
     internal void Purge(Guid id,bool confirmed,Func<string,bool> allowed,CancellationToken token)
     {
         if(!confirmed)throw new ExportException("Confirm irreversible Delete Permanently first.");
-        var r=Read(id)??throw new ExportException("Trash receipt is unavailable.");
-        if(Marked(r,"done")||Marked(r,"purged"))throw new ExportException("Trash entry is no longer available.");
-        var retained=Match(r.Retained,r.Before);
-        if(PurgeBlock(r,allowed(r.Original),retained) is {} reason)throw new ExportException(reason);
-        var stamp=retained!.Value;
-        using var ownership=MediaOwnership.Current.TryReserveVisibility([new(r.Retained,stamp),new(r.Original,r.Before)])
-            ??throw new ExportException("Clip is in use by another media operation.");
-        SharedReplaySourceProtection.RequireStableDestructivePath(r.Retained);
-        token.ThrowIfCancellationRequested();
-        // Persist intent before irreversible unlink. A missing file after an
-        // interruption is unresolved, not evidence that we reclaimed its bytes.
-        Mark(r,"purging");
-        if(!LibraryFiles.TryDeleteVerified(r.Retained,stamp,requireSingleLink:true))
-            throw new ExportException("Retained clip changed, is shared or locked. Nothing was deleted.");
-        try{Mark(r,"purged");}
-        catch(Exception ex)when(LibraryFiles.IsAccessError(ex))
-        {throw new ExportException("Retained file was deleted, but the recovery receipt update failed. Disk space reclaimed is unknown.");}
+        PurgeExact(id,null,allowed,token);
     }
 
     internal async Task RestoreAsync(Guid id,Func<string,bool> allowed,
         Func<Guid,string,FileStamp,FileStamp,CancellationToken,Task> rebind,CancellationToken token)
     {
         var r=Read(id)??throw new ExportException("Trash receipt is unavailable.");
-        if(Marked(r,"done")||Marked(r,"purged")||!allowed(r.Original))throw new ExportException("Trash restore is no longer available.");
+        if(Closed(r)||!allowed(r.Original))throw new ExportException("Trash restore is no longer available.");
         FileStamp? retained=Match(r.Retained,r.Before);
         if(retained is {} stamp)
         {

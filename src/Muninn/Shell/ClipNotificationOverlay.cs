@@ -38,7 +38,7 @@ internal sealed partial class ClipNotificationOverlay : IDisposable
     private DispatcherTimer? _timer;
     private DispatcherTimer? _indicatorZOrderTimer;
     private IntPtr _handle;
-    private (string Device, OverlayAnchor Anchor, Rect Bounds, Rect WorkArea, uint Dpi, bool HasMicrophone, string? SourceLabel, RecordingMode Mode)? _indicatorPlacement;
+    private (string Device, OverlayAnchor Anchor, Rect Bounds, Rect WorkArea, double Dpi, bool HasMicrophone, string? SourceLabel, RecordingMode Mode)? _indicatorPlacement;
     private RecordingHudView? _hud;
 
     /// <summary>Displays the renderer may use. Tests substitute off-screen rectangles.</summary>
@@ -94,8 +94,7 @@ internal sealed partial class ClipNotificationOverlay : IDisposable
             else Log.Event(DiagnosticCategory.General, "Saved overlay rendering banner");
         }
         EnsureWindow();
-        GetDpiForMonitor(display.Handle, 0, out uint monitorDpi, out _);
-        double monitorScale = monitorDpi == 0 ? 1 : monitorDpi / 96d;
+        double monitorScale = DisplayScale(display);
         _timer!.Stop();
         ResetStage();
         _card!.ClearValue(Border.BackgroundProperty);
@@ -151,8 +150,7 @@ internal sealed partial class ClipNotificationOverlay : IDisposable
         var prior = SetThreadDpiAwarenessContext(new IntPtr(-4));
         try
         {
-            GetDpiForMonitor(display.Handle, 0, out uint dpi, out _);
-            double scale = dpi == 0 ? 1 : dpi / 96d;
+            double scale = monitorScale;
             var pixels = new Size(Math.Round(width * scale), Math.Round(height * scale));
             // Images sit four physical pixels from the edge; banners sit two. The
             // ripple reserve stays inside the window so the wave cannot be cut off.
@@ -168,11 +166,13 @@ internal sealed partial class ClipNotificationOverlay : IDisposable
                 (frame.Right - content.Right) / scale, (frame.Bottom - content.Bottom) / scale);
             _window!.Width = frame.Width / scale;
             _window.Height = frame.Height / scale;
-            int pixelWidth = (int)frame.Width, pixelHeight = (int)frame.Height;
-            int x = (int)frame.X, y = (int)frame.Y;
             _stage.Opacity = animateWindow ? 0 : options.Opacity;
-            _window.Show();
-            SetWindowPos(_handle, new IntPtr(-1), x, y, pixelWidth, pixelHeight, 0x0210);
+            if (!ShowAnchored(frame))
+            {
+                Hide();
+                Log.Event(DiagnosticCategory.General, "Could not position the clip notification", DiagnosticSeverity.Warning);
+                return;
+            }
             if (saved) Log.Event(DiagnosticCategory.General, "Saved overlay show requested");
         }
         finally { if (prior != IntPtr.Zero) SetThreadDpiAwarenessContext(prior); }
@@ -285,6 +285,7 @@ internal sealed partial class ClipNotificationOverlay : IDisposable
             Background = Brushes.Transparent, Content = _surface, Width = 72, Height = 72,
         };
         _handle = new WindowInteropHelper(_window).EnsureHandle();
+        HwndSource.FromHwnd(_handle)?.AddHook(ObserveAnchor);
         const int exStyle = -20;
         // WS_EX_TRANSPARENT on a layered window lets mouse events reach windows underneath.
         const int transparent = 0x20, toolWindow = 0x80, layered = 0x00080000, noActivate = 0x08000000;
@@ -353,6 +354,7 @@ internal sealed partial class ClipNotificationOverlay : IDisposable
         ClearDesktopDisplayPicker();
         _indicatorZOrderTimer?.Stop();
         _indicatorPlacement = null;
+        _anchorRect = null;
         _hud = null;
         _showRevision++;
         _timer?.Stop();
@@ -407,11 +409,12 @@ internal sealed partial class ClipNotificationOverlay : IDisposable
             return;
         }
         bool hasMicrophone = microphone != MicrophoneIndicatorState.Hidden;
-        GetDpiForMonitor(display.Handle, 0, out uint monitorDpi, out _);
+        double scale = DisplayScale(display);
         var workArea = display.WorkArea ?? display.Bounds;
-        var placement = (display.Device, anchor, display.Bounds, workArea, monitorDpi, hasMicrophone, sourceLabel, mode);
+        var placement = (display.Device, anchor, display.Bounds, workArea, scale, hasMicrophone, sourceLabel, mode);
         if (IsVisible && _indicatorPlacement == placement)
         {
+            RestoreOverlayPlacement();
             SetDesktopDisplayPicker(mode == RecordingMode.ManualDesktop ? desktopDisplayMenu : null);
             _hud?.SetConfiguredOpacity(opacity);
             UpdateRecordingIndicatorMicrophone(microphone);
@@ -445,18 +448,10 @@ internal sealed partial class ClipNotificationOverlay : IDisposable
         var prior = SetThreadDpiAwarenessContext(new IntPtr(-4));
         try
         {
-            GetDpiForMonitor(display.Handle, 0, out uint dpi, out _);
-            double scale = dpi == 0 ? 1 : dpi / 96d;
             var size = new Size(Math.Round(_window.Width * scale), Math.Round(_window.Height * scale));
             // HUD follows the physical screen corner, not the taskbar work area.
             Point p = ClipOverlayOptions.Place(display.Bounds, size, 4, anchor);
-            if (!SetWindowPos(_handle, new IntPtr(-1), (int)Math.Round(p.X), (int)Math.Round(p.Y), (int)size.Width, (int)size.Height, 0x0210))
-            {
-                IndicatorFailure = $"Could not position the recording icons (Win32 {Marshal.GetLastWin32Error()}).";
-                return;
-            }
-            _window.Show();
-            if (!SetWindowPos(_handle, new IntPtr(-1), (int)Math.Round(p.X), (int)Math.Round(p.Y), (int)size.Width, (int)size.Height, 0x0210))
+            if (!ShowAnchored(new Rect(p, size)))
             {
                 int positionError = Marshal.GetLastWin32Error();
                 Hide();
@@ -479,9 +474,16 @@ internal sealed partial class ClipNotificationOverlay : IDisposable
         finally { if (prior != IntPtr.Zero) SetThreadDpiAwarenessContext(prior); }
     }
 
+    /// <summary>
+    /// Puts the HUD back at its intended corner if anything moved or resized it. Returns whether it had to.
+    /// Never activates the window and never reads or changes the intended placement.
+    /// </summary>
+    internal bool RestoreIndicatorPlacement() => _indicatorPlacement != null && RestoreOverlayPlacement();
+
     private void MaintainIndicatorZOrder()
     {
         if (!IsVisible || _indicatorPlacement == null || _handle == IntPtr.Zero) return;
+        RestoreIndicatorPlacement();
         var prior = SetThreadDpiAwarenessContext(new IntPtr(-4));
         try
         {
