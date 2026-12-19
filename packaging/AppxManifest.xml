@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Sparse package that gives Muninn an identity so its Explorer menu entry shows on Windows 11's main menu.
-  It holds no program files: Muninn.exe and MuninnShell.dll stay in the install folder (the external location).
+  It holds no program files: the stock executable and MuninnShell.dll stay in the install folder (the external location).
   The file types below must match ShellIntegration.Extensions (a test checks this).
 -->
 <Package
@@ -31,9 +31,10 @@
   </Dependencies>
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
   </Capabilities>
   <Applications>
-    <Application Id="Muninn" Executable="Muninn.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+    <Application Id="Muninn" Executable="QuickClip.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
       <uap:VisualElements AppListEntry="none" DisplayName="Muninn" Description="Trim and crop video and audio"
                           BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
       <Extensions>

@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Optional: puts "Edit with Muninn" on Windows 11's main right-click menu (instead of only under
-    "Show more options") for an installed Muninn.
+    "Show more options") for a stock installation only.
 
 .DESCRIPTION
     Windows 11 only shows app-package entries on its main menu, so this builds a tiny package (a manifest plus
@@ -12,7 +12,7 @@
     the package).
 #>
 param(
-    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\Muninn'),
+    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\QuickClip'),
     [switch]$Remove,
     [switch]$Upstream
 )
@@ -22,8 +22,9 @@ if (-not $Upstream) { throw 'Explorer registration is only available for the sto
 $root = Split-Path -Parent $PSScriptRoot
 $packageName = 'Muninn.ContextMenu'
 $publisher = 'CN=Muninn Local' # must match packaging\AppxManifest.xml
-$exe = Join-Path $InstallDir 'Muninn.exe'
-if (-not (Test-Path $exe)) { throw "Muninn isn't installed in $InstallDir (install it with the setup first, or pass -InstallDir)." }
+# The optional menu remains exclusive to the stock build. Never register a Personal install.
+$exe = Join-Path $InstallDir 'QuickClip.exe'
+if (-not (Test-Path $exe)) { throw "The stock executable is missing from $InstallDir (install it with the setup first, or pass -InstallDir)." }
 
 if ($Remove) {
     Get-AppxPackage -Name $packageName | Remove-AppxPackage
