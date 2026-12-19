@@ -12,7 +12,8 @@ using Muninn.Web;
 namespace Muninn.Tests;
 
 // The clips and editor tour, on a real window over synthetic clips.
-[Collection("WPF controls")]
+// The window reads AppSettings.Current asynchronously while the gallery loads.
+[Collection("Exclusive profile settings")]
 public sealed class NativeMediaTourTests
 {
     private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -54,7 +55,8 @@ public sealed class NativeMediaTourTests
                     if (stops[i].Key == "parts")
                     {
                         await Task.Delay(500);
-                        var part = Find<Button>(window, "Part0");
+                        var part = Find<StackPanel>(window, "KeptParts");
+                        Assert.NotEmpty(part.Children.Cast<UIElement>());
                         var bounds = part.TransformToVisual(card).TransformBounds(new Rect(part.RenderSize));
                         Assert.False(bounds.IntersectsWith(new Rect(card.RenderSize)), "The card hides the parts list");
                     }
