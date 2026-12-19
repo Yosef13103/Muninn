@@ -12,7 +12,7 @@ internal static class GuideText
 {
     private static readonly ResourceManager Manager = new("Muninn.NativeUi.GuideStrings", typeof(GuideText).Assembly);
 
-    private static CultureInfo Ui => UiText.Culture ?? CultureInfo.CurrentUICulture;
+    internal static CultureInfo Ui => UiText.Culture ?? CultureInfo.CurrentUICulture;
     private static CultureInfo Formatting => UiText.Culture ?? CultureInfo.CurrentCulture;
 
     internal static string Get(string key)

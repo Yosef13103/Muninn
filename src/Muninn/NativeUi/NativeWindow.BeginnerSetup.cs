@@ -97,7 +97,6 @@ public partial class NativeWindow
         FirstClipReadiness? shownReadiness = null;
         bool listening = false, detached = false;
         Button? primary = null;
-        TextBlock? shortcutText = null;
 
         // A refresh never keeps a display that changed; the person must choose again.
         void ReloadDisplays()
@@ -112,6 +111,8 @@ public partial class NativeWindow
             listening = false;
             step = next;
             bool saved = NativeSettingCommit.Change(() => settings.FirstClipGuideStep, v => settings.FirstClipGuideStep = v, (int)next);
+            // A message belongs to the step that produced it; a new step starts from the truthful default.
+            status.Show(GuideText.Get("guide.welcome.off"));
             Render(focus: true);
             if (!saved) status.Show(GuideText.Get("guide.progress.not-saved"), GuideSeverity.Warning);
         }
@@ -123,7 +124,9 @@ public partial class NativeWindow
                 GuideText.Get("guide.action.save-close.help"));
             DockPanel.SetDock(close, Dock.Right);
             top.Children.Add(close);
-            top.Children.Add(GuideLine(stepLine ?? GuideText.Get("guide.setup.track"), 12, "Fg3"));
+            var eyebrow = GuideEyebrow(stepLine ?? GuideText.Get("guide.setup.track"));
+            eyebrow.VerticalAlignment = VerticalAlignment.Center;
+            top.Children.Add(eyebrow);
             body.Children.Add(top);
             body.Children.Add(GuideHeading(GuideText.Get(titleKey), 1, 24));
         }
@@ -155,9 +158,25 @@ public partial class NativeWindow
             body.Children.Add(row);
         }
 
+        string FolderName()
+        {
+            string trimmed = folderText.Trim().TrimEnd('\\', '/');
+            string leaf = Path.GetFileName(trimmed);
+            return leaf.Length > 0 ? leaf : trimmed;
+        }
+
+        bool HasSound() => settings.UseAudioEndpoints && settings.EndpointTracks.Count > 0;
+
+        Border ReplayTile() => GuideTile("clock", GuideText.Get("guide.tile.replay"), ReplayLengthText(settings.BufferSeconds),
+            GuideText.Get("guide.tile.replay.detail"), "Accent");
+
+        Border ClipsTile() => GuideTile("folder", GuideText.Get("guide.tile.clips"), FolderName(), folderText, "Ok");
+
+        Border ShortcutTile(string ink = "Warn") => GuideTile("kbd", GuideText.Get("guide.tile.shortcut"), shortcut.ToString(),
+            GuideText.Get("guide.tile.shortcut.detail"), ink);
+
         void FolderField()
         {
-            body.Children.Add(GuideHeading(GuideText.Get("guide.records.folder"), 2, 16));
             var folder = new TextBox { Text = folderText, MinHeight = 34, Margin = new Thickness(0, 0, 8, 8),
                 VerticalContentAlignment = VerticalAlignment.Center, FlowDirection = FlowDirection.LeftToRight };
             Res(folder, FocusVisualStyleProperty, "SetupFocusRing");
@@ -181,22 +200,38 @@ public partial class NativeWindow
             body.Children.Add(line);
         }
 
+        // Each display is a real radio button drawn as a monitor in its own aspect ratio; choosing one is the grant.
         void DisplayChoices(bool automatic)
         {
-            body.Children.Add(GuideHeading(GuideText.Get("guide.capture.displays"), 2, 16));
-            if (displays.Length == 0)
-                Row(GuideSeverity.Warning, GuideText.Get("guide.capture.none-connected"));
-            var group = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
-            AutomationProperties.SetName(group, GuideText.Get("guide.capture.displays"));
+            var tiles = new WrapPanel { Margin = new Thickness(-4, 0, -4, 0) };
+            AutomationProperties.SetName(tiles, GuideText.Get("guide.capture.art"));
             foreach (var display in displays)
             {
+                bool selected = chosen != null && chosen.Matches(display);
                 string label = GuideText.Format("guide.capture.allow", display.Monitor.Label);
-                var option = new RadioButton
-                {
-                    Content = GuideLine(label, 14, "Fg1"),
-                    GroupName = "FirstClipDisplay", MinHeight = 32, Margin = new Thickness(0, 0, 0, 4),
-                    VerticalContentAlignment = VerticalAlignment.Center, IsChecked = chosen != null && chosen.Matches(display),
-                };
+                var face = new StackPanel { Width = 184 };
+                face.Children.Add(GuideMonitor(display.Monitor.Width, display.Monitor.Height, selected));
+                var name = GuideCaption(display.Monitor.FriendlyName, "Fg1", 13);
+                name.FontWeight = FontWeights.SemiBold;
+                name.TextAlignment = TextAlignment.Center;
+                name.Margin = new Thickness(0, 8, 0, 0);
+                face.Children.Add(name);
+                var size = GuideCaption(GuideText.Format(display.Monitor.IsPrimary ? "guide.capture.size.main" : "guide.capture.size",
+                    display.Monitor.Width, display.Monitor.Height));
+                size.TextAlignment = TextAlignment.Center;
+                face.Children.Add(size);
+                // Only the chosen display carries a filled mark; the others say so quietly and never look like buttons.
+                FrameworkElement mark = selected ? GuidePill(GuideText.Get("guide.capture.allowed"), "Accent", true)
+                    : GuideCaption(GuideText.Get("guide.capture.not-allowed"), "Fg3", 12.5);
+                if (mark is TextBlock quiet) { quiet.TextAlignment = TextAlignment.Center; quiet.Padding = new Thickness(0, 6, 0, 6); }
+                mark.Margin = new Thickness(24, 8, 24, 0);
+                face.Children.Add(mark);
+                var card = new Border { Child = face, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(selected ? 2 : 1),
+                    Padding = new Thickness(10, 14, 10, 12) };
+                Res(card, Border.BackgroundProperty, "Raised");
+                Res(card, Border.BorderBrushProperty, selected ? "Accent" : "Line");
+                var option = new RadioButton { Content = card, GroupName = "FirstClipDisplay", IsChecked = selected,
+                    Template = GuideBareTemplate(typeof(RadioButton)), Margin = new Thickness(4, 0, 4, 8), Cursor = Cursors.Hand };
                 Res(option, FocusVisualStyleProperty, "SetupFocusRing");
                 Auto(option, "BeginnerSetupDisplay." + display.Device.Replace(@"\\.\", ""), label);
                 option.Checked += (_, _) =>
@@ -204,63 +239,100 @@ public partial class NativeWindow
                     if (chosen != null && chosen.Matches(display)) return;
                     chosen = display;
                     outcome = null;
-                    // The automatic summary names the chosen display on its primary button.
-                    if (automatic) Render(focus: false, keepId: AutomationProperties.GetAutomationId(option));
+                    Render(focus: false, keepId: AutomationProperties.GetAutomationId(option));
                 };
-                group.Children.Add(option);
+                tiles.Children.Add(option);
             }
-            body.Children.Add(group);
-            body.Children.Add(GuideLine(GuideText.Get("guide.capture.privacy")));
-            var tools = new WrapPanel();
-            tools.Children.Add(GuideButton(GuideText.Get("guide.capture.refresh"), "BeginnerSetupRefreshDisplays", () =>
+            var art = new List<UIElement> { tiles };
+            if (displays.Length == 0) art.Add(GuideCaption(GuideText.Get("guide.capture.none-connected"), "Warn", 13));
+            var refresh = GuideButton(GuideText.Get("guide.capture.refresh"), "BeginnerSetupRefreshDisplays", () =>
             {
                 ReloadDisplays();
                 Render(focus: false, keepId: "BeginnerSetupRefreshDisplays");
                 status.Show(GuideText.Plural("guide.capture.refreshed", displays.Length));
-            }));
-            body.Children.Add(tools);
+            }, "GhostButton");
+            refresh.Margin = new Thickness(0, 4, 0, 0);
+            refresh.HorizontalAlignment = HorizontalAlignment.Left;
+            art.Add(refresh);
+            body.Children.Add(GuideArt(GuideText.Get("guide.capture.art"), GuideText.Get(automatic ? "guide.automatic.art.note" : "guide.capture.art.note"),
+                "Accent", art.ToArray()));
+            body.Children.Add(GuideCaption(GuideText.Get("guide.capture.privacy"), "Fg2", 13));
         }
 
         void BorderNote()
         {
             // The Windows border consent lives in Settings and its one-time offer; the guide only points there.
-            body.Children.Add(GuideLine(GuideText.Get("guide.capture.border")));
-            var link = new WrapPanel();
-            link.Children.Add(GuideButton(GuideText.Get("guide.capture.border.open"), "BeginnerSetupBorderSettings",
+            var note = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            var text = GuideCaption(GuideText.Get("guide.capture.border"), "Fg3", 12.5);
+            text.VerticalAlignment = VerticalAlignment.Center;
+            text.Margin = new Thickness(0, 0, 4, 0);
+            note.Children.Add(text);
+            note.Children.Add(GuideButton(GuideText.Get("guide.capture.border.open"), "BeginnerSetupBorderSettings",
                 () => OpenGuideSetting("recording.capture.border", "capture"), "GhostButton"));
-            body.Children.Add(link);
+            body.Children.Add(note);
         }
 
-        void SoundRows()
+        FrameworkElement SoundArt()
         {
-            Row(GuideSeverity.Info, settings.UseAudioEndpoints && settings.EndpointTracks.Count > 0
-                ? GuideText.Get("guide.summary.sound.kept") : GuideText.Get("guide.summary.sound.video-only"));
-            Row(settings.RecordMic ? GuideSeverity.Warning : GuideSeverity.Info,
-                GuideText.Get(settings.RecordMic ? "guide.summary.mic.on" : "guide.summary.mic.off"));
+            bool mic = settings.RecordMic;
+            return GuideSideBySide(
+                GuideTile("volume", GuideText.Get("guide.tile.sound"), GuideText.Get(HasSound() ? "guide.tile.sound.kept" : "guide.tile.sound.none"),
+                    null, HasSound() ? "Ok" : "Fg3"),
+                GuideTile("mic", GuideText.Get("guide.tile.mic"), GuideText.Get(mic ? "guide.tile.mic.on" : "guide.tile.mic.off"),
+                    mic ? GuideText.Get("guide.tile.mic.on.detail") : null, mic ? "Warn" : "Fg3"));
         }
 
-        void Summary()
+        // The settings automatic setup applies, as compact chips under one heading.
+        void SettingsChips()
         {
-            Row(GuideSeverity.Info, GuideText.Format("guide.summary.replay", ReplayLengthText(settings.BufferSeconds)));
-            Row(GuideSeverity.Info, GuideText.Format("guide.summary.video", QualityText(RecordingQualityPreferences.Read(settings))));
-            SoundRows();
-            Row(GuideSeverity.Info, GuideText.Format("guide.summary.shortcut", shortcut));
-            Row(GuideSeverity.Info, GuideText.Format("guide.summary.folder", folderText));
+            var chips = new WrapPanel();
+            void Chip(string text, string ink)
+            {
+                var pill = GuidePill(text, ink, false);
+                pill.Margin = new Thickness(0, 0, 8, 8);
+                chips.Children.Add(pill);
+            }
+            Chip(ReplayLengthText(settings.BufferSeconds), "Accent");
+            Chip(QualityText(RecordingQualityPreferences.Read(settings)), "Accent");
+            Chip(GuideText.Get(HasSound() ? "guide.art.with-sound" : "guide.art.video-only"), "Ok");
+            Chip(GuideText.Get(settings.RecordMic ? "guide.art.mic-on" : "guide.art.mic-off"), settings.RecordMic ? "Warn" : "Ok");
+            Chip(shortcut.ToString(), "Warn");
+            Chip(FolderName(), "Ok");
+            body.Children.Add(GuideArt(GuideText.Get("guide.automatic.applied"), null, "Fg3", chips));
         }
 
         void ShortcutField()
         {
-            var keys = new WrapPanel { Margin = new Thickness(0, 4, 0, 4) };
-            shortcutText = GuideLine(GuideText.Format("guide.shortcut.current", shortcut), 16, "Fg1");
-            shortcutText.Margin = new Thickness(0, 6, 12, 6);
-            keys.Children.Add(shortcutText);
+            // Only the keycap area changes while listening, so the focused button that receives the keys survives.
+            var face = new ContentControl { Focusable = false, IsTabStop = false, Margin = new Thickness(0, 6, 0, 6) };
+            void ShowKeys()
+            {
+                if (!listening)
+                {
+                    face.Content = GuideKeycaps(shortcut.ToString());
+                    return;
+                }
+                var prompt = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(2), Padding = new Thickness(18, 10, 18, 10),
+                    HorizontalAlignment = HorizontalAlignment.Center, Child = GuideCaption(GuideText.Get("guide.shortcut.press"), "Accent", 16) };
+                Res(prompt, Border.BorderBrushProperty, "Accent");
+                face.Content = prompt;
+            }
+            ShowKeys();
+            body.Children.Add(GuideArt(GuideText.Get("guide.shortcut.art"), GuideText.Get("guide.shortcut.art.note"), "Warn", face));
+            var keys = new WrapPanel();
             var change = GuideButton(GuideText.Get("guide.shortcut.change"), "BeginnerSetupChangeShortcut", () =>
             {
                 listening = true;
+                ShowKeys();
                 status.Show(GuideText.Get("guide.shortcut.listening"));
             }, help: GuideText.Get("guide.shortcut.change.help"));
             change.Tag = "NativeHotkeyCapture";
-            change.LostKeyboardFocus += (_, _) => listening = false;
+            change.LostKeyboardFocus += (_, _) =>
+            {
+                if (!listening) return;
+                listening = false;
+                ShowKeys();
+            };
             change.PreviewKeyDown += (_, e) =>
             {
                 if (!listening) return;
@@ -270,6 +342,7 @@ public partial class NativeWindow
                 if (key == Key.Escape)
                 {
                     listening = false;
+                    ShowKeys();
                     status.Show(GuideText.Format("guide.shortcut.kept", shortcut));
                     return;
                 }
@@ -283,12 +356,12 @@ public partial class NativeWindow
                 shortcut = candidate;
                 listening = false;
                 outcome = null;
-                if (shortcutText != null) shortcutText.Text = GuideText.Format("guide.shortcut.current", shortcut);
+                ShowKeys();
                 status.Show(GuideText.Format("guide.shortcut.chosen", shortcut));
             };
             keys.Children.Add(change);
             body.Children.Add(keys);
-            body.Children.Add(GuideLine(GuideText.Get("guide.shortcut.note")));
+            body.Children.Add(GuideCaption(GuideText.Get("guide.shortcut.note"), "Fg3", 12.5));
         }
 
         void ShowOutcome()
@@ -313,19 +386,27 @@ public partial class NativeWindow
         void RenderWelcome()
         {
             Header("guide.welcome.title", null);
-            body.Children.Add(GuideLine(GuideText.Get("guide.welcome.intro")));
+            body.Children.Add(GuideArt(GuideText.Get("guide.welcome.art"), GuideText.Get("guide.welcome.art.note"), "Ok",
+                GuideFlow(
+                    GuideTile("clock", GuideText.Get("guide.flow.replay"), ReplayLengthText(settings.BufferSeconds),
+                        GuideText.Get("guide.flow.replay.detail"), "Accent"),
+                    GuideTile("kbd", GuideText.Get("guide.flow.press"), shortcut.ToString(), GuideText.Get("guide.flow.press.detail"), "Warn"),
+                    GuideTile("film", GuideText.Get("guide.flow.clip"), GuideText.Get("guide.flow.clip.line"), null, "Ok"))));
             body.Children.Add(status.Root);
             status.Show(GuideText.Get("guide.welcome.off"));
-            body.Children.Add(GuideHeading(GuideText.Get("guide.welcome.clip.title"), 2, 18));
-            body.Children.Add(GuideLine(GuideText.Get("guide.welcome.clip.body")));
             var clip = Actions();
             Primary(clip, GuideText.Get("guide.welcome.review"), "BeginnerSetupReview", () => Move(FirstClipGuideStep.Records),
                 GuideText.Get("guide.welcome.review.help"));
             clip.Children.Add(GuideButton(GuideText.Get("guide.welcome.automatic"), "BeginnerSetupSkip",
                 () => Move(FirstClipGuideStep.Automatic), help: GuideText.Get("guide.welcome.automatic.help")));
-            body.Children.Add(GuideHeading(GuideText.Get("guide.welcome.explore.title"), 2, 18));
-            body.Children.Add(GuideLine(GuideText.Get("guide.welcome.explore.body")));
-            var explore = Actions();
+            var divider = new Border { Height = 1, Margin = new Thickness(0, 10, 0, 14) };
+            Res(divider, Border.BackgroundProperty, "Line");
+            body.Children.Add(divider);
+            var explore = new WrapPanel();
+            var line = GuideCaption(GuideText.Get("guide.welcome.explore.line"), "Fg2", 13);
+            line.VerticalAlignment = VerticalAlignment.Center;
+            line.Margin = new Thickness(0, 0, 12, 8);
+            explore.Children.Add(line);
             bool started = settings.ExploreStopsSeen != 0;
             explore.Children.Add(GuideButton(GuideText.Get(started ? "guide.welcome.explore.resume" : "guide.welcome.explore.start"),
                 "BeginnerSetupExplore", () => OpenGuide(GuideDestination.ExploreFeatures)));
@@ -335,6 +416,7 @@ public partial class NativeWindow
                 NativeSettingCommit.Change(() => settings.FirstClipGuideDeferred, v => settings.FirstClipGuideDeferred = v, true);
                 LeaveGuide();
             }, "GhostButton", GuideText.Get("guide.welcome.later.help")));
+            body.Children.Add(explore);
         }
 
         void RenderReview()
@@ -344,40 +426,43 @@ public partial class NativeWindow
             switch (step)
             {
                 case FirstClipGuideStep.Records:
-                    body.Children.Add(GuideLine(GuideText.Get("guide.records.goal")));
-                    Row(GuideSeverity.Info, GuideText.Format("guide.summary.replay", ReplayLengthText(settings.BufferSeconds)));
-                    Row(GuideSeverity.Info, GuideText.Format("guide.summary.video", QualityText(RecordingQualityPreferences.Read(settings))));
+                    body.Children.Add(GuideArt(GuideText.Get("guide.records.art"),
+                        GuideText.Get(HasSound() ? "guide.art.with-sound" : "guide.art.video-only"), "Ok",
+                        GuideFlow(ReplayTile(),
+                            GuideTile("film", GuideText.Get("guide.tile.video"), QualityText(RecordingQualityPreferences.Read(settings)),
+                                GuideText.Get("guide.tile.video.detail"), "Warn"),
+                            ClipsTile())));
                     var replay = new WrapPanel();
                     replay.Children.Add(GuideButton(GuideText.Get("guide.records.change"), "BeginnerSetupReplaySettings",
                         () => OpenGuideSetting("recording.replay", "recording"), "GhostButton"));
                     body.Children.Add(replay);
                     FolderField();
-                    body.Children.Add(GuideLine(GuideText.Get("guide.records.never")));
+                    body.Children.Add(GuideCaption(GuideText.Get("guide.records.never"), "Fg3", 12.5));
                     break;
                 case FirstClipGuideStep.Capture:
-                    body.Children.Add(GuideLine(GuideText.Get("guide.capture.goal")));
                     DisplayChoices(automatic: false);
                     BorderNote();
-                    body.Children.Add(GuideLine(GuideText.Get("guide.capture.continue-without")));
                     break;
                 case FirstClipGuideStep.Sound:
-                    body.Children.Add(GuideLine(GuideText.Get("guide.sound.goal")));
-                    SoundRows();
-                    body.Children.Add(GuideLine(GuideText.Get("guide.sound.windows")));
+                    body.Children.Add(GuideArt(GuideText.Get("guide.sound.art"), null, "Fg3", SoundArt()));
+                    body.Children.Add(GuideCaption(GuideText.Get("guide.sound.windows"), "Fg2", 13));
                     var audio = new WrapPanel();
                     audio.Children.Add(GuideButton(GuideText.Get("guide.sound.open"), "BeginnerSetupAudioSettings",
                         () => OpenGuideSetting("recording.audio", "audio"), "GhostButton"));
                     body.Children.Add(audio);
                     break;
                 case FirstClipGuideStep.Shortcut:
-                    body.Children.Add(GuideLine(GuideText.Get("guide.shortcut.goal")));
                     ShortcutField();
                     break;
                 default:
-                    body.Children.Add(GuideLine(GuideText.Get("guide.check.goal")));
-                    if (chosen != null) Row(GuideSeverity.Ready, GuideText.Format("guide.summary.display", chosen.Monitor.Label));
-                    else Row(GuideSeverity.Blocking, GuideText.Get("guide.summary.display.none"));
-                    Summary();
+                    var display = chosen == null
+                        ? GuideTile("display", GuideText.Get("guide.tile.display"), GuideText.Get("guide.tile.display.none"), null, "Err")
+                        : GuideTile("display", GuideText.Get("guide.tile.display"), chosen.Monitor.FriendlyName,
+                            GuideText.Get("guide.tile.display.allowed"), "Ok");
+                    body.Children.Add(GuideArt(GuideText.Get("guide.check.art"), GuideText.Get("guide.check.art.note"), "Fg3",
+                        GuideSideBySide(140, display, ReplayTile(), ShortcutTile(), ClipsTile())));
+                    if (settings.RecordMic) Row(GuideSeverity.Warning, GuideText.Get("guide.summary.mic.on"));
+                    else body.Children.Add(GuideCaption(GuideText.Get(HasSound() ? "guide.check.av.sound" : "guide.check.av.video-only"), "Fg2", 13));
                     break;
             }
             body.Children.Add(status.Root);
@@ -403,10 +488,9 @@ public partial class NativeWindow
         void RenderAutomatic()
         {
             Header("guide.automatic.title", GuideText.Get("guide.automatic.track"));
-            body.Children.Add(GuideLine(GuideText.Get("guide.automatic.intro")));
+            body.Children.Add(GuideCaption(GuideText.Get("guide.automatic.intro"), "Fg2", 14));
             DisplayChoices(automatic: true);
-            body.Children.Add(GuideHeading(GuideText.Get("guide.automatic.applied"), 2, 16));
-            Summary();
+            SettingsChips();
             BorderNote();
             body.Children.Add(status.Root);
             ShowOutcome();
@@ -436,7 +520,34 @@ public partial class NativeWindow
             var allowed = settings.AllowedRecordingDisplays;
             var match = host.Displays().FirstOrDefault(m => m.CaptureIdentity != null &&
                 allowed.Contains(m.CaptureIdentity, StringComparer.OrdinalIgnoreCase));
-            return match?.Label ?? GuideText.Get("guide.result.allowed-display");
+            return match?.FriendlyName ?? GuideText.Get("guide.result.allowed-display");
+        }
+
+        // The truthful pipeline: recording, replay and shortcut each show their own real state.
+        FrameworkElement StatusArt(FirstClipReadiness readiness)
+        {
+            var (recordingKey, recordingInk) = readiness switch
+            {
+                FirstClipReadiness.Off => ("guide.state.off", "Fg3"),
+                FirstClipReadiness.Failed => ("guide.state.failed", "Err"),
+                FirstClipReadiness.DisplayNotAllowed => ("guide.state.blocked", "Err"),
+                FirstClipReadiness.NeedsTarget => ("guide.state.waiting", "Warn"),
+                _ => ("guide.state.on", "Ok"),
+            };
+            var (replayKey, replayInk) = readiness switch
+            {
+                FirstClipReadiness.Ready or FirstClipReadiness.ShortcutMissing => ("guide.state.ready", "Ok"),
+                FirstClipReadiness.Filling => ("guide.state.filling", "Warn"),
+                _ => ("guide.state.not-yet", "Fg3"),
+            };
+            var registered = host.RegisteredShortcut();
+            var (shortcutKey, shortcutInk) = registered is { IsEmpty: false } ? ("guide.state.registered", "Ok")
+                : readiness is FirstClipReadiness.ShortcutMissing ? ("guide.state.not-registered", "Warn") : ("guide.state.not-yet", "Fg3");
+            return GuideFlow(
+                GuideTile("display", GuideText.Get("guide.tile.recording"), GuideText.Get(recordingKey), AllowedDisplayLabel(), recordingInk),
+                GuideTile("loop", GuideText.Get("guide.tile.replay"), GuideText.Get(replayKey), ReplayLengthText(settings.BufferSeconds), replayInk),
+                GuideTile("kbd", GuideText.Get("guide.tile.shortcut"), GuideText.Get(shortcutKey),
+                    (registered is { IsEmpty: false } ? registered : shortcut).ToString(), shortcutInk));
         }
 
         void RenderResult()
@@ -450,8 +561,9 @@ public partial class NativeWindow
                 FirstClipReadiness.Off => "guide.result.off.title",
                 _ => "guide.result.waiting.title",
             }, GuideText.Get("guide.setup.track"));
+            body.Children.Add(GuideArt(GuideText.Get("guide.result.art"), null, "Fg3", StatusArt(readiness)));
             body.Children.Add(status.Root);
-            if (outcome is { Accepted: true, Message: { } note }) body.Children.Add(GuideLine(note));
+            if (outcome is { Accepted: true, Message: { } note }) body.Children.Add(GuideCaption(note, "Fg2", 13));
             var actions = Actions();
             switch (readiness)
             {
@@ -494,7 +606,6 @@ public partial class NativeWindow
         void Render(bool focus, string? keepId = null)
         {
             primary = null;
-            shortcutText = null;
             body.Children.Clear();
             if (checking != null)
             {
@@ -511,12 +622,11 @@ public partial class NativeWindow
             if (!focus && keepId == null) return;
             Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
             {
+                if (keepId == null) { FocusGuideScreen(scroll, body, primary, "BeginnerSetupClose"); return; }
                 if (closed || !scroll.IsLoaded) return;
-                var buttons = Descendants<Control>(body).Where(c => c.IsVisible && c.IsEnabled && c.Focusable).ToArray();
-                var target = keepId != null
-                    ? buttons.FirstOrDefault(c => AutomationProperties.GetAutomationId(c) == keepId)
-                    : primary is { IsEnabled: true } ? primary : buttons.FirstOrDefault();
-                if (target != null) FocusInWindow(target);
+                var kept = Descendants<Control>(body).FirstOrDefault(c => c.IsVisible && c.IsEnabled && c.Focusable &&
+                    AutomationProperties.GetAutomationId(c) == keepId);
+                if (kept != null) FocusInWindow(kept);
             });
         }
 
