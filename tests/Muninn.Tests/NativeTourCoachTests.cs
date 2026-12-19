@@ -78,6 +78,31 @@ public sealed class NativeTourCoachTests
     });
 
     [Fact]
+    public Task Expanded_setup_steps_keep_navigation_reachable_in_a_short_window() => NativeOverlayTests.Sta(async () =>
+    {
+        var (window, root, coach, _) = Host(600, 410);
+        var card = new NativeSettingsView.SetupGuideCard();
+        coach.Host(card, card.Legend);
+        try
+        {
+            window.Show();
+            card.Show(new AppSettings(), 6, active: true, busy: false);
+            coach.Show([], []);
+            await Settle(root);
+            card.StepsToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Settle(root);
+            var bounds = Bounds(coach.Card, root);
+            Assert.InRange(bounds.Top, 0, root.ActualHeight);
+            Assert.InRange(bounds.Bottom, 0, root.ActualHeight);
+            card.Next.BringIntoView();
+            await Settle(root);
+            var next = Bounds(card.Next, root);
+            Assert.True(bounds.Contains(next), $"Next {next} outside card {bounds}");
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
     public Task Coach_places_card_above_a_low_target_and_in_a_corner_for_a_full_view_target() => NativeOverlayTests.Sta(async () =>
     {
         var (window, root, coach, _) = Host(1000, 700);

@@ -381,7 +381,7 @@ public sealed class NativeSettingsAcceptanceRecTests
 
             Click(view, "NativeSetupNext");
             var games = Assert.IsType<NativeGamesView>(workspace.Content);
-            Assert.Same(guide.Card, games.SetupCoach.Card.Child);
+            Assert.Same(guide.Card, games.SetupCoach.HostedContent);
             Assert.Equal(5, Load().GuidedSetupStep);
             Assert.True(guide.HighlightedTargets > 0);
 

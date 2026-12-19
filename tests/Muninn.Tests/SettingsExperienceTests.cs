@@ -79,7 +79,7 @@ public sealed class SettingsExperienceTests
         var done = AppSettings.Parse(new AppSettings { ReplayOnboardingCompleted = true, GuidedSetupStep = null }.ToJson());
         Assert.Null(done.GuidedSetupStep);
         Assert.True(done.ReplayOnboardingCompleted);
-        Assert.Equal(0, AppSettings.Parse("""{"GuidedSetupStep":999}""").GuidedSetupStep);
+        Assert.Equal(Recorder.FirstSetupStep, AppSettings.Parse("""{"GuidedSetupStep":999}""").GuidedSetupStep);
     }
 
     [Fact]

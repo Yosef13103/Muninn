@@ -40,6 +40,25 @@ public sealed class BeginnerSetupTests : IDisposable
     }
 
     [Fact]
+    public void New_setup_starts_video_only_but_existing_simple_audio_is_preserved()
+    {
+        var file = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            var settings = AppSettings.Load(file);
+            Assert.True(settings.ShouldStartSetupTour);
+            Assert.Equal(0, AudioSourcePlan.Create(settings, () => throw new Exception("Unexpected mic enumeration")).AudioTracks);
+            settings.GuidedSetupStep = Recorder.FirstSetupStep;
+            Assert.True(settings.TrySave());
+            Assert.Empty(EndpointAudio.Plan(AppSettings.Load(file))!);
+            settings.UseAudioEndpoints = false;
+            Assert.True(settings.TrySave());
+            Assert.Null(EndpointAudio.Plan(AppSettings.Load(file)));
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
     public void New_profile_saves_setup_once_and_keeps_private_audio_disabled()
     {
         string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

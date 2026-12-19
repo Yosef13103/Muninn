@@ -13,7 +13,7 @@ public partial class NativeWindow
     /// automation IDs (a trailing ':' matches the first ID with that prefix) or '@' names resolved by the shell.
     /// Strings live under <c>tour.media.{Key}</c>.
     /// </summary>
-    internal sealed record MediaTourStop(string Key, string Mode, string[] Anchors);
+    internal sealed record MediaTourStop(string Key, string Mode, string[] Anchors, string? InspectorTab = null);
 
     internal static readonly MediaTourStop[] MediaTourStops =
     [
@@ -22,7 +22,9 @@ public partial class NativeWindow
         new("trim", "Quick Edit", ["NativeTimeline", "AddRange", "QuickPreviewEdits"]),
         new("frame", "Quick Edit", ["QuickAspect"]),
         new("advanced", "Advanced", ["StemTracks", "InspectorToggle"]),
-        new("export", "Advanced", ["InspectorTabExport", "ExportOptions"]),
+        new("parts", "Advanced", ["Part0", "AddRange", "NativeTimeline"], "Part"),
+        new("crop", "Advanced", ["InspectorTabCrop", "AdvancedVideoCrop", "CopyPartCrop"], "Crop"),
+        new("export", "Advanced", ["InspectorTabExport", "ExportOptions"], "Export"),
     ];
 
     private NativeTourCoach? mediaCoach;
@@ -64,7 +66,7 @@ public partial class NativeWindow
 
     private async Task ShowMediaStopAsync(int index)
     {
-        if (mediaCoach == null || mediaCard == null) return;
+        if (mediaTourMoving || mediaCoach == null || mediaCard == null) return;
         if (index >= MediaTourLength) { await FinishMediaTourAsync(); return; }
         var stop = MediaTourStops[index];
         int generation = ++mediaTourGeneration;
@@ -88,6 +90,12 @@ public partial class NativeWindow
         if (generation != mediaTourGeneration || mediaStop != index) return;
         if (!MediaTourPageMatches(stop)) { EndMediaTour(); return; }
 
+        if (stop.InspectorTab is { } tab)
+        {
+            edit?.SelectTab(tab);
+            watch?.ShowInspector();
+        }
+
         string key = clips.Length == 0 ? "tour.media.empty" : "tour.media." + stop.Key;
         bool last = index == MediaTourLength - 1;
         mediaCard.Show(index, MediaTourLength, GuideText.Get(key + ".title"), GuideText.Get(key + ".why"),
@@ -104,7 +112,7 @@ public partial class NativeWindow
     }
 
     private bool MediaTourPageMatches(MediaTourStop stop) =>
-        stop.Mode == "Clips" ? page == "Clips" : page is "Player" or "Editor";
+        stop.Mode == "Clips" ? page == "Clips" : page is ("Player" or "Editor") && mode == stop.Mode;
 
     private FrameworkElement? MediaTourAnchor(string anchor)
     {

@@ -33,9 +33,17 @@ internal sealed class NativeTourCoach : Grid
     {
         CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), Padding = new Thickness(18, 16, 18, 16),
     };
+    private readonly ScrollViewer cardScroll = new()
+    {
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        Focusable = false
+    };
     private Panel? legend;
     private readonly List<(FrameworkElement Target, FrameworkElement Marker, UIElement Halo)> pins = new();
     private IReadOnlyList<FrameworkElement> targets = [];
+    // Everything the step lights: its targets and every numbered anchor.
+    private FrameworkElement[] lit = [];
     private ScrollViewer? scroller;
     private bool pill, placedOnce;
     private Rect placedSpot = Rect.Empty;
@@ -70,6 +78,8 @@ internal sealed class NativeTourCoach : Grid
             shape.SetResourceReference(Shape.StrokeProperty, stroke);
         }
         notch.RenderTransformOrigin = new Point(.5, .5);
+        card.Child = cardScroll;
+        card.SizeChanged += (_, _) => Place(false);
         card.SetResourceReference(Border.BackgroundProperty, "Raised");
         card.SetResourceReference(Border.BorderBrushProperty, "Line2");
         card.PreviewKeyDown += (_, e) =>
@@ -96,13 +106,14 @@ internal sealed class NativeTourCoach : Grid
     }
 
     internal Border Card => card;
+    internal object HostedContent => cardScroll.Content;
 
     /// <summary>Shows <paramref name="content"/> in the card; its <paramref name="legendHost"/> lists the markers.</summary>
     internal void Host(FrameworkElement content, Panel legendHost)
     {
-        if (ReferenceEquals(card.Child, content)) return;
-        if (content.Parent is Border previous) previous.Child = null;
-        card.Child = content;
+        if (ReferenceEquals(cardScroll.Content, content)) return;
+        if (content.Parent is ScrollViewer previous) previous.Content = null;
+        cardScroll.Content = content;
         legend = legendHost;
     }
     internal Rect Spotlight => hole.Rect;
@@ -115,6 +126,7 @@ internal sealed class NativeTourCoach : Grid
         bool moved = pill || !SameTargets(stepTargets);
         pill = false;
         targets = stepTargets;
+        if (moved) cardScroll.ScrollToTop();
         Visibility = Visibility.Visible;
         scrim.Visibility = ring.Visibility = markers.Visibility = Visibility.Visible;
         BuildPins(callouts);
@@ -122,7 +134,7 @@ internal sealed class NativeTourCoach : Grid
         {
             if (!IsLoaded || Visibility != Visibility.Visible || pill) return;
             // After layout, so the page that now holds the targets reports what it can scroll.
-            Watch(Lit().Select(ScrollerOf).FirstOrDefault(s => s != null));
+            Watch(lit.Select(ScrollerOf).FirstOrDefault(s => s != null));
             if (moved) ScrollIntoView();
             Place(moved && placedOnce);
             if (moved) Pulse();
@@ -134,6 +146,7 @@ internal sealed class NativeTourCoach : Grid
     internal void ShowPill()
     {
         pill = true;
+        cardScroll.ScrollToTop();
         targets = [];
         BuildPins([]);
         Watch(null);
@@ -160,6 +173,7 @@ internal sealed class NativeTourCoach : Grid
     {
         foreach (var (target, _, _) in pins) target.SizeChanged -= TargetSizeChanged;
         pins.Clear();
+        lit = targets.Concat(callouts.Select(c => c.Target)).Distinct().ToArray();
         markers.Children.Clear();
         legend?.Children.Clear();
         if (legend != null) legend.Visibility = callouts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -244,9 +258,6 @@ internal sealed class NativeTourCoach : Grid
         return fallback;
     }
 
-    // Everything the step lights: its targets and every numbered anchor.
-    private IEnumerable<FrameworkElement> Lit() => targets.Concat(pins.Select(p => p.Target)).Distinct();
-
     private Rect? Bounds(FrameworkElement element)
     {
         if (!element.IsVisible || element.ActualWidth <= 0 || PresentationSource.FromVisual(element) == null) return null;
@@ -257,7 +268,7 @@ internal sealed class NativeTourCoach : Grid
     private Rect TargetRect()
     {
         Rect union = Rect.Empty;
-        foreach (var target in Lit()) if (Bounds(target) is Rect bounds) union.Union(bounds);
+        foreach (var target in lit) if (Bounds(target) is Rect bounds) union.Union(bounds);
         if (union.IsEmpty) return Rect.Empty;
         union.Inflate(Pad, Pad);
         union.Intersect(new Rect(0, 0, ActualWidth, ActualHeight));
@@ -268,6 +279,7 @@ internal sealed class NativeTourCoach : Grid
     {
         double width = Math.Max(240, Math.Min(MaxCardWidth, ActualWidth - 2 * Edge));
         card.Width = width;
+        card.MaxHeight = Math.Max(0, ActualHeight - 2 * Edge);
         card.Measure(new Size(width, double.PositiveInfinity));
         return new Size(width, card.DesiredSize.Height);
     }
@@ -277,7 +289,7 @@ internal sealed class NativeTourCoach : Grid
     {
         if (scroller == null) return;
         Rect union = Rect.Empty;
-        foreach (var target in Lit())
+        foreach (var target in lit)
         {
             if (!target.IsVisible) continue;
             try { union.Union(target.TransformToVisual(scroller).TransformBounds(new Rect(target.RenderSize))); }
@@ -326,8 +338,12 @@ internal sealed class NativeTourCoach : Grid
             marker.Visibility = bounds is Rect r && r.IntersectsWith(new Rect(0, 0, ActualWidth, ActualHeight)) ? Visibility.Visible : Visibility.Collapsed;
             if (bounds is not Rect b) continue;
             double half = (Marker + 12) / 2;
-            Canvas.SetLeft(marker, Math.Clamp(b.Left - half, 0, Math.Max(0, ActualWidth - 2 * half)));
-            Canvas.SetTop(marker, Math.Clamp(b.Top + Math.Min(b.Height / 2, 20) - half, 0, Math.Max(0, ActualHeight - 2 * half)));
+            // Adjacent inspector tabs share an edge. Keep their labels clear.
+            bool tab = target is RadioButton;
+            double pinX = tab ? b.Left + b.Width / 2 : b.Left;
+            double pinY = tab ? b.Top - Marker / 2 : b.Top + Math.Min(b.Height / 2, 20);
+            Canvas.SetLeft(marker, Math.Clamp(pinX - half, 0, Math.Max(0, ActualWidth - 2 * half)));
+            Canvas.SetTop(marker, Math.Clamp(pinY - half, 0, Math.Max(0, ActualHeight - 2 * half)));
         }
 
         // Below, then above, then beside the targets; a target that fills the view keeps the card in the
@@ -347,8 +363,23 @@ internal sealed class NativeTourCoach : Grid
         {
             x = ActualWidth - Edge - size.Width;
             double low = ActualHeight - Edge - size.Height;
-            double Covered(double top) { var r = Rect.Intersect(spot, new Rect(x, top, size.Width, size.Height)); return r.IsEmpty ? 0 : r.Width * r.Height; }
-            y = Covered(Edge) + 1 < Covered(low) ? Edge : low;
+            // When the inspector and timeline span the window, protect their actual controls first.
+            double Covered(double left, double top)
+            {
+                var box = new Rect(left, top, size.Width, size.Height);
+                if (placedPins.Length == 0) return Area(Rect.Intersect(spot, box));
+                double covered = 0;
+                foreach (var pin in placedPins)
+                    if (pin is Rect target) covered += Area(Rect.Intersect(target, box));
+                return covered;
+            }
+            static double Area(Rect r) => r.IsEmpty ? 0 : r.Width * r.Height;
+            y = Covered(x, Edge) + 1 < Covered(x, low) ? Edge : low;
+            if (Covered(x, y) > 0)
+            {
+                double leftY = Covered(Edge, Edge) + 1 < Covered(Edge, low) ? Edge : low;
+                if (Covered(Edge, leftY) + 1 < Covered(x, y)) (x, y) = (Edge, leftY);
+            }
             angle = 0;
         }
         Set(card, Canvas.LeftProperty, x, animate);

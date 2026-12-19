@@ -68,7 +68,7 @@ public sealed class NativeSetupCompletionPresentationTests
         Assert.True(guide.ShowingCompletion);
         Assert.Equal(Visibility.Visible, guide.Card.Visibility);
         Assert.Equal("Done", guide.Card.Start.Content);
-        Assert.Equal("You're ready to make memories.", FindTitle(guide.Card).Text);
+        Assert.Equal("Setup complete", FindTitle(guide.Card).Text);
         Assert.False(settings.RecordingEnabled);
         Assert.Null(settings.GuidedSetupStep);
         Assert.Equal(0, guide.HighlightedTargets);
