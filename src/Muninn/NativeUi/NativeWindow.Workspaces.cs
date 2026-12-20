@@ -72,7 +72,7 @@ public partial class NativeWindow
         if(target is "Jobs" or "Keys")
         {
             if(!CanNavigateWorkspace(target))return;
-            await ShowInWindowOverlayAsync(target=="Jobs"?"Media jobs and recovery":"Keyboard shortcuts",target=="Jobs"?820:900,
+            await ShowInWindowOverlayAsync(target=="Jobs"?"Media jobs and recovery":UiText.Get("settings.shortcuts.title"),target=="Jobs"?820:900,
                 overlay=>target=="Jobs"?BuildJobsWorkspace(overlay):BuildKeysWorkspace(overlay),contentOwnsScroll:true);
             return;
         }
@@ -120,7 +120,7 @@ public partial class NativeWindow
                 value=>{if(NativeSettingCommit.Change(()=>AppSettings.Current.NativeOpenMode,v=>AppSettings.Current.NativeOpenMode=v,value,valid:v=>v is "Watch" or "Quick Edit" or "Advanced"))defaultOpenMode=value;},
                 value=>{NativeSettingCommit.Change(()=>AppSettings.Current.RecordFps,v=>AppSettings.Current.RecordFps=v,value,true,v=>RecordingPresets.FrameRates.Contains(v));},
                 value=>{if(Enum.TryParse<ReplayOverlapMode>(value,out var parsed)&&Enum.IsDefined(parsed))NativeSettingCommit.Change(()=>AppSettings.Current.OverlapMode,v=>AppSettings.Current.OverlapMode=v,parsed);},
-                ()=>Navigate("Games"),()=>Navigate("Keys"),()=>size,SetGallerySize,session.StorageUsageAsync,
+                ()=>Navigate("Games"),()=>size,SetGallerySize,session.StorageUsageAsync,
                 location: setupStep.HasValue ? null : settingsLocation, setupGuide: setupGuide);
             view.TrashRetentionChanged+=UpdateTrashRail;
             view.AttachAudioWarnings(audioWarnings, ShowSettingsAudioWarning);

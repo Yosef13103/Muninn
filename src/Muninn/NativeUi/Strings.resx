@@ -51,4 +51,26 @@
   <data name="trash.result.failed.plain.reasons" xml:space="preserve"><value>{0} not deleted: {1}</value><comment>As above with reasons. {1}=reasons.</comment></data>
   <data name="trash.stale.failed" xml:space="preserve"><value>{0} not cleared: {1}</value><comment>Some stale entries could not be cleared. {1}=reasons.</comment></data>
   <data name="trash.result.cancelled.changes" xml:space="preserve"><value>Cancelled; completed changes are retained.</value><comment>Appended when clearing was cancelled.</comment></data>
+  <data name="settings.preview.notice" xml:space="preserve"><value>Changes apply to this preview session only. This page does not save to disk or start capture.</value><comment>Safety notice in the protected preview only.</comment></data>
+  <data name="settings.motion.label" xml:space="preserve"><value>Reduce motion</value><comment>Read-only motion preference inherited from Windows.</comment></data>
+  <data name="settings.motion.help" xml:space="preserve"><value>Turn off animation effects in Windows to reduce motion in Muninn.</value><comment>Explains where to change the system preference.</comment></data>
+  <data name="settings.motion.on" xml:space="preserve"><value>On</value><comment>Windows animations are disabled.</comment></data>
+  <data name="settings.motion.off" xml:space="preserve"><value>Off</value><comment>Windows animations are enabled.</comment></data>
+  <data name="settings.alerts.interruptions" xml:space="preserve"><value>If recording stops unexpectedly or recovers, Muninn uses your enabled Windows notifications and banners.</value><comment>Automatic interruption and recovery alerts have no separate toggle.</comment></data>
+  <data name="settings.shortcuts.title" xml:space="preserve"><value>Keyboard shortcuts</value><comment>Title of the workspace shortcut reference.</comment></data>
+  <data name="settings.shortcuts.guide" xml:space="preserve"><value>Shortcut guide</value><comment>Searchable settings label.</comment></data>
+  <data name="settings.shortcuts.hint" xml:space="preserve"><value>Find a shortcut by key, action or workspace.</value><comment>Search prompt above the workspace shortcut list.</comment></data>
+  <data name="settings.shortcuts.search" xml:space="preserve"><value>Search shortcuts</value><comment>Placeholder for the shortcut filter.</comment></data>
+  <data name="settings.shortcuts.accessible" xml:space="preserve"><value>Search keyboard shortcuts</value><comment>Accessible name of the shortcut filter.</comment></data>
+  <data name="settings.shortcuts.close" xml:space="preserve"><value>Close keyboard shortcuts</value><comment>Close action on the standalone reference.</comment></data>
+  <data name="settings.shortcuts.none" xml:space="preserve"><value>No shortcuts match.</value><comment>No keyboard shortcuts match the filter.</comment></data>
+  <data name="settings.shortcuts.matches.one" xml:space="preserve"><value>{0} matching shortcut</value><comment>Accessible search result count.</comment></data>
+  <data name="settings.shortcuts.matches.other" xml:space="preserve"><value>{0} matching shortcuts</value><comment>Accessible search result count.</comment></data>
+  <data name="settings.shortcuts.open" xml:space="preserve"><value>Open file</value><comment>Ctrl+O in the library.</comment></data>
+  <data name="settings.shortcuts.trash" xml:space="preserve"><value>Move selected clips to trash</value><comment>Delete when a library selection exists.</comment></data>
+  <data name="settings.shortcuts.size" xml:space="preserve"><value>Reset thumbnail size</value><comment>Ctrl+0 in the library.</comment></data>
+  <data name="settings.shortcuts.editor" xml:space="preserve"><value>Open the editor from Watch</value><comment>E in the player opens the preferred editing mode.</comment></data>
+  <data name="settings.shortcuts.fit" xml:space="preserve"><value>Toggle Auto Fit in Watch</value><comment>Shift+C in the player.</comment></data>
+  <data name="settings.about.creator" xml:space="preserve"><value>Created by</value><comment>Creator of Muninn.</comment></data>
+  <data name="settings.about.signature" xml:space="preserve"><value>{0} · @{1}</value><comment>Creator name and public tag.</comment></data>
 </root>

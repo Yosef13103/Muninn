@@ -154,6 +154,11 @@ public partial class NativeWindow : Window
         GalleryList.PreviewMouseDown+=(_,e)=>{if(!IsCurrentHoverFavorite(e.OriginalSource as DependencyObject,e.ChangedButton))SuppressGalleryHover();StopGalleryScroll(true);};
         GalleryList.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((_,e)=>{
             if(e.VerticalChange!=0)SyncDateRail();
+            else if(e.ExtentHeightChange!=0||e.ViewportHeightChange!=0)
+            {
+                UpdateDatePosition();
+                if(DatePreview.Visibility==Visibility.Visible)ShowDate();
+            }
             if(e.VerticalChange!=0||e.HorizontalChange!=0){CloseGalleryMenu();SuppressGalleryHover();}
             if(e.VerticalChange>0||e.ExtentHeightChange!=0||e.ViewportHeightChange!=0)QueueGalleryContinuation();
         }));
@@ -173,7 +178,7 @@ public partial class NativeWindow : Window
         Closing+=OnClosing;
         ageTimer.Tick+=async(_,_)=>{if(IsGallery&&!closed)RefreshVisibleGalleryAges();await TickNewBadgesAsync();};
         Loaded+=(_,_)=>{ageTimer.Start();StartRecorderView();};
-        Closed+=(_,_)=>DisposeWindow();
+        Closed+=(_,_)=>{EndMediaTour();DisposeWindow();};
         if(LiveRecorderAllowed)
         {
             Title="Muninn";var settings=AppSettings.Current;
@@ -184,7 +189,9 @@ public partial class NativeWindow : Window
         }
         ApplyWorkspaceSizing(AppSettings.Current.NativeSettingsScale);
         BuildBrand();BuildTitleActions();BuildRail();BuildSidebar();BuildHeader();ApplyViewport();
+        Rail.SizeChanged+=(_,_)=>AlignRailIndicator(false);
         RailTop.SizeChanged+=(_,_)=>AlignRailIndicator(false);
+        RailBottom.SizeChanged+=(_,_)=>AlignRailIndicator(false);
         RailIndicator.SizeChanged+=(_,_)=>AlignRailIndicator(false);
     }
     private int publicationRefreshPosted;
@@ -474,7 +481,6 @@ public partial class NativeWindow : Window
         Root.Margin=new Thickness(Math.Max(0,tl.X-client.Left)/dpi.DpiScaleX,Math.Max(0,tl.Y-client.Top)/dpi.DpiScaleY,
             Math.Max(0,client.Right-br.X)/dpi.DpiScaleX,Math.Max(0,client.Bottom-br.Y)/dpi.DpiScaleY);
     }
-    private static readonly string[] Nav=["Clips","Player","Editor","Games","Settings"];
     private bool? railCompact;
     private double? railIndicatorTarget;
     private void BuildRail()
@@ -482,23 +488,33 @@ public partial class NativeWindow : Window
         bool compact=width<=950;
         if(rails.Count==0)
         {
-            string[] icons=["grid","play","scissors","pad","gear"];
-            for(int i=0;i<Nav.Length;i++){var n=Nav[i];var b=RailItem(n,icons[i],()=>Navigate(n));RailTop.Children.Add(b);rails[n]=b;}
-            var jobs=RailItem("Jobs","export",()=>Navigate("Jobs"));RailBottom.Children.Add(jobs);rails["Jobs"]=jobs;
-            var deleted=RailItem("Deleted","trash",()=>Navigate("Deleted"));RailBottom.Children.Add(deleted);rails["Deleted"]=deleted;
-            var keys=RailItem("Keys","kbd",()=>Navigate("Keys"));RailBottom.Children.Add(keys);rails["Keys"]=keys;
+            void Add(Panel panel,string name,string icon)
+            {
+                var button=RailItem(name,icon,()=>Navigate(name));
+                panel.Children.Add(button);
+                rails.Add(name,button);
+            }
+            Add(RailTop,"Clips","grid");
+            Add(RailTop,"Player","play");
+            Add(RailTop,"Editor","scissors");
+            Add(RailTop,"Games","pad");
+            Add(RailBottom,"Deleted","trash");
+            Add(RailBottom,"Jobs","export");
+            Add(RailBottom,"Settings","gear");
         }
         UpdateTrashRail();
         if(railCompact==compact)return;
         railCompact=compact;
-        foreach(var button in rails.Values)
-        {
-            button.Width=compact?44:56;button.Height=compact?44:50;button.MinHeight=0;
-            if(button.Content is StackPanel p&&p.Children.OfType<TextBlock>().FirstOrDefault() is {} label)
-                label.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
-        }
+        foreach(var button in RailTop.Children.OfType<Button>().Concat(RailBottom.Children.OfType<Button>()))
+            SizeRailItem(button,compact);
         // Responsive tier changes are immediate; no focus or navigation identity is lost.
         SetRail(false);
+    }
+    private static void SizeRailItem(Button button,bool compact)
+    {
+        button.Width=compact?44:56;button.Height=compact?44:50;button.MinHeight=0;
+        if(button.Content is StackPanel p&&p.Children.OfType<TextBlock>().FirstOrDefault() is {} label)
+            label.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
     }
     private Button RailItem(string n,string icon,Action action)
     {
@@ -507,7 +523,10 @@ public partial class NativeWindow : Window
         var ic=Glyph(icon,20,n==page?"Fg1":"Fg3");ic.HorizontalAlignment=HorizontalAlignment.Center;
         p.Children.Add(n switch { "Jobs" => BuildJobsRailGlyph(ic), "Settings" => BuildSettingsRailGlyph(ic), _ => ic });
         var text=T(n,11,n==page?"Fg1":"Fg3");text.HorizontalAlignment=HorizontalAlignment.Center;text.Margin=new Thickness(0,3,0,0);p.Children.Add(text);
-        b.Content=p;b.ToolTip=n;Auto(b,"Nav"+n,n);return b;
+        b.Content=p;b.ToolTip=n;Auto(b,"Nav"+n,n);
+        // The first-run tour can be inserted after the initial layout.
+        if(railCompact is bool compact)SizeRailItem(b,compact);
+        return b;
     }
     private TextBlock? settingsAudioWarning;
     private VIcon? settingsRailGlyph;
@@ -592,23 +611,24 @@ public partial class NativeWindow : Window
             }
         }
         AlignRailIndicator(animate);
-        MediaTourPageChanged();
+        if(page!="Clips")EndMediaTour();
+        else OfferMediaTour();
     }
     private void AlignRailIndicator(bool animate)
     {
-        int ix=Array.IndexOf(Nav,page);
-        RailIndicator.Visibility=ix>=0?Visibility.Visible:Visibility.Collapsed;
-        if(ix<0){((TranslateTransform)RailIndicator.RenderTransform).BeginAnimation(TranslateTransform.YProperty,null);railIndicatorTarget=null;return;}
-        var tr=(TranslateTransform)RailIndicator.RenderTransform;double old=tr.Y,end=ix*(width<=950?46:52);
-        // At fractional DPI WPF rounds each row independently. Use its arranged
-        // geometry rather than accumulating the nominal row pitch.
-        if(rails.TryGetValue(page,out var active)&&active.IsArrangeValid&&RailTop.IsArrangeValid&&
-            RailIndicator.IsArrangeValid&&active.ActualHeight>0&&RailIndicator.ActualHeight>0)
+        var tr=(TranslateTransform)RailIndicator.RenderTransform;
+        if(!rails.TryGetValue(page,out var active))
         {
-            var center=active.TranslatePoint(new Point(0,active.ActualHeight/2),Rail);
-            double actual=center.Y-VisualTreeHelper.GetOffset(RailIndicator).Y-RailIndicator.ActualHeight/2;
-            if(double.IsFinite(actual))end=actual;
+            RailIndicator.Visibility=Visibility.Collapsed;
+            tr.BeginAnimation(TranslateTransform.YProperty,null);railIndicatorTarget=null;
+            return;
         }
+        RailIndicator.Visibility=Visibility.Visible;
+        // Both rail groups can move at fractional DPI. The lower group also tracks window height.
+        if(active.ActualHeight<=0||RailIndicator.ActualHeight<=0)return;
+        var center=active.TranslatePoint(new Point(0,active.ActualHeight/2),Rail);
+        double old=tr.Y,end=center.Y-VisualTreeHelper.GetOffset(RailIndicator).Y-RailIndicator.ActualHeight/2;
+        if(!double.IsFinite(end))return;
         if(railIndicatorTarget==end&&animate&&!LayoutMotion.ReducedMotion)return;
         bool hadTarget=railIndicatorTarget.HasValue;railIndicatorTarget=end;
         tr.BeginAnimation(TranslateTransform.YProperty,null);tr.Y=end;
@@ -633,7 +653,7 @@ public partial class NativeWindow : Window
         {
             if(page!="Editor")await ChangeNativeWorkspaceAsync("Editor");
         }
-        else ShowNavigationToast("Nothing to play");
+        else ShowNavigationToast(GuideText.Get("player.empty"));
     }
     private void SetScale(double s){interfaceScale=s;Root.LayoutTransform=s==1?Transform.Identity:new ScaleTransform(s,s);ApplyViewport();}
     private void ApplyViewport(bool resizeEvent=false)
@@ -769,7 +789,12 @@ public partial class NativeWindow : Window
         offset=dateStart??(int)Math.Min((long)total-1,(long)offset+LibraryPageQuery.MaxLimit);
         galleryAppending=true;
         try{await RefreshGalleryWindowAsync(false,preserveScroll:true,background:true,append:true);}
-        finally{galleryAppending=false;if(!closed&&IsGallery){BuildHeader();QueueGalleryContinuation();}}
+        finally
+        {
+            galleryAppending=false;
+            ResumePendingDateJump();
+            if(!closed&&IsGallery){BuildHeader();QueueGalleryContinuation();}
+        }
     }
 
     internal Task RefreshAsync(bool refreshSummary,bool preserveScroll=false,bool background=false)=>
@@ -1044,7 +1069,6 @@ public partial class NativeWindow : Window
             galleryOverlap=Btn("Find overlapping clips",async()=>await FindOverlapsAsync(null),"layers","StandardButton",28,"FindLibraryOverlaps");Append(GalleryActions,galleryOverlap,4);
             galleryFavorite=Btn("Favorites",async()=>{favoritesOnly=!favoritesOnly;offset=0;await RefreshAsync(false);},"star","SmallTextActionButton",26,"FavoritesOnly");Append(GalleryActions,galleryFavorite,4);
             gallerySort=Btn("Newest",async()=>{newest=!newest;offset=0;await RefreshAsync(false);},"sort","SmallTextActionButton",26,"Sort");Append(GalleryActions,gallerySort,4);
-            var tour=Btn(GuideText.Get("tour.media.start"),async()=>await StartMediaTourAsync(),"help","SmallTextActionButton",26,"StartMediaTour");tour.ToolTip=GuideText.Get("tour.media.name");Append(GalleryActions,tour,4);
             var seg=Surface("Sunken",8);seg.Padding=new Thickness(2);var h=H();
             foreach(var n in new[]{"S","M","L"})
             {
@@ -1722,6 +1746,11 @@ public partial class NativeWindow : Window
         {
             EndMediaTour();
             e.Handled=true;
+            return;
+        }
+        if(MediaTourActive)
+        {
+            if(e.Key is not (Key.Tab or Key.Enter or Key.Space or Key.System))e.Handled=true;
             return;
         }
         if(IsGallery&&e.Key==Key.Escape&&drawer&&width<=1100){drawer=false;ApplyViewport();galleryDrawer?.Focus();e.Handled=true;return;}

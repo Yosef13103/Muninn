@@ -32,7 +32,7 @@ public partial class NativeWindow
         catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Native recovery incomplete",ex);Notify("Recovery needs attention. Retained files have not been discarded.");}
         finally{libraryMutation=false;}
         if(closed)return;
-        libraryReady=true;StartGalleryWatcher();
+        libraryReady=true;StartGalleryWatcher();OfferMediaTour();
         int generation=queryGeneration;
         if(IsGallery&&!HasGalleryFilters&&newest&&Muninn.Library.PersonalLibrary.Enabled)
         {
@@ -392,24 +392,34 @@ public partial class NativeWindow
 
     private FrameworkElement BuildKeysWorkspace(NativeOverlaySession overlay)
     {
-        // Retain the approved in-window workspace and real bindings, while using
-        // the original kgrid/krow/kbd composition rather than the legacy list.
+        var close=IconBtn("x",()=>overlay.RequestDismiss(false),UiText.Get("settings.shortcuts.close"),32,32);
+        Auto(close,"CloseKeys",UiText.Get("settings.shortcuts.close"));
+        return BuildShortcutGuide(overlay,close);
+    }
+
+    internal static FrameworkElement BuildShortcutGuide(NativeOverlaySession? overlay=null,Button? close=null)
+    {
         var root=new DockPanel{LastChildFill=true};
-        Auto(root,"KeysWorkspace","Keyboard shortcuts");
+        Auto(root,"KeysWorkspace",UiText.Get("settings.shortcuts.title"));
         var top=new StackPanel{Margin=new Thickness(0,0,0,14)};
-        var heading=new DockPanel();
-        var close=IconBtn("x",()=>overlay.RequestDismiss(false),"Close keyboard shortcuts",32,32);
-        Auto(close,"CloseKeys","Close keyboard shortcuts");DockPanel.SetDock(close,Dock.Right);heading.Children.Add(close);
-        heading.Children.Add(T("Keyboard shortcuts",18,"Fg1",true));top.Children.Add(heading);
-        top.Children.Add(T("Find a shortcut by key, action or workspace.",13,"Fg2"));
+        if(close!=null)
+        {
+            var heading=new DockPanel();
+            DockPanel.SetDock(close,Dock.Right);heading.Children.Add(close);
+            heading.Children.Add(T(UiText.Get("settings.shortcuts.title"),18,"Fg1",true));top.Children.Add(heading);
+        }
+        top.Children.Add(T(UiText.Get("settings.shortcuts.hint"),13,"Fg2"));
         var search=new TextBox{MaxWidth=320,MaxLength=128,HorizontalAlignment=HorizontalAlignment.Stretch,Margin=new Thickness(0,12,0,0)};
-        search.SetResourceReference(FrameworkElement.StyleProperty,"SearchTextBox");search.Tag="Search shortcuts";
-        Auto(search,"KeysSearch","Search keyboard shortcuts");overlay.InitialFocus=search;overlay.AllowOutsideDismiss=()=>true;
+        search.SetResourceReference(FrameworkElement.StyleProperty,"SearchTextBox");search.Tag=UiText.Get("settings.shortcuts.search");
+        Auto(search,"KeysSearch",UiText.Get("settings.shortcuts.accessible"));
+        if(overlay!=null){overlay.InitialFocus=search;overlay.AllowOutsideDismiss=()=>true;}
         top.Children.Add(search);DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
         var stack=new SemanticStack();
-        var grid=new System.Windows.Controls.Primitives.UniformGrid{Columns=3};
-        stack.Children.Add(grid);root.Children.Add(new ScrollViewer{Content=stack,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
-        var groups=new[]{("Library",new[]{("Ctrl+K","Focus search"),("Ctrl+A","Select loaded clips"),("F2","Rename selected clip"),("Esc","Clear selection")}),("Watch and editor",new[]{("Space","Play / pause"),("Left / Right","Step one frame"),("Shift + Left / Right","Seek one second"),("Ctrl + Left / Right","Seek five seconds"),("Home / End","Go to start / end"),("I / O","Set in / out of the selected part"),("Shift + I / O","Go to in / out"),("L","Loop the selected part"),("M","Mute preview"),("+ / - / 0","Zoom timeline in / out / fit"),("R","Add a part"),("1 to 9","Select part"),("[ / ]","Previous / next clip"),("E","Quick edit from Watch"),("Ctrl+Z / Ctrl+Y","Undo / redo edit"),("Ctrl+E","Export as new clip"),("Ctrl+S","Replace original (asks first)"),("Ctrl+.","Toggle inspector"),("Ctrl+Tab","Switch Quick edit / Advanced"),("F2","Edit clip details"),("F","Toggle fullscreen"),("Ctrl+0","Reset video viewport"),("F11","Toggle fullscreen"),("Esc","Exit fullscreen / return to library")}),("Timeline",new[]{("Drag","Scrub with live video"),("Drag a range edge","Trim the part"),("Shift + drag","Move the selected part"),("Ctrl + drag / Shift + wheel","Pan the timeline"),("Ctrl + wheel","Zoom around pointer"),("Esc","Cancel the active gesture")})};
+        var grid=new NativeSettingsColumnsPanel{MinColumnWidth=260,MaxColumns=3,ColumnGap=20,RowGap=16};
+        stack.Children.Add(grid);
+        // Settings owns the page scroll, while the standalone overlay needs its own viewport.
+        root.Children.Add(overlay==null?stack:new ScrollViewer{Content=stack,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
+        var groups=new[]{("Library",new[]{("Ctrl+K","Focus search"),("Ctrl+O",UiText.Get("settings.shortcuts.open")),("Ctrl+A","Select loaded clips"),("Delete",UiText.Get("settings.shortcuts.trash")),("Ctrl+0",UiText.Get("settings.shortcuts.size")),("F2","Rename selected clip"),("Esc","Clear selection")}),("Watch and editor",new[]{("Space","Play / pause"),("Left / Right","Step one frame"),("Shift + Left / Right","Seek one second"),("Ctrl + Left / Right","Seek five seconds"),("Home / End","Go to start / end"),("I / O","Set in / out of the selected part"),("Shift + I / O","Go to in / out"),("L","Loop the selected part"),("M","Mute preview"),("+ / - / 0","Zoom timeline in / out / fit"),("R","Add a part"),("1 to 9","Select part"),("[ / ]","Previous / next clip"),("E",UiText.Get("settings.shortcuts.editor")),("Shift + C",UiText.Get("settings.shortcuts.fit")),("Ctrl+Z / Ctrl+Y","Undo / redo edit"),("Ctrl+E","Export as new clip"),("Ctrl+S","Replace original (asks first)"),("Ctrl+.","Toggle inspector"),("Ctrl+Tab","Switch Quick edit / Advanced"),("F2","Edit clip details"),("F","Toggle fullscreen"),("Ctrl+0","Reset video viewport"),("F11","Toggle fullscreen"),("Esc","Exit fullscreen / return to library")}),("Timeline",new[]{("Drag","Scrub with live video"),("Drag a range edge","Trim the part"),("Shift + drag","Move the selected part"),("Ctrl + drag / Shift + wheel","Pan the timeline"),("Ctrl + wheel","Zoom around pointer"),("Esc","Cancel the active gesture")})};
         void Filter()
         {
             grid.Children.Clear();int count=0;string query=search.Text.Trim();
@@ -417,7 +427,7 @@ public partial class NativeWindow
             {
                 var entries=group.Item2.Where(x=>query.Length==0||group.Item1.Contains(query,StringComparison.OrdinalIgnoreCase)||x.Item1.Contains(query,StringComparison.OrdinalIgnoreCase)||x.Item2.Contains(query,StringComparison.OrdinalIgnoreCase)).ToArray();
                 if(entries.Length==0)continue;
-                var column=new StackPanel{Margin=new Thickness(0,0,26,16)};
+                var column=new StackPanel();
                 var label=T(group.Item1,12,"Fg3",true);label.Margin=new Thickness(0,0,0,8);column.Children.Add(label);
                 foreach(var entry in entries)
                 {
@@ -433,10 +443,9 @@ public partial class NativeWindow
                 }
                 grid.Children.Add(column);
             }
-            if(count==0)grid.Children.Add(T("No shortcuts match.",14,"Fg2"));
-            Auto(stack,"KeysResults",$"{count} matching shortcuts");
+            if(count==0)grid.Children.Add(T(UiText.Get("settings.shortcuts.none"),14,"Fg2"));
+            Auto(stack,"KeysResults",UiText.Plural("settings.shortcuts.matches",count));
         }
-        grid.SizeChanged+=(_,_)=>{int desired=grid.ActualWidth>=800?3:grid.ActualWidth>=510?2:1;if(grid.Columns!=desired)grid.Columns=desired;};
         search.TextChanged+=(_,_)=>Filter();Filter();
         return root;
     }
