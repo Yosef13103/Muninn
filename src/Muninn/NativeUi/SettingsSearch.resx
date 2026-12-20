@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <!-- English source catalog for Settings search and jump-to-setting. Owned by the Settings page only; the shared
+       Strings.resx is not touched. Keys are stable identifiers: dotted lowercase, area.thing[.plural-category].
+       Placeholders are positional ({0}); sentences are whole strings, never joined fragments. Plural keys come as
+       .one / .other. Translations live in SettingsSearch.<culture>.resx with the same keys and placeholders.
+       settings.target.<id>.aliases are search synonyms for THIS language, separated by |. Translators write what
+       people in that language actually type; they are not translations of the English words.
+       <id> is the stable setting ID with hyphens removed (library.clips-folder -> library.clipsfolder). -->
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="settings.search.help" xml:space="preserve"><value>Everyday words work. Enter opens the top match, even inside Advanced. Ctrl+F or / comes back here.</value><comment>Accessible help text of the Settings search box.</comment></data>
+  <data name="settings.search.matches.heading" xml:space="preserve"><value>Go to a setting</value><comment>Heading above the ranked jump results while searching.</comment></data>
+  <data name="settings.search.unavailable.heading" xml:space="preserve"><value>Not available here</value><comment>Heading above matches that exist but cannot be used in this version, mode or window.</comment></data>
+  <data name="settings.search.path" xml:space="preserve"><value>{0} › {1}</value><comment>Where a setting lives. {0}=category title, {1}=group title.</comment></data>
+  <data name="settings.search.result.name" xml:space="preserve"><value>{0}, in {1}</value><comment>Accessible name of a jump result. {0}=setting name, {1}=where it lives.</comment></data>
+  <data name="settings.search.result.advanced.name" xml:space="preserve"><value>{0}, in {1}, inside Advanced</value><comment>Accessible name of a jump result whose setting is inside a collapsed Advanced area. {0}=setting name, {1}=where it lives.</comment></data>
+  <data name="settings.search.chip.top" xml:space="preserve"><value>Enter</value><comment>Small tag on the top result: pressing Enter in the search box opens it.</comment></data>
+  <data name="settings.search.chip.advanced" xml:space="preserve"><value>Advanced</value><comment>Small tag on a result inside an Advanced area that the jump opens.</comment></data>
+  <data name="settings.search.unavailable.item" xml:space="preserve"><value>{0}: {1}</value><comment>One unavailable match. {0}=setting name, {1}=why it is unavailable.</comment></data>
+  <data name="settings.search.unavailable.missing" xml:space="preserve"><value>Not part of this version or mode.</value><comment>Reason when a known setting has no row in this window.</comment></data>
+  <data name="settings.search.unavailable.disabled" xml:space="preserve"><value>Shown, but it can’t be changed right now.</value><comment>Reason when a setting row has no enabled control and no specific reason.</comment></data>
+  <data name="settings.search.status.unavailable" xml:space="preserve"><value>{0} is not available here. {1}</value><comment>Live status after a jump to an unavailable setting. {0}=setting name, {1}=reason sentence.</comment></data>
+  <data name="settings.search.summary.one" xml:space="preserve"><value>{0:N0} setting</value><comment>Search result count.</comment></data>
+  <data name="settings.search.summary.other" xml:space="preserve"><value>{0:N0} settings</value><comment>Search result count.</comment></data>
+  <data name="settings.search.summary.unavailable.one" xml:space="preserve"><value>{0:N0} setting · {1:N0} not available here</value><comment>Search result count with unavailable matches. {0}=usable rows, {1}=unavailable matches. Plural follows {0}.</comment></data>
+  <data name="settings.search.summary.unavailable.other" xml:space="preserve"><value>{0:N0} settings · {1:N0} not available here</value><comment>Search result count with unavailable matches. {0}=usable rows, {1}=unavailable matches. Plural follows {0}.</comment></data>
+  <data name="settings.search.stopwords" xml:space="preserve"><value>a|an|the|my|is|are|where|what|why|how|do|does|did|i|me|it|to|of|in|on|for|can|go|you|change|set|turn</value><comment>Words ignored when they are mixed with real search words, separated by |. Per language.</comment></data>
+  <data name="settings.target.recording.replay.label" xml:space="preserve"><value>Replay duration</value><comment>Search result name.</comment></data>
+  <data name="settings.target.recording.replay.hint" xml:space="preserve"><value>How far back Save clip reaches. Held in memory; changing it may restart the replay.</value><comment>Search result hint.</comment></data>
+  <data name="settings.target.recording.replay.aliases" xml:space="preserve"><value>replay length|clip length|clip duration|replay buffer|buffer|how long|how far back|instant replay|last minutes|seconds</value><comment>Search synonyms, separated by |.</comment></data>
+  <data name="settings.target.recording.overlaps.label" xml:space="preserve"><value>Overlapping saves</value><comment>Search result name.</comment></data>
+  <data name="settings.target.recording.overlaps.hint" xml:space="preserve"><value>Keep each save separate, or combine verified overlaps after the session.</value><comment>Search result hint.</comment></data>
+  <data name="settings.target.recording.overlaps.aliases" xml:space="preserve"><value>overlap|overlapping|duplicate clips|merge clips|combine clips|auto join|autojoin|joined clips</value><comment>Search synonyms, separated by |.</comment></data>
+  <data name="settings.target.recording.quality.preset.label" xml:space="preserve"><value>Recommended quality</value><comment>Search result name.</comment></data>
+  <data name="settings.target.recording.quality.preset.hint" xml:space="preserve"><value>A supported starting point for your PC. Bigger files don’t make the game run faster.</value><comment>Search result hint.</comment></data>
+  <data name="settings.target.recording.quality.preset.aliases" xml:space="preserve"><value>lag|laggy|stutter|slow|performance|preset|quality|bitrate|file size|smaller files|pick for my pc</value><comment>Search synonyms, separated by |.</comment></data>
+  <data name="settings.target.recording.framerate.label" xml:space="preserve"><value>Frame rate</value><comment>Search result name.</comment></data>
+  <data name="settings.target.recording.framerate.hint" xml:space="preserve"><value>Frames recorded per second. Lower it for a lighter load.</value><comment>Search result hint.</comment></data>
+  <data name="settings.target.recording.framerate.aliases" xml:space="preserve"><value>lag|stutter|fps|frames per second|choppy|smooth|60 fps|30 fps|144 fps</value><comment>Search synonyms, separated by |.</comment></data>
+  <data name="settings.target.recording.encoder.label" xml:space="preserve"><value>Encoder</value><comment>Search result name.</comment></data>
+  <data name="settings.target.recording.encoder.hint" xml:space="preserve"><value>Check the video encoder if recording fails to start with “Invalid argument”.</value><comment>Search result hint. Distinguishes the encoder from diagnostics and from the capture border permission.</comment></data>
+  <data name="settings.target.recording.encoder.aliases" xml:space="preserve"><value>invalid argument|encoder failed|encoder error|recording failed to start|hardware|hardware acceleration|gpu|graphics card|nvenc|nvidia|amf|amd|qsv|quick sync|intel|hevc|h264|h 264|av1|codec|compatibility check|lag|stutter|dropped frames</value><comment>Search synonyms, separated by |.</comment></data>
+  <data name="settings.target.recording.audio.label" xml:space="preserve"><value>Audio sources</value><comment>Search result name.</comment></data>
+  <data name="settings.target.recording.audio.hint" xml:space="preserve"><value>Desktop audio and microphone tracks. Applying a change may restart the replay.</value><comment>Search result hint.</comment></data>
+  <data name="settings.target.recording.audio.aliases" xml:space="preserve"><value>audio|sound|no sound|mic|microphone|headset|desktop audio|game audio|discord audio|voice|tracks|volume</value><comment>Search synonyms, separated by |.</comment></data>
+  <data name="settings.target.recording.capture.methods.label" xml:space="preserve"><value>Game capture method</value><comment>Search result name.</comment></data>
+  <data name="settings.target.recording.capture.methods.hint" xml:space="preserve"><value>Which method records your game. Choosing one never asks Windows for permission.</value><comment>Search result hint. Distinguishes source selection from the Windows border permission.</comment></data>
+  <data name="settings.target.recording.capture.methods.aliases" xml:space="preserve"><value>game capture|capture method|capture source|source|obs|wgc|dxgi|black screen|game not recorded|window capture|game hook</value><comment>Search synonyms, separated by |.</comment></data>
+  <data name="settings.target.recording.capture.displays.label" xml:space="preserve"><value>Allowed displays</value><comment>Search result name.</comment></data>
+  <data name="settings.target.recording.capture.displays.hint" xml:space="preserve"><value>Displays Muninn may record. Needed for any recording.</value><comment>Search result hint.</comment></data>
+  <data name="settings.target.recording.capture.displays.aliases" xml:space="preserve"><value>display|displays|monitor|monitors|screen|screens|which display|second monitor|screen permission</value><comment>Search synonyms, separated by |.</comment></data>
+  <data name="settings.target.recording.capture.border.label" xml:space="preserve"><value>Discord capture border</value><comment>Search result name.</comment></data>
+  <data name="settings.target.recording.capture.border.hint" xml:space="preserve"><value>Open Discord clips settings and find Capture border to review the Windows outline for Discord windows.</value><comment>Only the Discord settings dialog exposes this control.</comment></data>
+  <data name="settings.target.recording.capture.border.aliases" xml:space="preserve"><value>yellow border|orange border|yellow outline|border|outline|capture outline|hide border|frame around window|border permission|consent</value><comment>Search synonyms, separated by |.</comment></data>
+  <data name="settings.target.recording.hotkeys.save.label" xml:space="preserve"><value>Save clip shortcut</value><comment>Search result name.</comment></data>
+  <data name="settings.target.recording.hotkeys.save.hint" xml:space="preserve"><value>The key that saves your replay. Selecting the result only moves focus; it doesn’t start listening for keys.</value><comment>Search result hint.</comment></data>
+  <data name="settings.target.recording.hotkeys.save.aliases" xml:space="preserve"><value>keybind|keybinds|key bind|key binding|hotkey|hotkeys|shortcut|shortcuts|save shortcut|save key|alt f10|button to save</value><comment>Search synonyms, separated by |.</comment></data>
+  <data name="settings.target.library.clipsfolder.label" xml:space="preserve"><value>Clip folder</value><comment>Search result name.</comment></data>
+  <data name="settings.target.library.clipsfolder.hint" xml:space="preserve"><value>Where every saved clip ends up. This is the final location, not temporary staging.</value><comment>Search result hint. Distinguishes the final folder from replay staging.</comment></data>
+  <data name="settings.target.library.clipsfolder.aliases" xml:space="preserve"><value>where are my clips|where are clips saved|where do clips go|clips folder|clip folder|save location|save folder|output folder|recording folder|destination|folder|path</value><comment>Search synonyms, separated by |.</comment></data>
+  <data name="settings.target.library.replaystaging.label" xml:space="preserve"><value>Replay staging folder</value><comment>Search result name.</comment></data>
+  <data name="settings.target.library.replaystaging.hint" xml:space="preserve"><value>Temporary space on a fast local SSD before a save. Saved clips still end up in the clip folder.</value><comment>Search result hint. Distinguishes staging from the final clip folder.</comment></data>
+  <data name="settings.target.library.replaystaging.aliases" xml:space="preserve"><value>staging|temporary|temp folder|ssd|nvme|hdd|slow save|scratch drive|cache drive</value><comment>Search synonyms, separated by |.</comment></data>
+  <data name="settings.target.diagnostics.logs.label" xml:space="preserve"><value>Diagnostic logs</value><comment>Search result name.</comment></data>
+  <data name="settings.target.diagnostics.logs.hint" xml:space="preserve"><value>What happened and what failed. Reading logs never changes recording or the encoder.</value><comment>Search result hint. Distinguishes diagnostics from the encoder.</comment></data>
+  <data name="settings.target.diagnostics.logs.aliases" xml:space="preserve"><value>log|logs|diagnostics|error|errors|error log|crash|troubleshoot|bug report|invalid argument|failed|support</value><comment>Search synonyms, separated by |.</comment></data>
+  <data name="settings.target.general.updates.label" xml:space="preserve"><value>Updates</value><comment>Search result name.</comment></data>
+  <data name="settings.target.general.updates.hint" xml:space="preserve"><value>Check for a newer Muninn. Installing asks first, because it closes Muninn.</value><comment>Search result hint.</comment></data>
+  <data name="settings.target.general.updates.aliases" xml:space="preserve"><value>update|updates|new version|newer version|upgrade|version|whats new|release notes</value><comment>Search synonyms, separated by |.</comment></data>
+</root>
