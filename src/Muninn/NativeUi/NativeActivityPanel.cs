@@ -6,6 +6,7 @@ using System.Windows.Controls.Primitives;
 using Muninn.Library;
 using Muninn.Media;
 using Muninn.Recording;
+using Muninn.Shell;
 
 namespace Muninn.NativeUi;
 
@@ -30,6 +31,8 @@ internal sealed class NativeActivityPanel : Border
     private readonly ScrollViewer scroll;
     private readonly Button dismiss; private readonly StackPanel updateState=new(); private readonly TextBlock updateText;
     private ShellEvent[]? rendered;
+    private int renderedCopies;
+    private PublishedClipCopies? Copies => ReferenceEquals(history, ShellActivityHistory.Current) ? App.Host?.Copies : null;
     private ShellEventFilter renderedFilter;
     internal ShellEventFilter Filter { get; private set; }
     internal IReadOnlyDictionary<ShellEventFilter,Button> Filters => filters;
@@ -161,7 +164,9 @@ internal sealed class NativeActivityPanel : Border
         dismiss.IsEnabled=shown.Length>0;
         var retry=archiveState?.Invoke()??ArchiveRetryState.None;
         var options = (AppSettings.Current.ClipNotificationsEnabled, AppSettings.Current.ClipEvents);
-        if(renderedOptions == options && rendered!=null&&renderedFilter==Filter&&renderedRetry==retry&&rendered.SequenceEqual(shown))return;
+        int version = Copies?.Version ?? 0;
+        if(renderedCopies == version && renderedOptions == options && rendered!=null&&renderedFilter==Filter&&renderedRetry==retry&&rendered.SequenceEqual(shown))return;
+        renderedCopies = version;
         renderedOptions = options;
         rendered=shown;renderedFilter=Filter;renderedRetry=retry;
         feed.Children.Clear();
@@ -213,6 +218,9 @@ internal sealed class NativeActivityPanel : Border
         if(entry.Target!=ShellActivityTarget.None)
             Action(entry.Pinned?"Open update settings":entry.Target==ShellActivityTarget.Storage?"Storage settings":entry.Target==ShellActivityTarget.Jobs?"Open Jobs":"Open",
                 "ActivityOpen"+entry.Id,()=>{close();navigate(entry.Target);},entry.Pinned);
+        if (Copies?.Find(entry.Id) is { } publication)
+            actions.Children.Add(CopyButton(publication, source =>
+                _ = PublishedClipCopies.CopyAsync(source, PublishedClipCopies.Profile(AppSettings.Current))));
         if(entry.ArchiveRetry)
         {
             if(renderedRetry==ArchiveRetryState.Retryable)
@@ -260,6 +268,16 @@ internal sealed class NativeActivityPanel : Border
     {
         var line=new Border{Height=1};line.SetResourceReference(BackgroundProperty,"Line");return line;
     }
+    internal static Button CopyButton(PublishedClipCopies.Entry publication, Action<MediaSource> copy)
+    {
+        var source = publication.Source;
+        var button = ActionButton(CopyText.Get("Copy"), "ActivityCopy" + publication.Id,
+            () => { if (source != null) copy(source); }, 25);
+        button.IsEnabled = source != null;
+        button.Margin = new Thickness(0, 0, 5, 3);
+        return button;
+    }
+
     private static Button ActionButton(string label,string id,Action action,double height)
     {
         var b=new Button{Content=label,Height=height,MinHeight=0,MinWidth=0,

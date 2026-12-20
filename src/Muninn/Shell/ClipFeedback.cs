@@ -174,6 +174,12 @@ internal sealed record ClipNotificationDetails(string? Game, string? Title, stri
     string? Resolution = null, string? Fps = null, string? Hotkey = null)
 {
     internal string? StorageWarning { get; init; }
+    internal string? Partial { get; init; }
+    internal bool Pending { get; init; }
+
+    internal static string? PartialWarning(Recording.ReplaySaveReceipt receipt) =>
+        receipt.IsShorterThanRequested == true && receipt.ActualVideoDuration is { } actual
+            ? string.Format(CopyText.Get("Partial"), actual.TotalSeconds, receipt.RequestedSeconds) : null;
 
     internal string[] Lines(ClipOverlayOptions options) =>
         new[] { options.ShowTitle ? Title : null, options.ShowGame ? Game : null,

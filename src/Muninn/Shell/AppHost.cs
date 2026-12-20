@@ -27,6 +27,7 @@ internal sealed class AppHost : IDisposable
     private readonly Dictionary<RecordingBadge, IntPtr> _statusIcons = [];
     private bool _iconAdded;
     private DispatcherOperation? _trayOpen;
+    internal PublishedClipCopies Copies { get; } = new();
     private DispatcherTimer? _updateTimer;
     private DispatcherTimer? _shareCleanupTimer;
     private DispatcherTimer? _nativeReconfigureTimer;
@@ -282,6 +283,7 @@ internal sealed class AppHost : IDisposable
     {
         if (!_readOnlyPreview && Application.Current is App { NativeProduction: true })
         {
+            Copies.Verify(receipt);
             if (receipt.ArchiveJobId.HasValue) NativeUi.ShellActivityHistory.Current.RecordSaved(receipt);
             _ = IngestNativeRecordedPublicationAsync(receipt.Path);
             if (!TryQueueRecordingCrop(receipt)) QueueAutomaticRemux(receipt);
@@ -319,15 +321,17 @@ internal sealed class AppHost : IDisposable
                 message += " · " + storageWarning;
             }
         }
-        if (receipt.IsShorterThanRequested == true) message += " · Only the available buffer was saved";
-        var details = new ClipNotificationDetails(receipt.GameContext, SavedClipTitle(receipt),
+        var partial = ClipNotificationDetails.PartialWarning(receipt);
+        if (partial != null) message = string.Format(CopyText.Get("PartialMessage"), partial, message);
+        var details = new ClipNotificationDetails(receipt.GameContext, receipt.ArchivePending ? null : SavedClipTitle(receipt),
             source,
             receipt.ActualVideoDuration is { } duration ? Fmt.CompactDuration(duration.TotalSeconds) : null,
             receipt.VideoOutput is { Width: > 0, Height: > 0 } video ? $"{video.Width} × {video.Height}" : null,
             receipt.VideoOutput?.AverageFps is > 0 and var fps && double.IsFinite(fps) ? $"{fps:0.##} FPS" : null,
-            HotkeyActive ? $"Save clip · {new Hotkey(AppSettings.Current.HotkeyModifiers, AppSettings.Current.HotkeyKey)}" : null);
-        if (storageWarning != null) details = details with { StorageWarning = storageWarning };
+            HotkeyActive ? $"Save clip · {new Hotkey(AppSettings.Current.HotkeyModifiers, AppSettings.Current.HotkeyKey)}" : null)
+        { StorageWarning = storageWarning, Partial = partial, Pending = receipt.ArchivePending };
         var activityId = Application.Current is App { NativeProduction: true } ? NativeUi.ShellActivityHistory.Current.RecordSaved(receipt) : (long?)null;
+        if (activityId is long id) Copies.Publish(id, receipt);
         ShowClipFeedback(ClipEvent.Saved, message, details, activityId);
         if (AppSettings.Current.RecordingDiagnostics)
             Log.Event(DiagnosticCategory.Capture, FormattableString.Invariant($"Durable feedback: dispatcher {System.Diagnostics.Stopwatch.GetElapsedTime(queued, started).TotalMilliseconds:F0} ms, delivery {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms."));
@@ -470,6 +474,8 @@ internal sealed class AppHost : IDisposable
                     .ConfigureAwait(false);
             }, token);
             retry = attempt.ShouldRetry(result);
+            if (result?.VerifiedReplacement is { } replacement && receipt.PublishedMedia == replacement.Original)
+                Copies.Remux(replacement.Original, replacement.Output);
             Log.Structured(DiagnosticCategory.Library, "remux", new { stage = "automatic-finished",
                 receipt.SessionId, saveId = receipt.FollowUp?.SaveId, receipt.ArchiveJobId,
                 status = result?.Status.ToString() ?? "no-action", retry });
@@ -901,6 +907,12 @@ internal sealed class AppHost : IDisposable
             if (_window != null) SetForegroundWindow(_window.Handle);
             menu.IsOpen = true;
             return;
+        }
+        if (Application.Current is App { NativeProduction: true })
+        {
+            var latest = Copies.Latest;
+            var profile = PublishedClipCopies.Profile(s);
+            menu.Items.Add(CopyLastItem(latest, profile, source => _ = PublishedClipCopies.CopyAsync(source, profile)));
         }
         if (CanRefresh?.Invoke() == true) menu.Items.Add(Item("Refresh visible page", () => RefreshRequested?.Invoke()));
         if (!recorder.IsRunning && SourceGuidance(recorder.Error) is { } guidance)
@@ -1574,6 +1586,14 @@ internal sealed class AppHost : IDisposable
                 NotifySource("Desktop capture request rejected", "The display or recording permission changed. Choose an allowed display and try again.");
             return accepted;
         });
+    }
+
+    internal static MenuItem CopyLastItem(Media.MediaSource? source, SharingProfile profile, Action<Media.MediaSource> copy)
+    {
+        var item = Item(CopyText.Get("Last"), () => { if (source != null) copy(source); }, enabled: source != null);
+        item.ToolTip = source == null ? CopyText.Get("Unavailable") : profile.Description;
+        ToolTipService.SetShowOnDisabled(item, true);
+        return item;
     }
 
     private static MenuItem Item(string text, Action action, bool bold = false, bool enabled = true)

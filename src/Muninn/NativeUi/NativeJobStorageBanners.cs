@@ -177,7 +177,7 @@ internal sealed class JobStorageBannerCard : Border
             UpdateProgress(notice);
         }
         var buttons=new WrapPanel{Margin=new Thickness(0,7,0,0)};
-        status=new TextBlock{FontSize=11,TextWrapping=TextWrapping.Wrap};
+        status=new TextBlock{FontSize=11,TextWrapping=TextWrapping.Wrap,Visibility=Visibility.Collapsed};
         status.SetResourceReference(TextBlock.ForegroundProperty,"Fg2");
         void Add(string label,string key)
         {
@@ -185,7 +185,11 @@ internal sealed class JobStorageBannerCard : Border
             button.SetResourceReference(FrameworkElement.StyleProperty,"StandardButton");
             if(action==null)AutomationProperties.SetHelpText(button,"Example only; no action is performed.");
             AutomationProperties.SetAutomationId(button,"JobStorage:"+notice.Kind+":"+key);
-            button.Click+=(_,_)=>{status.Text=action?.Invoke(key)??"";};
+            button.Click+=(_,_)=>
+            {
+                status.Text=action?.Invoke(key)??"";
+                status.Visibility=string.IsNullOrWhiteSpace(status.Text)?Visibility.Collapsed:Visibility.Visible;
+            };
             buttons.Children.Add(button);
         }
         Add(notice.Target switch {ShellActivityTarget.Storage=>"Storage settings",ShellActivityTarget.Recording=>"Recording settings",_=>"Open Jobs"},"open");

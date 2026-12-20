@@ -28,6 +28,29 @@ public sealed class NativeActivityPanelTests
             foreach(var item in Walk(child))yield return item;
     }
     private static void Click(Button b)=>b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
+    [Fact]
+    public Task Empty_job_feedback_does_not_reserve_space() => Sta(() =>
+    {
+        var notice = new JobStorageNotice("fixture", Muninn.Shell.BannerKind.ProposedJobDone, "Finished", "Fixture result", ShellActivityTarget.Jobs);
+        var message = "Action confirmed.";
+        var card = new JobStorageBannerCard(notice, _ => message);
+        card.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/Muninn;component/NativeUi/Design.xaml", UriKind.Relative) });
+        var open = Walk(card).OfType<Button>().Single(b => AutomationProperties.GetAutomationId(b).EndsWith(":open", StringComparison.Ordinal));
+        double Height()
+        {
+            card.Measure(new Size(340, 600));
+            card.Arrange(new Rect(0, 0, 340, card.DesiredSize.Height));
+            card.UpdateLayout();
+            return card.DesiredSize.Height;
+        }
+        var initial = Height();
+        Click(open);
+        Assert.True(Height() > initial);
+        message = " ";
+        Click(open);
+        Assert.Equal(initial, Height(), 3);
+    });
     private static NativeActivityPanel Panel(ShellActivityHistory h,Action<ShellActivityTarget> navigate,Action close,Action changed)
     {
         var p=new NativeActivityPanel(h,navigate,close,changed);

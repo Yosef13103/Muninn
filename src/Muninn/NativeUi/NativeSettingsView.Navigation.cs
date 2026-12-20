@@ -1,0 +1,421 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Threading;
+using Button = System.Windows.Controls.Button;
+using Control = System.Windows.Controls.Control;
+using HorizontalAlignment = System.Windows.HorizontalAlignment;
+using Orientation = System.Windows.Controls.Orientation;
+using Panel = System.Windows.Controls.Panel;
+using TextBoxBase = System.Windows.Controls.Primitives.TextBoxBase;
+
+namespace Muninn.NativeUi;
+
+/// <summary>Outcome of a request to show one setting.</summary>
+internal enum SettingNavigationResult
+{
+    /// <summary>The setting is on screen and an enabled control in it has keyboard focus. Nothing was invoked.</summary>
+    Focused,
+    /// <summary>The setting is known but has no usable control here (not in this version or mode, or read-only).</summary>
+    Unavailable,
+    /// <summary>The ID is not a stable setting ID.</summary>
+    Unknown,
+    /// <summary>The window could not show Settings now (modal, transition, library change) or a newer request won.</summary>
+    Busy,
+}
+
+/// <summary>
+/// Searchable Settings: everyday-word search over stable setting targets, ranked jump results, and
+/// <see cref="OpenSetting"/>, which reveals a setting (opening its Advanced area when needed), waits for layout and
+/// focuses an actual enabled control without invoking it. Search never changes a setting.
+/// </summary>
+internal sealed partial class NativeSettingsView
+{
+    /// <param name="Id">Stable navigation ID shared with other workstreams. Never persisted, never shown, never translated.</param>
+    /// <param name="Category">Section key the setting lives in.</param>
+    /// <param name="RowLabels">Row labels as built by this view (live first, then preview/legacy variants).</param>
+    /// <param name="PreferredControls">Automation IDs to focus first, in order; otherwise the first enabled control.</param>
+    private sealed record SettingTarget(string Id, string Category, string[] RowLabels, string[] PreferredControls)
+    {
+        private string Key(string part) => "settings.target." + Id.Replace("-", "", StringComparison.Ordinal) + "." + part;
+        public string Label => SettingsSearchText.Get(Key("label"));
+        public string Hint => SettingsSearchText.Get(Key("hint"));
+        public string[] Aliases => SettingsSearchText.List(Key("aliases"));
+    }
+
+    // Order breaks ties between equally good matches ("lag": preset, then frame rate, then encoder;
+    // "invalid argument": encoder before logs).
+    private static readonly SettingTarget[] Targets =
+    [
+        new("recording.replay", "recording", ["Clip length"], ["Cliplength"]),
+        new("recording.overlaps", "recording", ["Overlapping saves"], []),
+        new("recording.quality.preset", "quality", ["Recommended recording quality"], []),
+        new("recording.frame-rate", "quality", ["Frame rate"], []),
+        new("recording.encoder", "quality", ["Encoder and hardware check", "Encoder"], ["RecordingEncoder"]),
+        new("recording.audio", "audio", ["Audio routing"], ["AudioRoutingMode"]),
+        new("recording.capture.methods", "capture", ["Game capture"], ["AutomaticGameCaptureSource"]),
+        new("recording.capture.displays", "capture", ["Allowed displays"], []),
+        new("recording.capture.border", "recording", ["Discord clips"], ["OpenDiscordRecordingSettings"]),
+        new("recording.hotkeys.save", "hotkeys", ["Save clip"], ["HotkeyAssign:SaveClip"]),
+        new("library.clips-folder", "storage", ["Clips"], []),
+        new("library.replay-staging", "storage", ["Replay staging folder"], []),
+        new("diagnostics.logs", "diagnostics",
+            ["Diagnostic events category errors only search copy export", "Detailed logging", "Log folder", "Diagnostic bundle"],
+            ["DiagnosticSearch"]),
+        new("general.updates", "general", ["Updates"], []),
+    ];
+
+    private const int MaxJumpResults = 6;
+
+    internal static IReadOnlyList<string> SettingIds => Targets.Select(t => t.Id).ToArray();
+
+    internal static bool IsKnownSetting(string id) => Targets.Any(t => t.Id == id);
+
+    /// <summary>Ranked stable IDs for a query: exact name, exact synonym, all words, then word prefixes. Pure; no UI.</summary>
+    internal static IReadOnlyList<string> FindSettingIds(string text) => Rank(text).Select(t => t.Id).ToArray();
+
+    private static string NormalizeSearch(string value) =>
+        string.Join(' ', new string(value.Select(c => char.IsLetterOrDigit(c) ? char.ToLower(c, CultureInfo.InvariantCulture) : ' ').ToArray())
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+    private static IReadOnlyList<SettingTarget> Rank(string text)
+    {
+        var query = NormalizeSearch(text);
+        if (query.Length == 0)
+            return [];
+        var stop = SettingsSearchText.List("settings.search.stopwords").Select(NormalizeSearch).ToHashSet(StringComparer.Ordinal);
+        // Complete words prevent "mic" matching the middle of an unrelated word; stop words only matter mixed with others.
+        var words = query.Split(' ').Where(w => !stop.Contains(w)).ToArray();
+        var scored = Targets.Select((target, order) => (target, order, score: Score(target, query, words)))
+            .Where(m => m.score is not null).OrderBy(m => m.score).ThenBy(m => m.order).ToArray();
+        if (scored.Length == 0)
+            return [];
+        // An exact name or synonym hides loose word-prefix guesses.
+        int cutoff = scored[0].score <= 1 ? 2 : int.MaxValue;
+        return scored.Where(m => m.score <= cutoff).Take(MaxJumpResults).Select(m => m.target).ToArray();
+    }
+
+    private static int? Score(SettingTarget target, string query, string[] words)
+    {
+        var label = NormalizeSearch(target.Label);
+        var aliases = target.Aliases.Select(NormalizeSearch).Where(a => a.Length > 0).ToArray();
+        if (query == label) return 0;
+        if (aliases.Contains(query, StringComparer.Ordinal)) return 1;
+        if (words.Length == 0) return null;
+        static bool All(string[] words, string term, bool prefix)
+        {
+            var parts = term.Split(' ');
+            return words.All(w => prefix ? w.Length >= 3 && parts.Any(p => p.StartsWith(w, StringComparison.Ordinal)) : parts.Contains(w, StringComparer.Ordinal));
+        }
+        if (All(words, label, false)) return 2;
+        if (aliases.Any(a => All(words, a, false))) return 3;
+        if (All(words, label, true) || aliases.Any(a => All(words, a, true))) return 4;
+        return null;
+    }
+
+    // ---------------------------------------------------------------- live view
+
+    private readonly Border settingJumpCard = new() { Margin = new Thickness(0, 14, 0, 4), Padding = new Thickness(8, 8, 8, 8), Visibility = Visibility.Collapsed };
+    private readonly StackPanel settingJumps = new();
+    private readonly HashSet<ToggleButton> searchExpansions = new();
+    private readonly List<(SettingTarget Target, Button Button)> jumpButtons = new();
+    private string jumpQuery = "";
+    private int unavailableMatches;
+    private CancellationTokenSource? pendingSettingJump;
+
+    private sealed record SettingLocation(SectionUi? Section, GroupUi? Group, RowUi? Row, string? Reason)
+    {
+        public bool Usable => Row != null && Reason == null;
+    }
+
+    private void InitializeSettingSearch(Panel page)
+    {
+        settingJumpCard.Child = settingJumps;
+        settingJumpCard.CornerRadius = new CornerRadius(12);
+        settingJumpCard.BorderThickness = new Thickness(1);
+        settingJumpCard.SetResourceReference(Border.BackgroundProperty, "Raised");
+        settingJumpCard.SetResourceReference(Border.BorderBrushProperty, "Line");
+        AutomationProperties.SetAutomationId(settingJumpCard, "SettingsJumpResults");
+        // Arrow keys move between results; Tab leaves the list.
+        KeyboardNavigation.SetDirectionalNavigation(settingJumps, KeyboardNavigationMode.Contained);
+        page.Children.Add(settingJumpCard);
+
+        AutomationProperties.SetHelpText(search, SettingsSearchText.Get("settings.search.help"));
+        search.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None && jumpButtons.Count > 0)
+            {
+                e.Handled = true;
+                _ = OpenSetting(jumpButtons[0].Target.Id);
+            }
+            else if (e.Key == Key.Down && Keyboard.Modifiers == ModifierKeys.None && jumpButtons.Count > 0)
+            {
+                e.Handled = true;
+                jumpButtons[0].Button.Focus();
+            }
+        };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Handled || e.Key != Key.F || Keyboard.Modifiers != ModifierKeys.Control || CapturingShortcut())
+                return;
+            e.Handled = true;
+            FocusSearch();
+        };
+        // "/" is matched as typed text, so it works on every keyboard layout; never inside a text field.
+        PreviewTextInput += (_, e) =>
+        {
+            if (e.Text != "/" || CapturingShortcut() || Keyboard.FocusedElement is TextBoxBase)
+                return;
+            e.Handled = true;
+            FocusSearch();
+        };
+    }
+
+    // A focused shortcut button that is listening for keys owns every key press.
+    private static bool CapturingShortcut() => Keyboard.FocusedElement is Button { Tag: "NativeHotkeyCapture" };
+
+    private void FocusSearch()
+    {
+        if (narrow && drawerOpen) SetDrawer(false);
+        search.Focus();
+        search.SelectAll();
+    }
+
+    private SettingLocation Locate(SettingTarget target)
+    {
+        var section = sections.FirstOrDefault(s => s.Key == target.Category);
+        if (section == null)
+            return new(null, null, null, SettingsSearchText.Get("settings.search.unavailable.missing"));
+        foreach (var label in target.RowLabels)
+        foreach (var group in section.Groups)
+        {
+            var row = group.Rows.FirstOrDefault(r => r.Label == label);
+            if (row == null)
+                continue;
+            if (row.Available?.Invoke() == false)
+                return new(section, group, null, SettingsSearchText.Get("settings.search.unavailable.missing"));
+            return new(section, group, row, UnavailableReason(row));
+        }
+        return new(section, null, null, SettingsSearchText.Get("settings.search.unavailable.missing"));
+    }
+
+    // Logical tree, so collapsed Advanced areas are classified the same as expanded ones.
+    private static IEnumerable<FrameworkElement> Elements(DependencyObject parent)
+    {
+        foreach (var child in LogicalTreeHelper.GetChildren(parent).OfType<FrameworkElement>())
+        {
+            if (child.Visibility != Visibility.Visible)
+                continue;
+            yield return child;
+            foreach (var nested in Elements(child))
+                yield return nested;
+        }
+    }
+
+    private static IEnumerable<Control> Interactive(RowUi row) =>
+        Elements(row.Root).OfType<Control>().Where(c => c.IsEnabled && c.Focusable && KeyboardNavigation.GetIsTabStop(c));
+
+    private static string? UnavailableReason(RowUi row)
+    {
+        if (Interactive(row).Any())
+            return null;
+        var marked = Elements(row.Root).FirstOrDefault(e => AutomationProperties.GetAutomationId(e).StartsWith("SettingsUnavailable:", StringComparison.Ordinal));
+        var reason = marked == null ? "" : AutomationProperties.GetHelpText(marked);
+        return reason.Length > 0 ? reason : SettingsSearchText.Get("settings.search.unavailable.disabled");
+    }
+
+    private void ResetSearchExpansions()
+    {
+        foreach (var expansion in searchExpansions)
+            expansion.IsChecked = false;
+        searchExpansions.Clear();
+    }
+
+    /// <summary>Rebuilds the ranked results for a new query and returns the rows they point at, so the filter shows them too.</summary>
+    private HashSet<RowUi> BuildSettingJumps(string query)
+    {
+        var rows = new HashSet<RowUi>();
+        var located = Rank(query).Select(target => (target, at: Locate(target))).ToArray();
+        foreach (var (_, at) in located)
+            if (at.Row != null) rows.Add(at.Row);
+        if (query == jumpQuery)
+            return rows;
+        jumpQuery = query;
+        settingJumps.Children.Clear();
+        jumpButtons.Clear();
+        var usable = located.Where(m => m.at.Usable).ToArray();
+        var blocked = located.Where(m => !m.at.Usable).ToArray();
+        unavailableMatches = blocked.Length;
+        settingJumpCard.Visibility = located.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (usable.Length > 0)
+            settingJumps.Children.Add(JumpHeading(SettingsSearchText.Get("settings.search.matches.heading")));
+        foreach (var (target, at) in usable)
+        {
+            var button = JumpButton(target, at, jumpButtons.Count == 0);
+            jumpButtons.Add((target, button));
+            settingJumps.Children.Add(button);
+        }
+        if (blocked.Length > 0)
+            settingJumps.Children.Add(JumpHeading(SettingsSearchText.Get("settings.search.unavailable.heading")));
+        foreach (var (target, at) in blocked)
+        {
+            var line = SubText(SettingsSearchText.Format("settings.search.unavailable.item", target.Label, at.Reason));
+            line.Margin = new Thickness(10, 4, 10, 6);
+            AutomationProperties.SetAutomationId(line, "SettingsJumpUnavailable:" + target.Id);
+            settingJumps.Children.Add(line);
+        }
+        return rows;
+    }
+
+    private TextBlock JumpHeading(string title)
+    {
+        var heading = Text(title, "Fg2", 12, FontWeights.SemiBold);
+        heading.Margin = new Thickness(10, settingJumps.Children.Count == 0 ? 2 : 10, 10, 4);
+        AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
+        return heading;
+    }
+
+    private Button JumpButton(SettingTarget target, SettingLocation at, bool top)
+    {
+        var path = SettingsSearchText.Format("settings.search.path", at.Section!.Title, at.Group!.Label);
+        bool advanced = at.Group.Expansion != null;
+        var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        // Inherits the button foreground so hover, press and high-contrast colours apply.
+        words.Children.Add(new TextBlock { Text = target.Label, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold });
+        words.Children.Add(SubText(path));
+        words.Children.Add(SubText(target.Hint));
+        var tags = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12, 2, 0, 0) };
+        if (advanced) tags.Children.Add(Chip(SettingsSearchText.Get("settings.search.chip.advanced")));
+        if (top) tags.Children.Add(Chip(SettingsSearchText.Get("settings.search.chip.top")));
+        var content = new DockPanel();
+        DockPanel.SetDock(tags, Dock.Right);
+        content.Children.Add(tags);
+        content.Children.Add(words);
+
+        var button = new Button { Content = content, Margin = new Thickness(0, 1, 0, 1) };
+        button.SetResourceReference(StyleProperty, "SidebarButton");
+        // Wrapped text at 200% must grow the row; 44 px keeps the target comfortable at 100%.
+        button.Height = double.NaN;
+        button.MinHeight = 44;
+        button.Padding = new Thickness(10, 6, 10, 6);
+        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        AutomationProperties.SetAutomationId(button, "SettingsJump:" + target.Id);
+        AutomationProperties.SetName(button, advanced
+            ? SettingsSearchText.Format("settings.search.result.advanced.name", target.Label, path)
+            : SettingsSearchText.Format("settings.search.result.name", target.Label, path));
+        AutomationProperties.SetHelpText(button, target.Hint);
+        button.Click += (_, _) => _ = OpenSetting(target.Id);
+        button.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Up && Keyboard.Modifiers == ModifierKeys.None && jumpButtons.Count > 0 && ReferenceEquals(jumpButtons[0].Button, button))
+            {
+                e.Handled = true;
+                search.Focus();
+            }
+        };
+        return button;
+    }
+
+    private static Border Chip(string text)
+    {
+        var words = Text(text, "Fg2", 11, FontWeights.SemiBold);
+        var chip = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(7, 1, 7, 2), Margin = new Thickness(6, 0, 0, 0), Child = words, BorderThickness = new Thickness(1) };
+        chip.SetResourceReference(Border.BackgroundProperty, "Panel");
+        chip.SetResourceReference(Border.BorderBrushProperty, "Line");
+        return chip;
+    }
+
+    /// <summary>
+    /// Shows one setting by stable ID: selects its category (leaving search), opens its Advanced area if needed, waits for
+    /// layout, scrolls it into view with room for the focus ring, then focuses an actual enabled control. Never clicks,
+    /// toggles or starts listening; settings are unchanged. A newer request, a new search or leaving Settings cancels it.
+    /// </summary>
+    internal async Task<SettingNavigationResult> OpenSetting(string id)
+    {
+        var target = Targets.FirstOrDefault(t => t.Id == id);
+        if (target == null)
+            return SettingNavigationResult.Unknown;
+        var at = Locate(target);
+        if (at.Section == null)
+        {
+            ShowUnavailable(target, at.Reason);
+            return SettingNavigationResult.Unavailable;
+        }
+        if (!IsLoaded)
+            return SettingNavigationResult.Busy;
+
+        pendingSettingJump?.Cancel();
+        using var request = new CancellationTokenSource();
+        pendingSettingJump = request;
+        try
+        {
+            SelectFromShell(at.Section.Key);
+            if (at.Group?.Expansion is { } expansion)
+                expansion.IsChecked = true;
+            // Selecting a category and opening Advanced invalidate layout; focus only after it settles.
+            await Dispatcher.InvokeAsync(static () => { }, DispatcherPriority.Loaded);
+            if (request.IsCancellationRequested || !IsVisible || selected != at.Section.Key || search.Text.Length != 0)
+                return SettingNavigationResult.Busy;
+
+            var row = at.Row;
+            if (row == null)
+            {
+                at.Section.Heading.BringIntoView();
+                ShowUnavailable(target, at.Reason);
+                return SettingNavigationResult.Unavailable;
+            }
+            var controls = Interactive(row).Where(c => c.IsVisible).ToArray();
+            var ordered = target.PreferredControls
+                .SelectMany(preferred => controls.Where(c => AutomationProperties.GetAutomationId(c) == preferred))
+                .Concat(controls).Distinct();
+            foreach (var control in ordered)
+            {
+                if (ReferenceEquals(Keyboard.Focus(control), control))
+                {
+                    ClearUnavailable();
+                    // Focus queues its own scroll to the control edge. Reveal the ring last.
+                    RevealWithRing(control);
+                    await Dispatcher.InvokeAsync(static () => { }, DispatcherPriority.Loaded);
+                    if (request.IsCancellationRequested || !control.IsKeyboardFocused)
+                        return SettingNavigationResult.Busy;
+                    return SettingNavigationResult.Focused;
+                }
+            }
+            RevealWithRing(row.Root);
+            ShowUnavailable(target, at.Reason ?? SettingsSearchText.Get("settings.search.unavailable.disabled"));
+            return SettingNavigationResult.Unavailable;
+        }
+        finally
+        {
+            if (ReferenceEquals(pendingSettingJump, request))
+                pendingSettingJump = null;
+        }
+    }
+
+    // The shared ring draws outside the control; keep that margin inside the viewport.
+    private static void RevealWithRing(FrameworkElement element)
+    {
+        const double room = NativeFocusRing.Gutter;
+        element.BringIntoView(new Rect(-room, -room, element.ActualWidth + 2 * room, element.ActualHeight + 2 * room));
+    }
+
+    private string? unavailableStatus;
+
+    private void ShowUnavailable(SettingTarget target, string? reason)
+    {
+        unavailableStatus = SettingsSearchText.Format("settings.search.status.unavailable", target.Label,
+            reason ?? SettingsSearchText.Get("settings.search.unavailable.missing"));
+        rejection.Text = unavailableStatus;
+        rejection.Visibility = Visibility.Visible;
+    }
+
+    private void ClearUnavailable()
+    {
+        if (unavailableStatus != null && rejection.Text == unavailableStatus)
+            rejection.Visibility = Visibility.Collapsed;
+        unavailableStatus = null;
+    }
+}

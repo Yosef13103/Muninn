@@ -975,14 +975,16 @@ extern "C"
         StopEngine(guard);
     }
 
-    __declspec(dllexport) void qc_set_audio_processes(uint32_t desktopExclude, const uint32_t* desktopInclude, int desktopCount,
-        const uint32_t* chat, int chatCount, const uint32_t* music, int musicCount, const uint32_t* subtract, int subtractCount)
+    __declspec(dllexport) void qc_set_audio_processes(uint32_t desktopExclude, const uint32_t*, int desktopCount,
+        const uint32_t*, int chatCount, const uint32_t*, int musicCount, const uint32_t*, int subtractCount)
     {
         std::shared_lock guard(g_engineLock);
         if (!g_engine) return;
-        auto list = [](const uint32_t* pids, int count) { return std::vector<DWORD>(pids, pids + (pids && count > 0 ? count : 0)); };
-        g_engine->SetAudioProcesses(desktopExclude, list(desktopInclude, desktopCount), list(chat, chatCount), list(music, musicCount),
-            list(subtract, subtractCount));
+        // Reject unsupported plans without reading any caller-owned PID arrays.
+        // An early return here would leave the previous Desktop capture running.
+        const DWORD exclusion = qc::LegacyDesktopExclusion(desktopExclude,
+            desktopCount != 0 || chatCount != 0 || musicCount != 0 || subtractCount != 0);
+        g_engine->SetAudioProcesses(exclusion, {}, {}, {}, {});
     }
 
     // Source-free qualification of the exact native admission and fallback

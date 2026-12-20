@@ -22,7 +22,7 @@ namespace Muninn.NativeUi;
 /// (gap 10; compact preserves Record), and a 340-DIP detail docked with 12-DIP margins or overlaid
 /// 10 DIP from the edges when the workspace is narrow. Identical refreshes keep rows, containers,
 /// artwork, details, selection and focus; only real changes update in place.</summary>
-internal sealed class NativeGamesView:UserControl
+internal sealed partial class NativeGamesView:UserControl
 {
     internal const double SidebarWidth=248,DetailWidth=340,DetailColumn=352,DrawerBreakpoint=1032,DockedDetailMinimum=900;
     internal static int StoreColumns(double available)=>Math.Clamp((int)(Math.Max(0,available)/190),1,5);
@@ -372,7 +372,8 @@ internal sealed class NativeGamesView:UserControl
         pause=Btn("Pause scan","PauseGames",onPause,"GhostButton",null,null,true);
         refresh=Btn("Refresh","RefreshGames",refreshAction,"GhostButton","Refresh game list",null,true);refresh.ToolTip="Reload the list from the current catalogue";
         add=Btn("Add game…","AddGame",ShowAddMenu,"PrimaryButton","Add game","plus",true);
-        foreach(var button in new[]{scan,pause,refresh,add}){if(headerActions.Children.Count>0)button.Margin=new Thickness(8,0,0,0);headerActions.Children.Add(button);}
+        guideStart=Btn(UiText.Get("games.guide.start"),"GamesGuideStart",ShowGamesGuide,"GhostButton",small:true);
+        foreach(var button in new[]{guideStart,scan,pause,refresh,add}){if(headerActions.Children.Count>0)button.Margin=new Thickness(8,0,0,0);headerActions.Children.Add(button);}
         Grid.SetColumn(headerActions,1);header.Children.Add(headerActions);root.Children.Add(header);
 
         // Catalogue column (.gm-list): padding 0 20 24; Apps, Games, discovery row, table.
@@ -518,6 +519,7 @@ internal sealed class NativeGamesView:UserControl
         Grid.SetRow(body,1);root.Children.Add(body);
         var workspace = new Grid();
         workspace.Children.Add(shell);
+        SetupCoach.IsVisibleChanged+=(_,_)=>UpdateGuideAvailability();
         workspace.Children.Add(SetupCoach);
         Content = workspace;
 
