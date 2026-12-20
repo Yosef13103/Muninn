@@ -134,7 +134,7 @@ public sealed class NativeEditorRecoveryTests
             fixture.Call("Navigate","Player");
             Assert.True(fixture.Window.IsGallery);
             Assert.Equal(System.Windows.Visibility.Visible,fixture.Window.Toast.Visibility);
-            Assert.Equal("Nothing to play",fixture.Window.ToastText.Text);
+            Assert.Equal(Muninn.NativeUi.GuideText.Get("player.empty"),fixture.Window.ToastText.Text);
             fixture.Call("Navigate","Editor");
             await Dispatcher.Yield(DispatcherPriority.Background);
             Assert.Equal("Editor",fixture.Get("page"));

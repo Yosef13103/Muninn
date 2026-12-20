@@ -51,12 +51,13 @@ Plan JSON must already live under 7. Evidence, <=16 KiB and 1–32 steps:
 
     python -B run_e2e.py --owned --allow-preview-window --candidate <pin> --suite focused --case agent.semantic-plan --semantic-plan <plan.json> --evidence <new-run>
 
-Operations: navigate (NavClips/NavGames/NavSettings/NavJobs/CloseJobs/NavKeys/CloseKeys),
+Operations: navigate (NavClips/NavGames/NavSettings/NavJobs/CloseJobs),
 category (supported Settings key), search (only four workspace search fields),
 assert-visible/assert-disabled/assert-absent (AutomationId), assert-value
 (AutomationId and value), assert-text (visible text), geometry (safe unique label).
-Search and category are disposable session navigation only; no capture or persistent
-settings/media command. No arbitrary invoke, PID, HWND, foreground fallback,
+For shortcut search, navigate to NavSettings, select hotkeys and set SettingsSearch
+to "Shortcut guide" to bring KeysSearch into view. Search and category only change
+disposable session navigation. They never trigger capture or save changes. No arbitrary invoke, PID, HWND, foreground fallback,
 physical input, screenshots, or paths. The plan is copied and parsed before
 launch; exact bytes are rechecked after admission. The independent oracle checks
 plan SHA, all ordered step receipts, expected geometry files, seed/settings

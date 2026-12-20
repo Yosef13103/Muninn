@@ -39,7 +39,7 @@ public sealed class ManagedLibraryControlTests
             var rail=(Panel)window.FindName("RailBottom");
             var deleted=Find<Button>(rail,"NavDeleted");
             var jobs=Find<Button>(rail,"NavJobs");
-            Assert.Equal(rail.Children.IndexOf(jobs)+1,rail.Children.IndexOf(deleted));
+            Assert.Equal(rail.Children.IndexOf(deleted)+1,rail.Children.IndexOf(jobs));
             Assert.Equal(Visibility.Collapsed,deleted.Visibility);
             const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
             Task Open(string target)=>(Task)typeof(NativeWindow).GetMethod("ShowNativeWorkspaceAsync",flags)!.Invoke(window,[target])!;

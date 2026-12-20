@@ -12,6 +12,10 @@
 ; Muninn's own product identity. Never reuse the upstream or earlier personal install's AppId: Setup would upgrade it in place.
 AppId={{6E0B7C3A-52D8-4B1F-9A64-C3F18D2E75B9}
 AppName=Muninn
+AppPublisher=Yosef13103
+AppPublisherURL=https://github.com/Yosef13103/Muninn
+VersionInfoCompany=Yosef13103
+VersionInfoCopyright=Copyright (c) 2026 Yosef13103
 AppVersion={#AppVersion}
 AppVerName=Muninn {#DisplayVersion}
 VersionInfoVersion={#NumericVersion}

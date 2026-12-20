@@ -269,21 +269,24 @@ public sealed class NativeShellChromeTests
             var bottom=(Panel)window.FindName("RailBottom");
             var indicator=(FrameworkElement)window.FindName("RailIndicator");
             var controls=rail.Children.Cast<Button>().Concat(bottom.Children.Cast<Button>()).ToArray();
+            Assert.Equal(["NavClips","NavPlayer","NavEditor","NavGames"],rail.Children.Cast<Button>().Select(b=>AutomationProperties.GetAutomationId(b)));
+            Assert.Equal(["NavDeleted","NavJobs","NavSettings"],bottom.Children.Cast<Button>().Select(b=>AutomationProperties.GetAutomationId(b)));
+            var settings=controls[^1];
             var apply=typeof(NativeWindow).GetMethod("ApplyViewport",BindingFlags.Instance|BindingFlags.NonPublic)!;
             var page=typeof(NativeWindow).GetField("page",BindingFlags.Instance|BindingFlags.NonPublic)!;
             var set=typeof(NativeWindow).GetMethod("SetRail",BindingFlags.Instance|BindingFlags.NonPublic)!;
             page.SetValue(window,"Settings");
             set.Invoke(window,new object[]{false});
             var root=(FrameworkElement)window.Content;
-            foreach(double w in new[]{1440d,949,900,951,1100,949,1440})
+            foreach(var (w,h) in new[]{(1440,900),(1440,700),(949,700),(900,620),(951,720),(1100,900),(949,800),(1440,900)})
             {
-                window.Width=w;
+                window.Width=w;window.Height=h;
                 apply.Invoke(window,new object[]{false});
-                root.Measure(new Size(w,900));root.Arrange(new Rect(0,0,w,900));root.UpdateLayout();
+                root.Measure(new Size(w,h));root.Arrange(new Rect(0,0,w,h));root.UpdateLayout();
                 Assert.Equal(controls,rail.Children.Cast<Button>().Concat(bottom.Children.Cast<Button>()).ToArray());
-                Assert.Equal("Current workspace",System.Windows.Automation.AutomationProperties.GetItemStatus(controls[4]));
-                Assert.InRange(Math.Abs((w<=950?44:50)-controls[4].ActualHeight),0,.8);
-                var b=controls[4].TransformToAncestor(root).TransformBounds(new Rect(0,0,controls[4].ActualWidth,controls[4].ActualHeight));
+                Assert.Equal("Current workspace",System.Windows.Automation.AutomationProperties.GetItemStatus(settings));
+                Assert.InRange(Math.Abs((w<=950?44:50)-settings.ActualHeight),0,.8);
+                var b=settings.TransformToAncestor(root).TransformBounds(new Rect(0,0,settings.ActualWidth,settings.ActualHeight));
                 var i=indicator.TransformToAncestor(root).TransformBounds(new Rect(0,0,indicator.ActualWidth,indicator.ActualHeight));
                 Assert.InRange(Math.Abs((b.Top+b.Bottom-i.Top-i.Bottom)/2),0,1);
             }

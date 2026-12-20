@@ -1334,12 +1334,10 @@ internal sealed partial class NativeSettingsView
                 v => SetFlag("Notify when save is inactive", () => settings.ShowInactiveSaveNotifications,
                     x => settings.ShowInactiveSaveNotifications = x, v), last: true);
 
-            const string stopHelp = "Interruption and recovery alerts always use the enabled Windows and banner channels. " +
-                "There is no separate preference to turn them off.";
-            var notSetting = Tag("Not a setting", "Fg3");
-            AutomationProperties.SetAutomationId(notSetting, "SettingsUnavailable:Alertmeifrecordingstops");
-            AutomationProperties.SetName(notSetting, "Alert me if recording stops, not a setting");
-            Line(group, notes, "Alert me if recording stops", stopHelp, notSetting);
+            var interruptions = Sub(UiText.Get("settings.alerts.interruptions"));
+            // Keep the existing automation ID and search phrase for older clients.
+            AutomationProperties.SetAutomationId(interruptions, "SettingsUnavailable:Alertmeifrecordingstops");
+            Put(group, notes, interruptions, "Alert me if recording stops " + interruptions.Text, false);
             var jobHeading=Text("Job and storage notices","Fg1",13,FontWeights.SemiBold);
             Put(group,body,jobHeading,"Job storage notices",false);
             Put(group,body,Sub("Choose which notices appear as cards in Activity. Jobs and history stay available."),"Job storage notices",false);

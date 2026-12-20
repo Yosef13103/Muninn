@@ -272,7 +272,6 @@ internal sealed partial class NativeSettingsView
         Row(logs, "Detailed logging", "Keep categorized events for this session.", logging);
         var refreshEvents = BuildDiagnosticEventPanel(logs, access);
         BuildDiagnosticHistoryPanel(logs, access);
-        Unavailable(logs, "Log folder", null, "Session events are kept in memory until exported.", action: true);
 
         void Render()
         {

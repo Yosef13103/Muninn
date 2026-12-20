@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using Muninn.Web;
 
 namespace Muninn.NativeUi;
 
@@ -20,11 +21,18 @@ public partial class NativeWindow
         GalleryDates.ValueChanged+=(_,_)=>{
             if(syncingDate)return;
             ShowDate();
-            if(!GalleryDates.IsMouseCaptureWithin&&Mouse.LeftButton!=MouseButtonState.Pressed)
-                _=JumpToDateAsync();
+            if(GalleryDates.IsMouseCaptureWithin||Mouse.LeftButton==MouseButtonState.Pressed)
+            {
+                if(GalleryScroll() is {} scroll&&galleryWindow is {} window)
+                {
+                    double target=GalleryDates.Value*DateRange(scroll,window);
+                    if(target<=scroll.ScrollableHeight)scroll.ScrollToVerticalOffset(target);
+                }
+            }
+            else _=JumpToDateAsync(GalleryDates.Value);
         };
         GalleryDates.AddHandler(Mouse.PreviewMouseUpEvent,new MouseButtonEventHandler((_,e)=>{
-            if(e.ChangedButton==MouseButton.Left)_=JumpToDateAsync();
+            if(e.ChangedButton==MouseButton.Left)_=JumpToDateAsync(GalleryDates.Value);
         }),true);
         GalleryDates.MouseEnter+=(_,_)=>ShowDate();
         GalleryDates.GotKeyboardFocus+=(_,_)=>ShowDate();
@@ -43,16 +51,13 @@ public partial class NativeWindow
         ScrollViewer.SetVerticalScrollBarVisibility(GalleryList,hasDateRail?ScrollBarVisibility.Hidden:ScrollBarVisibility.Auto);
         GalleryDates.Visibility=hasDateRail?Visibility.Visible:Visibility.Collapsed;
         if(!hasDateRail)HideDate();
-        syncingDate=true;
-        GalleryDates.Maximum=Math.Max(0,(galleryWindow?.Dates.Length??0)-1);
-        if(GalleryScroll()?.VerticalOffset is null or 0)GalleryDates.Value=0;
-        syncingDate=false;
+        else UpdateDatePosition();
     }
 
     private void ShowDate()
     {
-        if(!GalleryDates.IsVisible||galleryWindow is not {} window||GalleryDates.Value>=window.Dates.Length)return;
-        var day=window.Dates[(int)GalleryDates.Value].Day;
+        if(!GalleryDates.IsVisible||galleryWindow is not { Dates.Length:>0 } window||GalleryScroll() is not {} scroll)return;
+        var day=PreviewDay(scroll,window);
         DatePreviewLabel.Text=day.ToString("D",CultureInfo.CurrentCulture);
         AutomationProperties.SetItemStatus(GalleryDates,DatePreviewLabel.Text);
         DatePreview.Margin=new Thickness(0,GalleryDates.Margin.Top+Math.Max(0,GalleryDates.ActualHeight-32)*GalleryDates.Value/Math.Max(1,GalleryDates.Maximum),32,0);
@@ -79,53 +84,107 @@ public partial class NativeWindow
         DatePreview.Visibility=Visibility.Collapsed;
     }
 
+    // Pixel scrolling includes the whole viewport. Dates are unevenly spaced, and several groups
+    // can fit in the final viewport. Reserve estimated space only for the unscanned suffix.
+    internal static double DateRailRange(double extent,double viewport,int scanned,int total)=>
+        Math.Max(0,(scanned>0&&scanned<total?extent*total/scanned:extent)-viewport);
+
+    private static double DateRange(ScrollViewer scroll,NativeGalleryWindow window)=>
+        DateRailRange(scroll.ExtentHeight,scroll.ViewportHeight,window.Scanned,window.Total);
+
+    internal static int DateRailClip(double fraction,int total)=>
+        Math.Clamp((int)(fraction*total),0,Math.Max(0,total-1));
+
+    private DateTime PreviewDay(ScrollViewer scroll,NativeGalleryWindow window)
+    {
+        double fraction=GalleryDates.Value;
+        if(fraction<=0)return window.Dates[0].Day;
+        if(fraction>=1)return window.Dates[^1].Day;
+        // Sample the row under the corresponding point in the viewport, including partial rows.
+        double y=fraction*(DateRange(scroll,window)+scroll.ViewportHeight)-scroll.VerticalOffset;
+        if(y>=0&&y<=scroll.ViewportHeight&&Descendants<VirtualizingStackPanel>(GalleryList).FirstOrDefault() is {} panel)
+        {
+            NativeGalleryRow? nearest=null;
+            double distance=double.PositiveInfinity;
+            foreach(var item in panel.Children.OfType<ListBoxItem>())
+            {
+                if(item.DataContext is not NativeGalleryRow {Kind:"heading" or "cards",Clips.Length:>0} row||item.ActualHeight<=0)continue;
+                double top=item.TranslatePoint(new Point(),scroll).Y;
+                double gap=Math.Max(0,Math.Max(top-y,y-top-item.ActualHeight));
+                if(gap>=distance)continue;
+                nearest=row;distance=gap;
+            }
+            if(nearest!=null)return LocalDate(nearest.Clips[0]).Date;
+        }
+        // During a drag the target may not have been mapped into the virtualized list yet.
+        int clip=DateRailClip(fraction,window.Total);
+        int low=0,high=window.Dates.Length;
+        while(high-low>1)
+        {
+            int middle=low+(high-low)/2;
+            if(window.Dates[middle].Start<=clip)low=middle;else high=middle;
+        }
+        return window.Dates[low].Day;
+    }
+
+    private void UpdateDatePosition()
+    {
+        if(closed||!GalleryDates.IsVisible||GalleryDates.IsMouseCaptureWithin||pendingDateJump!=null||
+            galleryWindow is not {} window||GalleryScroll() is not {} scroll)return;
+        double range=DateRange(scroll,window);
+        syncingDate=true;
+        try{GalleryDates.Value=range>0?Math.Clamp(scroll.VerticalOffset/range,0,1):0;}
+        finally{syncingDate=false;}
+    }
+
     private void SyncDateRail()
     {
-        if(!GalleryDates.IsVisible||GalleryDates.IsMouseCaptureWithin||galleryWindow is not {} window)return;
-        var scroll=GalleryScroll();
-        if(scroll==null)return;
-        if(Descendants<VirtualizingStackPanel>(GalleryList).FirstOrDefault() is not {} panel)return;
-        var first=panel.Children.OfType<ListBoxItem>()
-            .Where(i=>i.DataContext is NativeGalleryRow {Kind:"heading" or "cards",Clips.Length:>0})
-            .Select(i=>(Row:(NativeGalleryRow)i.DataContext,Y:i.TranslatePoint(new Point(),scroll).Y,i.ActualHeight))
-            .Where(x=>x.Y+x.ActualHeight>0).DefaultIfEmpty().MinBy(x=>x.Y).Row;
-        if(first==null)return;
-        var day=LocalDate(first.Clips[0]).Date;
-        int index=Array.FindIndex(window.Dates,d=>d.Day==day);
-        if(index<0)return;
-        syncingDate=true;GalleryDates.Value=index;syncingDate=false;
+        if(closed||!GalleryDates.IsVisible)return;
+        UpdateDatePosition();
         ShowDate();
         datePreviewIdle.Stop();datePreviewIdle.Start();
     }
 
-    private async Task JumpToDateAsync()
+    private int dateJumpGeneration;
+    private (int Generation,double Fraction)? pendingDateJump;
+    private void ResumePendingDateJump()
     {
-        if(closed||!IsGallery||loading||galleryAppending||backgroundGalleryRefresh||libraryMutation||
-            session.MutationActive||galleryWindow is not {} window||GalleryDates.Value>=window.Dates.Length)return;
-        var (day,start)=window.Dates[(int)GalleryDates.Value];
+        if(pendingDateJump is not {} pending)return;
+        pendingDateJump=null;
+        if(closed||!IsGallery)return;
+        if(!galleryAppendFailed&&pending.Generation==queryGeneration)_=JumpToDateAsync(pending.Fraction);
+        else SyncDateRail();
+    }
+
+    private async Task JumpToDateAsync(double fraction)
+    {
+        if(closed||!IsGallery||loading||libraryMutation||session.MutationActive||galleryWindow is not {} window)return;
+        int request=++dateJumpGeneration;
+        if(galleryAppending){pendingDateJump=(queryGeneration,fraction);return;}
+        if(backgroundGalleryRefresh||GalleryScroll() is not {} viewport){SyncDateRail();return;}
         StopGalleryScroll(true);
-        if(start>=window.Scanned)
+        if(window.Scanned<window.Total&&fraction*DateRange(viewport,window)>viewport.ScrollableHeight)
         {
             int expected=queryGeneration+1;
-            await LoadMoreGalleryAsync(start);
-            if(closed||!IsGallery||queryGeneration!=expected||galleryAppendFailed)return;
+            await LoadMoreGalleryAsync(Math.Max(window.Scanned,DateRailClip(fraction,window.Total)));
+            if(closed||!IsGallery||request!=dateJumpGeneration)return;
+            if(queryGeneration!=expected||galleryAppendFailed||galleryWindow is not {} loaded){SyncDateRail();return;}
+            window=loaded;
         }
-        var heading=GalleryList.Items.Cast<NativeGalleryRow>().FirstOrDefault(row=>
-            row.Kind=="heading"&&row.Clips.Length>0&&LocalDate(row.Clips[0]).Date==day);
-        if(heading==null){Notify("No available clips on this date.");return;}
-        // Virtualization estimates unrealized row heights. Correct the offset
-        // against the realized heading after the viewport has recycled its rows.
+
+        // Recycling can revise the estimated extent after a long jump. Reapply the same fraction
+        // against the settled geometry, and cancel if another gesture takes ownership.
         int generation=++galleryAnchorGeneration;
-        GalleryList.ScrollIntoView(heading);
         for(int pass=0;pass<6;pass++)
         {
-            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ContextIdle);
-            if(closed||!IsGallery||generation!=galleryAnchorGeneration||GalleryScroll() is not {} scroll)return;
-            GalleryList.UpdateLayout();
-            if(GalleryList.ItemContainerGenerator.ContainerFromItem(heading) is not ListBoxItem item)continue;
-            double top=item.TranslatePoint(new Point(),scroll).Y;
-            if(Math.Abs(top)<1){if(pass>0)return;continue;}
-            scroll.ScrollToVerticalOffset(Math.Max(0,scroll.VerticalOffset+top));
+            if(closed||!IsGallery||request!=dateJumpGeneration||generation!=galleryAnchorGeneration||
+                !ReferenceEquals(window,galleryWindow)||GalleryScroll() is not {} scroll)return;
+            double offset=Math.Min(scroll.ScrollableHeight,fraction*DateRange(scroll,window));
+            if(Math.Abs(scroll.VerticalOffset-offset)<.1)break;
+            if(fraction>=1)scroll.ScrollToBottom();
+            else scroll.ScrollToVerticalOffset(offset);
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.ContextIdle);
         }
+        SyncDateRail();
     }
 }
