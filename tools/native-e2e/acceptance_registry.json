@@ -851,7 +851,8 @@
       "workspace": "Settings",
       "controls": [
         "Hotkey.*",
-        "OpenKeysWorkspace"
+        "KeysSearch",
+        "KeysResults"
       ],
       "action": "Change each supported hotkeys preference; validate and restore",
       "oracle": "Actual typed backend setting, persistence and service effect; explicit unavailable reason",
@@ -1206,7 +1207,7 @@
         "KeysSearch",
         "RecheckRecovery"
       ],
-      "action": "Navigate Jobs and filter Keys",
+      "action": "Navigate Jobs and filter the shortcut guide in Settings > Hotkeys",
       "oracle": "Completed output present and key filter",
       "implementation": "implemented",
       "scenario": "shell.jobs-keys",

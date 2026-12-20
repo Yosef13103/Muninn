@@ -83,7 +83,7 @@ internal sealed partial class NativeSettingsView : UserControl
         if(string.IsNullOrWhiteSpace(search.Text))categoryOffsets[selected]=scroller.VerticalOffset;
         return new(selected,search.Text,scroller.VerticalOffset,new Dictionary<string,double>(categoryOffsets));
     }
-    private readonly Action? openGames,openKeys;
+    private readonly Action? openGames;
     private readonly Action<string>? setThumbnailSize;
     private readonly Func<string>? getThumbnailSize;
     private readonly Func<CancellationToken,Task<Muninn.Library.NativeStorageUsage>>? readStorage;
@@ -99,7 +99,7 @@ internal sealed partial class NativeSettingsView : UserControl
         Action<double> scale,
         Action<string> openMode,
         Action<int> fps,
-        Action<string> overlap, Action? openGames=null, Action? openKeys=null,
+        Action<string> overlap, Action? openGames=null,
         Func<string>? getThumbnailSize=null, Action<string>? setThumbnailSize=null,
         Func<CancellationToken,Task<Muninn.Library.NativeStorageUsage>>? readStorage=null,
         NativeSettingsServiceAccess? serviceAccess=null, Location? location=null, SetupGuide? setupGuide=null)
@@ -112,7 +112,7 @@ internal sealed partial class NativeSettingsView : UserControl
         ArgumentNullException.ThrowIfNull(fps);
         ArgumentNullException.ThrowIfNull(overlap);
 
-        this.openGames=openGames;this.openKeys=openKeys;this.getThumbnailSize=getThumbnailSize;this.setThumbnailSize=setThumbnailSize;
+        this.openGames=openGames;this.getThumbnailSize=getThumbnailSize;this.setThumbnailSize=setThumbnailSize;
         this.readStorage=readStorage;
         var settings = AppSettings.Current;
         services = serviceAccess ?? LiveServices(settings);
@@ -129,22 +129,6 @@ internal sealed partial class NativeSettingsView : UserControl
         page.Children.Add(crumbs);
         page.Children.Add(pageTitle);
         page.Children.Add(pageDescription);
-
-        var callout = new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(12, 10, 12, 10),
-            Margin = new Thickness(0, 14, 0, 0),
-            Child = Text(
-                "Changes apply to this preview session only. This page does not save to disk or start capture. " +
-                "Rows marked Unavailable are not connected.",
-                "Fg2", 12, FontWeights.Normal),
-        };
-        callout.SetResourceReference(Border.BackgroundProperty, "Sunken");
-        if(NativeWindow.LiveRecorderAllowed)callout.Child=Text("Supported preferences are saved. Unavailable rows are not connected. Recording permissions remain enforced.","Fg2",12,FontWeights.Normal);
-        // Keep preview safety information visible without inserting a noncanonical banner into every category.
-        callout.Margin = new Thickness(8, 8, 8, 12);
-        AutomationProperties.SetAutomationId(callout,"SettingsPreviewNotice");
 
         rejection.Margin = new Thickness(0, 8, 0, 0);
         rejection.Visibility = Visibility.Collapsed;
@@ -182,6 +166,8 @@ internal sealed partial class NativeSettingsView : UserControl
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Focusable = false,
         };
+        scroller.Background = System.Windows.Media.Brushes.Transparent;
+        scroller.PreviewMouseWheel += RouteSettingsWheel;
         AutomationProperties.SetAutomationId(scroller, "SettingsContentScroll");
         scroller.ScrollChanged += (_, e) => { if (e.ExtentHeightChange != 0 || e.ViewportHeightChange != 0 || e.ViewportWidthChange != 0) ApplyPageGutter(); };
         scroller.SizeChanged += (_, _) => ApplyPageGutter();
@@ -221,7 +207,20 @@ internal sealed partial class NativeSettingsView : UserControl
         DockPanel.SetDock(sidebarSearchSlot, Dock.Top);
         sideLayout.Children.Add(sideTitle);
         sideLayout.Children.Add(sidebarSearchSlot);
-        DockPanel.SetDock(callout,Dock.Bottom);sideLayout.Children.Add(callout);
+        if (!NativeWindow.LiveRecorderAllowed)
+        {
+            var notice = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(8, 8, 8, 12),
+                Child = Text(UiText.Get("settings.preview.notice"), "Fg2", 12, FontWeights.Normal),
+            };
+            notice.SetResourceReference(Border.BackgroundProperty, "Sunken");
+            AutomationProperties.SetAutomationId(notice, "SettingsPreviewNotice");
+            DockPanel.SetDock(notice, Dock.Bottom);
+            sideLayout.Children.Add(notice);
+        }
         sideLayout.Children.Add(new ScrollViewer
         {
             Content = nav,
@@ -242,7 +241,7 @@ internal sealed partial class NativeSettingsView : UserControl
         DockPanel.SetDock(categoriesButton, Dock.Left);
         narrowBar.Children.Add(categoriesButton);
         var previewLabel=Text(NativeWindow.LiveRecorderAllowed?"Settings":"Preview only","Fg3",12,FontWeights.Normal);
-        previewLabel.ToolTip="Changes apply to this preview session only. No disk save or capture. Unavailable rows are not connected.";
+        if (!NativeWindow.LiveRecorderAllowed) previewLabel.ToolTip = UiText.Get("settings.preview.notice");
         previewLabel.VerticalAlignment=VerticalAlignment.Center;previewLabel.Margin=new Thickness(12,0,0,0);
         DockPanel.SetDock(previewLabel,Dock.Right);narrowBar.Children.Add(previewLabel);
         narrowBar.Children.Add(narrowSearchSlot);
@@ -496,8 +495,6 @@ internal sealed partial class NativeSettingsView : UserControl
             qualities.Select(value => (value.ToString(), RecordingPresets.Label(value), RecordingPresets.BasicDetailLabel(value))).ToArray(), 150, 5));
 
         var advanced = Group(section, "Advanced encoding");
-        Unavailable(advanced, "Preset", null, "No combined preset is stored. Use the choices above.",
-            options: new[] { "Performance", "Balanced", "Quality" });
         BuildEncoderSettings(advanced, settings);
         var expansion=new System.Windows.Controls.Primitives.ToggleButton{Content="Show advanced encoding",HorizontalAlignment=HorizontalAlignment.Left};
         AutomationProperties.SetAutomationId(expansion,"AdvancedEncodingExpansion");
@@ -594,10 +591,8 @@ internal sealed partial class NativeSettingsView : UserControl
             Row(group,label,description,controls);
         }
 
-        var help=Group(section,"Keyboard guide");
-        var guide=ActionButton("Open keyboard shortcuts","OpenKeysWorkspace");
-        guide.IsEnabled=openKeys!=null;guide.Click+=(_,_)=>openKeys?.Invoke();
-        Row(help,"Shortcut guide","View the actual workspace shortcuts.",guide);
+        var help=Group(section,UiText.Get("settings.shortcuts.title"));
+        AddRow(help,NativeWindow.BuildShortcutGuide(),UiText.Get("settings.shortcuts.guide"),UiText.Get("settings.shortcuts.hint"));
     }
 
     private void BuildStorage(Panel page)
@@ -814,15 +809,15 @@ internal sealed partial class NativeSettingsView : UserControl
 
         BuildExternalPlayer(Group(section, "Opening clips outside Muninn"), settings);
 
+        var group = Group(section, "Help and troubleshooting");
+        var mediaTour = ActionButton(GuideText.Get("tour.media.start"), "StartMediaTourFromSettings");
+        mediaTour.Click += async (_, _) =>
+        {
+            if (Window.GetWindow(this) is NativeWindow owner) await owner.StartMediaTourAsync();
+        };
+        Row(group, GuideText.Get("tour.media.name"), GuideText.Get("tour.media.row"), mediaTour);
         if (setupGuide != null)
         {
-            var group = Group(section, "Help and troubleshooting");
-            var mediaTour = ActionButton(GuideText.Get("tour.media.start"), "StartMediaTourFromSettings");
-            mediaTour.Click += async (_, _) =>
-            {
-                if (Window.GetWindow(this) is NativeWindow owner) await owner.StartMediaTourAsync();
-            };
-            Row(group, GuideText.Get("tour.media.name"), GuideText.Get("tour.media.row"), mediaTour);
             var review = ActionButton("Review recording settings", "ReviewNativeGuidedSetup");
             // Row replaces a direct control's margin; inside this stack the button keeps its own.
             review.Margin = new Thickness(0, 4, 0, 4);
@@ -917,11 +912,11 @@ internal sealed partial class NativeSettingsView : UserControl
         if(getThumbnailSize!=null&&setThumbnailSize!=null)
             BuildThumbnailChoice(layout);
         else Unavailable(layout,"Thumbnail size",null,"Gallery is unavailable.");
-        var animation = SystemParameters.ClientAreaAnimation ? "on" : "off";
-        Unavailable(layout, "Reduce motion", $"Windows animation effects are currently {animation}.",
-            "A separate override is not connected.");
-
-
+        string motionLabel = UiText.Get("settings.motion.label");
+        var motion = StatusPill("SettingsReducedMotion", motionLabel, out var state);
+        Present(() => state.Text = LayoutMotion.ReducedMotion
+            ? UiText.Get("settings.motion.on") : UiText.Get("settings.motion.off"));
+        Row(layout, motionLabel, UiText.Get("settings.motion.help"), motion);
     }
 
     private void BuildDiagnostics(Panel page)
@@ -946,9 +941,7 @@ internal sealed partial class NativeSettingsView : UserControl
         StatusRow(connection, "Last problem", "Problems are not sent to this page.", () => "Not reported");
         Unavailable(connection, "Refresh from Muninn", null,
             "No live refresh. Reopen Settings to read values again.", action: true);
-        const string reason = "This preview does not create bundles or open folders.";
-        Unavailable(logs, "Diagnostic bundle", null, reason, action: true);
-        Unavailable(logs, "Log folder", null, reason, action: true);
+        Unavailable(logs, "Diagnostic bundle", null, "This preview does not create bundles.", action: true);
     }
 
     // ---------------------------------------------------------------- navigation and layout
@@ -1335,26 +1328,11 @@ internal sealed partial class NativeSettingsView : UserControl
 
     private void Unavailable(
         GroupUi group, string label, string? description, string reason,
-        string[]? options = null, bool action = false)
+        bool action = false)
     {
         var id = "SettingsUnavailable:" + label.Replace(" ", "");
         FrameworkElement control;
-        if (options is not null)
-        {
-            // Shows the choices without implying that any of them is current.
-            var panel = new WrapPanel();
-            foreach (var option in options)
-            {
-                var choice = SegmentButton(option);
-                choice.IsEnabled = false;
-                AutomationProperties.SetName(choice, $"{label}: {option}, unavailable");
-                AutomationProperties.SetHelpText(choice, reason);
-                AutomationProperties.SetAutomationId(choice, id + ":" + option);
-                panel.Children.Add(choice);
-            }
-            control = SegmentHost(panel);
-        }
-        else if (action)
+        if (action)
         {
             var button = new Button { Content = "Unavailable", IsEnabled = false, ToolTip = reason };
             ToolTipService.SetShowOnDisabled(button, true);
@@ -1379,7 +1357,7 @@ internal sealed partial class NativeSettingsView : UserControl
             pill.SetResourceReference(Border.BackgroundProperty, "Panel");
             control = pill;
         }
-        Row(group, label, description, control, reason, options is not null ? "Unavailable" : null);
+        Row(group, label, description, control, reason);
     }
 
     private static RadioButton SegmentButton(string label)

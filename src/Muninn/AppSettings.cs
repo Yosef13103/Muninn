@@ -278,6 +278,7 @@ internal sealed class AppSettings
     // Suppress expected no-game/off hotkey warnings by default in Personal, not actual capture errors.
     public bool ShowInactiveSaveNotifications { get; set; } = !AppProfile.IsPersonal;
     // First-run prompt is explicit: a new Personal profile never silently starts screen capture.
+    public bool MediaTourOffered { get; set; }
     public bool ReplayOnboardingCompleted { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool BeginnerSetupPending { get; set; }

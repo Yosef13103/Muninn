@@ -34,6 +34,8 @@
 
   <ItemGroup>
     <Resource Include="Assets\Muninn.ico" />
+    <Resource Include="Assets\Tour\Lake.jpg" />
+    <None Update="Assets\Tour\Lake.mp4" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="Assets\Brand\*.png" LogicalName="Muninn.Brand.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets\Brand\*.ico" LogicalName="Muninn.Brand.%(Filename)%(Extension)" Condition="'$(MuninnProfile)' == 'Personal'" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />

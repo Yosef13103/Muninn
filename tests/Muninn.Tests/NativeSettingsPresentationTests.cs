@@ -398,13 +398,25 @@ public sealed partial class NativeSettingsPresentationTests
         foreach (string id in new[] { "SettingsUnavailable:Recordcamerawithclips", "SettingsUnavailable:Cameradevice",
             "SettingsUnavailable:Alloweddisplays", "SettingsUnavailable:Encoder" })
             Assert.Equal("Unavailable", Find<TextBlock>(view, id).Text);
-        Assert.False(Find<RadioButton>(view, "SettingsUnavailable:Preset:Balanced").IsEnabled);
         Assert.False(Find<Button>(view, "SettingsUnavailable:Hardwarecheck").IsEnabled);
         Assert.False(Find<ToggleButton>(view, "Instantreplay").IsEnabled);
         var desktop = Find<ToggleButton>(view, "Desktoprecording");
         Assert.False(desktop.IsEnabled);
         Assert.Equal(settings.PersistentDesktopEnabled, desktop.IsChecked == true);
         Assert.Contains("Read-only", AutomationProperties.GetHelpText(desktop));
+    });
+
+    [Fact]
+    public Task Settings_show_real_motion_state_and_preview_safety_without_placeholder_controls() => WithSettings(_ =>
+    {
+        var view = View();
+        var notice = Find<Border>(view, "SettingsPreviewNotice");
+        Assert.Equal(UiText.Get("settings.preview.notice"), Assert.IsType<TextBlock>(notice.Child).Text);
+        Assert.DoesNotContain(Walk(view), item => AutomationProperties.GetAutomationId(item) is
+            "SettingsUnavailable:Preset:Balanced" or "SettingsUnavailable:Reducemotion" or "SettingsUnavailable:Logfolder");
+        Assert.Equal(SystemParameters.ClientAreaAnimation ? "Off" : "On", Find<TextBlock>(view, "SettingsReducedMotion").Text);
+        Assert.Equal(UiText.Get("settings.alerts.interruptions"),
+            Find<TextBlock>(view, "SettingsUnavailable:Alertmeifrecordingstops").Text);
     });
 
     [Fact]
@@ -441,7 +453,7 @@ public sealed partial class NativeSettingsPresentationTests
             ["camera"] = ["CameraLayoutSample", "Mirrorcamera", "Cropcameratoframe", "CameraPlacement"],
             ["notifications"] = ["SavedBannerSample", "PlayBannerSample", "PreviewSavedBanner"],
             ["audio"] = ["AudioRoutingMode", "AudioRouteChoice:Simple", "AudioRouteChoice:Exact", "AudioRefreshDevices", "AudioApplyRouting", "AudioDraftSummary"],
-            ["hotkeys"] = ["HotkeyAssign:SaveClip", "HotkeyClear:ToggleMaster", "HotkeyReset:ToggleCameraVisibility", "OpenKeysWorkspace"],
+            ["hotkeys"] = ["HotkeyAssign:SaveClip", "HotkeyClear:ToggleMaster", "HotkeyReset:ToggleCameraVisibility", "KeysSearch", "KeysResults"],
             ["storage"] = ["MeasureStorage", "ClipStorageLimitGB", "ClipStorageWarningPercent", "StorageUsageCards", "StorageUsageResult", "Trashretention", "TrashretentionChoice:30"],
             ["sharing"] = ["ShareProfileName", "ShareProfileLimit", "ShareProfileNew", "ShareProfileOrder", "ShareProfileEdit", "ShareProfileDestination", "ChooseShareFolder", "ResetShareFolder", "Motionblurwhensharing"],
             ["appearance"] = ["ImportThemeJson", "ExportThemeJson", "NewThemeJson", "CopyThemePrompt", "Theme:Onyx", "ThemeAdvancedJson",
@@ -543,6 +555,28 @@ public sealed partial class NativeSettingsPresentationTests
     });
 
     [Fact]
+    public Task Hotkeys_show_searchable_workspace_shortcuts_inline() => WithSettings(_ =>
+    {
+        var view = View();
+        Find<RadioButton>(view, "SettingsCategory:hotkeys").IsChecked = true;
+        Arrange(view, 640);
+        var guide = Find<DockPanel>(view, "KeysWorkspace");
+        var search = Find<TextBox>(guide, "KeysSearch");
+        Assert.True(VisibleLayout(search) && search.IsEnabled && search.IsTabStop);
+        Assert.Empty(Walk(guide).OfType<ScrollViewer>());
+        Assert.DoesNotContain(Walk(view), e => AutomationProperties.GetAutomationId(e) == "OpenKeysWorkspace");
+        bool Shows(string text) => Walk(guide).OfType<TextBlock>().Any(t => t.Text == text);
+        Assert.True(Shows("Rename selected clip"));
+        search.Text = "fullscreen";
+        Assert.True(Shows("Toggle fullscreen"));
+        Assert.False(Shows("Rename selected clip"));
+        search.Text = "__unknown__";
+        Assert.True(Shows("No shortcuts match."));
+        search.Clear();
+        Assert.True(Shows("Rename selected clip"));
+    });
+
+    [Fact]
     public Task Hotkey_buttons_show_the_actual_binding_as_keycaps() => WithSettings(settings =>
     {
         var before = (settings.HotkeyModifiers, settings.HotkeyKey, settings.MasterHotkey);
@@ -559,7 +593,6 @@ public sealed partial class NativeSettingsPresentationTests
             var master = Find<Button>(view, "HotkeyAssign:ToggleMaster");
             Assert.Equal("Not assigned", AutomationProperties.GetItemStatus(master));
             Assert.False(Find<Button>(view, "HotkeyClear:ToggleMaster").IsEnabled);
-            Assert.False(Find<Button>(view, "OpenKeysWorkspace").IsEnabled);
         }
         finally { (settings.HotkeyModifiers, settings.HotkeyKey, settings.MasterHotkey) = before; }
     });
@@ -888,7 +921,7 @@ public sealed partial class NativeSettingsPresentationTests
         foreach (var (query, id) in new[]
         {
             ("Audio routing", "AudioRoutingMode"), ("Keep deleted clips", "Trashretention"), ("Default profile", "ShareProfileOrder"),
-            ("Export JSON", "ExportThemeJson"), ("External player", "ExternalPlayerPreferences"), ("Shortcut guide", "OpenKeysWorkspace"),
+            ("Export JSON", "ExportThemeJson"), ("External player", "ExternalPlayerPreferences"), ("Shortcut guide", "KeysSearch"),
         })
         {
             search.Text = query;

@@ -170,6 +170,15 @@ internal sealed class NativePage:IDisposable
         Click(card.Properties.AutomationId.Value);Check.Wait(()=>Find("PlaybackSeek") is {}&&Maximum("PlaybackSeek")>0,"Player duration",40);
     }
     internal void Nav(string id)=>Click(id);
+    internal void OpenShortcutGuide()
+    {
+        Nav("NavSettings");Get("SettingsSearch");
+        if(Find("SettingsCategory:hotkeys")==null&&Find("SettingsCategories")!=null)Click("SettingsCategories");
+        SelectEvenIfScrolled("SettingsCategory:hotkeys");
+        // The recording hotkeys can fill the viewport. Filter the page to expose its inline reference.
+        Set("SettingsSearch","Shortcut guide");Get("KeysSearch");
+        Check.That(Find("InWindowDialog")==null,"Keyboard shortcuts must remain inline");
+    }
     internal void Sample(string stage)
     {
         process.Refresh();Check.Log("sample",new{stage,pid=process.Id,privateMiB=process.PrivateMemorySize64/1048576d,workingSetMiB=process.WorkingSet64/1048576d,handles=process.HandleCount,threads=process.Threads.Count,cpuMs=process.TotalProcessorTime.TotalMilliseconds});
@@ -582,7 +591,7 @@ internal static class Suite
             Check.Log("accessibility",new{id="JobsList",exposed=page.Find("JobsList")!=null});
             if(outdir!=null)page.Capture(Path.Combine(outdir,"jobs.png"));
             if(page.Find("InWindowDialog")!=null){page.Click("CloseJobs");Check.Wait(()=>page.Find("InWindowDialog")==null,"Jobs overlay dismissed");}
-            page.Nav("NavKeys");page.Get("KeysSearch");
+            page.OpenShortcutGuide();
             page.Set("KeysSearch","fullscreen");
             Check.Wait(()=>page.HasVisibleText("Toggle fullscreen"),"Keys query fullscreen");
             Check.That(!page.HasVisibleText("Focus search"),"Unrelated shortcut still visible");
@@ -591,10 +600,9 @@ internal static class Suite
             Check.Wait(()=>page.HasVisibleText("No shortcuts match."),"Keys no-match");
             page.Set("KeysSearch","");
             if(outdir!=null)page.Capture(Path.Combine(outdir,"keys.png"));
-            bool overlay=page.Find("InWindowDialog")!=null;
-            if(overlay){page.Click("CloseKeys");Check.Wait(()=>page.Find("InWindowDialog")==null,"Keys overlay dismissed");}
+            page.Set("SettingsSearch","");
             page.Nav("NavClips");page.Get("ImportClip");
-            Check.Log("pass",new{test="JobsKeys",current=overlay?"in-window overlays":"in-window workspaces",search=true});
+            Check.Log("pass",new{test="JobsKeys",current="Jobs overlay and inline Hotkeys reference",search=true});
             return;
         }
         page.Modal("NavJobs","Media jobs and recovery");
