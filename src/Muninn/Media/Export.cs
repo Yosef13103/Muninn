@@ -307,6 +307,10 @@ internal static class ExportBuilder
     private static void BuildVideoEncode(ExportRequest r, VideoStreamInfo v, List<string> graph, List<string> outArgs, string source)
     {
         var c = r.Container;
+        // Every encode below uses an SDR/8-bit filter path. Do not keep an HDR tag on downgraded pixels.
+        if (v.HasHdrTransfer)
+            throw new ExportException("Muninn can't preserve HDR when re-encoding this video. Keep the original, remux without re-encoding, or convert a copy to SDR in an HDR-capable editor first.");
+
         var chain = new List<string>();
         (int w,int h)=r.PartCanvas??(v.Width,v.Height);
         if (r.Crop is { } crop)
@@ -356,6 +360,9 @@ internal static class ExportBuilder
             return;
         }
 
+        // The shared 4:2:0 encode format requires even dimensions. Drop only an
+        // unmatched right or bottom edge pixel after crop/framing/scale; no resampling.
+        chain.Add("crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0:exact=1");
         chain.Add("format=yuv420p");
         graph.Add($"{source}{string.Join(",", chain)}[vout]");
         outArgs.AddRange(["-map", "[vout]"]);

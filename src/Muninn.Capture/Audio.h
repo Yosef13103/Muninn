@@ -204,9 +204,24 @@ namespace qc
             : nullptr;
     }
 
+    // The legacy PID-only API has no process lifetime or generation evidence.
+    // Only the ordinary Desktop request is admissible. Zero means remove all
+    // legacy playback sources, including any already running Desktop source.
+    inline DWORD LegacyDesktopExclusion(DWORD pid, bool hasProcessLists)
+    {
+        return !hasProcessLists && pid == GetCurrentProcessId() ? pid : 0;
+    }
+
     inline bool AllowsProcessEndpointFallback(SourceKind kind, bool isolated, HRESULT result)
     {
         return !isolated && kind == SourceKind::ProcessExclude && FAILED(result);
+    }
+
+    // Only legacy Desktop excludes the recorder itself. An unstamped exclusion
+    // of another app must never turn into a recording of that app on failure.
+    inline bool AllowsDesktopEndpointFallback(SourceKind kind, DWORD pid, bool isolated, HRESULT result)
+    {
+        return AllowsProcessEndpointFallback(kind, isolated, result) && pid == GetCurrentProcessId();
     }
 
     // Holds the process object, not merely a PID. The expected creation

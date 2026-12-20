@@ -151,7 +151,7 @@ public sealed class MultiRangeExportTests(MediaFixture media)
         Assert.Contains("[ma0_0]atrim=start=0:end=1,asetpts=PTS-STARTPTS[mas0_0]", graph);
         Assert.Contains("[ma1_1]atrim=start=2.5:end=4,asetpts=PTS-STARTPTS[mas1_1]", graph);
         Assert.Contains("[mvs0][mas0_0][mas1_0][mvs1][mas0_1][mas1_1]concat=n=2:v=1:a=2[mvcat][macat0][macat1]", graph);
-        Assert.Contains("[mvcat]format=yuv420p[vout]", graph);
+        Assert.Matches(@"\[mvcat\][^;]*format=yuv420p\[vout\](?:;|$)", graph);
         Assert.DoesNotContain("copy", args);
         Assert.DoesNotContain("-copypriorss:a", args);
         Assert.Contains("[macat0]", args);
