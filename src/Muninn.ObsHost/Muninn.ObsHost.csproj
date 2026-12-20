@@ -4,6 +4,8 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>Muninn.ObsHost</AssemblyName>
+    <DefineConstants>$(DefineConstants);MUNINN_OBS_HOST</DefineConstants>
+    <GenerateAssemblyCompanyAttribute>false</GenerateAssemblyCompanyAttribute>
     <RootNamespace>Muninn.ObsHost</RootNamespace>
     <TargetFramework>net10.0-windows</TargetFramework>
     <PlatformTarget>x64</PlatformTarget>
@@ -16,6 +18,7 @@
 
   <!-- The same exact-target admission the owner applies, re-applied in the host process. -->
   <ItemGroup>
+    <Compile Include="..\Muninn\ProjectCredits.cs" Link="ProjectCredits.cs" />
     <Compile Include="..\Muninn\Recording\Obs\ObsGameTarget.cs" Link="ObsGameTarget.cs" />
     <Compile Include="..\Muninn\Recording\Obs\ObsStockModuleGate.cs" Link="ObsStockModuleGate.cs" />
     <!-- Pure hook-epoch decisions; unit-tested through Muninn's InternalsVisibleTo. -->

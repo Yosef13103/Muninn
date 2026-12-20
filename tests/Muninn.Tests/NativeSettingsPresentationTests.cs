@@ -555,6 +555,21 @@ public sealed partial class NativeSettingsPresentationTests
     });
 
     [Fact]
+    public Task General_shows_the_same_creator_as_the_distributed_assembly() => WithSettings(_ =>
+    {
+        var view = View();
+        view.SelectFromShell("general");
+        Arrange(view, 640);
+        var creator = Find<TextBlock>(view, "SettingsCreator");
+        Assert.True(VisibleLayout(creator));
+        Assert.Contains(ProjectCredits.Creator, creator.Text);
+        Assert.Contains(ProjectCredits.Tag, creator.Text);
+        var metadata = typeof(AppSettings).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+            .Cast<System.Reflection.AssemblyMetadataAttribute>();
+        Assert.Contains(metadata, a => a.Key == "Muninn.Tag" && a.Value == ProjectCredits.Tag);
+    });
+
+    [Fact]
     public Task Hotkeys_show_searchable_workspace_shortcuts_inline() => WithSettings(_ =>
     {
         var view = View();

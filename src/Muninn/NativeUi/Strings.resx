@@ -71,4 +71,6 @@
   <data name="settings.shortcuts.size" xml:space="preserve"><value>Reset thumbnail size</value><comment>Ctrl+0 in the library.</comment></data>
   <data name="settings.shortcuts.editor" xml:space="preserve"><value>Open the editor from Watch</value><comment>E in the player opens the preferred editing mode.</comment></data>
   <data name="settings.shortcuts.fit" xml:space="preserve"><value>Toggle Auto Fit in Watch</value><comment>Shift+C in the player.</comment></data>
+  <data name="settings.about.creator" xml:space="preserve"><value>Created by</value><comment>Creator of Muninn.</comment></data>
+  <data name="settings.about.signature" xml:space="preserve"><value>{0} · @{1}</value><comment>Creator name and public tag.</comment></data>
 </root>

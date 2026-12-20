@@ -843,6 +843,10 @@ internal sealed partial class NativeSettingsView : UserControl
         var brand = Text("Never lose a memory.", "Fg2", 13, FontWeights.SemiBold);
         AutomationProperties.SetAutomationId(brand, "SettingsBrandTagline");
         Row(about, "Muninn", "Named for Odin's raven, traditionally associated with memory.", brand);
+        var creator = Text(UiText.Format("settings.about.signature", ProjectCredits.Creator, ProjectCredits.Tag),
+            "Fg1", 13, FontWeights.SemiBold);
+        AutomationProperties.SetAutomationId(creator, "SettingsCreator");
+        Row(about, UiText.Get("settings.about.creator"), null, creator);
         var version = typeof(AppSettings).Assembly.GetName().Version?.ToString() ?? "Not reported";
         var versionText = Text(version, "Fg2", 12, FontWeights.Normal);
         AutomationProperties.SetAutomationId(versionText, "SettingsVersion");

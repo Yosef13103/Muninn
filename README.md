@@ -181,6 +181,8 @@ That's the idea behind the little raven on your taskbar. You go out, play, laugh
 
 ## Credits and license
 
+Muninn was created by **Yosef 'Yothef' Ahmed** ([Brentnutso](https://github.com/Yosef13103)).
+
 Muninn is free and open source under the [GNU General Public License v3.0](LICENSE).
 
 Thanks to [OBS Studio](https://obsproject.com/) for game capture, [FFmpeg](https://ffmpeg.org/) for media processing, [mpv](https://mpv.io/) for playback, [SQLite](https://sqlite.org/) for library storage and [Inno Setup](https://jrsoftware.org/isinfo.php) for Windows installation.
