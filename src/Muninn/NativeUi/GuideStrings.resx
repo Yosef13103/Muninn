@@ -33,15 +33,13 @@
   <data name="tour.media.advanced.2.term" xml:space="preserve"><value>Inspector</value><comment>Marker name; the real control it points at.</comment></data>
   <data name="tour.media.advanced.2.text" xml:space="preserve"><value>Settings for the clip, the selected part, audio, crop and export.</value><comment>Marker explanation.</comment></data>
   <data name="tour.media.advanced.title" xml:space="preserve"><value>Advanced editor</value><comment>Tour step title.</comment></data>
-  <data name="tour.media.advanced.why" xml:space="preserve"><value>More control over sound and settings for the same edit.</value><comment>Tour step explanation.</comment></data>
+  <data name="tour.media.advanced.why" xml:space="preserve"><value>This sample is silent. On clips with audio, adjust each recorded track separately.</value><comment>Tour step explanation.</comment></data>
   <data name="tour.media.clips.1.term" xml:space="preserve"><value>A clip</value><comment>Marker name; the real control it points at.</comment></data>
   <data name="tour.media.clips.1.text" xml:space="preserve"><value>Open it to watch or edit it.</value><comment>Marker explanation.</comment></data>
   <data name="tour.media.clips.2.term" xml:space="preserve"><value>Search</value><comment>Marker name; the real control it points at.</comment></data>
   <data name="tour.media.clips.2.text" xml:space="preserve"><value>Find clips by name, game or tag.</value><comment>Marker explanation.</comment></data>
   <data name="tour.media.clips.title" xml:space="preserve"><value>Your clips</value><comment>Tour step title.</comment></data>
-  <data name="tour.media.clips.why" xml:space="preserve"><value>Every clip you save lands here, newest first.</value><comment>Tour step explanation.</comment></data>
-  <data name="tour.media.empty.title" xml:space="preserve"><value>Your clips</value><comment>Tour step title.</comment></data>
-  <data name="tour.media.empty.why" xml:space="preserve"><value>Nothing here yet. Save a clip with your shortcut while you play, then take the tour again to see the player and editor.</value><comment>Tour step explanation.</comment></data>
+  <data name="tour.media.clips.why" xml:space="preserve"><value>Your saved clips appear here. This tour uses a silent sample that disappears when you leave.</value><comment>Tour step explanation.</comment></data>
   <data name="tour.media.parts.title" xml:space="preserve"><value>Parts and overlaps</value></data>
   <data name="tour.media.parts.why" xml:space="preserve"><value>Keep up to 10 parts from one clip. They can overlap, so you can show the same moment twice with different crops.</value></data>
   <data name="tour.media.parts.1.term" xml:space="preserve"><value>Kept parts</value></data>
@@ -76,7 +74,15 @@
   <data name="tour.media.player.2.text" xml:space="preserve"><value>Opens this clip in Quick edit.</value><comment>Marker explanation.</comment></data>
   <data name="tour.media.player.title" xml:space="preserve"><value>The player</value><comment>Tour step title.</comment></data>
   <data name="tour.media.player.why" xml:space="preserve"><value>Watch a clip before you share or edit it. Watch, Quick edit and Advanced at the top switch between views of the same clip.</value><comment>Tour step explanation.</comment></data>
-  <data name="tour.media.row" xml:space="preserve"><value>See the library, the player and the editor with one of your clips. Nothing is changed.</value><comment>Settings row description for the tour.</comment></data>
+  <data name="tour.media.row" xml:space="preserve"><value>Explore the library, player and editors with a silent sample. Your clips stay untouched.</value><comment>Settings row description for the tour.</comment></data>
+  <data name="tour.media.duration" xml:space="preserve"><value>Duration</value></data>
+  <data name="tour.media.video" xml:space="preserve"><value>Video</value></data>
+  <data name="tour.media.audio" xml:space="preserve"><value>Audio</value></data>
+  <data name="tour.media.silent" xml:space="preserve"><value>Silent sample</value></data>
+  <data name="player.empty" xml:space="preserve"><value>No clips to play yet. Save a clip or use Open file to watch a video.</value></data>
+  <data name="tour.media.sample" xml:space="preserve"><value>Lake at dusk · Tour sample</value></data>
+  <data name="tour.media.short" xml:space="preserve"><value>Tour</value></data>
+  <data name="tour.media.exportButton" xml:space="preserve"><value>Export as new</value></data>
   <data name="tour.media.start" xml:space="preserve"><value>Take the tour</value><comment>Button that starts the clips and editor tour.</comment></data>
   <data name="tour.media.trim.1.term" xml:space="preserve"><value>Timeline</value><comment>Marker name; the real control it points at.</comment></data>
   <data name="tour.media.trim.1.text" xml:space="preserve"><value>Drag the edge of a part to trim it.</value><comment>Marker explanation.</comment></data>

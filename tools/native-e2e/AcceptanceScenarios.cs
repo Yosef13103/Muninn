@@ -36,7 +36,8 @@ internal static class AcceptanceScenarios
                 p.Click(close);Check.Wait(()=>p.Find("InWindowDialog")==null,"Overlay dismissed");p.Get("GallerySearch");
             }
             Overlay("Jobs","JobsTabs","NavJobs","CloseJobs");
-            Overlay("Keys","KeysSearch","NavKeys","CloseKeys");
+            p.OpenShortcutGuide();Hidden("Keys","KeysSearch");
+            p.Set("SettingsSearch","");p.Nav("NavClips");p.Get("GallerySearch");
             p.Click("NavDeleted");Hidden("Recently Deleted","TrashEntries");
             p.Click("TrashBack");p.Get("GallerySearch");
             p.Set("GallerySearch","");Check.Wait(()=>p.ClipCards().Length>1,"Clips search restored");

@@ -14,6 +14,18 @@ namespace Muninn.Tests;
 public sealed class NativeGalleryDateRailTests
 {
     [Fact]
+    public void Projected_range_reserves_the_unloaded_suffix_and_targets_the_last_clip()
+    {
+        Assert.Equal(9500d,NativeWindow.DateRailRange(2000,500,100,500));
+        Assert.Equal(9500d,NativeWindow.DateRailRange(6000,500,300,500));
+        Assert.Equal(9500d,NativeWindow.DateRailRange(10000,500,500,500));
+        Assert.Equal(0d,NativeWindow.DateRailRange(200,500,7,7));
+        Assert.Equal(0,NativeWindow.DateRailClip(0,500));
+        Assert.Equal(250,NativeWindow.DateRailClip(.5,500));
+        Assert.Equal(499,NativeWindow.DateRailClip(1,500));
+    }
+
+    [Fact]
     public Task Date_rail_replaces_only_viewport_chrome_and_uses_localized_label()=>NativeOverlayTests.Sta(async()=>{
         Assert.True(AppSettings.SaveDisabled);
         var window=new NativeWindow();
@@ -39,6 +51,9 @@ public sealed class NativeGalleryDateRailTests
             var state=new NativeGalleryWindow(new LibrarySnapshot([],0),null!,[],[],0,[]){Dates=[(day,0),(day.AddDays(-1),1)]};
             var windowState=typeof(NativeWindow).GetField("galleryWindow",Flags)!;
             windowState.SetValue(window,state);
+            // The synthetic rows below replace startup. Enter its completed state so date jumps
+            // are admitted while exercising the same busy guard as the production gallery.
+            typeof(NativeWindow).GetField("loading",Flags)!.SetValue(window,false);
             Invoke("UpdateDateRail");
             Layout();
             var viewport=Assert.IsType<ScrollViewer>(list.Template.FindName("Viewport",list));
@@ -68,11 +83,76 @@ public sealed class NativeGalleryDateRailTests
             Assert.Equal(label.Text,AutomationProperties.GetItemStatus(rail));
             Assert.Equal(Visibility.Visible,bubble.Visibility);
             string firstLabel=label.Text;
+            Assert.False(rail.IsSnapToTickEnabled);
+            Assert.InRange(rail.Value,.00001,.1);
+            Assert.Equal(viewport.VerticalOffset/viewport.ScrollableHeight,rail.Value,5);
+            rail.Value=.25;
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            Layout();
+            Assert.InRange(viewport.VerticalOffset/viewport.ScrollableHeight,.245,.255);
+            Assert.Equal(firstLabel,label.Text);
             viewport.ScrollToBottom();
             await Dispatcher.Yield(DispatcherPriority.ContextIdle);
             Layout();
             Assert.Equal(1d,rail.Value);
             Assert.NotEqual(firstLabel,label.Text);
+
+            // The final viewport spans several sparse dates. Its top row belongs to the
+            // second of four groups, but the bottom of the rail must track the final date.
+            var dates=new[]{new DateTime(2026,3,1),new DateTime(2026,2,23),new DateTime(2024,8,8),new DateTime(2024,8,6)};
+            var sparse=Enumerable.Range(0,80).Select(i=>new ClipDto($"sparse-{i}","Fixture","Fixture",
+                new DateTimeOffset(dates[i<40?0:i<78?1:i-76]).ToString("O"),1,1,false,false,[],null)).ToArray();
+            var ordered=new Muninn.Gallery.ClipItem[sparse.Length];
+            var sparseState=new NativeGalleryWindow(new LibrarySnapshot(ordered,1),null!,[],ordered,80,sparse)
+                {Dates=[(dates[0],0),(dates[1],40),(dates[2],78),(dates[3],79)]};
+            windowState.SetValue(window,sparseState);
+            list.ItemsSource=sparse.Select((clip,i)=>new NativeGalleryRow(window,"heading",$"Day {i}","",[clip],700,50,1)).ToArray();
+            Layout();
+            viewport.ScrollToBottom();
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            Layout();
+            Assert.Equal(1d,rail.Value);
+            Assert.Equal(dates[^1].ToString("D",CultureInfo.CurrentCulture),label.Text);
+            rail.Value=.75;
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            Layout();
+            Assert.InRange(viewport.VerticalOffset/viewport.ScrollableHeight,.745,.755);
+            Assert.Equal(dates[1].ToString("D",CultureInfo.CurrentCulture),label.Text);
+            rail.Value=1;
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            Layout();
+            Assert.Equal(viewport.ScrollableHeight,viewport.VerticalOffset,3);
+            Assert.Equal(dates[^1].ToString("D",CultureInfo.CurrentCulture),label.Text);
+            rail.Value=0;
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            Layout();
+            Assert.Equal(0d,viewport.VerticalOffset);
+            Assert.Equal(dates[0].ToString("D",CultureInfo.CurrentCulture),label.Text);
+
+            // Hold a synthetic continuation in flight. The end of its prefix is not the end of
+            // the gallery, and the most recent drag must win when the remaining rows arrive.
+            var appending=typeof(NativeWindow).GetField("galleryAppending",Flags)!;
+            appending.SetValue(window,true);
+            var fullRows=list.ItemsSource.Cast<NativeGalleryRow>().ToArray();
+            windowState.SetValue(window,sparseState with {Scanned=40,Items=sparse[..40]});
+            list.ItemsSource=fullRows[..40];
+            Layout();
+            viewport.ScrollToBottom();
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            Layout();
+            Assert.InRange(rail.Value,.1,.5);
+            rail.Value=1;
+            Assert.Equal(dates[^1].ToString("D",CultureInfo.CurrentCulture),label.Text);
+            rail.Value=.75;
+            windowState.SetValue(window,sparseState);
+            list.ItemsSource=fullRows;
+            Layout();
+            appending.SetValue(window,false);
+            Invoke("ResumePendingDateJump");
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            Layout();
+            Assert.InRange(viewport.VerticalOffset/viewport.ScrollableHeight,.745,.755);
+            Assert.Equal(dates[1].ToString("D",CultureInfo.CurrentCulture),label.Text);
 
             windowState.SetValue(window,state with {Dates=[(day,0)]});
             Invoke("UpdateDateRail");

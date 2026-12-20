@@ -280,7 +280,7 @@ public sealed class NativeAudioSourcesTests
                 settings.UseAudioEndpoints = true;
                 settings.EndpointTracks = [track];
                 window = new NativeWindow();
-                var rail = (Panel)window.FindName("RailTop");
+                var rail = (Panel)window.FindName("RailBottom");
                 var workspace = (ContentControl)window.FindName("OtherWorkspace");
                 var button = Find<Button>(rail, "NavSettings");
                 var badge = Find<TextBlock>(button, "SettingsAudioWarning");
@@ -348,7 +348,7 @@ public sealed class NativeAudioSourcesTests
             try
             {
                 window = new NativeWindow();
-                var rail = (Panel)window.FindName("RailTop");
+                var rail = (Panel)window.FindName("RailBottom");
                 var workspace = (ContentControl)window.FindName("OtherWorkspace");
                 var button = Find<Button>(rail, "NavSettings");
                 var badge = Find<TextBlock>(button, "SettingsAudioWarning");
@@ -392,7 +392,7 @@ public sealed class NativeAudioSourcesTests
             try
             {
                 window = new NativeWindow();
-                var rail = (Panel)window.FindName("RailTop");
+                var rail = (Panel)window.FindName("RailBottom");
                 Click(rail, "NavSettings");
                 await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                 var view = Assert.IsType<NativeSettingsView>(((ContentControl)window.FindName("OtherWorkspace")).Content);
@@ -410,6 +410,9 @@ public sealed class NativeAudioSourcesTests
                     }
                     return (page.TransformToAncestor(root).Transform(new Point()).X, scroller.ComputedVerticalScrollBarVisibility);
                 }
+                // The inline shortcut reference now makes the unfiltered page scroll.
+                Assert.Equal(Visibility.Visible, Measure("hotkeys").Bar);
+                Find<System.Windows.Controls.TextBox>(view, "KeysSearch").Text = "Focus search";
                 var hotkeys = Measure("hotkeys");
                 var notifications = Measure("notifications");
                 Assert.Equal(Visibility.Collapsed, hotkeys.Bar);

@@ -12,7 +12,7 @@ internal static class SemanticAgentPlan
     internal const string Case="agent.semantic-plan";
     private static readonly Dictionary<string,string> Navigation=new(StringComparer.Ordinal)
     {["NavClips"]="GallerySearch",["NavDeleted"]="TrashEntries",["NavGames"]="GameSearch",["NavSettings"]="SettingsSearch",
-     ["NavJobs"]="JobsTabs",["CloseJobs"]="GallerySearch",["NavKeys"]="KeysSearch",["CloseKeys"]="GallerySearch"};
+     ["NavJobs"]="JobsTabs",["CloseJobs"]="GallerySearch"};
     private static readonly HashSet<string> Searches=new(StringComparer.Ordinal)
     {"GallerySearch","GameSearch","SettingsSearch","KeysSearch"};
     private static readonly HashSet<string> Categories=new(StringComparer.Ordinal)
@@ -78,12 +78,12 @@ internal static class SemanticAgentPlan
             switch(step.Op)
             {
                 case "navigate":
-                    if(step.Id is "NavJobs" or "NavKeys")
+                    if(step.Id=="NavJobs")
                     {
                         returnMarker=new[]{"GallerySearch","GameSearch","SettingsSearch","TrashEntries"}.Single(marker=>p.Find(marker)!=null);
                         p.Nav(step.Id);p.Get(Navigation[step.Id],false);
                     }
-                    else if(step.Id is "CloseJobs" or "CloseKeys")
+                    else if(step.Id=="CloseJobs")
                     {
                         Check.That(returnMarker!=null,"No admitted overlay return workspace");
                         p.Nav(step.Id);
