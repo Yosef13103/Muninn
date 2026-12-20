@@ -328,10 +328,14 @@ public sealed class NativeSettingsAcceptanceRecTests
             settings = await OpenSettings(500);
             Assert.True(Find<RadioButton>(settings, "SettingsCategory:quality").IsChecked);
             Assert.Equal("recording", Find<TextBox>(settings, "SettingsSearch").Text);
-            Assert.Equal(150, Find<ScrollViewer>(settings, "SettingsContentScroll").VerticalOffset, 3);
+            scroll = Find<ScrollViewer>(settings, "SettingsContentScroll");
+            Assert.Equal(150, scroll.VerticalOffset, 3);
+            // Ranked results and advanced rows change the extent. Grow the viewport
+            // so the saved offset falls beyond the end regardless of result count.
+            int tallWindow = 500 + (int)Math.Ceiling(scroll.ScrollableHeight);
 
             Click(settings, "SettingsCategory:games");
-            settings = await OpenSettings(5000);
+            settings = await OpenSettings(tallWindow);
             scroll = Find<ScrollViewer>(settings, "SettingsContentScroll");
             Assert.True(scroll.ScrollableHeight < 150);
             Assert.Equal(scroll.ScrollableHeight, scroll.VerticalOffset, 3);
