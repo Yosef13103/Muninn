@@ -933,7 +933,7 @@ namespace qc
                 if (!processLoopback) client.Reset();
             }
             // Without per-app capture, Desktop records everything the speakers play.
-            if (AllowsProcessEndpointFallback(kind_, processLease_ != nullptr, hr))
+            if (AllowsDesktopEndpointFallback(kind_, pid_, processLease_ != nullptr, hr))
             {
                 if (!endpointFallbackLogged_)
                 {

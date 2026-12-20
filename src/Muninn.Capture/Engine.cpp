@@ -2664,7 +2664,8 @@ namespace qc
             if (chatTrack_ >= 0) for (DWORD pid : chat) wanted.insert({ SourceKind::ProcessInclude, pid, chatTrack_, subtracting && subtract(pid) });
             if (musicTrack_ >= 0) for (DWORD pid : music) wanted.insert({ SourceKind::ProcessInclude, pid, musicTrack_, subtracting && subtract(pid) });
         }
-        else
+        else if (LegacyDesktopExclusion(desktopExclude,
+            !desktopInclude.empty() || !chat.empty() || !music.empty() || !desktopSubtract.empty()))
             wanted.insert({ SourceKind::ProcessExclude, GetCurrentProcessId(), 0, false }); // falls back to all system audio
 
         std::lock_guard guard(sourcesLock_);

@@ -45,7 +45,7 @@ SetupMutex=Local\Muninn.Setup
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked; Check: ShouldOfferDesktopShortcut
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -53,7 +53,7 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 [Icons]
 Name: "{autoprograms}\Muninn"; Filename: "{app}\Muninn.exe"
 
-Name: "{userdesktop}\Muninn"; Filename: "{app}\Muninn.exe"; Tasks: desktopicon
+Name: "{userdesktop}\Muninn"; Filename: "{app}\Muninn.exe"; Tasks: desktopicon; Check: ShouldOfferDesktopShortcut
 
 [Run]
 Filename: "{app}\Muninn.exe"; Description: "Open Muninn"; Flags: nowait postinstall skipifsilent
@@ -67,6 +67,30 @@ const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   RunValue = 'Muninn';
   StartupArgument = ' --windows-startup';
+
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E0B7C3A-52D8-4B1F-9A64-C3F18D2E75B9}_is1';
+
+var
+  ExistingInstall: Boolean;
+
+function InitializeSetup(): Boolean;
+begin
+  { Read before Setup can create or update its own registration. Both current
+    and legacy registered installs keep their desktop choices on upgrade. }
+  ExistingInstall := (ExpandConstant('{param:QCUPDATE|}') <> '') or
+    RegValueExists(HKCU, InstallKey, 'Executable') or
+    RegKeyExists(HKCU, UninstallKey);
+  Result := True;
+end;
+
+function ShouldOfferDesktopShortcut(): Boolean;
+begin
+  { Never rewrite a .lnk, even if a fresh Setup was explicitly given TASKS.
+    An unchecked task still requires an explicit choice on fresh install. }
+  Result := not ExistingInstall and
+    not FileExists(ExpandConstant('{userdesktop}\Muninn.lnk')) and
+    not DirExists(ExpandConstant('{userdesktop}\Muninn.lnk'));
+end;
 
 function StartupCommand(Exe: String): String;
 begin

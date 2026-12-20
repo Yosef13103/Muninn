@@ -32,6 +32,58 @@ public sealed class ExportTests(MediaFixture media)
         return (src, await MediaInfo.ProbeAsync(output));
     }
 
+    [Theory]
+    [InlineData(641, 361, 0, 640, 360)]
+    [InlineData(641, 360, 0, 640, 360)]
+    [InlineData(640, 361, 0, 640, 360)]
+    [InlineData(640, 360, 0, 640, 360)]
+    [InlineData(641, 361, 240, 426, 240)]
+    public async Task Encoded_export_normalizes_odd_pixels_without_enlarging_output(
+        int width, int height, int maxShortSide, int expectedWidth, int expectedHeight)
+    {
+        string name = $"{width}x{height}-{maxShortSide}";
+        string source = await MakePixelGridAsync(name, width, height);
+        var (input, output) = await Export($"aligned-{name}.mp4", Containers.Mp4, _ => [],
+            r => r with { MaxShortSide = maxShortSide }, start: 0, end: 1, source: source);
+
+        Assert.Equal((width, height), (input.Video!.Width, input.Video.Height));
+        Assert.Equal((expectedWidth, expectedHeight), (output.Video!.Width, output.Video.Height));
+        Assert.Equal("h264", output.Video.Codec);
+        Assert.Equal("yuv420p", output.Video.PixelFormat);
+        Assert.Equal(12, (await DecodeFrameHashesAsync(output.Path)).Length);
+    }
+
+    [Fact]
+    public async Task Stream_copy_retains_odd_pixels_and_decoded_frames()
+    {
+        string source = await MakePixelGridAsync("odd-copy", 641, 361);
+        var (_, output) = await Export("odd-copy-result.mkv", Containers.Mkv, _ => [],
+            r => r with { VideoMode = VideoMode.Copy }, start: 0, end: 1, source: source);
+        Assert.Equal((641, 361), (output.Video!.Width, output.Video.Height));
+        Assert.Equal("ffv1", output.Video.Codec);
+        var originalFrames = await DecodeFrameHashesAsync(source);
+        Assert.Equal(12, originalFrames.Length);
+        Assert.Equal(originalFrames, await DecodeFrameHashesAsync(output.Path));
+    }
+
+    private async Task<string> MakePixelGridAsync(string name, int width, int height)
+    {
+        string path = media.Out($"grid-{name}.mkv");
+        await MediaFixture.Run(["-f", "lavfi", "-i", $"testsrc=size={width}x{height}:rate=12",
+            "-t", "1", "-c:v", "ffv1", "-pix_fmt", "yuv444p", path]);
+        return path;
+    }
+
+    private static async Task<string[]> DecodeFrameHashesAsync(string path)
+    {
+        var (code, output, error) = await Proc.RunAsync(Deps.FFmpeg!,
+            ["-hide_banner", "-nostdin", "-v", "error", "-xerror", "-i", path, "-map", "0:v:0", "-f", "framemd5", "-"]);
+        Assert.True(code == 0, error);
+        return output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Where(line => !line.StartsWith('#')).Select(line => line.Split(',')[^1].Trim()).ToArray();
+    }
+
+
     [Fact]
     public async Task Probe_reads_track_names_and_video()
     {

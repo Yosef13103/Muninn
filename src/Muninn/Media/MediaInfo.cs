@@ -26,6 +26,9 @@ internal sealed class VideoStreamInfo
     /// <summary>Bits per second, or (when the file doesn't say) the file's rate less its audio.</summary>
     public long BitRate { get; set; }
 
+    /// <summary>Explicit PQ or HLG transfer tags; gamut or bit depth alone does not identify HDR.</summary>
+    internal bool HasHdrTransfer => ColorTransfer is "smpte2084" or "arib-std-b67";
+
     /// <summary>Ordinary (BT.709, or untagged as most SDR video is) rather than HDR or old SD colors.</summary>
     public bool IsBt709 => (ColorSpace is null or "bt709" or "unknown") && (ColorTransfer is null or "bt709" or "unknown");
 }
