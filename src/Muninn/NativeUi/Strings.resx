@@ -73,4 +73,19 @@
   <data name="settings.shortcuts.fit" xml:space="preserve"><value>Toggle Auto Fit in Watch</value><comment>Shift+C in the player.</comment></data>
   <data name="settings.about.creator" xml:space="preserve"><value>Created by</value><comment>Creator of Muninn.</comment></data>
   <data name="settings.about.signature" xml:space="preserve"><value>{0} · @{1}</value><comment>Creator name and public tag.</comment></data>
+  <data name="games.guide.start" xml:space="preserve"><value>Games guide</value><comment>Optional Games walkthrough.</comment></data>
+  <data name="games.guide.progress" xml:space="preserve"><value>Step {0} of {1}</value><comment>{0} is the current step and {1} is the total.</comment></data>
+  <data name="games.guide.close" xml:space="preserve"><value>Close</value><comment>Optional Games walkthrough.</comment></data>
+  <data name="games.guide.next" xml:space="preserve"><value>Next</value><comment>Optional Games walkthrough.</comment></data>
+  <data name="games.guide.done" xml:space="preserve"><value>Done</value><comment>Optional Games walkthrough.</comment></data>
+  <data name="games.guide.add.title" xml:space="preserve"><value>Add a game</value><comment>Optional Games walkthrough.</comment></data>
+  <data name="games.guide.add.text" xml:space="preserve"><value>Open Add game… and choose One game installation folder. To pick a specific .exe, choose Exact executable or shortcut instead. For another executable of an existing game, open its row and choose Attach… under Executables.</value><comment>Optional Games walkthrough.</comment></data>
+  <data name="games.guide.scan.title" xml:space="preserve"><value>Scan a custom folder</value><comment>Optional Games walkthrough.</comment></data>
+  <data name="games.guide.scan.text" xml:space="preserve"><value>In Add game…, choose Custom root containing multiple games. Select the parent folder you want Muninn to scan. Scan now checks enabled folders and stores again. Review each game’s status before recording.</value><comment>Optional Games walkthrough.</comment></data>
+  <data name="games.guide.capture.title" xml:space="preserve"><value>Choose what to record</value><comment>Optional Games walkthrough.</comment></data>
+  <data name="games.guide.capture.text" xml:space="preserve"><value>Open a game’s row. Record this game includes it in automatic targeting when ready. Check Executables before approving a detected file. Choose Edit profile… to customize capture for this game, or select a saved profile and choose Apply.</value><comment>Optional Games walkthrough.</comment></data>
+  <data name="games.guide.shared.title" xml:space="preserve"><value>Check games with matching names</value><comment>Optional Games walkthrough.</comment></data>
+  <data name="games.guide.shared.text" xml:space="preserve"><value>Two folders named Half-Life can contain different games. Search by name, then check each row’s executable path. Muninn can group Half-Life 2: Episode One under Half-Life 2 when the same store verifies one shared install and matching game executables. A folder name alone proves no ownership.</value><comment>Optional Games walkthrough.</comment></data>
+  <data name="games.guide.mods.title" xml:space="preserve"><value>Keep mods separate</value><comment>Optional Games walkthrough.</comment></data>
+  <data name="games.guide.mods.text" xml:space="preserve"><value>Add a modded folder as its own game if it has a distinct executable. In the Library, apply one global tag named for the original game to both sets of clips. Tags don’t nest game entries or grant capture. CS2 + CS:GO and Terraria + tModLoader have no automatic pairing by name. For future tModLoader clips, choose Save location… then Custom folder and enter Terraria\tModLoader.</value><comment>Optional Games walkthrough.</comment></data>
 </root>

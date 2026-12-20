@@ -288,8 +288,16 @@ internal sealed class NotificationBanner : Grid
             summary.MaxHeight = 51;
             words.Children.Add(summary);
         }
-        if (kind == BannerKind.Saved && details?.StorageWarning is { } warning)
+        if (kind == BannerKind.Saved && details != null)
         {
+            AddWarning(details.Partial);
+            if (details.Pending) AddWarning(CopyText.Get("Pending"));
+            AddWarning(details.StorageWarning);
+        }
+
+        void AddWarning(string? warning)
+        {
+            if (warning == null) return;
             var message = Meta(warning);
             message.Foreground = FeedbackPalette.Warn;
             words.Children.Add(message);

@@ -135,6 +135,7 @@ internal sealed partial class NativeSettingsView : UserControl
         AutomationProperties.SetLiveSetting(rejection, AutomationLiveSetting.Polite);
         AutomationProperties.SetAutomationId(rejection, "SettingsStatus");
         page.Children.Add(rejection);
+        InitializeSettingSearch(page);
 
         BuildRecording(page, model, settings, overlap);
         BuildDesktopCapture(page, settings);
@@ -173,7 +174,7 @@ internal sealed partial class NativeSettingsView : UserControl
         scroller.SizeChanged += (_, _) => ApplyPageGutter();
 
         // Sidebar: title, search, categories.
-        var nav = new StackPanel { Margin = new Thickness(8, 0, 8, 12) };
+        var nav = new StackPanel { Margin = new Thickness(8, NativeFocusRing.Gutter, 8, 12) };
         NavItem(nav, AllKey, "All settings", false);
         NavHead(nav, "Capture");
         AddNav(nav, "recording", "desktop", "quality", "capture", "audio", "camera");
@@ -1097,8 +1098,12 @@ internal sealed partial class NativeSettingsView : UserControl
     {
         var query = search.Text.Trim();
         var searching = query.Length > 0;
+        if (searching) pendingSettingJump?.Cancel();
         refreshSetupCoach?.Invoke();
         var found = 0;
+        // Advanced areas opened only to show matches close again when the search changes or ends.
+        ResetSearchExpansions();
+        var jumpRows = BuildSettingJumps(query);
 
         foreach (var section in sections)
         {
@@ -1111,7 +1116,7 @@ internal sealed partial class NativeSettingsView : UserControl
                 foreach (var row in group.Rows)
                 {
                     var show = searching
-                        ? row.Search.Contains(query, StringComparison.OrdinalIgnoreCase)
+                        ? jumpRows.Contains(row) || row.Search.Contains(query, StringComparison.OrdinalIgnoreCase)
                         : inCategory;
                     if (row.Available?.Invoke() == false || (row.Root == setupReviewRow && canShowSetupReview?.Invoke() != true))
                         show = false;
@@ -1125,7 +1130,11 @@ internal sealed partial class NativeSettingsView : UserControl
                     found++;
                 }
                 group.Root.Visibility = groupHasRow ? Visibility.Visible : Visibility.Collapsed;
-                if (searching && groupHasRow && group.Expansion is { } expansion) expansion.IsChecked = true;
+                if (searching && groupHasRow && group.Expansion is { IsChecked: not true } expansion)
+                {
+                    searchExpansions.Add(expansion);
+                    expansion.IsChecked = true;
+                }
                 sectionHasRow |= groupHasRow;
             }
             section.Root.Visibility = sectionHasRow ? Visibility.Visible : Visibility.Collapsed;
@@ -1137,8 +1146,9 @@ internal sealed partial class NativeSettingsView : UserControl
         {
             crumbs.Text = "Search";
             pageTitle.Text = $"Results for “{query}”";
-            pageDescription.Text = string.Create(CultureInfo.CurrentCulture,
-                $"{found} {(found == 1 ? "setting" : "settings")}");
+            pageDescription.Text = unavailableMatches > 0
+                ? SettingsSearchText.Plural("settings.search.summary.unavailable", found, unavailableMatches)
+                : SettingsSearchText.Plural("settings.search.summary", found);
         }
         else
         {
@@ -1148,7 +1158,7 @@ internal sealed partial class NativeSettingsView : UserControl
             pageDescription.Text = current?.Description ?? "Every category in one list. Pick a category to narrow it.";
         }
         emptyTitle.Text = $"No settings match “{query}”";
-        emptyState.Visibility = searching && found == 0 ? Visibility.Visible : Visibility.Collapsed;
+        emptyState.Visibility = searching && found == 0 && settingJumpCard.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         recordingPageChanged?.Invoke();
     }
 
@@ -1273,7 +1283,7 @@ internal sealed partial class NativeSettingsView : UserControl
         border.SetResourceReference(Border.BorderBrushProperty, "Line");
         rowBorders.Add(border);
         group.Body.Children.Add(border);
-        group.Rows.Add(new RowUi(border, $"{label} {description} {group.Label} {group.Section.Title}", visual));
+        group.Rows.Add(new RowUi(border, $"{label} {description} {group.Label} {group.Section.Title}", visual, Label: label));
     }
 
     private void Row(
@@ -1834,5 +1844,6 @@ internal sealed partial class NativeSettingsView : UserControl
         public System.Windows.Controls.Primitives.ToggleButton? Expansion { get; set; }
     }
 
-    private sealed record RowUi(Border Root, string Search, bool Visual, Func<bool>? Available = null);
+    // Label is the row title as built, used to locate stable setting targets; never shown from here.
+    private sealed record RowUi(Border Root, string Search, bool Visual, Func<bool>? Available = null, string? Label = null);
 }

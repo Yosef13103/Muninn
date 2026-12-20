@@ -1,0 +1,46 @@
+<?xml version='1.0' encoding='utf-8'?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms</value>
+  </resheader>
+  <data name="Last">
+    <value>Copy last clip</value>
+  </data>
+  <data name="Copy">
+    <value>Copy clip</value>
+  </data>
+  <data name="Clipboard">
+    <value>Clipboard</value>
+  </data>
+  <data name="Unavailable">
+    <value>No verified clip available yet.</value>
+  </data>
+  <data name="Queued">
+    <value>Preparing clip in Jobs</value>
+  </data>
+  <data name="Failed">
+    <value>Could not copy clip</value>
+  </data>
+  <data name="Retry">
+    <value>Check the original in Gallery and try again.</value>
+  </data>
+  <data name="Partial">
+    <value>Partial clip · {0:0.##} s of {1} s saved</value>
+  </data>
+  <data name="PartialMessage">
+    <value>{0} · {1}</value>
+    <comment>{0} is the partial duration warning and {1} is the existing save summary.</comment>
+  </data>
+  <data name="Pending">
+    <value>Saved on SSD · Gallery transfer pending</value>
+  </data>
+</root>

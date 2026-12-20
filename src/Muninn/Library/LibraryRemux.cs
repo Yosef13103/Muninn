@@ -21,6 +21,7 @@ internal sealed partial class LibraryIndex
     internal sealed record RemuxResult(Guid ClipId, string Source, string? Output, string? Error)
     {
         internal RemuxStatus Status { get; init; } = RemuxStatus.Failed;
+        internal (MediaSource Original, MediaSource Output)? VerifiedReplacement { get; init; }
         internal string? Warning { get; init; }
         internal string Destination { get; init; } = Path.ChangeExtension(Source, ".mp4");
         internal bool RecoveryPending { get; init; }
@@ -41,6 +42,7 @@ internal sealed partial class LibraryIndex
                 job.State == MediaJobState.Cancelled ? "Conversion cancelled." : "Remux did not complete."))
         {
             Destination = item.Media.Destination,
+            VerifiedReplacement = verified ? (item.Media.Source, job.VerifiedOutput!) : null,
             Warning = verified ? job.Message : null,
             Deferred = job.Deferred,
             Status = verified ? RemuxStatus.Completed : completed ? RemuxStatus.OutputUnavailable :
