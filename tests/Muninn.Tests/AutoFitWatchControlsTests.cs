@@ -170,7 +170,8 @@ public sealed class AutoFitWatchControlsTests(MediaFixture media, ITestOutputHel
                 Assert.NotNull(Get("videoCrop"));
                 var quickMenu=view.BuildAspectMenu(quick);
                 var auto = quickMenu.Items.OfType<MenuItem>().Single(i => AutomationProperties.GetAutomationId(i) == "QuickAutoFrame");
-                var action = auto.Items.OfType<MenuItem>().Single(i => AutomationProperties.GetAutomationId(i) == "FrameCropBars");
+                Assert.NotEmpty(auto.Items);
+                var action = quickMenu.Items.OfType<MenuItem>().Single(i => AutomationProperties.GetAutomationId(i) == "FrameCropBars");
                 action.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 Assert.Null(Get("activeOverlay"));
                 await Until(() => view.Selection.Crop != null, "live crop applied to draft");

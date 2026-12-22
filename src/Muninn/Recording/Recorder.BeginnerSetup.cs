@@ -15,8 +15,8 @@ internal sealed record BeginnerSetupResult(BeginnerSetupRecovery Recovery, strin
 }
 
 /// <summary>
-/// The only transaction that arms recording from the first-clip guide. It grants game-window capture on exactly
-/// one display the person chose, never desktop, Discord, camera or a microphone the person did not turn on.
+/// The only transaction that arms recording from the first-clip guide. It grants automatic game capture on exactly
+/// one display the person chose, never manual desktop recording, Discord, camera or a microphone the person did not turn on.
 /// </summary>
 internal sealed record BeginnerSetupPreferences(string Folder, string Display, RecordingQualityPreferences Quality)
 {
@@ -25,7 +25,7 @@ internal sealed record BeginnerSetupPreferences(string Folder, string Display, R
         settings.ClipsFolder = Folder;
         settings.AllowRecordingDisplaysByDefault = false;
         settings.AllowedRecordingDisplays = [Display];
-        settings.AutomaticGameCaptureSource = AutomaticGameCaptureSource.GameWindowOnly;
+        settings.AutomaticGameCaptureSource = AutomaticGameCaptureSource.Automatic;
         settings.AutomaticObsFallback = null;
         settings.DesktopCaptureEnabled = false;
         settings.PersistentDesktopDisplay = "";
@@ -33,7 +33,7 @@ internal sealed record BeginnerSetupPreferences(string Folder, string Display, R
         settings.DiscordCaptureMode = Companion.DiscordCaptureMode.DuringCalls;
         // Playback devices contain everything routed to them, including private calls. Untouched simple audio
         // starts as video only; sources and a microphone the person chose in Audio settings are kept as chosen.
-        if (!settings.UseAudioEndpoints)
+        if (!settings.UseAudioEndpoints && !settings.AppAudio.Enabled)
         {
             settings.UseAudioEndpoints = true;
             settings.EndpointTracks = [];
@@ -63,8 +63,6 @@ internal sealed partial class Recorder
             .ConfigureAwait(false);
         if (!destinationCheck.Accepted) return destinationCheck;
 
-        if (!CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable)
-            return new(BeginnerSetupRecovery.Capture, "Game window recording needs Windows 10 version 22H2 or later.");
         // Short synthetic encoder probe; it reads no screen content and records nothing.
         var quality = await RecordingQualityCheck.ReadAsync().WaitAsync(token).ConfigureAwait(false);
         if (quality.Recommendation is not { } recommendation)

@@ -13,6 +13,55 @@ namespace Muninn.Tests;
 
 public sealed partial class NativeSettingsPresentationTests
 {
+    [Fact]
+    public Task Window_permission_updates_the_existing_tiles_without_changing_capture_source() => WithSettings(_ =>
+    {
+        var view = View();
+        var choices = NativeSettingsView.GameMethods(true);
+        Assert.Equal(new[] { "Automatic", "OBS", "WGC", "DXGI" }, choices.Select(c => c.Label));
+        Assert.Equal("Window only", choices[2].Hint);
+        Assert.Equal(new[] { "Automatic", "OBS", "DXGI" }, NativeSettingsView.GameMethods(false).Select(c => c.Label));
+        var picker = new ComboBox();
+        foreach (var c in choices) picker.Items.Add(new ComboBoxItem { Tag = c.Value, Content = c.Label });
+        picker.SelectedIndex = 3;
+        var tiles = view.ChoiceTiles(picker, "GameCaptureMethodChoice", "Game capture",
+            choices.Select(c => (c.Value.ToString(), c.Label, c.Hint)).ToArray(), 155, 4);
+        var wgc = (System.Windows.Controls.RadioButton)tiles.Children[2];
+        int changes = 0;
+        picker.SelectionChanged += (_, _) => changes++;
+        NativeSettingsView.SetWindowCaptureAvailable(picker, tiles, false);
+        Assert.Equal(Visibility.Collapsed, wgc.Visibility);
+        Assert.False(wgc.IsEnabled);
+        NativeSettingsView.SetWindowCaptureAvailable(picker, tiles, true);
+        Assert.Equal(Visibility.Visible, wgc.Visibility);
+        Assert.True(wgc.IsEnabled);
+        Assert.Equal(3, picker.SelectedIndex);
+        Assert.Equal(0, changes);
+        wgc.IsChecked = true;
+        Assert.Equal(AutomaticGameCaptureSource.GameWindowOnly, ((ComboBoxItem)picker.SelectedItem).Tag);
+        NativeSettingsView.SetWindowCaptureAvailable(picker, tiles, false);
+        Assert.False(wgc.IsEnabled);
+        Assert.Equal(1, changes);
+    });
+
+    [Fact]
+    public Task Encoder_panel_reads_automatically_and_only_rechecks_on_request() => WithSettings(_ =>
+    {
+        var saved = new RecordingEncoderPreferences("", CaptureEngine.NvencSpeed.BalancedP4);
+        int reads = 0, checks = 0;
+        var cap = RecordingEncoderCapabilities.Create(saved, new HashSet<string> { "hevc_qsv" }, null);
+        var panel = View().CreateEncoderPanel(() => saved, () => true, () => false,
+            () => { reads++; return Task.FromResult(cap); }, (_, _) => throw new InvalidOperationException(),
+            () => throw new InvalidOperationException(), () => { checks++; return Task.FromResult(cap); });
+        panel.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+        panel.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+        Assert.True(Find<ComboBox>(panel, "RecordingEncoder").IsEnabled);
+        Assert.Equal("hevc_qsv", cap.ResolvedGlobalEncoder);
+        Assert.Equal((1, 0), (reads, checks));
+        Click(panel, "RefreshRecordingEncoders");
+        Assert.Equal((1, 1), (reads, checks));
+    });
+
     private static void Pick<T>(DependencyObject root, string id, T value)
     {
         var picker = Find<ComboBox>(root, id);

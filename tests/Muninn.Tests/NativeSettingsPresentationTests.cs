@@ -249,6 +249,7 @@ public sealed partial class NativeSettingsPresentationTests
         Assert.Equal(CaptureEngine.MonitorBackend.DesktopDuplication, settings.CaptureBackend);
         Assert.Equal(1, Find<ComboBox>(view, "Capturemethod").SelectedIndex);
         Assert.DoesNotContain(Walk(view), item => System.Windows.Automation.AutomationProperties.GetAutomationId(item) == "CapturemethodChoice:GraphicsCapture");
+        Assert.DoesNotContain(Walk(view), e => AutomationProperties.GetAutomationId(e) == "GameCaptureMethodChoice:GameWindowOnly");
         Assert.NotNull(Find<RadioButton>(view, "GameCaptureMethodChoice:DisplayDuplication"));
         Assert.NotNull(Find<RadioButton>(view, "GameCaptureMethodChoice:ObsGameHook"));
         Assert.DoesNotContain(Walk(view), item => AutomationProperties.GetAutomationId(item).StartsWith("CaptureMethodSample:"));
@@ -400,7 +401,11 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.Equal("Unavailable", Find<TextBlock>(view, id).Text);
         Assert.False(Find<Button>(view, "SettingsUnavailable:Hardwarecheck").IsEnabled);
         Assert.False(Find<ToggleButton>(view, "Instantreplay").IsEnabled);
+        view.SelectFromShell("desktop");
+        Arrange(view, 1280);
+        Assert.True(Find<RadioButton>(view, "SettingsCategory:capture").IsChecked);
         var desktop = Find<ToggleButton>(view, "Desktoprecording");
+        Assert.True(VisibleLayout(desktop));
         Assert.False(desktop.IsEnabled);
         Assert.Equal(settings.PersistentDesktopEnabled, desktop.IsChecked == true);
         Assert.Contains("Read-only", AutomationProperties.GetHelpText(desktop));
@@ -449,10 +454,10 @@ public sealed partial class NativeSettingsPresentationTests
         {
             ["recording"] = ["Cliplength", "CliplengthSlider", "SummaryPicture", "SummaryOpenQuality", "OpenDiscordRecordingSettings", "Overlapmode:Separate"],
             ["quality"] = ["RecordingAreaSample", "Aspectratio", "Picturesize", "PicturesizeChoice:720", "Framerate:240", "RecordingqualityChoice:Indistinguishable", "NVENCpreset"],
-            ["capture"] = ["SettingsUnavailable:Alloweddisplays", "Capturemethod", "CapturemethodChoice:DesktopDuplication", "GameCaptureMethodChoice:ObsGameHook", "GameCaptureMethodChoice:GameWindowOnly", "Capturecursor"],
+            ["capture"] = ["SettingsUnavailable:Alloweddisplays", "Capturemethod", "CapturemethodChoice:DesktopDuplication", "GameCaptureMethodChoice:ObsGameHook", "GameCaptureMethodChoice:DisplayDuplication", "Capturecursor"],
             ["camera"] = ["CameraLayoutSample", "Mirrorcamera", "Cropcameratoframe", "CameraPlacement"],
             ["notifications"] = ["SavedBannerSample", "PlayBannerSample", "PreviewSavedBanner"],
-            ["audio"] = ["AudioRoutingMode", "AudioRouteChoice:Simple", "AudioRouteChoice:Exact", "AudioRefreshDevices", "AudioApplyRouting", "AudioDraftSummary"],
+            ["audio"] = ["AudioRoutingMode", "AudioRouteChoice:Simple", "AudioRouteChoice:Exact", "AudioRefreshDevices", "AudioRoutingStatus", "AudioDraftSummary"],
             ["hotkeys"] = ["HotkeyAssign:SaveClip", "HotkeyClear:ToggleMaster", "HotkeyReset:ToggleCameraVisibility", "KeysSearch", "KeysResults"],
             ["storage"] = ["MeasureStorage", "ClipStorageLimitGB", "ClipStorageWarningPercent", "StorageUsageCards", "StorageUsageResult", "Trashretention", "TrashretentionChoice:30"],
             ["sharing"] = ["ShareProfileName", "ShareProfileLimit", "ShareProfileNew", "ShareProfileOrder", "ShareProfileEdit", "ShareProfileDestination", "ChooseShareFolder", "ResetShareFolder", "Motionblurwhensharing"],
@@ -510,7 +515,7 @@ public sealed partial class NativeSettingsPresentationTests
     });
 
     [Fact]
-    public Task Audio_route_cards_and_selector_share_one_unsaved_draft() => WithSettings(settings =>
+    public Task Audio_route_cards_and_selector_share_one_automatic_save() => WithSettings(settings =>
     {
         var before = AudioRoutingPreferences.Read(settings).Copy();
         try
@@ -522,8 +527,8 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.True(Find<RadioButton>(view, "AudioRouteChoice:Simple").IsChecked);
             Find<RadioButton>(view, "AudioRouteChoice:Exact").IsChecked = true;
             Assert.Equal(1, Find<ComboBox>(view, "AudioRoutingMode").SelectedIndex);
-            Assert.False(settings.UseAudioEndpoints);
-            Assert.True(Find<Button>(view, "AudioApplyRouting").IsEnabled);
+            Assert.True(settings.UseAudioEndpoints);
+            Assert.DoesNotContain(Walk(view), e => AutomationProperties.GetAutomationId(e) == "AudioApplyRouting");
             Assert.False(Find<ToggleButton>(view, "AudioTrackEnabled:1").IsChecked);
             Assert.Equal(80, Find<Slider>(view, "AudioTrackMix:1").Value);
             Assert.Contains("not checked", Find<TextBlock>(view, "AudioTrackAvailability:0").Text);
@@ -545,13 +550,28 @@ public sealed partial class NativeSettingsPresentationTests
                 }
                 Render(view, $"audio-exact-effective-{width}", width);
             }
-            Click(view, "AudioDiscardRouting");
+            Find<RadioButton>(view, "AudioRouteChoice:Simple").IsChecked = true;
+            Assert.False(settings.UseAudioEndpoints);
             Assert.Equal(0, Find<ComboBox>(view, "AudioRoutingMode").SelectedIndex);
             Assert.True(Find<RadioButton>(view, "AudioRouteChoice:Simple").IsChecked);
             Find<ComboBox>(view, "AudioRoutingMode").SelectedIndex = 1;
             Assert.True(Find<RadioButton>(view, "AudioRouteChoice:Exact").IsChecked);
         }
         finally { before.Write(settings); }
+    });
+
+    [Fact]
+    public Task Hrimthur_stays_visible_in_capture_when_installation_is_unavailable() => WithSettings(_ =>
+    {
+        if (!AppProfile.IsPersonal) return;
+        var view = View();
+        view.SelectFromShell("capture");
+        Arrange(view, 640);
+        var install = Find<Button>(view, "HrimthurInstall");
+        Assert.True(VisibleLayout(install));
+        Assert.False(install.IsEnabled);
+        Assert.Equal(Visibility.Collapsed, Find<Button>(view, "HrimthurRemove").Visibility);
+        Assert.Equal(UiText.Get(Hrimthur.BlockedReason(false)!), Find<TextBlock>(view, "HrimthurStatus").Text);
     });
 
     [Fact]

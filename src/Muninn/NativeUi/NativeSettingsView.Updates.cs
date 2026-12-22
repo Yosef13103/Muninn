@@ -119,7 +119,7 @@ internal sealed partial class NativeSettingsView
         DockPanel.SetDock(automatic, Dock.Right);
         autoLine.Children.Add(automatic);
         autoLine.Children.Add(Note("Check automatically"));
-        var version = Note("Installed version: " + AppVersion.Current.Display);
+        var version = Note(UiText.Format("settings.about.installed.version", AppVersion.InstalledDisplay));
         AutomationProperties.SetAutomationId(version, "UpdateInstalledVersion");
         var status = Note("");
         AutomationProperties.SetAutomationId(status, "UpdateAvailabilityStatus");

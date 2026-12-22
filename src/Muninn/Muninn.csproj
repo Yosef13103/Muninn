@@ -15,7 +15,7 @@
     <!-- The Personal profile ships as Muninn, with its own version line. Namespace, native ABI and clip format are unchanged. -->
     <ApplicationIcon Condition="'$(MuninnProfile)' == 'Personal'">Assets\Muninn.ico</ApplicationIcon>
     <ApplicationIcon Condition="'$(MuninnProfile)' != 'Personal'">Assets\Muninn.ico</ApplicationIcon>
-    <Version Condition="'$(MuninnProfile)' == 'Personal'">0.4.0</Version>
+    <Version Condition="'$(MuninnProfile)' == 'Personal'">0.5.0</Version>
     <Version Condition="'$(MuninnProfile)' != 'Personal'">1.3.2</Version>
     <Product Condition="'$(MuninnProfile)' == 'Personal'">Muninn</Product>
     <GenerateAssemblyCompanyAttribute Condition="'$(MuninnProfile)' == 'Personal'">false</GenerateAssemblyCompanyAttribute>
@@ -27,6 +27,18 @@
     <NoWarn>$(NoWarn);WPF0001</NoWarn>
     <DepsDir>$(MSBuildThisFileDirectory)..\..\deps\</DepsDir>
   </PropertyGroup>
+
+  <!-- Bundling the optional add-on must not change the app's release version. -->
+  <!-- Keep the published host usable on Windows 10. Setup probes the optional host separately. -->
+  <ItemGroup Condition="'$(HrimthurDir)' != '' And '$(MuninnProfile)' == 'Personal'">
+    <EmbeddedResource Include="$(HrimthurDir)\Muninn.Hrimthur.msix" LogicalName="Muninn.Hrimthur.msix" />
+    <EmbeddedResource Include="$(HrimthurDir)\Muninn.Hrimthur.exe" LogicalName="Muninn.Hrimthur.exe" />
+    <EmbeddedResource Include="$(HrimthurDir)\Muninn.Hrimthur.Cleanup.exe" LogicalName="Muninn.Hrimthur.Cleanup.exe" />
+    <Content Include="$(HrimthurDir)\Muninn.Hrimthur.Cleanup.exe" Link="Hrimthur\Muninn.Hrimthur.Cleanup.exe" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(HrimthurDir)\Muninn.Hrimthur.exe" Link="Hrimthur\Muninn.Hrimthur.exe" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(HrimthurDir)\Muninn.Hrimthur.msix" Link="Hrimthur\Muninn.Hrimthur.msix" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\Brand\app-48.png;Assets\Brand\app-64.png" Link="Hrimthur\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 
   <Target Name="ValidateMuninnProfile" BeforeTargets="PrepareForBuild">
     <Error Condition="'$(MuninnProfile)' != 'Personal' And '$(MuninnProfile)' != 'Upstream'"

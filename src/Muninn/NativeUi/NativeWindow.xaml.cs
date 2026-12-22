@@ -132,6 +132,11 @@ public partial class NativeWindow : Window
     internal NativeWindow()
     {
         InitializeComponent();
+        SourceInitialized += (_, _) =>
+        {
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            System.Windows.Interop.HwndSource.FromHwnd(hwnd)?.AddHook(MaximizeBounds);
+        };
         size=AppSettings.Current.GalleryThumbnailWidth<=300?"S":AppSettings.Current.GalleryThumbnailWidth<=550?"M":"L";InitializeGalleryZoom();
         SearchIcon.Content=Glyph("search",14,"Fg3");
         Search.MaxLength=LibraryPageQuery.MaxQuery;
@@ -438,10 +443,11 @@ public partial class NativeWindow : Window
             titleActivityStrip = BuildTitleActivityStrip();
             TitleActions.Children.Add(titleActivityStrip);
             capturePill=state;state.ToolTipOpening+=(_,e)=>{if(recordingPreview?.IsOpen==true||activityPopup?.IsOpen==true)e.Handled=true;};captureMark=new Grid{Width=14,Height=14,VerticalAlignment=VerticalAlignment.Center};p.Children.Add(captureMark);
-            captureLabel=T("",12,"Fg2");captureLabel.Width=155;Append(p,captureLabel,8);
-            captureFill=new ProgressBar{Width=40,Height=4,Maximum=1,Visibility=Visibility.Hidden,Focusable=false,IsHitTestVisible=false,VerticalAlignment=VerticalAlignment.Center};
+            captureLabel=T("",12,"Fg2");System.Windows.Automation.AutomationProperties.SetAutomationId(captureLabel,"ReplayStatusLabel");captureLabel.MaxWidth=125;captureLabel.TextTrimming=TextTrimming.CharacterEllipsis;Append(p,captureLabel,8);
+            captureFill=new ProgressBar{Width=28,Height=4,Maximum=1,Visibility=Visibility.Hidden,Focusable=false,IsHitTestVisible=false,VerticalAlignment=VerticalAlignment.Center};
             Res(captureFill,Control.ForegroundProperty,"AccentFg");Append(p,captureFill,8);
             state.Child=p;Append(TitleActions,state,8);
+            BuildRecordLane(p);Append(TitleActions,recordLane!,0);JoinCapturePill();
             liveResourceLabel=T("CPU N/A  RAM N/A  GPU N/A",11,"Fg2");liveResourceLabel.Width=205;liveResourceLabel.ToolTip="Resource measurements unavailable";liveResourceLabel.ToolTipOpening+=(_,e)=>{if(recordingPreview?.IsOpen==true||activityPopup?.IsOpen==true)e.Handled=true;};liveResourceLabel.Visibility=Visibility.Collapsed;Auto(liveResourceLabel,"LiveResources","Muninn resource usage");Append(p,liveResourceLabel,8);
             captureSave=Btn("Save clip",async()=>await SaveRecordingAsync(),"save","PrimaryButton",32,"SaveClip");Append(TitleActions,captureSave,8);
             saveClipLabel=((StackPanel)captureSave.Content).Children.OfType<TextBlock>().Single();
@@ -460,6 +466,7 @@ public partial class NativeWindow : Window
         compactTitleActions=compact;
         captureLabel!.Visibility=saveClipLabel!.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
         captureFill!.Visibility=compact?Visibility.Collapsed:Visibility.Hidden;
+        UpdateRecordLabelVisibility();
         UpdateCaptureChrome();
         // A layout pass may be in progress: invalidate every affected measurement owner,
         // rather than relying on deferred child desired-size notifications.
@@ -490,7 +497,7 @@ public partial class NativeWindow : Window
         {
             void Add(Panel panel,string name,string icon)
             {
-                var button=RailItem(name,icon,()=>Navigate(name));
+                var button=RailItem(name,icon,name=="Jobs"?()=>OpenJobsPageFrom(Keyboard.FocusedElement):()=>Navigate(name));
                 panel.Children.Add(button);
                 rails.Add(name,button);
             }
@@ -586,7 +593,7 @@ public partial class NativeWindow : Window
     private string SettingsRailStatus()
     {
         var attention = SettingsAttention();
-        var current = page == "Settings" ? "Current workspace" : "";
+        var current = RailPage == "Settings" ? "Current workspace" : "";
         return current.Length > 0 && attention.Length > 0 ? current + ", " + attention : current + attention;
     }
 
@@ -597,11 +604,18 @@ public partial class NativeWindow : Window
     }
     private void SetRail(bool animate)
     {
+        UpdateRailSelection(animate);
+        if(page!="Clips")EndMediaTour();
+        else OfferMediaTour();
+    }
+    private void UpdateRailSelection(bool animate)
+    {
         UpdateTrashRail();
-        if (settingsRailGlyph != null) Res(settingsRailGlyph, VIcon.InkProperty, page == "Settings" ? "Fg1" : "Fg3");
+        if (settingsRailGlyph != null) Res(settingsRailGlyph, VIcon.InkProperty, RailPage == "Settings" ? "Fg1" : "Fg3");
+        if (railJobGlyph != null) Res(railJobGlyph, VIcon.InkProperty, JobsPageOpen ? "Fg1" : "Fg3");
         foreach(var (n,b) in rails)
         {
-            bool current=n==page||n=="Deleted"&&page=="Recently Deleted";
+            bool current=n==RailPage;
             AutomationProperties.SetItemStatus(b,n=="Settings"?SettingsRailStatus():current?"Current workspace":"");
             if(current)Res(b,Control.BackgroundProperty,"Raised");else b.ClearValue(Control.BackgroundProperty);
             if(b.Content is StackPanel p)foreach(var child in p.Children)
@@ -611,13 +625,11 @@ public partial class NativeWindow : Window
             }
         }
         AlignRailIndicator(animate);
-        if(page!="Clips")EndMediaTour();
-        else OfferMediaTour();
     }
     private void AlignRailIndicator(bool animate)
     {
         var tr=(TranslateTransform)RailIndicator.RenderTransform;
-        if(!rails.TryGetValue(page,out var active))
+        if(!rails.TryGetValue(RailPage,out var active))
         {
             RailIndicator.Visibility=Visibility.Collapsed;
             tr.BeginAnimation(TranslateTransform.YProperty,null);railIndicatorTarget=null;
@@ -639,6 +651,7 @@ public partial class NativeWindow : Window
     {
         if(!CanNavigateWorkspace(target))return;
         CloseGalleryMenu();
+        if(JobsPageOpen){if(target=="Jobs"){FocusJobsPage();return;}if(!DismissJobsPage())return;}
         if(target=="Deleted"){if(page!="Recently Deleted")await ShowNativeWorkspaceAsync("Recently Deleted");return;}
         if(target==page&&target is "Clips" or "Settings" or "Games" or "Jobs" or "Keys")return;
         if(target is "Settings" or "Games" or "Jobs" or "Keys"){await ShowNativeWorkspaceAsync(target);return;}
@@ -1368,7 +1381,7 @@ public partial class NativeWindow : Window
         if(row.Kind=="skeleton-heading")return new Border{Height=row.Height,IsHitTestVisible=false};
         if(row.Kind=="heading")
         {
-            var panel=H();panel.Height=40;panel.Margin=new Thickness(0,6,0,4);Res(panel,Panel.BackgroundProperty,"Panel");
+            var panel=H();panel.Height=40;panel.Margin=new Thickness(0,6,0,4);panel.Background=Brushes.Transparent;
             var all=row.Clips.All(c=>selection.Contains(c.Id));var some=row.Clips.Any(c=>selection.Contains(c.Id));
             var check=IconBtn(all?"check":some?"min":"select",()=>{
                 var ids=row.Clips.Select(c=>c.Id);if(ids.All(selection.Contains))selection.ExceptWith(ids);else selection.UnionWith(ids);
@@ -1739,7 +1752,7 @@ public partial class NativeWindow : Window
     }
     private void OnKey(object sender,KeyEventArgs e)
     {
-        if(e.Handled||modalDepth>0)return;
+        if(e.Handled||modalDepth>0||JobsPageOpen)return;
         if(IsGallery&&e.Key==Key.Escape&&activeGalleryMenu!=null){CloseGalleryMenu(keyboardDismiss:true);e.Handled=true;return;}
         if(MediaTourActive && e.Key==Key.Escape && fullscreen==null && videoCrop==null &&
             Ancestor<ComboBox>(e.OriginalSource as DependencyObject)?.IsDropDownOpen!=true)

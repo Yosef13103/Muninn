@@ -94,6 +94,30 @@ public class MuninnIdentityTests
     }
 
     [Fact]
+    public void Hrimthur_identity_matches_native_capture_and_installer()
+    {
+        Assert.Contains(Recording.Hrimthur.FullName, RepositoryText("src", "Muninn.Capture", "GroupCapture.cpp"));
+        Assert.Contains(Recording.Hrimthur.FullName, RepositoryText("installer", "Hrimthur", "Helper.cpp"));
+    }
+
+    [Fact]
+    public void Hrimthur_removal_precedes_unregister_even_during_silent_uninstall()
+    {
+        string script = RepositoryText("installer", "Muninn.Personal.iss");
+        int handler = script.IndexOf("procedure CurUninstallStepChanged", StringComparison.Ordinal);
+        Assert.True(handler >= 0);
+        Assert.DoesNotContain("UninstallSilent", script[..handler], StringComparison.OrdinalIgnoreCase);
+        int guard = script.IndexOf("if CurUninstallStep <> usUninstall then exit", handler, StringComparison.Ordinal);
+        int remove = script.IndexOf("if not RemoveOwnedHrimthur(Exe)", handler, StringComparison.Ordinal);
+        Assert.Contains("GetSHA256OfFile(Helper)", script);
+        Assert.Contains("'--remove ' + Owner", script);
+        int unregister = script.IndexOf("RegDeleteValue(HKCU, InstallKey", handler, StringComparison.Ordinal);
+        Assert.True(handler < guard && guard < remove && remove < unregister);
+        Assert.DoesNotContain("UninstallSilent", script[handler..remove]);
+        Assert.Contains("Abort", script[remove..unregister]);
+    }
+
+    [Fact]
     public void UpdateWorkerTargetsOnlyMuninnsRegistration()
     {
         string worker = RepositoryText("src", "Muninn", "Updates", "PersonalInstall.ps1");
@@ -183,6 +207,7 @@ public class MuninnIdentityTests
         // The release version is declared once (the project's <Version>); the assembly and informational versions
         // must agree with it, so a release bump cannot leave this test behind (it did for 0.1.2).
         var running = AppVersion.Current;
+        Assert.Equal(running.ToString(), AppVersion.InstalledDisplay);
         Assert.False(running.IsPrerelease);
         Assert.NotEqual(new AppVersion(0, 0, 0, null), running);
         Assert.Equal(new Version(running.Major, running.Minor, running.Patch, 0), assembly.GetName().Version);

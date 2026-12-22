@@ -74,7 +74,7 @@ internal static class NativeDiscordSettings
         int windowsBuild, Action<bool>? busyChanged = null, NativeOverlaySession? overlay = null, Button? done = null,
         Func<bool, Task<CaptureEngine.DiscordBorderPermission>>? borderPermission = null)
     {
-        bool supportsBorderConsent = CaptureSourcePolicy.SupportsWgcBorderConsent(windowsBuild);
+        bool supportsBorderConsent = CaptureSourcePolicy.DiscordBorderControlsAvailable && CaptureSourcePolicy.SupportsWgcBorderConsent(windowsBuild);
         var root = new StackPanel();
         AutomationProperties.SetAutomationId(root, "DiscordSettingsContent");
         var heading=Word("Discord clips", "Fg1", 20, true);
@@ -110,7 +110,12 @@ internal static class NativeDiscordSettings
         border.Children.Add(borderStatus);
         border.Children.Add(allowBorderless);
         border.Children.Add(windowsSettings);
-        if (!supportsBorderConsent) ((Border)border.Parent).Visibility = Visibility.Collapsed;
+        if (!supportsBorderConsent)
+        {
+            var card = (Border)border.Parent;
+            card.Visibility = Visibility.Collapsed;
+            card.IsEnabled = false;
+        }
         CaptureEngine.DiscordBorderPermission? permission = null;
         bool checkingBorder = false;
 
@@ -244,7 +249,13 @@ internal static class NativeDiscordSettings
                 return;
             }
             var tiles = new CaptureEngine.DiscordTile[DiscordGroupPolicy.MaxWindows];
-            int result = CaptureEngine.PlanDiscordPreview(w, h, draft.AllowWide, draft.MainWidth, hasMain ? 0 : -1, mask, tiles);
+            int result;
+            try { result = CaptureEngine.PlanDiscordPreview(w, h, draft.AllowWide, draft.MainWidth, hasMain ? 0 : -1, mask, tiles); }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+            {
+                dimensions.Text = UiText.Get("discord.preview.engine.unavailable");
+                return;
+            }
             for (int i = 0; i < tiles.Length; i++)
             {
                 if ((result & (1 << i)) == 0) continue;

@@ -24,8 +24,8 @@ internal sealed partial class NativeSettingsView
     private readonly List<Action> presentation = new();
 
     /// <summary>Categories laid out as V2.1 cards with the heading inside the card.</summary>
-    private static bool Carded(string key) => key is "notifications" or "recording" or "desktop" or "quality" or "capture" or "camera"
-        or "audio" or "hotkeys" or "storage" or "sharing" or "appearance" or "general" or "status" or "diagnostics";
+    private static bool Carded(string key) => key is "notifications" or "recording" or "quality" or "capture" or "camera"
+        or "audio" or "hotkeys" or "storage" or "sharing" or "appearance" or "general" or "status" or "diagnostics" or "labs";
 
     private void RefreshPresentation()
     {
@@ -117,7 +117,7 @@ internal sealed partial class NativeSettingsView
     }
 
     // Tiles select through the real ComboBox, so its commit, rollback and reporting stay the only write path.
-    private NativeSettingsColumnsPanel ChoiceTiles(
+    internal NativeSettingsColumnsPanel ChoiceTiles(
         ComboBox selector, string id, string name, IReadOnlyList<(string Key, string Title, string Caption)> options,
         double minimumWidth, int maximumColumns)
     {

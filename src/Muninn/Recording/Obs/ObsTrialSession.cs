@@ -70,7 +70,7 @@ internal sealed class ObsTrialSession : IDisposable
     {
         Owner=owner;
         Target=target;
-        EventName=@"Local\MuninnObsRevoke-"+Guid.NewGuid().ToString("N");
+        EventName=ObsStockModuleGate.RevokePrefix+Guid.NewGuid().ToString("N");
         _revoked=new EventWaitHandle(false,EventResetMode.ManualReset,EventName,out bool created);
         if(!created){_revoked.Dispose();throw new IOException("OBS trial event collision.");}
         try { _proxy = new LocalRefusingProxy(); }

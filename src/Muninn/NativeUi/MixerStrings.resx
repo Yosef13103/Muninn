@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <!-- English source catalog for the Settings app mixer. Keys are stable identifiers: dotted lowercase, area.thing[.plural-category]. Placeholders are positional ({0}); sentences are whole strings. Channel keys mirror the persisted channel names (Game, Chat, Media, Aux, Solo, Off) in lowercase. Translations live in MixerStrings.<culture>.resx with the same keys and placeholders. -->
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="mixer.title" xml:space="preserve"><value>App mixer</value></data>
+  <data name="mixer.enabled" xml:space="preserve"><value>Record app audio by group</value></data>
+  <data name="mixer.enabled.help" xml:space="preserve"><value>When on, Muninn records every app that plays sound and sorts it into the groups below. New apps start in Game. Move an app to Off to leave it out. Levels here change the recording only, never Windows volume.</value></data>
+  <data name="mixer.search" xml:space="preserve"><value>Search apps</value></data>
+  <data name="mixer.search.help" xml:space="preserve"><value>Filters apps by name. Searching also finds background apps. Esc clears.</value></data>
+  <data name="mixer.refresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="mixer.refresh.help" xml:space="preserve"><value>Looks again for apps that are playing sound.</value></data>
+  <data name="mixer.refreshing" xml:space="preserve"><value>Looking for apps…</value></data>
+  <data name="mixer.list.failed" xml:space="preserve"><value>Couldn’t list apps. Saved choices still apply.</value></data>
+  <data name="mixer.background" xml:space="preserve"><value>Show background apps</value></data>
+  <data name="mixer.summary.one" xml:space="preserve"><value>{0} app</value></data>
+  <data name="mixer.summary.other" xml:space="preserve"><value>{0} apps</value></data>
+  <data name="mixer.summary.hidden" xml:space="preserve"><value>{0} shown · {1} background hidden</value></data>
+  <data name="mixer.board.name" xml:space="preserve"><value>App groups</value></data>
+  <data name="mixer.channel.game" xml:space="preserve"><value>Game</value></data>
+  <data name="mixer.channel.chat" xml:space="preserve"><value>Chat</value></data>
+  <data name="mixer.channel.media" xml:space="preserve"><value>Media</value></data>
+  <data name="mixer.channel.aux" xml:space="preserve"><value>Aux</value></data>
+  <data name="mixer.channel.solo" xml:space="preserve"><value>Own tracks</value></data>
+  <data name="mixer.channel.off" xml:space="preserve"><value>Off</value></data>
+  <data name="mixer.channel.solo.help" xml:space="preserve"><value>Each app here gets its own track. {0} of {1} used.</value></data>
+  <data name="mixer.channel.off.help" xml:space="preserve"><value>Not recorded.</value></data>
+  <data name="mixer.group.count" xml:space="preserve"><value>{0}</value></data>
+  <data name="mixer.group.count.filtered" xml:space="preserve"><value>{0} of {1}</value></data>
+  <data name="mixer.group.empty" xml:space="preserve"><value>Empty. Drag an app here or use an app’s menu.</value></data>
+  <data name="mixer.group.filtered" xml:space="preserve"><value>Hidden by search or the background filter.</value></data>
+  <data name="mixer.group.level" xml:space="preserve"><value>Group level</value></data>
+  <data name="mixer.group.level.name" xml:space="preserve"><value>{0} group recording level</value></data>
+  <data name="mixer.level.value" xml:space="preserve"><value>{0}%</value></data>
+  <data name="mixer.level.name" xml:space="preserve"><value>Recording level for {0}</value></data>
+  <data name="mixer.level.help" xml:space="preserve"><value>0 to 150 percent. Changes the recording only.</value></data>
+  <data name="mixer.app.absent" xml:space="preserve"><value>Not running</value></data>
+  <data name="mixer.app.background" xml:space="preserve"><value>Background</value></data>
+  <data name="mixer.app.name" xml:space="preserve"><value>{0}, {1}</value></data>
+  <data name="mixer.app.name.state" xml:space="preserve"><value>{0}, {1}, {2}</value></data>
+  <data name="mixer.menu.button" xml:space="preserve"><value>Move {0}</value></data>
+  <data name="mixer.menu.tooltip" xml:space="preserve"><value>Move to a group, give it its own track, or leave it out</value></data>
+  <data name="mixer.menu.move" xml:space="preserve"><value>Move to {0}</value></data>
+  <data name="mixer.menu.solo" xml:space="preserve"><value>Own track ({0} of {1} used)</value></data>
+  <data name="mixer.menu.off" xml:space="preserve"><value>Don’t record (Off)</value></data>
+  <data name="mixer.menu.reset" xml:space="preserve"><value>Reset level to 100%</value></data>
+  <data name="mixer.menu.forget" xml:space="preserve"><value>Forget this app</value></data>
+  <data name="mixer.moved" xml:space="preserve"><value>{0} moved to {1}.</value></data>
+  <data name="mixer.forgot" xml:space="preserve"><value>{0} forgotten.</value></data>
+  <data name="mixer.solo.full" xml:space="preserve"><value>Up to {0} apps can have their own track. Move one out first.</value></data>
+</root>

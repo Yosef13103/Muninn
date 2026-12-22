@@ -11,18 +11,8 @@ namespace Muninn.NativeUi;
 internal sealed partial class NativeSettingsView
 {
     private sealed record MicrophoneChoice(string Id, string Label);
-    private void BuildMicrophoneCheck(GroupUi group, AppSettings settings)
+    private static ProgressBar AudioLevel()
     {
-        var host = App.Host;
-        bool admitted = NativeWindow.LiveRecorderAllowed && AppProfile.IsPersonal && host != null;
-        var body = new StackPanel();
-        var picker = new ComboBox { DisplayMemberPath = nameof(MicrophoneChoice.Label), MinWidth = 0 };
-        AutomationProperties.SetAutomationId(picker, "SettingsMicDevice");
-        AutomationProperties.SetName(picker, "Microphone to test");
-        var refresh = ActionButton("Refresh", "SettingsMicRefresh");
-        AutomationProperties.SetName(refresh, "Refresh microphones");
-        refresh.Margin = new Thickness(8, 0, 0, 0);
-        refresh.VerticalAlignment = VerticalAlignment.Center;
         var level = new ProgressBar { Maximum = 1, Height = 8, Focusable = false, Margin = new Thickness(0, 4, 0, 4) };
         level.SetResourceReference(Control.ForegroundProperty, "AccentFg");
         level.SetResourceReference(Control.BackgroundProperty, "Sunken");
@@ -40,6 +30,22 @@ internal sealed partial class NativeSettingsView
         lane.AppendChild(fill);
         track.AppendChild(lane);
         level.Template = new ControlTemplate(typeof(ProgressBar)) { VisualTree = track };
+        return level;
+    }
+
+    private void BuildMicrophoneCheck(GroupUi group, AppSettings settings)
+    {
+        var host = App.Host;
+        bool admitted = NativeWindow.LiveRecorderAllowed && AppProfile.IsPersonal && host != null;
+        var body = new StackPanel();
+        var picker = new ComboBox { DisplayMemberPath = nameof(MicrophoneChoice.Label), MinWidth = 0 };
+        AutomationProperties.SetAutomationId(picker, "SettingsMicDevice");
+        AutomationProperties.SetName(picker, "Microphone to test");
+        var refresh = ActionButton("Refresh", "SettingsMicRefresh");
+        AutomationProperties.SetName(refresh, "Refresh microphones");
+        refresh.Margin = new Thickness(8, 0, 0, 0);
+        refresh.VerticalAlignment = VerticalAlignment.Center;
+        var level = AudioLevel();
         AutomationProperties.SetAutomationId(level, "SettingsMicLevel");
         AutomationProperties.SetName(level, "Microphone activity");
         var status = Note("Choose a microphone.");

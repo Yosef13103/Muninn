@@ -62,6 +62,12 @@
     <SolidColorBrush x:Key="Ok"   Color="#3ECF8E"/>
     <SolidColorBrush x:Key="Warn" Color="#F0B44C"/>
     <SolidColorBrush x:Key="Err"  Color="#FF6B6B"/>
+    <SolidColorBrush x:Key="Rec"  Color="Turquoise"/>
+    <!-- Editor lane Mute / Solo pressed states: a saturated fill with its own readable text colour, so the pair holds on every theme. -->
+    <SolidColorBrush x:Key="LaneMute"   Color="#E0A030"/>
+    <SolidColorBrush x:Key="LaneMuteFg" Color="#141414"/>
+    <SolidColorBrush x:Key="LaneSolo"   Color="#5AA9FF"/>
+    <SolidColorBrush x:Key="LaneSoloFg" Color="#0D1420"/>
 
     <!-- Window chrome -->
     <SolidColorBrush x:Key="CaptionCloseHover" Color="#C42B1C"/>
@@ -292,6 +298,51 @@
     </Style>
 
     <!-- .btn.pri -->
+    <Style x:Key="JobsFilterButton" TargetType="Button" BasedOn="{StaticResource StandardButton}">
+        <Setter Property="BorderThickness" Value="1,1,1,2"/>
+        <Style.Triggers>
+            <Trigger Property="Tag" Value="Selected">
+                <Setter Property="Background" Value="{DynamicResource AccentTint}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentLine}"/>
+                <Setter Property="Foreground" Value="{DynamicResource AccentFg}"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="Background" Value="{DynamicResource Press}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="JobsTab" TargetType="TabItem">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+        <Setter Property="Margin" Value="0,0,6,4"/>
+        <Setter Property="Foreground" Value="{DynamicResource Fg1}"/>
+        <Setter Property="Background" Value="{DynamicResource Raised}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Line2}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TabItem">
+                    <Border x:Name="TabSurface" Padding="12,0" MinHeight="{DynamicResource NativeSettingsHeight32}"
+                            CornerRadius="8" BorderThickness="1,1,1,2" SnapsToDevicePixels="True"
+                            Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}">
+                        <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Raised2}"/>
+            </Trigger>
+            <Trigger Property="IsSelected" Value="True">
+                <Setter Property="Background" Value="{DynamicResource AccentTint}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentLine}"/>
+                <Setter Property="Foreground" Value="{DynamicResource AccentFg}"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
     <Style x:Key="PrimaryButton" TargetType="ButtonBase" BasedOn="{StaticResource StandardButton}">
         <Setter Property="Background" Value="{DynamicResource Accent}"/>
         <Setter Property="Foreground" Value="{DynamicResource OnAccent}"/>

@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <!-- English source catalog for the live recording controls (Record lane, recording hotkey, jobs popout and shared-draft text). Keys are stable identifiers: dotted lowercase, area.thing[.plural-category]. Placeholders are positional ({0}); sentences are whole strings. Translations live in RecordingStrings.<culture>.resx with the same keys and placeholders. -->
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+    <data name="recording.lane.idle" xml:space="preserve"><value>Not recording</value></data>
+  <data name="recording.lane.blocked" xml:space="preserve"><value>Can’t record · {0}</value></data>
+  <data name="recording.lane.starting" xml:space="preserve"><value>Starting…</value></data>
+  <data name="recording.lane.recording" xml:space="preserve"><value>REC {0} · {1}</value></data>
+  <data name="recording.lane.stalled" xml:space="preserve"><value>REC · no new frames ({0} s)</value></data>
+  <data name="recording.lane.stalled.detail" xml:space="preserve"><value>The recording is still open but nothing new has been written. Stop to keep what was recorded.</value></data>
+  <data name="recording.lane.stopping" xml:space="preserve"><value>Finishing file…</value></data>
+  <data name="recording.lane.saved" xml:space="preserve"><value>Saved · {0} · {1}</value></data>
+  <data name="recording.lane.endedsaved" xml:space="preserve"><value>Stopped — {0}. Saved {1} · {2}</value></data>
+  <data name="recording.lane.failed" xml:space="preserve"><value>Recording failed · {0}</value></data>
+  <data name="recording.lane.failed.kept" xml:space="preserve"><value>What was recorded before the failure was kept as a partial file.</value></data>
+  <data name="recording.lane.interrupted" xml:space="preserve"><value>Recording was interrupted — {0} recovered</value></data>
+  <data name="recording.lane.interrupted.detail" xml:space="preserve"><value>Muninn found a recording that did not finish last time and kept it, renamed (recovered).</value></data>
+  <data name="recording.taskbar.active" xml:space="preserve"><value>Manual recording in progress</value></data>
+  <data name="recording.action.start" xml:space="preserve"><value>Record</value></data>
+  <data name="recording.action.stop" xml:space="preserve"><value>Stop</value></data>
+  <data name="recording.action.start.name" xml:space="preserve"><value>Start recording</value></data>
+  <data name="recording.action.stop.name" xml:space="preserve"><value>Stop recording</value></data>
+  <data name="recording.action.showfolder" xml:space="preserve"><value>Show in folder</value></data>
+  <data name="recording.action.dismiss" xml:space="preserve"><value>Dismiss</value></data>
+  <data name="recording.pill.name" xml:space="preserve"><value>Recording</value></data>
+  <data name="recording.pill.help" xml:space="preserve"><value>Recording is separate from instant replay. Press Record to write everything to one file until you press Stop.</value></data>
+  <data name="recording.blocked.host" xml:space="preserve"><value>Recording commands are unavailable.</value></data>
+  <data name="recording.blocked.engine" xml:space="preserve"><value>The recording engine is unavailable.</value></data>
+  <data name="recording.blocked.off" xml:space="preserve"><value>Turn instant replay on first.</value></data>
+  <data name="recording.blocked.companion" xml:space="preserve"><value>Not available while Discord group capture is active.</value></data>
+  <data name="recording.blocked.notready" xml:space="preserve"><value>Start capture first: run a game, or start desktop recording.</value></data>
+  <data name="recording.blocked.disk" xml:space="preserve"><value>Not enough free disk space (1 GB needed).</value></data>
+  <data name="recording.end.userstop" xml:space="preserve"><value>stopped</value></data>
+  <data name="recording.end.sourcechanged" xml:space="preserve"><value>the capture source changed</value></data>
+  <data name="recording.end.enginestopped" xml:space="preserve"><value>capture stopped</value></data>
+  <data name="recording.end.writefailed" xml:space="preserve"><value>the disk write failed</value></data>
+  <data name="recording.end.queueoverflow" xml:space="preserve"><value>the disk could not keep up</value></data>
+  <data name="recording.end.openfailed" xml:space="preserve"><value>the file could not be created</value></data>
+  <data name="recording.end.nothing" xml:space="preserve"><value>nothing was recorded</value></data>
+  <data name="recording.end.verifyfailed" xml:space="preserve"><value>the file could not be verified</value></data>
+  <data name="recording.end.renamefailed" xml:space="preserve"><value>the file could not be finalized</value></data>
+  <data name="recording.end.refused" xml:space="preserve"><value>not started</value></data>
+  <data name="recording.end.writerlost" xml:space="preserve"><value>The recording writer is no longer available.</value></data>
+  <data name="recording.hotkey.label" xml:space="preserve"><value>Start or stop recording</value></data>
+  <data name="recording.hotkey.description" xml:space="preserve"><value>Start or stop an explicit recording. Separate from the replay save shortcut.</value></data>
+  <data name="recording.tray.start" xml:space="preserve"><value>Start recording</value></data>
+  <data name="recording.tray.stop" xml:space="preserve"><value>Stop recording</value></data>
+  <data name="recording.toast.saved" xml:space="preserve"><value>Recording saved</value></data>
+  <data name="recording.toast.failed" xml:space="preserve"><value>Recording failed</value></data>
+  <data name="recording.toast.refused" xml:space="preserve"><value>Recording not started</value></data>
+  <data name="jobs.filter.group" xml:space="preserve"><value>Show jobs</value><comment>Accessible name of the Jobs history filter group.</comment></data>
+  <data name="jobs.filter.all" xml:space="preserve"><value>All {0}</value><comment>Jobs filter chip: every job in the history. {0} is the count.</comment></data>
+  <data name="jobs.filter.active" xml:space="preserve"><value>Active {0}</value><comment>Jobs filter chip: queued or running jobs. {0} is the count.</comment></data>
+  <data name="jobs.filter.attention" xml:space="preserve"><value>Needs attention {0}</value><comment>Jobs filter chip: failed jobs and completed jobs with a message. {0} is the count.</comment></data>
+  <data name="jobs.filter.done" xml:space="preserve"><value>Done {0}</value><comment>Jobs filter chip: completed and cancelled jobs. {0} is the count.</comment></data>
+  <data name="jobs.filter.empty.all" xml:space="preserve"><value>No media jobs.</value><comment>Empty Jobs list.</comment></data>
+  <data name="jobs.filter.empty.active" xml:space="preserve"><value>No active jobs.</value><comment>Empty Jobs list while Active is selected.</comment></data>
+  <data name="jobs.filter.empty.attention" xml:space="preserve"><value>Nothing needs attention.</value><comment>Empty Jobs list while Needs attention is selected.</comment></data>
+  <data name="jobs.filter.empty.done" xml:space="preserve"><value>No finished jobs yet.</value><comment>Empty Jobs list while Done is selected.</comment></data>
+  <data name="jobs.filter.selected" xml:space="preserve"><value>Selected</value><comment>Item status of the chosen Jobs filter.</comment></data>
+  <data name="jobs.filter.unselected" xml:space="preserve"><value>Not selected</value><comment>Item status of an unchosen Jobs filter.</comment></data>
+  <data name="jobs.page.name" xml:space="preserve"><value>Jobs history</value><comment>Accessible name of the in-window Jobs page.</comment></data>
+  <data name="jobs.page.title" xml:space="preserve"><value>Jobs</value><comment>Heading of the Jobs page.</comment></data>
+  <data name="jobs.page.summary" xml:space="preserve"><value>{0} active · {1} need attention</value><comment>Live summary under the Jobs heading. {0} running or queued jobs, {1} jobs needing attention.</comment></data>
+  <data name="jobs.page.intro" xml:space="preserve"><value>Jobs continue when you leave this page. The Jobs button in the title bar shows running jobs on any page.</value><comment>Explains that leaving the Jobs page does not stop work.</comment></data>
+  <data name="jobs.page.back" xml:space="preserve"><value>Back</value><comment>Visible label of the Jobs page back button.</comment></data>
+  <data name="jobs.page.back.name" xml:space="preserve"><value>Back to the previous page</value><comment>Accessible name of the Jobs page back button.</comment></data>
+  <data name="jobs.popout.name" xml:space="preserve"><value>Jobs popout</value><comment>Accessible name of the title-bar Jobs popout.</comment></data>
+  <data name="jobs.popout.title" xml:space="preserve"><value>Jobs</value><comment>Heading of the title-bar Jobs popout.</comment></data>
+  <data name="jobs.popout.summary.name" xml:space="preserve"><value>Jobs summary</value><comment>Accessible name of the popout summary line.</comment></data>
+  <data name="jobs.popout.status.name" xml:space="preserve"><value>Job action status</value><comment>Accessible name of the popout action feedback line.</comment></data>
+  <data name="jobs.popout.list.name" xml:space="preserve"><value>Current jobs</value><comment>Accessible name of the popout job list.</comment></data>
+  <data name="jobs.popout.working" xml:space="preserve"><value>Working now</value><comment>Popout section heading for queued and running jobs.</comment></data>
+  <data name="jobs.popout.attention" xml:space="preserve"><value>Needs attention</value><comment>Popout section heading for failed jobs and jobs that finished with a message.</comment></data>
+  <data name="jobs.popout.empty" xml:space="preserve"><value>No jobs running. Nothing needs attention.</value><comment>Popout text when there is nothing to show.</comment></data>
+  <data name="jobs.popout.more" xml:space="preserve"><value>{0} more in Jobs history</value><comment>Popout line when more jobs exist than are listed. {0} is the number not shown.</comment></data>
+  <data name="jobs.popout.history" xml:space="preserve"><value>History</value><comment>Popout button that opens the full Jobs page.</comment></data>
+  <data name="jobs.popout.activity" xml:space="preserve"><value>Recent activity</value><comment>Popout button that opens the Recent activity panel.</comment></data>
+  <data name="jobs.popout.close" xml:space="preserve"><value>Close</value><comment>Popout close button.</comment></data>
+  <data name="jobs.popout.cancel" xml:space="preserve"><value>Cancel</value><comment>Popout button that cancels a running job.</comment></data>
+  <data name="jobs.popout.retry" xml:space="preserve"><value>Retry</value><comment>Popout button that retries a failed job.</comment></data>
+  <data name="jobs.popout.open" xml:space="preserve"><value>Open</value><comment>Popout button that shows a finished job output in its folder.</comment></data>
+  <data name="jobs.popout.reveal.share" xml:space="preserve"><value>Reveal share</value><comment>Popout button that shows a prepared share video in its folder.</comment></data>
+  <data name="jobs.popout.cancel.requested" xml:space="preserve"><value>Cancellation requested.</value><comment>Feedback after Cancel.</comment></data>
+  <data name="jobs.popout.cancel.unavailable" xml:space="preserve"><value>This job can no longer be cancelled.</value><comment>Feedback when Cancel found nothing to cancel.</comment></data>
+  <data name="jobs.popout.retry.queued" xml:space="preserve"><value>Retry queued.</value><comment>Feedback after a retry was accepted.</comment></data>
+  <data name="jobs.popout.retry.unavailable" xml:space="preserve"><value>This job can no longer be retried.</value><comment>Feedback when a retry was refused.</comment></data>
+  <data name="jobs.popout.reveal.unavailable" xml:space="preserve"><value>The verified job output is no longer available.</value><comment>Feedback when the output file is gone.</comment></data>
+  <data name="jobs.page.busy" xml:space="preserve"><value>Finish the current Jobs operation first.</value><comment>Toast when leaving the Jobs page is refused because a recovery or restore is running.</comment></data>
+</root>

@@ -20,13 +20,29 @@ internal sealed class ReplayReadiness
         // or repeat its start notification when the same native epoch returns.
         if (!Recorder.HasDecodableReplay(position, start)) return null;
         var p = position!.Value;
-        var source = (p.Session, p.Source);
+        return TrackSource((p.Session, p.Source));
+    }
+
+    // A short burst can start and finish between two readiness polls. Bind it to its
+    // native source without ever publishing it as a fresh frame or a live ready epoch.
+    internal QuietReplay? ObserveQuietWindow(bool authorized, CaptureEngine.WindowCaptureStatus? status)
+    {
+        if (!authorized) { Reset(); return null; }
+        if (status is not { Session: > 0, Source: > 0 } window ||
+            QuietReplay.From(false, window) is not { } quiet) return null;
+        return window.RetainedUs > 0
+            ? quiet with { SaveEpoch = TrackSource((window.Session, window.Source)) }
+            : quiet;
+    }
+
+    private long TrackSource((long Session, long Source) source)
+    {
         if (_source != source || !_epoch.HasValue)
         {
             _source = source;
             _epoch = ++_next;
         }
-        return _epoch;
+        return _epoch.Value;
     }
 
     // Called under the recorder gate with the live native replay position.
@@ -53,8 +69,10 @@ internal sealed record ReplaySaveFailure(string Message, bool Inactive)
             (state.Error != null || state.Mode is RecordingMode.Recovering or RecordingMode.Unavailable))
             return FromRequest(state, personal);
 
-        return requireReady && !state.ReadyEpoch.HasValue
-            ? new("The current replay buffer is still filling.", false)
+        return requireReady && !state.SaveEpoch.HasValue
+            ? new(state.AwaitingFrames
+                ? NativeUi.UiText.Get("capture.quiet.reason")
+                : "The current replay buffer is still filling.", false)
             : null;
     }
 
@@ -62,7 +80,7 @@ internal sealed record ReplaySaveFailure(string Message, bool Inactive)
         new(state.Error ?? (state.Mode switch
         {
             RecordingMode.Off when !state.Running => "Recording is turned off.",
-            RecordingMode.Armed when !state.Running => "No recording is active. Start an eligible game or enable Desktop Capture.",
+            RecordingMode.Armed when !state.Running => "No recording is active. Start an eligible game or enable Desktop recording in Capture & displays.",
             _ => "No decodable replay is available for the current recording source."
         }),
             personal && !state.Running && state.Error == null && state.Mode is RecordingMode.Off or RecordingMode.Armed);

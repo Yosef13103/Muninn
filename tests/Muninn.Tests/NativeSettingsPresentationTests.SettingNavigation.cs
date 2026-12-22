@@ -46,6 +46,8 @@ public sealed partial class NativeSettingsPresentationTests
     [InlineData("update", "general.updates")]
     [InlineData("folder", "library.clips-folder")]
     [InlineData("ssd", "library.replay-staging")]
+    [InlineData("desktop capture", "recording.capture.displays")]
+    [InlineData("desktop recording", "recording.capture.displays")]
     [InlineData("obs", "recording.capture.methods")]
     [InlineData("keyb", "recording.hotkeys.save")]
     public void Everyday_words_rank_the_right_setting_first(string query, string id) =>

@@ -456,12 +456,13 @@ public partial class NativeWindow
     private void OpenActivityTarget()
     {
         if(activityPopup?.IsOpen==true||activityRestorePending){CloseActivityHistory();return;}
-        OpenActivityHistory();
+        ToggleJobsPopout();
     }
     private void OpenActivityHistory()
     {
         if(activityPopup==null||activityPanel==null||!ActivityAnchorReady(out var point))return;
         if(activityPopup.IsOpen){CloseActivityHistory();return;}
+        CloseJobsPopout(false);
         activityRestorePending=false;activityAnchorPoint=point;activityAnchorSize=titleJobsButton!.RenderSize;
         recordingPreview?.Close();CloseJobStorageBanner();UpdateActivityAvailableHeight();activityPanel.Refresh();activityPopup.IsOpen=true;
         activityPanel.FocusFilter();
@@ -472,6 +473,7 @@ public partial class NativeWindow
         recordingPreview?.Close();CloseJobStorageBanner();
         if(titleJobsButton!=null)titleJobsButton.Visibility=Visibility.Visible;
         if(!ActivityAnchorReady(out var point))return;
+        CloseJobsPopout(false);
         activityRestorePending=false;activityAnchorPoint=point;activityAnchorSize=titleJobsButton!.RenderSize;
         UpdateActivityAvailableHeight();activityPanel.Select(ShellEventFilter.All);activityPanel.Refresh();activityPopup.IsOpen=true;
         activityPanel.Reveal(id);
@@ -486,17 +488,17 @@ public partial class NativeWindow
     }
     private void NavigateActivity(ShellActivityTarget target)
     {
-        switch(target){case ShellActivityTarget.Recording:OpenPopoverSettings("recording");break;case ShellActivityTarget.Storage:OpenPopoverSettings("storage");break;case ShellActivityTarget.Updates:OpenPopoverSettings("updates");break;case ShellActivityTarget.Library:Navigate("Clips");break;default:Navigate("Jobs");break;}
+        switch(target){case ShellActivityTarget.Recording:OpenPopoverSettings("recording");break;case ShellActivityTarget.Storage:OpenPopoverSettings("storage");break;case ShellActivityTarget.Updates:OpenPopoverSettings("updates");break;case ShellActivityTarget.Library:Navigate("Clips");break;default:OpenJobsPageFrom(titleJobsButton);break;}
     }
     private FrameworkElement BuildJobsRailGlyph(VIcon glyph)
     {
         railJobGlyph=glyph;
-        var grid=new Grid{Width=30,Height=30,HorizontalAlignment=HorizontalAlignment.Center};
-        railJobRing=new Ellipse{Width=30,Height=30,StrokeThickness=2,StrokeDashCap=PenLineCap.Round,Visibility=Visibility.Collapsed,IsHitTestVisible=false};
+        var grid=new Grid{Width=36,Height=20,HorizontalAlignment=HorizontalAlignment.Center};
+        railJobRing=new Ellipse{Width=24,Height=24,Margin=new Thickness(0,-2,0,-2),StrokeThickness=2,StrokeDashCap=PenLineCap.Round,Visibility=Visibility.Collapsed,IsHitTestVisible=false};
         Res(railJobRing,Shape.StrokeProperty,"AccentFg");grid.Children.Add(railJobRing);grid.Children.Add(glyph);
         railJobCheck=Glyph("check",16,"Ok");railJobCheck.Visibility=Visibility.Collapsed;grid.Children.Add(railJobCheck);
         railJobCount=T("",10,"Fg1",true);railJobCount.HorizontalAlignment=HorizontalAlignment.Center;
-        railJobBadge=new Border{CornerRadius=new CornerRadius(8),MinWidth=15,Height=15,Padding=new Thickness(3,0,3,0),Child=railJobCount,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(0,0,-5,0),Visibility=Visibility.Collapsed,IsHitTestVisible=false};
+        railJobBadge=new Border{CornerRadius=new CornerRadius(8),MinWidth=15,Height=15,Padding=new Thickness(3,0,3,0),Child=railJobCount,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(0,-2,-2,0),Visibility=Visibility.Collapsed,IsHitTestVisible=false};
         grid.Children.Add(railJobBadge);return grid;
     }
     private void UpdateJobsRail(ShellActivitySummary activity)
@@ -504,7 +506,7 @@ public partial class NativeWindow
         if(railJobRing==null||railJobBadge==null||railJobCount==null||railJobGlyph==null||railJobCheck==null)return;
         int failures=activity.Failed+activity.JobNeedsAttention+(activity.RecoveryNeedsAttention??0);
         bool active=activity.Active>0;railJobRing.Visibility=active?Visibility.Visible:Visibility.Collapsed;
-        const double circumference=44;
+        const double circumference=Math.PI * 11;
         double amount=Math.Max(.15,circumference*(activity.KnownProgress??.25));
         railJobRing.StrokeDashArray=new DoubleCollection{amount,circumference+1-amount};
         if(active!=railJobActive){railJobActive=active;railJobRing.RenderTransformOrigin=new Point(.5,.5);railJobRing.RenderTransform=new RotateTransform(-90);}
@@ -524,7 +526,12 @@ public partial class NativeWindow
         railJobGlyph.Visibility=showCheck?Visibility.Hidden:Visibility.Visible;
         int count=failures>0?failures:activity.Active;
         railJobBadge.Visibility=count>0?Visibility.Visible:Visibility.Collapsed;railJobCount.Text=count.ToString();Res(railJobBadge,Border.BackgroundProperty,failures>0?"Err":"Accent");
-        if(rails.TryGetValue("Jobs",out var button)){button.ToolTip=$"Jobs - {activity.Active} active - {failures} need attention";AutomationProperties.SetItemStatus(button,button.ToolTip.ToString()!);}
+        if(rails.TryGetValue("Jobs",out var button))
+        {
+            button.ToolTip=$"Jobs - {activity.Active} active - {failures} need attention";
+            // ItemStatus belongs to workspace selection, even when counts refresh.
+            AutomationProperties.SetHelpText(button,(string)button.ToolTip);
+        }
     }
 
     private void SyncTitleActivity()
@@ -572,6 +579,7 @@ public partial class NativeWindow
         if (overLimit) warning ??= "Clip storage running low";
         if(updates&&!Updater.IsChecking)history.ObserveUpdate(release?.Version.ToString(),Updater.LastError); activityPanel?.SetUpdateState(LiveRecorderAllowed,updates,updates&&Updater.IsChecking,release?.Version.Display,updates?Updater.LastError:null,updates&&Updater.LastChecked!=null);
         if(activityPopup?.IsOpen==true)activityPanel?.SetJobs(jobs);
+        RefreshJobsSurfaces(jobs);
         var view=titleJobsPresentation.Update(jobs,updates,release!=null,warning,Environment.TickCount64);
         ApplyTitleActivity(view,release?.Version.ToString());
         ShowSettingsUpdate(release?.Version.Display);

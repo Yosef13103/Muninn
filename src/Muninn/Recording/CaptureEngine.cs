@@ -131,7 +131,10 @@ internal static partial class CaptureEngine
     {
         if (!IsAvailable) return DiscordBorderPermission.Unsupported;
         try { return qc_discord_border_access(request ? 1 : 0); }
-        catch (EntryPointNotFoundException) { return DiscordBorderPermission.Unsupported; }
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException or BadImageFormatException)
+        {
+            return DiscordBorderPermission.Unsupported;
+        }
     }
 
     internal static int DiscordCaptureFlags(bool allowWide, bool showBorder, DiscordBorderPermission permission) =>
@@ -225,13 +228,12 @@ internal static partial class CaptureEngine
 
     public static bool IsAvailable => File.Exists(Path.Combine(AppContext.BaseDirectory, Dll));
 
-    /// <summary>Points the loader at the bundled FFmpeg DLLs the engine links against. Call before any other method.</summary>
+    /// <summary>Connect native diagnostics before starting a capture session.</summary>
     public static void Initialize()
     {
         lock (InitializationGate)
         {
             if (_initialized) return;
-            SetDllDirectory(Path.Combine(AppContext.BaseDirectory, "ffmpeg"));
             _diagnosticLogging = Log.Enabled;
             qc_set_diagnostic_log(_diagnosticLogging ? DiagnosticCallback.Handle : null);
             Volatile.Write(ref _initialized, true);
@@ -300,7 +302,8 @@ internal static partial class CaptureEngine
         VideoOptions video, string? displayIdentity, WindowOwner? game, DiscordGroupDecision? companion,
         DiscordCompositionOptions? composition = null, long discordGrantUntil = 0,
         Func<WindowOwner, IntPtr>? discordMonitor = null, Obs.ObsTrialSession? obsTrial = null,
-        IReadOnlyList<CaptureDisplay>? obsDisplays = null, ObsNtCapability? obsNt = null, bool showDiscordBorder = true)
+        IReadOnlyList<CaptureDisplay>? obsDisplays = null, ObsNtCapability? obsNt = null, bool showDiscordBorder = true,
+        AppAudioSelection? appAudio = null)
     {
         var strings = new List<IntPtr>();
         IntPtr Uni(string? s) { var p = s == null ? IntPtr.Zero : Marshal.StringToHGlobalUni(s); strings.Add(p); return p; }
@@ -357,25 +360,60 @@ internal static partial class CaptureEngine
                 string.Equals(g.Device, monitorDevice, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(g.Identity, displayIdentity, StringComparison.OrdinalIgnoreCase))))
                 return new("The OBS game's initial display is not authorized.");
-            int started = obsNt is not null && game is { } ntOwner
-                ? qc_start_obs_nt_v1(ref config, tracks, count, ref video, displayIdentity!,
-                    new(ntOwner.Handle, ntOwner.ThreadId, ntOwner.ProcessId, ntOwner.Started),
-                    obsNt.Handle, error, error.Length)
-                : obsTrial is not null && game is { } obsOwner
-                ? qc_start_obs_game_v3(ref config, tracks, count, ref video, displayIdentity!,
-                    new GameWindow(obsOwner.Handle,obsOwner.ThreadId,obsOwner.ProcessId,obsOwner.Started),
-                    obsTrial.TextureHandle, obsTrial.HostProcess, obsTrial.HostCreated, obsTrial.Revocation,
-                    UniArray(grants.SelectMany(g => new[] { g.Device, g.Identity })), grants.Length, error,error.Length)
-                : companion != null
-                ? qc_start_discord_group(ref config, tracks, count, ref video, DiscordWindows(companion, discordMonitor!),
-                    companion.Targets.Count, companion.Main?.Handle ?? IntPtr.Zero,
-                    new(composition.MainWidth, DiscordCaptureFlags(composition.AllowWide, showDiscordBorder,
-                        showDiscordBorder ? DiscordBorderPermission.Unsupported : ReadDiscordBorderPermission()),
-                        Uni(composition.ImagePath), discordGrantUntil), error, error.Length)
-                : game is { } owner
-                ? qc_start_with_source(ref config, tracks, count, ref video, displayIdentity,
-                    new GameWindow(owner.Handle, owner.ThreadId, owner.ProcessId, owner.Started), error, error.Length)
-                : qc_start_with_display(ref config, tracks, count, ref video, displayIdentity, error, error.Length);
+            AppSourceV1[]? apps = null;
+            if (appAudio != null)
+            {
+                if (splitChat || splitMusic || separateMics || mics.Count != 0 || endpointTracks == null ||
+                    !endpointTracks.SequenceEqual(AudioSourcePlan.ForApps(appAudio).Endpoints!) || !appAudio.IsCurrent())
+                    return new("A selected audio source changed. Choose the running apps again in Audio settings.");
+                // Explicitly cleared selections stay on the exact endpoint path
+                // with zero playback sources, even when there's no mic either.
+                if (!appAudio.Empty)
+                {
+                    if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, AudioRouting.AppAudioMinimumBuild))
+                        return new("Application audio requires Windows build 20348 or later.");
+                    apps = appAudio.Mixer is { Enabled:true } mixer ? PrepareMixer(mixer) : AppSources(appAudio);
+                    if (apps.Length == 0)
+                        return new("A selected audio source changed. Choose the running apps again in Audio settings.");
+                }
+            }
+            var window = game is { } owner ? new GameWindow(owner.Handle, owner.ThreadId, owner.ProcessId, owner.Started) : default;
+            int started;
+            if (obsNt != null)
+                started = apps == null
+                    ? qc_start_obs_nt_v1(ref config, tracks, count, ref video, displayIdentity!, window, obsNt.Handle, error, error.Length)
+                    : qc_start_obs_nt_apps_v1(ref config, tracks, count, apps, apps.Length, ref video, displayIdentity!, window,
+                        obsNt.Handle, error, error.Length);
+            else if (obsTrial != null)
+            {
+                var displays = UniArray(grants.SelectMany(g => new[] { g.Device, g.Identity }));
+                started = apps == null
+                    ? qc_start_obs_game_v3(ref config, tracks, count, ref video, displayIdentity!, window, obsTrial.TextureHandle,
+                        obsTrial.HostProcess, obsTrial.HostCreated, obsTrial.Revocation, displays, grants.Length, error, error.Length)
+                    : qc_start_obs_game_apps_v1(ref config, tracks, count, apps, apps.Length, ref video, displayIdentity!, window,
+                        obsTrial.TextureHandle, obsTrial.HostProcess, obsTrial.HostCreated, obsTrial.Revocation, displays, grants.Length, error, error.Length);
+            }
+            else if (companion != null)
+            {
+                var windows = DiscordWindows(companion, discordMonitor!);
+                var main = companion.Main?.Handle ?? IntPtr.Zero;
+                var options = new DiscordConfig(composition.MainWidth, DiscordCaptureFlags(composition.AllowWide, showDiscordBorder,
+                    showDiscordBorder ? DiscordBorderPermission.Unsupported : ReadDiscordBorderPermission()),
+                    Uni(composition.ImagePath), discordGrantUntil);
+                started = apps == null
+                    ? qc_start_discord_group(ref config, tracks, count, ref video, windows, windows.Length, main, options, error, error.Length)
+                    : qc_start_discord_group_apps_v1(ref config, tracks, count, apps, apps.Length, ref video,
+                        windows, windows.Length, main, options, error, error.Length);
+            }
+            else if (game != null)
+                started = apps == null
+                    ? qc_start_with_source(ref config, tracks, count, ref video, displayIdentity, window, error, error.Length)
+                    : qc_start_with_source_apps_v1(ref config, tracks, count, apps, apps.Length, ref video, displayIdentity, window, error, error.Length);
+            else
+                started = apps == null
+                    ? qc_start_with_display(ref config, tracks, count, ref video, displayIdentity, error, error.Length)
+                    : qc_start_with_source_apps_v1(ref config, tracks, count, apps, apps.Length, ref video,
+                        displayIdentity, IntPtr.Zero, error, error.Length);
             return started > 0 ? default : new(new string(error).TrimEnd('\0'), started == -1, started == -2);
         }
         catch (ObjectDisposedException) when (obsNt is not null)
@@ -505,6 +543,13 @@ internal static partial class CaptureEngine
         public long Session, EventUs, FrameUs, Sequence, FirstSequence, Source;
     }
 
+    // Fixed-window Graphics Capture status; mirrors QcWindowCaptureStatus in Engine.h.
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct WindowCaptureStatus
+    {
+        public long Session, Source, Frames, QuietUs, RetainedUs;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct ReplaySpan
     {
@@ -540,6 +585,12 @@ internal static partial class CaptureEngine
 
     internal static ReplayPosition? GetReplayEpochStatus(out long sourceStartUs, out long retainedStartUs) =>
         qc_get_replay_epoch_status(out var position, out sourceStartUs, out retainedStartUs) != 0 ? position : null;
+
+    internal static WindowCaptureStatus? ReadWindowCaptureStatus()
+    {
+        try { return qc_get_window_capture_status_v1(out var status) != 0 ? status : null; }
+        catch (EntryPointNotFoundException) { return null; }
+    }
 
     internal static string? SaveReplay(string path, int seconds, string title, ReplayPosition position, bool bounded,
         ReplayAnchor[] anchors, out ReplaySpan span) =>
@@ -653,13 +704,18 @@ internal static partial class CaptureEngine
     /// <summary>Bounded same-window Windows Graphics Capture motion sample (no pixels leave native code). The caller must
     /// hold current authorization for window capture of this owner; native code refuses changed, hidden, minimized,
     /// cloaked or display-affinity-protected windows. Times share the GetTickCount64 clock in microseconds.</summary>
-    internal static CaptureRecoveryPolicy.Motion? ProbeWindowMotion(CaptureRecoveryPolicy.Target target, int durationMs)
+    internal static CaptureRecoveryPolicy.Motion? ProbeWindowMotion(CaptureRecoveryPolicy.Target target, int durationMs, bool quietWindow = false)
     {
         var owner = target.Owner;
         try
         {
-            return qc_probe_window_motion_v1(owner.Handle, owner.ProcessId, owner.ThreadId, (ulong)owner.Started,
-                    durationMs, out var r) != 0
+            WindowMotionResult r;
+            int complete = quietWindow
+                ? qc_probe_quiet_window_v1(owner.Handle, owner.ProcessId, owner.ThreadId, (ulong)owner.Started,
+                    durationMs, target.Epoch.Session, target.Epoch.Source, out r)
+                : qc_probe_window_motion_v1(owner.Handle, owner.ProcessId, owner.ThreadId, (ulong)owner.Started,
+                    durationMs, out r);
+            return complete != 0
                 ? new(target, r.StartedUs, r.FinishedUs, r.Samples, r.Changes, true) : null;
         }
         catch (EntryPointNotFoundException) { return null; }
@@ -679,7 +735,6 @@ internal static partial class CaptureEngine
         return new string(text).TrimEnd('\0');
     }
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern bool SetDllDirectory(string path);
     [DllImport(Dll)] private static extern void qc_set_diagnostic_log(LogCallback? callback);
     [DllImport(Dll)] private static extern int qc_enum_outputs([Out] Output[] outputs, int max);
     [DllImport(Dll)] private static extern int qc_enum_microphones([Out] AudioDevice[] devices, int max);
@@ -764,6 +819,9 @@ internal static partial class CaptureEngine
     [DllImport(Dll)] private static extern int qc_try_get_obs_content_health_v1(out ObsContentHealth health);
     [DllImport(Dll)] private static extern int qc_probe_window_motion_v1(IntPtr window, uint processId, uint threadId,
         ulong processCreated, int durationMs, out WindowMotionResult result);
+    [DllImport(Dll)] private static extern int qc_get_window_capture_status_v1(out WindowCaptureStatus status);
+    [DllImport(Dll)] private static extern int qc_probe_quiet_window_v1(IntPtr window, uint processId, uint threadId,
+        ulong processCreated, int durationMs, long session, long source, out WindowMotionResult result);
     [DllImport(Dll)] private static extern int qc_get_replay_position(out ReplayPosition position);
     [DllImport(Dll)] private static extern int qc_get_replay_epoch_position(out ReplayPosition position, out long sourceStartUs);
     [DllImport(Dll)] private static extern int qc_get_replay_epoch_position_at(long requestClockUs, out ReplayPosition position, out long sourceStartUs);

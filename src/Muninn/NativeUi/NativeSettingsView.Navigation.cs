@@ -60,12 +60,15 @@ internal sealed partial class NativeSettingsView
         new("recording.capture.displays", "capture", ["Allowed displays"], []),
         new("recording.capture.border", "recording", ["Discord clips"], ["OpenDiscordRecordingSettings"]),
         new("recording.hotkeys.save", "hotkeys", ["Save clip"], ["HotkeyAssign:SaveClip"]),
+        new("recording.hotkeys.record", "hotkeys", ["Start or stop recording"], ["HotkeyAssign:ToggleRecording"]),
         new("library.clips-folder", "storage", ["Clips"], []),
         new("library.replay-staging", "storage", ["Replay staging folder"], []),
         new("diagnostics.logs", "diagnostics",
             ["Diagnostic events category errors only search copy export", "Detailed logging", "Log folder", "Diagnostic bundle"],
             ["DiagnosticSearch"]),
         new("general.updates", "general", ["Updates"], []),
+        new("appearance.theme", "appearance", ["Theme"], []),
+        new("appearance.scale", "appearance", ["Interface scale"], []),
     ];
 
     private const int MaxJumpResults = 6;
@@ -124,6 +127,12 @@ internal sealed partial class NativeSettingsView
     private readonly List<(SettingTarget Target, Button Button)> jumpButtons = new();
     private string jumpQuery = "";
     private int unavailableMatches;
+    // Where a jump came from, so the person can return to the same ranked results without retyping.
+    private readonly Border settingReturnBar = new() { Margin = new Thickness(0, 14, 0, 0), Padding = new Thickness(12, 6, 6, 6), Visibility = Visibility.Collapsed };
+    private readonly TextBlock settingReturnText = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly Button settingReturnButton = new();
+    private (string Query, string TargetId)? settingReturn;
+    private bool settingJumpActive;
     private CancellationTokenSource? pendingSettingJump;
 
     private sealed record SettingLocation(SectionUi? Section, GroupUi? Group, RowUi? Row, string? Reason)
@@ -142,6 +151,7 @@ internal sealed partial class NativeSettingsView
         // Arrow keys move between results; Tab leaves the list.
         KeyboardNavigation.SetDirectionalNavigation(settingJumps, KeyboardNavigationMode.Contained);
         page.Children.Add(settingJumpCard);
+        InitializeSettingReturn(page);
 
         AutomationProperties.SetHelpText(search, SettingsSearchText.Get("settings.search.help"));
         search.PreviewKeyDown += (_, e) =>
@@ -159,6 +169,13 @@ internal sealed partial class NativeSettingsView
         };
         PreviewKeyDown += (_, e) =>
         {
+            if (!e.Handled && settingReturn != null && !CapturingShortcut() &&
+                (e.Key == Key.System ? e.SystemKey : e.Key) == Key.Left && Keyboard.Modifiers == ModifierKeys.Alt)
+            {
+                e.Handled = true;
+                ReturnToSearchResults();
+                return;
+            }
             if (e.Handled || e.Key != Key.F || Keyboard.Modifiers != ModifierKeys.Control || CapturingShortcut())
                 return;
             e.Handled = true;
@@ -350,9 +367,13 @@ internal sealed partial class NativeSettingsView
         pendingSettingJump?.Cancel();
         using var request = new CancellationTokenSource();
         pendingSettingJump = request;
+        // The query that produced this result, kept so the person can come back to it.
+        string origin = search.Text.Trim();
         try
         {
-            SelectFromShell(at.Section.Key);
+            settingJumpActive = true;
+            try { SelectFromShell(at.Section.Key); }
+            finally { settingJumpActive = false; }
             if (at.Group?.Expansion is { } expansion)
                 expansion.IsChecked = true;
             // Selecting a category and opening Advanced invalidate layout; focus only after it settles.
@@ -376,6 +397,7 @@ internal sealed partial class NativeSettingsView
                 if (ReferenceEquals(Keyboard.Focus(control), control))
                 {
                     ClearUnavailable();
+                    if (origin.Length > 0) ShowSettingReturn(origin, target.Id);
                     // Focus queues its own scroll to the control edge. Reveal the ring last.
                     RevealWithRing(control);
                     await Dispatcher.InvokeAsync(static () => { }, DispatcherPriority.Loaded);
@@ -418,4 +440,61 @@ internal sealed partial class NativeSettingsView
             rejection.Visibility = Visibility.Collapsed;
         unavailableStatus = null;
     }
+    // ---------------------------------------------------------------- return to results
+
+    private void InitializeSettingReturn(Panel page)
+    {
+        settingReturnBar.CornerRadius = new CornerRadius(12);
+        settingReturnBar.BorderThickness = new Thickness(1);
+        settingReturnBar.SetResourceReference(Border.BackgroundProperty, "Raised");
+        settingReturnBar.SetResourceReference(Border.BorderBrushProperty, "Line");
+        AutomationProperties.SetAutomationId(settingReturnBar, "SettingsReturnBar");
+        settingReturnText.SetResourceReference(TextBlock.ForegroundProperty, "Fg2");
+        settingReturnButton.Content = SettingsSearchText.Get("settings.search.return.button");
+        settingReturnButton.SetResourceReference(StyleProperty, "SmallTextActionButton");
+        settingReturnButton.Margin = new Thickness(12, 0, 0, 0);
+        AutomationProperties.SetAutomationId(settingReturnButton, "SettingsReturnToResults");
+        AutomationProperties.SetName(settingReturnButton, SettingsSearchText.Get("settings.search.return.button"));
+        AutomationProperties.SetHelpText(settingReturnButton, SettingsSearchText.Get("settings.search.return.help"));
+        settingReturnButton.Click += (_, _) => ReturnToSearchResults();
+        var row = new DockPanel();
+        DockPanel.SetDock(settingReturnButton, Dock.Right);
+        row.Children.Add(settingReturnButton);
+        row.Children.Add(settingReturnText);
+        settingReturnBar.Child = row;
+        page.Children.Add(settingReturnBar);
+    }
+
+    private void ShowSettingReturn(string query, string targetId)
+    {
+        settingReturn = (query, targetId);
+        settingReturnText.Text = SettingsSearchText.Format("settings.search.return.text", query);
+        AutomationProperties.SetName(settingReturnBar, settingReturnText.Text);
+        settingReturnBar.Visibility = Visibility.Visible;
+    }
+
+    private void ClearSettingReturn()
+    {
+        settingReturn = null;
+        settingReturnBar.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// Restores the query that led to the setting and puts focus on the result that was opened, so the person can try the
+    /// next match without retyping. Pure navigation: no setting is read for change, written or invoked.
+    /// </summary>
+    internal bool ReturnToSearchResults()
+    {
+        if (settingReturn is not { } origin)
+            return false;
+        ClearSettingReturn();
+        pendingSettingJump?.Cancel();
+        search.Text = origin.Query;
+        var button = jumpButtons.FirstOrDefault(j => j.Target.Id == origin.TargetId).Button ?? jumpButtons.FirstOrDefault().Button;
+        Dispatcher.InvokeAsync(() => { if (button != null) { Keyboard.Focus(button); RevealWithRing(button); } else search.Focus(); },
+            DispatcherPriority.Loaded);
+        return true;
+    }
+
+    internal bool CanReturnToSearchResults => settingReturn != null;
 }

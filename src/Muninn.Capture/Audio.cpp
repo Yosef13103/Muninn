@@ -76,8 +76,8 @@ namespace qc
         {
             size_t sample = static_cast<size_t>(index - pos) * Channels;
             size_t slot = static_cast<size_t>(index % Capacity) * Channels;
-            ring_[slot] += data[sample];
-            ring_[slot + 1] += data[sample + 1];
+            ring_[slot] += data[sample] * cursor.gain;
+            ring_[slot + 1] += data[sample + 1] * cursor.gain;
         }
         if (finish > start) cursor.writtenThrough = finish;
     }
@@ -111,8 +111,9 @@ namespace qc
     // MixerSink
     // ---------------------------------------------------------------------------------------------
 
-    MixerSink::MixerSink(TrackMixer& mixer, int rate) : mixer_(mixer), rate_(rate)
+    MixerSink::MixerSink(TrackMixer& mixer, int rate, float gain) : mixer_(mixer), rate_(rate)
     {
+        cursor_.gain = gain;
         if (rate_ == SampleRate) return;
         AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
         if (swr_alloc_set_opts2(&swr_, &stereo, AV_SAMPLE_FMT_FLT, SampleRate, &stereo, AV_SAMPLE_FMT_FLT, rate_, 0, nullptr) < 0
@@ -689,6 +690,11 @@ namespace qc
         return supported && !ProcessLoopbackDisabled();
     }
 
+    bool AppAudioAvailable()
+    {
+        return SupportsAppAudioBuild(WindowsBuild()) && PerAppCaptureAvailable();
+    }
+
     int DefaultOutputRate()
     {
         HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -759,9 +765,10 @@ namespace qc
 
     AudioSource::AudioSource(SourceKind kind, DWORD pid, std::wstring deviceId, int rate, std::unique_ptr<AudioSink> sink,
         int track, bool logSignal, DWORD testDurationMs, std::optional<int64_t> isolatedProcessStarted,
-        std::shared_ptr<LegacyMicEndpointClaims> legacyMicClaims)
+        std::shared_ptr<LegacyMicEndpointClaims> legacyMicClaims, bool singleActivation)
         : kind_(kind), pid_(pid), deviceId_(std::move(deviceId)), rate_(rate), sink_(std::move(sink)),
-          track_(track), logSignal_(logSignal), testDurationMs_(testDurationMs), legacyMicClaims_(std::move(legacyMicClaims))
+          track_(track), logSignal_(logSignal), testDurationMs_(testDurationMs), legacyMicClaims_(std::move(legacyMicClaims)),
+          singleActivation_(singleActivation)
     {
         if (isolatedProcessStarted)
         {
@@ -862,7 +869,7 @@ namespace qc
                 Log(LogCategory::Audio, "Audio capture source stopped", LogSeverity::Error, hr);
             lastError = hr;
             // A strict source is one admitted activation, never a PID-based reconnect.
-            if (processLease_) break;
+            if (processLease_ || singleActivation_) break;
             retryMs = AudioRetryDelay(retryMs, FAILED(hr), receivedPacket);
             if (WaitForSingleObject(stop_, retryMs) == WAIT_OBJECT_0) break;
         }

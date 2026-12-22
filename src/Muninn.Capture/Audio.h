@@ -39,6 +39,7 @@ namespace qc
 
         struct Cursor
         {
+            float gain = 1.f;
             int64_t next = -1; // expected start used for timestamp jitter
             int64_t writtenThrough = 0; // exclusive end of this source's last contribution
         };
@@ -88,7 +89,7 @@ namespace qc
     class MixerSink final : public AudioSink
     {
     public:
-        MixerSink(TrackMixer& mixer, int rate);
+        MixerSink(TrackMixer& mixer, int rate, float gain = 1.f);
         ~MixerSink() override;
         void Push(const float* data, uint32_t frames, int64_t timeUs, bool restart) override;
 
@@ -251,6 +252,10 @@ namespace qc
     /// loopback stream of this process activates and initializes (checked once, nothing played). Without it,
     /// Desktop records everything the speakers play and the Chat and Music tracks stay silent.
     bool PerAppCaptureAvailable();
+    // The product route follows Microsoft's documented minimum for
+    // AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS. Legacy probes keep their own gate.
+    constexpr bool SupportsAppAudioBuild(int build) { return build >= 20348; }
+    bool AppAudioAvailable();
 
     /// Process loopback streams are opened as 32-bit float 7.1 (as Kairos does: a stereo request from a 7.1
     /// device came out about 13 dB quieter) and folded to stereo with ITU-R BS.775 weights; LFE is dropped.
@@ -328,7 +333,7 @@ namespace qc
         AudioSource(SourceKind kind, DWORD pid, std::wstring deviceId, int rate, std::unique_ptr<AudioSink> sink, int track = -1,
             bool logSignal = false, DWORD testDurationMs = 0,
             std::optional<int64_t> isolatedProcessStarted = std::nullopt,
-            std::shared_ptr<LegacyMicEndpointClaims> legacyMicClaims = {});
+            std::shared_ptr<LegacyMicEndpointClaims> legacyMicClaims = {}, bool singleActivation = false);
         ~AudioSource();
         AudioSource(const AudioSource&) = delete;
         AudioSource& operator=(const AudioSource&) = delete;
@@ -342,6 +347,7 @@ namespace qc
         }
         void RequestStop() const { SetEvent(stop_); }
         bool TestFinished() const { return testFinished_.load(); }
+        bool Streaming() const { return stage_ == AudioStage::Streaming && SUCCEEDED(error_) && !testFinished_ && ProcessCurrent(); }
 
     private:
         void Run();
@@ -367,6 +373,7 @@ namespace qc
         int64_t minLagUs_ = INT64_MAX, maxLagUs_ = INT64_MIN, lastLagUs_ = 0;
         std::unique_ptr<ProcessAudioLease> processLease_;
         const std::shared_ptr<LegacyMicEndpointClaims> legacyMicClaims_;
+        const bool singleActivation_;
         HANDLE stop_ = nullptr;
         std::thread thread_;
     };

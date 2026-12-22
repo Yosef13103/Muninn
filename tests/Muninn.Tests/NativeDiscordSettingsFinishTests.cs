@@ -254,9 +254,9 @@ public sealed class NativeDiscordSettingsFinishTests
     }
 
     [Theory]
-    [InlineData(19045, false)]
-    [InlineData(26100, true)]
-    public async Task First_enable_uses_the_mirror_by_default_on_both_windows_versions(int windowsBuild, bool supportsBorderConsent)
+    [InlineData(19045)]
+    [InlineData(26100)]
+    public async Task First_enable_uses_the_mirror_by_default_on_both_windows_versions(int windowsBuild)
     {
         await Sta(() =>
         {
@@ -273,8 +273,9 @@ public sealed class NativeDiscordSettingsFinishTests
                 });
 
             root.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
-            Assert.Equal(supportsBorderConsent ? 1 : 0, permissionChecks);
-            Assert.Equal(supportsBorderConsent, Find<Button>(root, "DiscordAllowHiddenCaptureBorder").IsEnabled);
+            Assert.Equal(0, permissionChecks);
+            Assert.False(Find<Button>(root, "DiscordAllowHiddenCaptureBorder").IsEnabled);
+            Assert.False(Find<ToggleButton>(root, "DiscordShowCaptureBorder").IsEnabled);
             Assert.False(Find<Button>(root, "ApplyDiscordPolicy").IsEnabled);
             Assert.True(Find<ToggleButton>(root, "DiscordCloakedMirror").IsChecked == true);
             Assert.False(Find<ToggleButton>(root, "DiscordCaptureEnabled").IsChecked == true);

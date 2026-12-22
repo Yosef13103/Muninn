@@ -52,8 +52,11 @@ internal sealed partial class NativeSettingsView
             preview ? Task.FromResult(ApplyExploreRouting(settings, baseline, candidate))
                 : NativeWindow.LiveRecorderAllowed ? App.Host!.RequestAudioRoutingAsync(baseline, candidate)
                 : Task.FromResult(AudioRoutingApplyResult.Rejected), preview,
-            direct: !preview);
-        AddRow(group, panel, "Audio routing", "Sources Desktop microphone playback endpoint track mix device advanced simple Apply routing Discard changes application audio");
+            listApps: preview ? null : () => Task.Run(() =>
+                NativeWindow.LiveRecorderAllowed ? AppAudioProcess.List() : []),
+            pendingLayout: () => NativeWindow.LiveRecorderAllowed && Recorder.Instance.AudioLayoutPending,
+            inputsMuted: () => NativeWindow.LiveRecorderAllowed && Recorder.Instance.AudioInputsMuted);
+        AddRow(group, panel, "Audio routing", "Sources Desktop microphone playback endpoint track mix device advanced simple audio routing application audio selected apps game chat music mixer media aux solo volume");
         BuildMicrophoneCheck(group, settings);
     }
 
@@ -71,18 +74,34 @@ internal sealed partial class NativeSettingsView
         return AudioRoutingApplyResult.Saved;
     }
 
+    private static FrameworkElement SourceSwitch(string label, string id, bool value, out ToggleButton toggle)
+    {
+        var control = SwitchControl(label, id, value, out toggle);
+        var line = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 4, 0, 4) };
+        DockPanel.SetDock(control, Dock.Right);
+        line.Children.Add(control);
+        var name = Text(label, "Fg1", 13, FontWeights.Normal);
+        name.VerticalAlignment = VerticalAlignment.Center;
+        line.Children.Add(name);
+        return line;
+    }
+
     // Direct edits use the recorder transaction. Only failed saves need a retry or discard.
     // Explore stays in memory and never opens devices.
     internal FrameworkElement CreateAudioRoutingPanel(AppSettings settings,
         Func<Task<IReadOnlyList<AudioEndpoint>>>? enumerate,
         Func<AudioRoutingPreferences, AudioRoutingPreferences, Task<AudioRoutingApplyResult>> applyRouting,
-        bool preview = false, bool direct = false)
+        bool preview = false, Func<Task<IReadOnlyList<AppAudioCandidate>>>? listApps = null,
+        Func<bool>? pendingLayout = null, Func<bool>? inputsMuted = null)
     {
         var baseline = AudioRoutingPreferences.Read(settings).Copy();
         var draft = baseline.Copy();
+        var appPickers = new AppAudioPickers(preview ? null : listApps);
+        Action? refreshAppChoices = null;
+        int ModeIndex() => draft.AppAudio.Enabled ? 2 : draft.Exact ? 1 : 0;
         IReadOnlyList<AudioEndpoint> endpoints = [];
         bool checkedDevices = false, busy = false, syncing = false, listing = false, entered = false;
-        bool needsDecision = false; // direct mode: the draft could not be saved without the user
+        bool needsDecision = false, pending = false;
         bool reorderingAudio=false;
         var warningLines = new List<(EndpointTrack Track, ToggleButton Enabled, TextBlock Title, TextBlock Line)>();
 
@@ -90,20 +109,26 @@ internal sealed partial class NativeSettingsView
 
         var panel = new StackPanel();
         AutomationProperties.SetAutomationId(panel, "AudioSourcesPanel");
+        var warning = Note(UiText.Get("appaudio.layout.pending"));
+        warning.SetResourceReference(TextBlock.ForegroundProperty, "Warn");
+        AutomationProperties.SetAutomationId(warning, "AudioPendingLayout");
+        AutomationProperties.SetLiveSetting(warning, AutomationLiveSetting.Polite);
+        panel.Children.Add(warning);
         var mode = new ComboBox
         {
-            ItemsSource = new[] { "Simple — Desktop + Microphone", "Advanced — exact Windows endpoints" },
-            SelectedIndex = draft.Exact ? 1 : 0, MinWidth = 170, MaxWidth = 280
+            ItemsSource = new[] { "Simple — Desktop + Microphone", "Advanced — exact Windows endpoints", UiText.Get("appaudio.tile") },
+            SelectedIndex = ModeIndex(), MinWidth = 170, MaxWidth = 280
         };
         AutomationProperties.SetAutomationId(mode, "AudioRoutingMode");
         AutomationProperties.SetName(mode, "Audio routing mode");
         // Tiles move the selector only; its change handler owns the draft.
         var routes = ChoiceTiles(mode, "AudioRouteChoice", "Audio route",
             [("Simple", "Simple", "All desktop audio, plus optional microphones"),
-             ("Exact", "Exact endpoints", "One track for each Windows device you choose")], 240, 2);
+             ("Exact", "Exact endpoints", "One track for each Windows device you choose"),
+             ("Apps", UiText.Get("appaudio.tile"), UiText.Get("appaudio.tile.hint"))], 240, 3);
         routes.Margin = new Thickness(0, 10, 0, 0);
         var routeCard = new StackPanel();
-        routeCard.Children.Add(CardHeader("Recording route", "Choose one route. Switching keeps the other route's saved configuration.", mode));
+        routeCard.Children.Add(CardHeader("Recording route", UiText.Get("appaudio.route.help"), mode));
         routeCard.Children.Add(routes);
         var routeSurface = CardSurface(routeCard);
         AutomationProperties.SetAutomationId(routeSurface, "AudioRouteCard");
@@ -122,24 +147,21 @@ internal sealed partial class NativeSettingsView
         var savedSummary = Note("");
         AutomationProperties.SetAutomationId(savedSummary, "AudioSavedSummary");
         var status = Note(preview ? "Protected preview: changes are session-only; devices are not accessed."
-            : direct ? "Choices save as you make them."
-            : "Refresh devices to configure routing. Changes take effect when applied.");
+            : UiText.Get("appaudio.apply"));
         AutomationProperties.SetAutomationId(status, "AudioRoutingStatus");
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
-        var apply = ActionButton(preview ? "Apply for this session" : "Apply routing", "AudioApplyRouting");
+        var retry = ActionButton(UiText.Get("appaudio.retry"), "AudioRetryRouting");
         var cancel = ActionButton("Discard changes", "AudioDiscardRouting");
         var actions = new WrapPanel();
-        actions.Children.Add(apply); actions.Children.Add(cancel);
-        var applyCard = new StackPanel();
-        applyCard.Children.Add(CardHeader(direct ? "Saved routing" : "Apply routing", direct
-            ? "Routing saves automatically. Changing active sources restarts replay and clears unsaved footage. Saved clips are safe. Mix levels do not restart replay."
-            : preview ? "Session only. No device access or replay restart."
-            : "Changing active sources restarts replay automatically. Mix levels do not restart replay.", null));
-        var processAudio = Note(AudioRouting.ProcessCaptureExplanation(Environment.OSVersion.Version.Build));
+        actions.Children.Add(retry); actions.Children.Add(cancel);
+        var summaryCard = new StackPanel();
+        summaryCard.Children.Add(CardHeader(UiText.Get("appaudio.saved.title"),
+            preview ? "Session only. No device access or replay restart." : "", null));
+        var processAudio = Note(UiText.Get(OperatingSystem.IsWindowsVersionAtLeast(10,0,AudioRouting.AppAudioMinimumBuild) ? "appaudio.hint" : "appaudio.os"));
         AutomationProperties.SetAutomationId(processAudio, "AudioApplicationCaptureStatus");
-        applyCard.Children.Add(processAudio);
-        foreach (var element in new UIElement[] { summary, savedSummary, status, actions }) applyCard.Children.Add(element);
-        panel.Children.Add(CardSurface(applyCard));
+        summaryCard.Children.Add(processAudio);
+        foreach (var element in new UIElement[] { summary, savedSummary, status, actions }) summaryCard.Children.Add(element);
+        panel.Children.Add(CardSurface(summaryCard));
         refresh.IsEnabled = enumerate != null;
         if (enumerate == null)
         {
@@ -167,20 +189,9 @@ internal sealed partial class NativeSettingsView
             return card;
         }
 
-        FrameworkElement SourceSwitch(string label, string id, bool value, out ToggleButton toggle)
-        {
-            var control = SwitchControl(label, id, value, out toggle);
-            var line = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 4, 0, 4) };
-            DockPanel.SetDock(control, Dock.Right);
-            line.Children.Add(control);
-            var name = Text(label, "Fg1", 13, FontWeights.Normal);
-            name.VerticalAlignment = VerticalAlignment.Center;
-            line.Children.Add(name);
-            return line;
-        }
-
         string Describe(AudioRoutingPreferences value)
         {
+            if (value.AppAudio.Enabled) return DescribeAppAudio(value.AppAudio);
             var snapshot = new AppSettings();
             value.Copy().Write(snapshot);
             var source = AudioSourcePlan.Create(snapshot, () => endpoints.Where(e => e.Flow == EndpointFlow.Microphone)
@@ -206,29 +217,33 @@ internal sealed partial class NativeSettingsView
         {
             bool changed = !baseline.Equivalent(draft);
             if (!changed) needsDecision = false;
-            summary.Text = (direct ? "Selected: " : "Draft: ") + Describe(draft);
-            savedSummary.Text = (preview ? "Session preferences: " : "Saved preferences: ") + Describe(AudioRoutingPreferences.Read(settings)) +
-                (changed ? " — unapplied changes" : "");
-            apply.IsEnabled = cancel.IsEnabled = !busy && changed;
-            // Direct mode has nothing to apply unless the saved route could not follow the selection.
-            actions.Visibility = !direct || needsDecision ? Visibility.Visible : Visibility.Collapsed;
+            summary.Text = UiText.Format("appaudio.selected.route", Describe(draft));
+            savedSummary.Visibility = changed ? Visibility.Visible : Visibility.Collapsed;
+            if (changed) savedSummary.Text = UiText.Format(preview ? "appaudio.session.route" : "appaudio.saved.route",
+                Describe(AudioRoutingPreferences.Read(settings)));
+            processAudio.Visibility = draft.AppAudio.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            bool missing = draft.AppAudio.Enabled && appPickers.Missing(draft.AppAudio, endpoints, checkedDevices);
+            if (missing) summary.Text = UiText.Get("appaudio.blocked");
+            cancel.IsEnabled = !busy && changed;
+            retry.IsEnabled = needsDecision && cancel.IsEnabled && AudioRoutingPreferences.Valid(draft);
+            actions.Visibility = needsDecision ? Visibility.Visible : Visibility.Collapsed;
         }
-
-        // Draft mode freezes the controls during a transaction. Direct mode keeps them live and
-        // sends edits made meanwhile as the next transaction.
-        bool Locked() => busy && !direct;
 
         void Edited()
         {
             UpdateSummary();
-            if (direct&&!reorderingAudio) _ = CommitDirectAsync();
+            if (draft.AppAudio.Enabled) appPickers.UpdateMeters(null, baseline.AppAudio, draft.AppAudio);
+            if (!reorderingAudio) _ = CommitDirectAsync();
         }
 
         // Reads status and repaints in place; it never lists devices, opens a stream or edits routing.
         void ShowWarnings(AudioGraphReading? reading = null, IReadOnlyList<AudioEndpoint>? inventory = null)
         {
-            // The saved selection is the one the running graph was built from, not a pending draft.
+            bool waiting = !preview && (pendingLayout?.Invoke() ?? pending);
+            if (waiting) warning.Text = UiText.Get(inputsMuted?.Invoke() == true ? "appaudio.layout.muted" : "appaudio.layout.pending");
+            warning.Visibility = waiting ? Visibility.Visible : Visibility.Collapsed;
             var saved = AudioRoutingPreferences.Read(settings);
+            appPickers.UpdateMeters(reading, saved.AppAudio, draft.AppAudio);
             var found = routeWarnings.Project(saved, inventory, reading);
             foreach (var (track, enabled, title, line) in warningLines)
             {
@@ -246,8 +261,40 @@ internal sealed partial class NativeSettingsView
         void Render(IReadOnlyList<AudioEndpoint>? freshInventory = null)
         {
             rows.Children.Clear();
+            refreshAppChoices = null;
             warningLines.Clear();
-            if (draft.Exact)
+            if (draft.AppAudio.Enabled)
+            {
+                // Only an explicit edit may choose silence. Simply opening the Apps route
+                // with no selection must not change the saved recording preferences.
+                void SaveSelection(AppAudioSelection selection)
+                {
+                    draft = draft with { AppAudio = selection with { AllowEmpty = selection.Empty } };
+                    Edited();
+                }
+                var choices = new StackPanel();
+                void RenderChoices()
+                {
+                    choices.Children.Clear();
+                    appPickers.Render(choices, endpoints, checkedDevices, () => draft.AppAudio, selection =>
+                    {
+                        if (syncing) return;
+                        SaveSelection(selection);
+                    }, RenderChoices);
+                }
+                rows.Children.Add(MixerBoard(() => draft.AppAudio.Mixer ?? new(), config =>
+                {
+                    if (syncing) return;
+                    var previous = draft.AppAudio.Mixer;
+                    SaveSelection(draft.AppAudio with { Mixer = config });
+                    if (previous?.Enabled != config.Enabled || !config.Layout().SequenceEqual(previous.Layout()))
+                        RenderChoices();
+                }, async () => preview || listApps == null ? [] : MixerConfig.Catalog(await listApps())));
+                rows.Children.Add(choices);
+                refreshAppChoices = RenderChoices;
+                RenderChoices();
+            }
+            else if (draft.Exact)
             {
                 rows.Children.Add(SubText("Only enabled endpoints are recorded. No additional desktop or microphone capture is added. An empty enabled list records video only."));
                 rows.Children.Add(SubText("Levels set the initial editor mix. Captured audio is unchanged."));
@@ -309,8 +356,8 @@ internal sealed partial class NativeSettingsView
                         AutomationProperties.SetAutomationId(label, "AudioTrackLabel:" + index);
                         // One save per finished name or level, not one per keystroke or slider step.
                         label.TextChanged += (_, _) => { title.Text = Title(label.Text); UpdateTrack(track, t => t with { Label = label.Text }, commit: false); };
-                        label.LostFocus += (_, _) => { if (!Locked()) Edited(); };
-                        label.KeyDown += (_, e) => { if (e.Key == Key.Enter && !Locked()) Edited(); };
+                        label.LostFocus += (_, _) => { if (!syncing) Edited(); };
+                        label.KeyDown += (_, e) => { if (e.Key == Key.Enter && !syncing) Edited(); };
                         var mixLabel = Text($"{track.DefaultMixPercent}%", "Fg2", 12, FontWeights.Normal);
                         mixLabel.Width = 44;
                         mixLabel.TextAlignment = TextAlignment.Right;
@@ -326,18 +373,18 @@ internal sealed partial class NativeSettingsView
                             int percent = (int)Math.Round(mix.Value);
                             UpdateTrack(track, t => t with { DefaultMixPercent = percent }, commit: false);
                             mixLabel.Text = $"{percent}%";
-                            if (direct) { levelTimer.Stop(); levelTimer.Start(); }
+                            levelTimer.Stop(); levelTimer.Start();
                         };
-                        mix.LostFocus += (_, _) => { if (!Locked()) Edited(); };
+                        mix.LostFocus += (_, _) => { if (!syncing) Edited(); };
                         var controls = new WrapPanel();
                         var up = NativeLiveReorder.IconAction(ActionButton("Move up", "AudioTrackUp:" + index), "↑", "Move audio track up");
                         var down = NativeLiveReorder.IconAction(ActionButton("Move down", "AudioTrackDown:" + index), "↓", "Move audio track down");
                         up.IsEnabled = draft.Tracks.Take(index).Any(t => t.Flow == track.Flow);
                         down.IsEnabled = draft.Tracks.Skip(index + 1).Any(t => t.Flow == track.Flow);
-                        up.Click += (_, _) => { if (!Locked()) { draft = draft with { Tracks = EndpointAudio.ReorderWithinFlow(draft.Tracks, track, -1) }; Render(); Edited(); } };
-                        down.Click += (_, _) => { if (!Locked()) { draft = draft with { Tracks = EndpointAudio.ReorderWithinFlow(draft.Tracks, track, 1) }; Render(); Edited(); } };
+                        up.Click += (_, _) => { if (!syncing) { draft = draft with { Tracks = EndpointAudio.ReorderWithinFlow(draft.Tracks, track, -1) }; Render(); Edited(); } };
+                        down.Click += (_, _) => { if (!syncing) { draft = draft with { Tracks = EndpointAudio.ReorderWithinFlow(draft.Tracks, track, 1) }; Render(); Edited(); } };
                         var remove = NativeLiveReorder.IconAction(ActionButton("Remove", "AudioRemoveTrack:" + index), "✕", "Remove audio track", true);
-                        remove.Click += (_, _) => { if (!Locked()) { draft.Tracks.RemoveAll(t => EndpointAudio.SameDevice(t.Flow, t.DeviceId, track.Flow, track.DeviceId)); Render(); Edited(); } };
+                        remove.Click += (_, _) => { if (!syncing) { draft.Tracks.RemoveAll(t => EndpointAudio.SameDevice(t.Flow, t.DeviceId, track.Flow, track.DeviceId)); Render(); Edited(); } };
                         controls.Children.Add(up); controls.Children.Add(down); controls.Children.Add(remove);
                         var naming = new DockPanel();
                         var nameLabel = Text("Track name", "Fg2", 12, FontWeights.Normal);
@@ -359,7 +406,7 @@ internal sealed partial class NativeSettingsView
                         row.Children.Insert(0, grip);
                         var card=AddCard(flowCards,row);grips.Add(card,grip);
                     }
-                    NativeLiveReorder.AttachCards(flowCards,grips,()=>!busy&&!Locked()&&flowCards.IsLoaded,
+                    NativeLiveReorder.AttachCards(flowCards,grips,()=>!busy&&!syncing&&flowCards.IsLoaded,
                         (from,to)=>{
                             if(from<0||to<0||from>=flowTracks.Length||to>=flowTracks.Length)return;
                             var current=draft.Tracks.Where(t=>t.Flow==flow).ToArray();
@@ -412,10 +459,10 @@ internal sealed partial class NativeSettingsView
                         : draft.SeparateMic ? "Reserve a separate track for each selected microphone input." : "Selected microphones share one Mic track.";
                     UpdateSummary();
                 }
-                separate.Checked += (_, _) => { if (!Locked()) { draft = draft with { SeparateMic = true }; UpdateMic(); Edited(); } };
-                separate.Unchecked += (_, _) => { if (!Locked()) { draft = draft with { SeparateMic = false }; UpdateMic(); Edited(); } };
-                mic.Checked += (_, _) => { if (!Locked()) { draft = draft with { RecordMic = true }; UpdateMic(); Edited(); } };
-                mic.Unchecked += (_, _) => { if (!Locked()) { draft = draft with { RecordMic = false }; UpdateMic(); Edited(); } };
+                separate.Checked += (_, _) => { if (!syncing) { draft = draft with { SeparateMic = true }; UpdateMic(); Edited(); } };
+                separate.Unchecked += (_, _) => { if (!syncing) { draft = draft with { SeparateMic = false }; UpdateMic(); Edited(); } };
+                mic.Checked += (_, _) => { if (!syncing) { draft = draft with { RecordMic = true }; UpdateMic(); Edited(); } };
+                mic.Unchecked += (_, _) => { if (!syncing) { draft = draft with { RecordMic = false }; UpdateMic(); Edited(); } };
                 micState.Margin = new Thickness(46, 6, 0, 0);
                 micCard.Children.Add(micState);
                 foreach (var id in draft.Mics.ToArray())
@@ -430,7 +477,7 @@ internal sealed partial class NativeSettingsView
                     availability.ToolTip = id == "" ? "Follows the Windows default microphone" : id;
                     availability.VerticalAlignment = VerticalAlignment.Center;
                     var remove = ActionButton("Remove", "AudioRemoveMic:" + draft.Mics.IndexOf(id));
-                    remove.Click += (_, _) => { if (!Locked() && draft.RecordMic) { draft.Mics.Remove(id); Render(); Edited(); } };
+                    remove.Click += (_, _) => { if (!syncing && draft.RecordMic) { draft.Mics.Remove(id); Render(); Edited(); } };
                     DockPanel.SetDock(remove, Dock.Right); row.Children.Add(remove); row.Children.Add(availability);
                     var rowCard = new StackPanel(); rowCard.Children.Add(row); AddCard(inputs, rowCard);
                 }
@@ -452,7 +499,7 @@ internal sealed partial class NativeSettingsView
 
         void UpdateTrack(EndpointTrack track, Func<EndpointTrack, EndpointTrack> update, bool commit = true)
         {
-            if (Locked()) return;
+            if (syncing) return;
             var index = draft.Tracks.FindIndex(t => EndpointAudio.SameDevice(t.Flow, t.DeviceId, track.Flow, track.DeviceId));
             if (index < 0) return;
             draft.Tracks[index] = update(draft.Tracks[index]);
@@ -479,9 +526,9 @@ internal sealed partial class NativeSettingsView
             picker.SelectionChanged += (_, _) =>
             {
                 int index = picker.SelectedIndex;
-                if (Locked() || !canAdd || index < 0 || index >= labels.Length) return;
+                if (syncing || !canAdd || index < 0 || index >= labels.Length) return;
                 // Adding rebuilds this list; let an open one finish closing first.
-                if (picker.IsDropDownOpen) Dispatcher.BeginInvoke(new Action(() => { if (!Locked()) add(index); }));
+                if (picker.IsDropDownOpen) Dispatcher.BeginInvoke(new Action(() => { if (!syncing) add(index); }));
                 else add(index);
             };
             if (labels.Length == 0)
@@ -494,48 +541,54 @@ internal sealed partial class NativeSettingsView
             baseline = AudioRoutingPreferences.Read(settings).Copy();
             draft = baseline.Copy();
             syncing = true;
-            try { mode.SelectedIndex = draft.Exact ? 1 : 0; }
+            try { mode.SelectedIndex = ModeIndex(); Render(); }
             finally { syncing = false; }
-            Render();
         }
 
         void SetBusy(bool value)
         {
             busy = value;
-            // Keep the parent and status live. Only controls that mutate this
-            // draft are blocked, never category navigation or companion policy.
-            mode.IsEnabled = routes.IsEnabled = rows.IsEnabled = !Locked();
-            refresh.IsEnabled = !Locked() && !listing && enumerate != null;
             UpdateSummary();
         }
 
+        // Leave controls live and serialize saves. Changes during one request form a single
+        // follow-up against the confirmed baseline, even if Settings has since been closed.
         async Task CommitDirectAsync()
         {
+            if (busy) return;
+            levelTimer.Stop();
             while (!baseline.Equivalent(draft))
             {
-                if (busy) return; // the running transaction's caller sends newer edits
-                levelTimer.Stop();
+                if (draft.AppAudio.Enabled && !draft.AppAudio.IsValid)
+                {
+                    status.Text = UiText.Get(draft.AppAudio.Empty ? "appaudio.draft" : "appaudio.invalid");
+                    return;
+                }
                 if (!await ApplyAsync()) return;
             }
         }
 
         mode.SelectionChanged += (_, _) =>
         {
-            if (!Locked() && !syncing && mode.SelectedIndex >= 0)
+            if (!syncing && mode.SelectedIndex >= 0)
             {
-                draft = draft with { Exact = mode.SelectedIndex == 1 }; Render(); Edited();
+                draft = draft with
+                {
+                    Exact = mode.SelectedIndex == 2 ? draft.Exact : mode.SelectedIndex == 1,
+                    AppAudio = draft.AppAudio with { Enabled = mode.SelectedIndex == 2 }
+                };
+                Render(); Edited();
             }
         };
         cancel.Click += (_, _) =>
         {
-            if (busy) return;
+            if (busy || !needsDecision) return;
             ReloadSaved();
             status.Text = "Unsaved routing changes discarded.";
         };
-        apply.Click += async (_, _) =>
+        retry.Click += async (_, _) =>
         {
-            if (busy || baseline.Equivalent(draft)) return;
-            if (await ApplyAsync() && direct) await CommitDirectAsync();
+            if (needsDecision && retry.IsEnabled) await CommitDirectAsync();
         };
 
         // True when the service confirmed the candidate.
@@ -545,7 +598,7 @@ internal sealed partial class NativeSettingsView
             if (!AudioRoutingPreferences.Valid(candidate))
             {
                 status.Text = "Invalid routing. Previous preferences retained.";
-                needsDecision = direct;
+                needsDecision = true;
                 UpdateSummary();
                 return false;
             }
@@ -553,26 +606,26 @@ internal sealed partial class NativeSettingsView
             try
             {
                 SetBusy(true);
-                status.Text = preview ? "Applying session routing..." : "Applying audio routing...";
+                status.Text = UiText.Get("appaudio.saving");
                 var result = await applyRouting(baseline.Copy(), candidate);
                 status.Text = result switch
                 {
                     AudioRoutingApplyResult.Unchanged => "Routing unchanged.",
-                    AudioRoutingApplyResult.Saved => preview ? "Session routing applied. No device or capture opened." : "Routing saved. Replay restarted automatically and is refilling.",
+                    AudioRoutingApplyResult.AppUnavailable => UiText.Get("appaudio.unavailable.route"),
+                    AudioRoutingApplyResult.Saved => preview ? "Session routing applied. No device or capture opened." : UiText.Get("appaudio.saved"),
                     AudioRoutingApplyResult.SavedDeferred => "Routing saved for the next recording. No replay graph started.",
+                    AudioRoutingApplyResult.SavedPendingLayout => UiText.Get("appaudio.saved"),
                     AudioRoutingApplyResult.SavedWithoutRestart => "Routing saved without restarting replay.",
-                    AudioRoutingApplyResult.Rejected => "Routing not saved. Previous preferences retained; draft kept.",
-                    AudioRoutingApplyResult.StaleDraft => "Routing changed elsewhere. Reloaded current settings; apply your changes again.",
-                    AudioRoutingApplyResult.WaitingForSource => "Routing saved. Waiting for fresh source authorization before resuming capture.",
-                    AudioRoutingApplyResult.Restored => "New graph could not start. Previous audio routing restored; replay buffer restarted.",
-                    AudioRoutingApplyResult.RestoredRecorderUnavailable => "Previous routing restored, but recording is not currently available.",
-                    AudioRoutingApplyResult.RestoreSaveFailed => "Could not restore saved audio routing. Recording stopped. Review settings and toggle recording to retry.",
+                    AudioRoutingApplyResult.Rejected => "Routing not saved. Previous preferences retained.",
+                    AudioRoutingApplyResult.StaleDraft => UiText.Get("appaudio.stale"),
                     _ => "Routing could not be confirmed. Check the saved preferences and recording status."
                 };
                 reload = result != AudioRoutingApplyResult.Rejected;
                 confirmed = result is AudioRoutingApplyResult.Unchanged or AudioRoutingApplyResult.Saved
-                    or AudioRoutingApplyResult.SavedDeferred or AudioRoutingApplyResult.SavedWithoutRestart or AudioRoutingApplyResult.WaitingForSource;
-                needsDecision = direct && !reload;
+                    or AudioRoutingApplyResult.SavedDeferred or AudioRoutingApplyResult.SavedWithoutRestart
+                    or AudioRoutingApplyResult.SavedPendingLayout or AudioRoutingApplyResult.AppUnavailable;
+                if (confirmed) pending = result == AudioRoutingApplyResult.SavedPendingLayout;
+                needsDecision = !reload;
             }
             catch (Exception ex)
             {
@@ -591,7 +644,7 @@ internal sealed partial class NativeSettingsView
                     // A confirmed direct save already matches the controls. Rebuilding them would
                     // interrupt typing or dragging and drop edits made during the transaction. If
                     // another writer changed it since, reload instead of overwriting that change.
-                    if (direct && confirmed && saved.Equivalent(candidate))
+                    if (confirmed && saved.Equivalent(candidate))
                     {
                         baseline = saved;
                         UpdateSummary();
@@ -615,15 +668,15 @@ internal sealed partial class NativeSettingsView
 
         async Task ListDevicesAsync()
         {
-            if (Locked() || listing || enumerate == null) return;
+            if (syncing || listing || enumerate == null) return;
             listing = true;
             var projection = routeWarnings;
             var revision = projection.Revision;
             var saved = AudioRoutingPreferences.Read(settings).Copy();
             bool CurrentListing() => projection == routeWarnings && revision == projection.Revision &&
                 saved.GraphEquivalent(AudioRoutingPreferences.Read(settings));
-            // Direct edits stay live while Windows lists endpoints.
-            if (direct) refresh.IsEnabled = false; else SetBusy(true);
+            // Edits stay live while Windows lists endpoints.
+            refresh.IsEnabled = false;
             DeviceStatus("Listing Windows audio endpoints...");
             try
             {
@@ -642,8 +695,16 @@ internal sealed partial class NativeSettingsView
             finally
             {
                 listing = false;
-                if (direct) refresh.IsEnabled = true; else SetBusy(false);
-                Render(checkedDevices && CurrentListing() ? endpoints : null);
+                refresh.IsEnabled = true;
+                var inventory = checkedDevices && CurrentListing() ? endpoints : null;
+                if (refreshAppChoices == null) Render(inventory);
+                else
+                {
+                    // Refresh microphone options without rebuilding the mixer or scanning apps again.
+                    refreshAppChoices();
+                    UpdateSummary();
+                    ShowWarnings(inventory: inventory);
+                }
             }
         }
 
@@ -654,8 +715,7 @@ internal sealed partial class NativeSettingsView
             if (!panel.IsVisible)
             {
                 // Leaving finishes a typed name or level still waiting for its pause.
-                // A change already waiting for Apply keeps waiting.
-                if (direct && !needsDecision) await CommitDirectAsync();
+                if (!needsDecision) await CommitDirectAsync();
             }
             else if (!entered)
             {

@@ -36,6 +36,26 @@ public partial class NativeWindow
         var caption=T(label,12,"Fg2",true);caption.Margin=new Thickness(0,8,0,4);
         parent.Children.Add(caption);parent.Children.Add(field);
     }
+
+    // Two columns when wide; one column (right content below) when narrow.
+    private static (StackPanel Left,StackPanel Right) OrganizationColumns(Panel parent,double breakpoint,double top=0)
+    {
+        var split=new Grid{Margin=new Thickness(0,top,0,0)};
+        split.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+        split.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.35,GridUnitType.Star)});
+        split.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        split.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        var left=new StackPanel();var right=new StackPanel{Margin=new Thickness(12,0,0,0)};
+        Grid.SetColumn(right,1);split.Children.Add(left);split.Children.Add(right);parent.Children.Add(split);
+        split.SizeChanged+=(_,_)=>{
+            bool narrow=split.ActualWidth<breakpoint;
+            Grid.SetColumn(right,narrow?0:1);Grid.SetRow(right,narrow?1:0);
+            split.ColumnDefinitions[1].Width=narrow?new GridLength(0):new GridLength(1.35,GridUnitType.Star);
+            right.Margin=narrow?new Thickness(0):new Thickness(12,0,0,0);
+        };
+        return (left,right);
+    }
+
     private sealed record OrganizationScope(string? Id,string Label);
     private static OrganizationScope[] OrganizationScopes(GameOrganizationSelection selected,IEnumerable<string?> definitions,string? context,string globalLabel)
     {
@@ -50,12 +70,16 @@ public partial class NativeWindow
     // Display-name filters can aggregate several catalogue or legacy identities.
     // Only an exact identity filter or a selected indexed recording supplies scope.
     private string? OrganizationContextScope()=>CurrentOrganizationGame()?.GameId??(filter is "game-id" or "game-root"?filterValue:null);
-    private static string ScopeLabel(OrganizationScope[] scopes,string? id)=>scopes.FirstOrDefault(s=>s.Id==id)?.Label??id??"Global";
+    private static string ScopeLabel(OrganizationScope[] scopes,string? id)=>scopes.FirstOrDefault(s=>s.Id==id)?.Label??id??OrganizeText.Get("scope.global");
     private void ApplyOrganizationFilter(string kind,string value,string label)
     {
         filter=kind;filterValue=value;filterLabel=label;offset=0;selection.Clear();
         if(width<=1100){drawer=false;ApplyViewport();}
     }
+
+    // Game folders: pick a folder on the left, act on it on the right. The
+    // "Game root" row doubles as the new-folder draft and the assignment target
+    // that takes clips out of folders. With clips selected, assignment comes first.
     private async Task ManageCollectionsAsync(string? singleId=null)
     {
         if(closed||transition||libraryMutation||session.MutationActive||!libraryReady||!IsGallery)return;
@@ -67,7 +91,7 @@ public partial class NativeWindow
             var all=await session.CollectionsAsync(lifetime.Token);
             var context=selected.Length==0?(OrganizationContextScope()??(filter=="folder"?all.FirstOrDefault(c=>c.Id.ToString("D")==filterValue)?.GameId:null)):null;
             string? scope=organization.SingleKnownGame??context;
-            var scopes=OrganizationScopes(organization,all.Select(c=>c.GameId),scope,"All games · shared folders");
+            var scopes=OrganizationScopes(organization,all.Select(c=>c.GameId),scope,OrganizeText.Get("folders.scope.shared"));
             // Display names are sufficient unless there are genuinely ambiguous
             // identities. Keep exact IDs as the routing values regardless.
             var gameRows=GameCatalogRuntime.Rows(AppSettings.Current.Games??new());
@@ -78,32 +102,20 @@ public partial class NativeWindow
             }).ToArray();
             (string Kind,string Value,string Label)? requestedFilter=null;
             bool changed=false;
-            await ShowInWindowOverlayAsync("Game folders",840,overlay=>{
+            string title=OrganizeText.Get("folders.title");
+            await ShowInWindowOverlayAsync(title,840,overlay=>{
             var layout=new LibraryDialogLayout("GameFolders");
             var body=layout.Body;
-            var heading=H();Append(heading,Glyph("folder",23,"AccentFg"));Append(heading,T("Game folders",20,"Fg1",true),10);
+            var heading=H();Append(heading,Glyph("folder",23,"AccentFg"));Append(heading,T(title,20,"Fg1",true),10);
             layout.Header.Children.Add(heading);
-            var description=T(selected.Length==0?"Organize your game's library and choose where future clips belong.":$"Organize {selected.Length} selected clip(s) and manage this game's folders.",13,"Fg2");
-            description.TextWrapping=TextWrapping.Wrap;description.Margin=new Thickness(0,6,0,0);layout.Header.Children.Add(description);
+            var description=OrganizationHint(selected.Length==0?OrganizeText.Get("folders.intro"):OrganizeText.Plural("folders.intro.selected",selected.Length),13);
+            description.Margin=new Thickness(0,6,0,0);layout.Header.Children.Add(description);
             var scopeChoice=new ComboBox{ItemsSource=scopes,DisplayMemberPath="Label",SelectedItem=scopes.FirstOrDefault(s=>s.Id==scope)??scopes[0],MinHeight=34};
-            Auto(scopeChoice,"FolderGameScope","Game folder scope");FolderField(body,"Game",scopeChoice);
-            var status=T("",12,"Fg2");status.TextWrapping=TextWrapping.Wrap;
-            System.Windows.Automation.AutomationProperties.SetLiveSetting(status,System.Windows.Automation.AutomationLiveSetting.Polite);
-            layout.Finish(status);
-            var split=new Grid{Margin=new Thickness(0,14,0,0)};
-            split.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
-            split.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.35,GridUnitType.Star)});
-            split.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
-            split.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
-            var left=new StackPanel();var right=new StackPanel{Margin=new Thickness(12,0,0,0)};
-            Grid.SetColumn(right,1);split.Children.Add(left);split.Children.Add(right);body.Children.Add(split);
-            split.SizeChanged+=(_,_)=>{
-                bool narrow=split.ActualWidth<590;
-                Grid.SetColumn(right,narrow?0:1);Grid.SetRow(right,narrow?1:0);
-                split.ColumnDefinitions[1].Width=narrow?new GridLength(0):new GridLength(1.35,GridUnitType.Star);
-                right.Margin=narrow?new Thickness(0):new Thickness(12,0,0,0);
-            };
-            var folderPanel=FolderSection(left,"Library folders","Group clips without moving their files.","GameFolderListCard");
+            Auto(scopeChoice,"FolderGameScope",OrganizeText.Get("folders.scope"));FolderField(body,OrganizeText.Get("folders.scope"),scopeChoice);
+            var status=OrganizationStatus("GameFolderStatus");layout.Finish(status);
+            var (left,right)=OrganizationColumns(body,590,14);
+
+            var folderPanel=FolderSection(left,OrganizeText.Get("folders.list"),OrganizeText.Get("folders.list.hint"),"GameFolderListCard");
             var folderCount=T("",12,"Fg2");folderCount.Margin=new Thickness(0,0,0,6);folderPanel.Children.Add(folderCount);
             var list=new ListBox{MinHeight=104,MaxHeight=288,Margin=new Thickness(0,0,0,8),Background=Brushes.Transparent,BorderThickness=new Thickness(0),Padding=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Stretch};
             list.SetResourceReference(ItemsControl.ItemTemplateProperty,"MuninnFolderRowTemplate");
@@ -115,26 +127,30 @@ public partial class NativeWindow
             }
             TextSearch.SetTextPath(list,nameof(CollectionChoice.Label));
             ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
-            Auto(list,"CollectionList","Library folders");folderPanel.Children.Add(list);
-            var details=FolderSection(right,"Folder details","Choose a folder, edit its name or color, or create a new one.","GameFolderDetailsCard");
+            Auto(list,"CollectionList",OrganizeText.Get("folders.list"));folderPanel.Children.Add(list);
+            var navigation=new WrapPanel();folderPanel.Children.Add(navigation);
+            var note=OrganizationHint(OrganizeText.Get("folders.note.physical"));note.Margin=new Thickness(0,8,0,0);folderPanel.Children.Add(note);
+
+            // Selected clips first: that is why the dialog was opened from a selection.
+            var membership=FolderSection(right,OrganizeText.Get("folders.assign"),OrganizeText.Get("folders.assign.hint"),"GameFolderMembershipCard");
+            ShowOrganizationCard(membership,selected.Length>0);
+            var associate=new CheckBox{Visibility=Visibility.Collapsed,Margin=new Thickness(0,6,0,6)};
+            var associateLabel=OrganizationHint("",13,"Fg1");associate.Content=associateLabel;
+            Auto(associate,"AssociateUnknownGame",OrganizeText.Get("folders.associate.name"));membership.Children.Add(associate);
+            var membershipActions=new WrapPanel();membership.Children.Add(membershipActions);
+
+            var details=FolderSection(right,OrganizeText.Get("folders.details"),OrganizeText.Get("folders.details.new"),"GameFolderDetailsCard");
+            var detailsHint=(TextBlock)details.Children[1];
             var selectedFolder=T("",15,"Fg1",true);selectedFolder.TextWrapping=TextWrapping.Wrap;details.Children.Add(selectedFolder);
             var name=new TextBox{MaxLength=64,MinHeight=34,Margin=new Thickness(0,0,0,4)};
-            Auto(name,"CollectionName","Folder name");FolderField(details,"Folder name",name);
-            var color=OrganizationColorPicker("FolderColor","Folder color");FolderField(details,"Color",color);
+            Auto(name,"CollectionName",OrganizeText.Get("folders.name"));FolderField(details,OrganizeText.Get("folders.name"),name);
+            var color=OrganizationColorPicker("FolderColor",OrganizeText.Get("folders.color"));FolderField(details,OrganizeText.Get("folders.color"),color);
             var actions=new StackPanel{Margin=new Thickness(0,4,0,0)};
             var createActions=new WrapPanel();var editActions=new WrapPanel{Margin=new Thickness(0,8,0,0)};
             actions.Children.Add(createActions);actions.Children.Add(editActions);details.Children.Add(actions);
-            var membership=FolderSection(right,"Selected clips","Apply a library folder or return selected clips to the game root. Existing files stay where they are.","GameFolderMembershipCard");
-            membership.Visibility=selected.Length>0?Visibility.Visible:Visibility.Collapsed;
-            var associate=new CheckBox{Content="Associate selected recordings without a game identity with this game's identity",Visibility=Visibility.Collapsed,Margin=new Thickness(0,6,0,6)};
-            Auto(associate,"AssociateUnknownGame","Associate recordings without a game identity");membership.Children.Add(associate);
-            var membershipActions=new WrapPanel();membership.Children.Add(membershipActions);
-            var navigation=new WrapPanel();folderPanel.Children.Add(navigation);
-            var note=T("Folder tags that move files are a separate Gallery action.",12,"Fg2");note.TextWrapping=TextWrapping.Wrap;note.Margin=new Thickness(0,8,0,0);folderPanel.Children.Add(note);
             var confirmation=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,12,0,0)};
-            var removalWarning=T("Remove this folder and its memberships? Recordings are retained.",13,"Fg2");
-            removalWarning.TextWrapping=TextWrapping.Wrap;confirmation.Children.Add(removalWarning);
-            var confirmActions=new WrapPanel();confirmation.Children.Add(confirmActions);details.Children.Add(confirmation);
+            var removalWarning=OrganizationHint("",13);confirmation.Children.Add(removalWarning);
+            var confirmActions=new WrapPanel{Margin=new Thickness(0,6,0,0)};confirmation.Children.Add(confirmActions);details.Children.Add(confirmation);
             LibraryCollection? armed=null;
             void Disarm(){armed=null;confirmation.Visibility=Visibility.Collapsed;}
             LibraryCollection? Current()=>(list.SelectedItem as CollectionChoice)?.Definition;
@@ -144,7 +160,7 @@ public partial class NativeWindow
                 associate.IsChecked=false;
                 associate.Visibility=organization.UnknownCount>0&&game!=null&&organization.CanAssign(game)?Visibility.Visible:Visibility.Collapsed;
                 if(associate.Visibility==Visibility.Visible)
-                    associate.Content=$"Associate {organization.UnknownCount} recording(s) without a game identity with {ScopeLabel(scopes,game)} (library only)";
+                    associateLabel.Text=OrganizeText.Plural("folders.associate",organization.UnknownCount,ScopeLabel(scopes,game));
             }
             string loadedName="";string? loadedColor=null;bool reloading=false;
             Action updateDismiss=()=>{};
@@ -156,20 +172,21 @@ public partial class NativeWindow
             void LoadDraft()
             {
                 loadedName=Current()?.Name??"";loadedColor=Current()?.Color;
-                selectedFolder.Text=Current()?.Name??"Game root · no folder selected";
+                selectedFolder.Text=Current() is {} folder?OrganizeText.Format("folders.editing",folder.Name):OrganizeText.Get("folders.new");
+                detailsHint.Text=OrganizeText.Get(Current()==null?"folders.details.new":"folders.details.edit");
                 DisplayAssociation();ResetDraft();
             }
             bool CanNavigate()
             {
                 if(!Dirty())return true;
-                status.Text="Apply or discard the unapplied fields before changing the folder or game.";return false;
+                status.Text=OrganizeText.Get("folders.status.unsaved");return false;
             }
             void Populate(Guid? id=null)
             {
-                var choices=new[]{new CollectionChoice(null,"Game root","No library folder")}.Concat(all.Where(c=>c.AppliesTo(scope))
+                var choices=new[]{new CollectionChoice(null,OrganizeText.Get("folders.root"),OrganizeText.Get("folders.root.subtitle"))}.Concat(all.Where(c=>c.AppliesTo(scope))
                     .OrderBy(c=>c.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(c=>c.Id)
-                    .Select(c=>new CollectionChoice(c,c.Name,c.GameId==null?"Shared across games":"Game folder"))).ToArray();
-                folderCount.Text=$"{choices.Length-1} folder(s)";
+                    .Select(c=>new CollectionChoice(c,c.Name,OrganizeText.Get(c.GameId==null?"folders.kind.shared":"folders.kind.game")))).ToArray();
+                folderCount.Text=OrganizeText.Plural("folders.count",choices.Length-1);
                 reloading=true;
                 try{list.ItemsSource=choices;list.SelectedItem=choices.FirstOrDefault(c=>c.Definition?.Id==id)??choices[0];LoadDraft();}
                 finally{reloading=false;}
@@ -203,64 +220,79 @@ public partial class NativeWindow
                 overlay.Busy=true;actions.IsEnabled=navigation.IsEnabled=membership.IsEnabled=list.IsEnabled=name.IsEnabled=confirmation.IsEnabled=scopeChoice.IsEnabled=associate.IsEnabled=color.IsEnabled=false;updateDismiss();
                 try{await work();}
                 catch(OperationCanceledException){}
-                catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Native collection operation rejected",ex);status.Text=ex is LibraryConflictException or ArgumentException or IOException?ex.Message:"Collection operation rejected. Refresh and try again.";}
+                catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Native collection operation rejected",ex);status.Text=ex is LibraryConflictException or ArgumentException or IOException?ex.Message:OrganizeText.Get("folders.status.failed");}
                 finally{overlay.Busy=false;actions.IsEnabled=navigation.IsEnabled=membership.IsEnabled=list.IsEnabled=name.IsEnabled=confirmation.IsEnabled=scopeChoice.IsEnabled=associate.IsEnabled=color.IsEnabled=true;updateDismiss();}
             }
-            var createGlobal=Btn("Create shared folder",async()=>await Perform(async()=>{
+            var createGlobal=Btn(OrganizeText.Get("folders.create.shared"),async()=>await Perform(async()=>{
                 var created=await session.CreateCollectionAsync(name.Text,lifetime.Token,color:ChosenOrganizationColor(color));
-                changed=true;await ReloadAsync(created.Id);status.Text="Legacy global folder created; media unchanged.";
+                changed=true;await ReloadAsync(created.Id);status.Text=OrganizeText.Get("folders.status.createdshared");
             }),"folderplus","PrimaryButton",34,"CreateCollection");Append(createActions,createGlobal);
-            var createScoped=Btn("Create folder",async()=>await Perform(async()=>{
-                if(scope==null)throw new ArgumentException("Choose a game scope.");
+            var createScoped=Btn(OrganizeText.Get("folders.create"),async()=>await Perform(async()=>{
+                if(scope==null)throw new ArgumentException(OrganizeText.Get("folders.status.choosegame"));
                 var created=await session.CreateCollectionAsync(name.Text,lifetime.Token,scope,ChosenOrganizationColor(color));
-                changed=true;await ReloadAsync(created.Id);status.Text="Game-specific folder created; media unchanged.";
+                changed=true;await ReloadAsync(created.Id);status.Text=OrganizeText.Get("folders.status.created");
             }),"folderplus","PrimaryButton",34,"CreateScopedFolder");Append(createActions,createScoped);
-            var rename=Btn("Save name",async()=>await Perform(async()=>{
-                if(Current() is not {} current){status.Text="Select a collection to rename.";return;}
+            var rename=Btn(OrganizeText.Get("organize.savename"),async()=>await Perform(async()=>{
+                if(Current() is not {} current){status.Text=OrganizeText.Get("folders.status.selectfirst");return;}
                 await session.RenameCollectionAsync(current,name.Text,lifetime.Token);
-                changed=true;await ReloadAsync(current.Id,keepColor:true,keepAssociation:true);status.Text="Collection renamed.";
+                changed=true;await ReloadAsync(current.Id,keepColor:true,keepAssociation:true);status.Text=OrganizeText.Get("folders.status.renamed");
             }),null,"StandardButton",32,"RenameCollection");Append(editActions,rename);
-            var applyColor=Btn("Save color",async()=>await Perform(async()=>{
-                if(Current() is not {} current){status.Text="Select a folder first.";return;}
+            var applyColor=Btn(OrganizeText.Get("organize.savecolor"),async()=>await Perform(async()=>{
+                if(Current() is not {} current){status.Text=OrganizeText.Get("folders.status.selectfirst");return;}
                 await session.SetCollectionColorAsync(current,ChosenOrganizationColor(color),lifetime.Token);
-                changed=true;await ReloadAsync(current.Id,keepName:true,keepAssociation:true);status.Text="Folder color saved.";
+                changed=true;await ReloadAsync(current.Id,keepName:true,keepAssociation:true);status.Text=OrganizeText.Get("folders.status.colorsaved");
             }),null,"StandardButton",32,"ApplyFolderColor");Append(editActions,applyColor,6);
-            var remove=Btn("Remove",()=>{if(!CanNavigate())return;if(Current() is {} current){armed=current;confirmation.Visibility=Visibility.Visible;}},null,"GhostButton",32,"DeleteCollection");
-            if(remove.Content is Panel removeContent)foreach(var label in removeContent.Children.OfType<TextBlock>())Res(label,TextBlock.ForegroundProperty,"Err");
-            Append(editActions,remove,6);
-            Append(confirmActions,Btn("Keep folder",Disarm));
-            Append(confirmActions,Btn("Confirm removal",async()=>await Perform(async()=>{
+            var remove=Btn(OrganizeText.Get("folders.remove"),()=>{
+                if(!CanNavigate())return;
+                if(Current() is {} current)
+                {
+                    armed=current;removalWarning.Text=OrganizeText.Format("folders.remove.confirm",current.Name);
+                    ShowOrganizationConfirmation(confirmation,confirmActions.Children[0]);
+                }
+            },null,"GhostButton",32,"DeleteCollection");
+            MarkDestructive(remove);Append(editActions,remove,6);
+            Append(confirmActions,Btn(OrganizeText.Get("folders.remove.keep"),()=>{Disarm();remove.Focus();},null,"GhostButton",32,"Keep folder"));
+            Append(confirmActions,Btn(OrganizeText.Get("folders.remove.yes"),async()=>await Perform(async()=>{
                 if(armed is not {} expected||Current()!=expected||!CanNavigate())return;
                 Disarm();await session.DeleteCollectionAsync(expected,lifetime.Token);changed=true;
-                await ReloadAsync();status.Text="Folder removed; recordings retained.";
+                await ReloadAsync();status.Text=OrganizeText.Get("folders.status.removed");
             }),null,"PrimaryButton",32,"ConfirmFolderRemoval"),6);
-            var assign=Btn($"Assign {selected.Length} selected",async()=>await Perform(async()=>{
+            var assign=Btn(OrganizeText.Plural("folders.assign.root",selected.Length),async()=>await Perform(async()=>{
                 if(selected.Length==0)return;
                 var current=Current();
                 int count=await session.AssignGameFolderAsync(selected,current,associate.IsChecked==true,lifetime.Token);
                 changed=true;organization=await session.OrganizationSelectionAsync(selected,lifetime.Token);
-                status.Text=$"{count} clip membership(s) updated. Media unchanged.";await ReloadAsync(current?.Id,keepName:true,keepColor:true);
+                status.Text=OrganizeText.Plural("folders.status.assigned",count);await ReloadAsync(current?.Id,keepName:true,keepColor:true);
             }),null,"PrimaryButton",34,"AssignCollection");assign.IsEnabled=selected.Length>0;Append(membershipActions,assign);
-            var viewFolder=Btn("View folder",()=>{
-                if(!CanNavigate())return;if(Current() is not {} item){status.Text="Select a folder first.";return;}
+            var newFolder=Btn(OrganizeText.Get("folders.newdraft"),()=>{
+                if(!CanNavigate())return;
+                if(list.Items.Count>0)list.SelectedIndex=0;
+                LoadDraft();name.Focus();
+            },"plus","GhostButton",32,"NewFolderDraft");Append(navigation,newFolder);
+            var viewFolder=Btn(OrganizeText.Get("folders.view"),()=>{
+                if(!CanNavigate())return;if(Current() is not {} item){status.Text=OrganizeText.Get("folders.status.selectfirst");return;}
                 requestedFilter=("folder",item.Id.ToString("D"),item.Name+" · "+ScopeLabel(scopes,item.GameId));overlay.Complete();
-            },"folder","GhostButton",32,"ViewGameFolderClips");Append(navigation,viewFolder);
-            var viewGame=Btn("View game",()=>{
-                if(!CanNavigate())return;if(scope==null){status.Text="Select a game scope.";return;}
+            },"folder","GhostButton",32,"ViewGameFolderClips");Append(navigation,viewFolder,6);
+            var viewGame=Btn(OrganizeText.Get("folders.viewgame"),()=>{
+                if(!CanNavigate())return;if(scope==null){status.Text=OrganizeText.Get("folders.status.choosegame");return;}
                 requestedFilter=("game-id",scope,ScopeLabel(scopes,scope));overlay.Complete();
             },null,"GhostButton",32,"ViewScopedGameClips");Append(navigation,viewGame,6);
             {
-                string GameScope()=>scope??throw new ArgumentException("Select a game scope.");
+                string GameScope()=>scope??throw new ArgumentException(OrganizeText.Get("folders.status.choosegame"));
                 var routeHost=new StackPanel();body.Children.Add(routeHost);
-                var routing=FolderSection(routeHost,"Future recordings","Choose which library folder new clips use. This does not change the physical save location or move existing files.","GameFolderRoutingCard");
-                var hint=T("Automatic follows verified executable links first, then related titles. Unknown titles use the game root.",12,"Fg2");
-                hint.TextWrapping=TextWrapping.Wrap;routing.Children.Add(hint);
+                var routing=FolderSection(routeHost,OrganizeText.Get("routing.title"),OrganizeText.Get("routing.hint"),"GameFolderRoutingCard");
                 GameCollectionPreference Preference()=>AppSettings.Current.RecordingCollections?.GetValueOrDefault(GameScope())??new();
+                var state=T("",13,"Fg1");state.TextWrapping=TextWrapping.Wrap;
+                var stateCard=Surface("Sunken",8);stateCard.Padding=new Thickness(10);stateCard.Child=state;
+                Auto(stateCard,"GameFolderRoutingState",OrganizeText.Get("routing.state"));routing.Children.Add(stateCard);
+                var modeCaption=T(OrganizeText.Get("routing.mode"),12,"Fg2",true);modeCaption.Margin=new Thickness(0,10,0,4);routing.Children.Add(modeCaption);
+                var routingActions=new WrapPanel();routing.Children.Add(routingActions);
+                var modeHint=OrganizationHint(OrganizeText.Get("routing.mode.hint"));modeHint.Margin=new Thickness(0,6,0,0);routing.Children.Add(modeHint);
                 var executables=new ComboBox{MinHeight=34,HorizontalAlignment=HorizontalAlignment.Stretch};
-                Auto(executables,"CollectionExecutable","Verified gameplay executable");
-                FolderField(routing,"Game executable",executables);
-                var state=T("",13,"Fg1");state.TextWrapping=TextWrapping.Wrap;state.Margin=new Thickness(0,8,0,8);
-                var stateCard=Surface("Sunken",8);stateCard.Padding=new Thickness(10);stateCard.Child=state;routing.Children.Add(stateCard);
+                Auto(executables,"CollectionExecutable",OrganizeText.Get("routing.executable"));
+                FolderField(routing,OrganizeText.Get("routing.executable"),executables);
+                var noExecutable=OrganizationHint(OrganizeText.Get("routing.executable.none"));noExecutable.Margin=new Thickness(0,4,0,0);routing.Children.Add(noExecutable);
+                var linkActions=new WrapPanel{Margin=new Thickness(0,8,0,0)};routing.Children.Add(linkActions);
                 void DisplayPreference()
                 {
                     if(scope==null)return;
@@ -271,53 +303,54 @@ public partial class NativeWindow
                     bool explicitLink=executable!=null&&automatic.Executables?.Keys.Any(k=>StringComparer.OrdinalIgnoreCase.Equals(CatalogPaths.LocalPath(k),executable))==true;
                     var detected=executable==null||explicitLink?null:GameCatalogRuntime.Match(executable,true).Entry;
                     bool titleRouting=detected!=null&&detected.Id==scope&&!detected.RelatedTitles.IsDefaultOrEmpty;
-                    string FolderName(Guid? id)=>id==null?"game root":all.FirstOrDefault(c=>c.Id==id&&c.AppliesTo(scope))?.Name??"unavailable folder (root fallback)";
-                    state.Text="Mode: "+(preference.Automatic?"automatic":FolderName(preference.ManualCollection))+
-                        (executable==null?"\nNo uniquely verified executable.": "\nSelected executable: "+(titleRouting?"verified related title, otherwise game root":FolderName(link)));
+                    string FolderName(Guid? id)=>id==null?OrganizeText.Get("folders.root"):all.FirstOrDefault(c=>c.Id==id&&c.AppliesTo(scope))?.Name??OrganizeText.Get("routing.unavailable");
+                    state.Text=(preference.Automatic?OrganizeText.Get("routing.now.automatic"):OrganizeText.Format("routing.now.folder",FolderName(preference.ManualCollection)))+"\n"+
+                        (executable==null?OrganizeText.Get("routing.exe.none"):OrganizeText.Format("routing.exe.target",titleRouting?OrganizeText.Get("routing.exe.related"):FolderName(link)));
+                    bool hasExecutable=executables.Items.Count>0;
+                    executables.Visibility=hasExecutable?Visibility.Visible:Visibility.Collapsed;
+                    noExecutable.Visibility=hasExecutable?Visibility.Collapsed:Visibility.Visible;
+                    linkActions.Visibility=hasExecutable?Visibility.Visible:Visibility.Collapsed;
                 }
                 executables.SelectionChanged+=(_,_)=>DisplayPreference();
-                var routingActions=new WrapPanel{Margin=new Thickness(0,10,0,0)};routing.Children.Add(routingActions);
                 async Task SaveRoute(Func<GameCollectionPreference,GameCollectionPreference> update)
                 {
-                    routingActions.IsEnabled=false;executables.IsEnabled=false;
+                    routingActions.IsEnabled=linkActions.IsEnabled=executables.IsEnabled=false;
                     try{await Perform(async()=>{
                         var next=update(Preference());
-                        if(!RecordingCollections.SavePreference(GameScope(),next))throw new IOException("Unable to save recording folder.");
-                        changed=true;DisplayPreference();status.Text=AppSettings.SaveDisabled?"Recording folder updated for preview session.":"Recording folder preference saved.";
+                        if(!RecordingCollections.SavePreference(GameScope(),next))throw new IOException(OrganizeText.Get("routing.status.failed"));
+                        changed=true;DisplayPreference();status.Text=OrganizeText.Get(AppSettings.SaveDisabled?"routing.status.preview":"routing.status.saved");
                         await Task.CompletedTask;
                     });}
-                    finally{routingActions.IsEnabled=true;executables.IsEnabled=true;}
+                    finally{routingActions.IsEnabled=linkActions.IsEnabled=executables.IsEnabled=true;}
                 }
                 Guid SelectedFolder()
                 {
-                    if(Current() is not {} item||!item.AppliesTo(GameScope()))throw new ArgumentException("Select a folder belonging to this game.");
+                    if(Current() is not {} item||!item.AppliesTo(GameScope()))throw new ArgumentException(OrganizeText.Get("routing.status.selectgamefolder"));
                     return item.Id;
                 }
-                Append(routingActions,Btn("Default root",async()=>await SaveRoute(p=>p with{Automatic=false,ManualCollection=null}),null,"GhostButton",30,"FolderDefaultRoot"));
-                Append(routingActions,Btn("Use selected folder",async()=>await SaveRoute(p=>p with{Automatic=false,ManualCollection=SelectedFolder()}),null,"GhostButton",30,"FolderManualDefault"),4);
-                Append(routingActions,Btn("Automatic",async()=>await SaveRoute(p=>p with{Automatic=true,ManualCollection=null}),null,"GhostButton",30,"FolderAutomatic"),4);
-                Append(routingActions,Btn("Link / replace executable",async()=>await SaveRoute(p=>{
-                    if(executables.SelectedItem is not string path||!VerifiedExecutable(path,GameScope()))throw new ArgumentException("Choose a verified gameplay executable.");
+                Append(routingActions,Btn(OrganizeText.Get("routing.automatic"),async()=>await SaveRoute(p=>p with{Automatic=true,ManualCollection=null}),null,"GhostButton",30,"FolderAutomatic"));
+                Append(routingActions,Btn(OrganizeText.Get("folders.root"),async()=>await SaveRoute(p=>p with{Automatic=false,ManualCollection=null}),null,"GhostButton",30,"FolderDefaultRoot"),4);
+                Append(routingActions,Btn(OrganizeText.Get("routing.selected"),async()=>await SaveRoute(p=>p with{Automatic=false,ManualCollection=SelectedFolder()}),null,"GhostButton",30,"FolderManualDefault"),4);
+                Append(linkActions,Btn(OrganizeText.Get("routing.link"),async()=>await SaveRoute(p=>{
+                    if(executables.SelectedItem is not string path||!VerifiedExecutable(path,GameScope()))throw new ArgumentException(OrganizeText.Get("routing.status.chooseexe"));
                     var links=p.Executables??ImmutableDictionary<string,Guid>.Empty;
                     return p with{Executables=links.RemoveRange(links.Keys.Where(k=>StringComparer.OrdinalIgnoreCase.Equals(CatalogPaths.LocalPath(k),path))).SetItem(path,SelectedFolder())};
-                }),null,"GhostButton",30,"FolderLinkExecutable"),4);
-                Append(routingActions,Btn("Remove executable link",async()=>await SaveRoute(p=>{
-                    if(executables.SelectedItem is not string path)throw new ArgumentException("Select an executable.");
+                }),null,"GhostButton",30,"FolderLinkExecutable"));
+                Append(linkActions,Btn(OrganizeText.Get("routing.unlink"),async()=>await SaveRoute(p=>{
+                    if(executables.SelectedItem is not string path)throw new ArgumentException(OrganizeText.Get("routing.status.selectexe"));
                     var links=p.Executables??ImmutableDictionary<string,Guid>.Empty;
                     return p with{Executables=links.RemoveRange(links.Keys.Where(k=>StringComparer.OrdinalIgnoreCase.Equals(CatalogPaths.LocalPath(k),path)))};
                 }),null,"GhostButton",30,"FolderUnlinkExecutable"),4);
                 void RefreshScope()
                 {
                     scope=(scopeChoice.SelectedItem as OrganizationScope)?.Id;
-                    createGlobal.Visibility=scope==null?Visibility.Visible:Visibility.Collapsed;
-                    createScoped.Visibility=scope!=null?Visibility.Visible:Visibility.Collapsed;
                     routeHost.Visibility=scope!=null?Visibility.Visible:Visibility.Collapsed;
                     Populate();
                     var paths=scope==null?[]:GameCatalogRuntime.Rows(AppSettings.Current.Games??new()).FirstOrDefault(e=>e.Id==scope)?.Executables
                         .Select(CatalogPaths.LocalPath).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase)
                         .Where(p=>VerifiedExecutable(p,GameScope())).ToArray()??[];
                     executables.ItemsSource=paths;executables.SelectedIndex=paths.Length>0?0:-1;
-                    DisplayPreference();
+                    DisplayPreference();updateDismiss();
                 }
                 scopeChoice.SelectionChanged+=(_,e)=>{
                     if(reloading)return;
@@ -337,20 +370,25 @@ public partial class NativeWindow
                 dismiss();
                 bool selectedItem=Current()!=null,ready=!overlay.Busy;
                 bool validName=ClipDetails.IsValidTag(name.Text.Trim());
-                createGlobal.IsEnabled=createScoped.IsEnabled=ready&&validName;
+                // New-folder mode shows create; edit mode shows save/remove.
+                createGlobal.Visibility=!selectedItem&&scope==null?Visibility.Visible:Visibility.Collapsed;
+                createScoped.Visibility=!selectedItem&&scope!=null?Visibility.Visible:Visibility.Collapsed;
+                editActions.Visibility=selectedItem?Visibility.Visible:Visibility.Collapsed;
+                createGlobal.IsEnabled=ready&&!selectedItem&&scope==null&&validName;
+                createScoped.IsEnabled=ready&&!selectedItem&&scope!=null&&validName;
                 rename.IsEnabled=ready&&selectedItem&&validName&&name.Text!=loadedName;
                 applyColor.IsEnabled=ready&&selectedItem&&ChosenOrganizationColor(color)!=loadedColor;
                 remove.IsEnabled=ready&&selectedItem&&!Dirty();
                 viewFolder.IsEnabled=ready&&selectedItem&&!Dirty();
                 viewGame.IsEnabled=ready&&scope!=null&&!Dirty();
+                newFolder.IsEnabled=ready&&selectedItem&&!Dirty();
                 assign.IsEnabled=ready&&selected.Length>0;
-                var label=assign.Content as Panel;
-                if(label?.Children.OfType<TextBlock>().FirstOrDefault() is {} text)
-                    text.Text=selectedItem?$"Assign {selected.Length} clip(s) to folder":"Return selected to game root";
-                System.Windows.Automation.AutomationProperties.SetName(assign,selectedItem?$"Assign {selected.Length} clips to folder":"Return selected clips to game root");
+                SetOrganizationLabel(assign,selectedItem
+                    ?OrganizeText.Plural("folders.assign.to",selected.Length,Current()!.Name)
+                    :OrganizeText.Plural("folders.assign.root",selected.Length));
             };
             updateDismiss();
-            overlay.InitialFocus=scopeChoice;return layout.Root;
+            overlay.InitialFocus=selected.Length>0?list:scopeChoice;return layout.Root;
             },contentOwnsScroll:true);
             if(requestedFilter is {} request)
             {
@@ -361,13 +399,13 @@ public partial class NativeWindow
             if(filter=="folder")
             {
                 var current=(await session.CollectionsAsync(lifetime.Token)).FirstOrDefault(c=>c.Id.ToString("D")==filterValue);
-                if(current==null)ApplyOrganizationFilter("all","","All clips");
+                if(current==null)ApplyOrganizationFilter("all","",OrganizeText.Get("organize.allclips"));
                 else filterLabel=current.Name+" · "+ScopeLabel(scopes,current.GameId);
             }
             await RefreshAsync(true,preserveScroll:true);
         }
         catch(OperationCanceledException){}
-        catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Native collection management unavailable",ex);Notify("Collection management unavailable.");}
+        catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Native collection management unavailable",ex);Notify(OrganizeText.Get("folders.unavailable"));}
         finally{libraryMutation=false;if(!closed)BuildHeader();}
     }
 
@@ -377,6 +415,9 @@ public partial class NativeWindow
         return match.Kind==CatalogMatchKind.Game&&match.Entry?.Id==scope;
     }
     private sealed record TagChoice(LibraryTagDefinition Definition,string Label);
+
+    // Tags: same shape as game folders. A selected tag is edited; no selection is
+    // the new-tag draft. Applying to selected clips comes first when clips are selected.
     private async Task BulkTagsAsync(string? singleId=null)
     {
         if(closed||transition||libraryMutation||session.MutationActive||!libraryReady||!IsGallery)return;
@@ -388,27 +429,21 @@ public partial class NativeWindow
             var definitions=await session.TagsAsync(lifetime.Token);
             var context=ids.Length==0?(OrganizationContextScope()??(filter=="tag-definition"?definitions.FirstOrDefault(t=>t.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)==filterValue)?.GameId:null)):null;
             string? scope=organization.SingleKnownGame??context;
-            var scopes=OrganizationScopes(organization,definitions.Select(t=>t.GameId),scope,"Global tags");
+            var scopes=OrganizationScopes(organization,definitions.Select(t=>t.GameId),scope,OrganizeText.Get("tags.scope.global"));
             (string Kind,string Value,string Label)? requestedFilter=null;
-            await ShowInWindowOverlayAsync("Manage tags",820,overlay=>{
+            bool canApply=ids.Length is >0 and <=256;
+            string title=OrganizeText.Get("tags.title");
+            await ShowInWindowOverlayAsync(title,820,overlay=>{
                 var layout=new LibraryDialogLayout("TagManager");
-                layout.Header.Children.Add(T("Manage tags",20,"Fg1",true));
-                var detail=T($"Ordinary labels · never move files · {ids.Length} selected",13,"Fg2");
-                detail.TextWrapping=TextWrapping.Wrap;layout.Header.Children.Add(detail);
-                var scopeCard=FolderSection(layout.Body,"Tag scope","Global tags work across games. Game tags belong to one game; same-name tags keep separate identities.","TagScopeCard");
+                var heading=H();Append(heading,Glyph("tag",22,"AccentFg"));Append(heading,T(title,20,"Fg1",true),10);
+                layout.Header.Children.Add(heading);
+                var detail=OrganizationHint(ids.Length==0?OrganizeText.Get("tags.intro"):OrganizeText.Plural("tags.intro.selected",ids.Length),13);
+                detail.Margin=new Thickness(0,6,0,0);layout.Header.Children.Add(detail);
                 var scopeChoice=new ComboBox{ItemsSource=scopes,DisplayMemberPath="Label",SelectedItem=scopes.FirstOrDefault(s=>s.Id==scope)??scopes[0],MinHeight=34};
-                Auto(scopeChoice,"TagGameScope","Game tag scope");FolderField(scopeCard,"Scope",scopeChoice);
-                var split=new Grid();split.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
-                split.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.35,GridUnitType.Star)});
-                split.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});split.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
-                var left=new StackPanel();var right=new StackPanel{Margin=new Thickness(12,0,0,0)};
-                Grid.SetColumn(right,1);split.Children.Add(left);split.Children.Add(right);layout.Body.Children.Add(split);
-                split.SizeChanged+=(_,_)=>{
-                    bool narrow=split.ActualWidth<570;Grid.SetColumn(right,narrow?0:1);Grid.SetRow(right,narrow?1:0);
-                    split.ColumnDefinitions[1].Width=narrow?new GridLength(0):new GridLength(1.35,GridUnitType.Star);
-                    right.Margin=narrow?new Thickness(0):new Thickness(12,0,0,0);
-                };
-                var library=FolderSection(left,"Tags","Choose a label to edit, or start a new draft.","TagDefinitionCard");
+                Auto(scopeChoice,"TagGameScope",OrganizeText.Get("tags.scope"));FolderField(layout.Body,OrganizeText.Get("tags.scope"),scopeChoice);
+                var scopeHint=OrganizationHint(OrganizeText.Get("tags.scope.hint"));scopeHint.Margin=new Thickness(0,4,0,14);layout.Body.Children.Add(scopeHint);
+                var (left,right)=OrganizationColumns(layout.Body,570);
+                var library=FolderSection(left,OrganizeText.Get("tags.list"),OrganizeText.Get("tags.list.hint"),"TagDefinitionCard");
                 var list=new ListBox{MaxHeight=260,MinHeight=100,Margin=new Thickness(0,0,0,8),Background=Brushes.Transparent,BorderThickness=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Stretch};
                 var tagLabel=new FrameworkElementFactory(typeof(TextBlock));
                 tagLabel.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding(nameof(TagChoice.Label)));
@@ -418,25 +453,30 @@ public partial class NativeWindow
                 TextSearch.SetTextPath(list,nameof(TagChoice.Label));
                 ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
                 if(TryFindResource("MuninnGameRow") is Style rowStyle)list.ItemContainerStyle=rowStyle;
-                Auto(list,"TagDefinitionList","Tag definitions");library.Children.Add(list);
+                Auto(list,"TagDefinitionList",OrganizeText.Get("tags.list"));library.Children.Add(list);
+                var emptyList=OrganizationHint(OrganizeText.Get("tags.list.empty"));emptyList.Margin=new Thickness(0,0,0,8);library.Children.Add(emptyList);
                 var navigation=new WrapPanel();library.Children.Add(navigation);
-                var details=FolderSection(right,"Tag details","Each action saves immediately. Name and color drafts are saved separately.","TagDetailsCard");
-                var name=new TextBox{MaxLength=ClipDetails.MaxTagLength,MinHeight=34};
-                Auto(name,"BulkTagName","Tag name");FolderField(details,"Tag name",name);
-                var nameHint=T($"Use 1–{ClipDetails.MaxTagLength} characters. Names must be unique within their scope.",12,"Fg2");nameHint.TextWrapping=TextWrapping.Wrap;details.Children.Add(nameHint);
-                var color=OrganizationColorPicker("TagColor","Tag color");FolderField(details,"Color",color);
-                var feedback=T("",12,"Fg2");feedback.TextWrapping=TextWrapping.Wrap;
-                Auto(feedback,"TagManagerFeedback","Tag operation status");layout.Finish(feedback);
-                System.Windows.Automation.AutomationProperties.SetLiveSetting(feedback,System.Windows.Automation.AutomationLiveSetting.Polite);
-                var actions=new WrapPanel{Margin=new Thickness(0,10,0,0)};details.Children.Add(actions);
-                var membership=FolderSection(right,"Selected clips",ids.Length is >0 and <=256?$"{ids.Length} selected · apply or remove the chosen label only.":"Select 1 to 256 clips in Gallery to apply or remove labels.","TagMembershipCard");
+
+                // Selected clips first when the manager was opened from a selection.
+                var membership=FolderSection(canApply?right:left,OrganizeText.Get("tags.apply"),
+                    canApply?OrganizeText.Get("tags.apply.hint"):OrganizeText.Get("tags.apply.none"),"TagMembershipCard");
                 var membershipActions=new WrapPanel();membership.Children.Add(membershipActions);
+
+                var details=FolderSection(right,OrganizeText.Get("tags.details"),OrganizeText.Get("tags.details.hint"),"TagDetailsCard");
+                var mode=T("",15,"Fg1",true);mode.TextWrapping=TextWrapping.Wrap;details.Children.Add(mode);
+                var name=new TextBox{MaxLength=ClipDetails.MaxTagLength,MinHeight=34};
+                Auto(name,"BulkTagName",OrganizeText.Get("tags.name"));FolderField(details,OrganizeText.Get("tags.name"),name);
+                var nameHint=OrganizationHint("");details.Children.Add(nameHint);
+                var color=OrganizationColorPicker("TagColor",OrganizeText.Get("tags.color"));FolderField(details,OrganizeText.Get("tags.color"),color);
+                var feedback=OrganizationStatus("TagManagerFeedback");layout.Finish(feedback);
+                var actions=new WrapPanel{Margin=new Thickness(0,10,0,0)};details.Children.Add(actions);
+                var more=new WrapPanel{Margin=new Thickness(0,8,0,0)};details.Children.Add(more);
                 var confirmation=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,10,0,0)};details.Children.Add(confirmation);
-                var removalWarning=T("Remove this tag and its assignments? No recordings will be deleted.",12,"Fg2");removalWarning.TextWrapping=TextWrapping.Wrap;confirmation.Children.Add(removalWarning);
-                var confirmActions=new WrapPanel();confirmation.Children.Add(confirmActions);
+                var removalWarning=OrganizationHint("",13);confirmation.Children.Add(removalWarning);
+                var confirmActions=new WrapPanel{Margin=new Thickness(0,6,0,0)};confirmation.Children.Add(confirmActions);
                 var conversionConfirmation=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,10,0,0)};details.Children.Add(conversionConfirmation);
-                var conversionText=T("",12,"Fg2");conversionText.TextWrapping=TextWrapping.Wrap;conversionConfirmation.Children.Add(conversionText);
-                var conversionActions=new WrapPanel();conversionConfirmation.Children.Add(conversionActions);
+                var conversionText=OrganizationHint("",13);conversionConfirmation.Children.Add(conversionText);
+                var conversionActions=new WrapPanel{Margin=new Thickness(0,6,0,0)};conversionConfirmation.Children.Add(conversionActions);
                 LibraryTagDefinition? Current()=>(list.SelectedItem as TagChoice)?.Definition;
                 LibraryTagDefinition? armed=null,armedConversion=null;
                 void Disarm(){armed=null;armedConversion=null;confirmation.Visibility=conversionConfirmation.Visibility=Visibility.Collapsed;}
@@ -444,19 +484,25 @@ public partial class NativeWindow
                 Action updateDismiss=()=>{};
                 bool Dirty()=>name.Text!=loadedName||ChosenOrganizationColor(color)!=loadedColor;
                 void ResetDraft(){name.Text=loadedName;SelectOrganizationColor(color,loadedColor);Disarm();updateDismiss();}
-                void LoadDraft(){loadedName=Current()?.Name??"";loadedColor=Current()?.Color;ResetDraft();}
+                void LoadDraft()
+                {
+                    loadedName=Current()?.Name??"";loadedColor=Current()?.Color;
+                    mode.Text=Current() is {} tag?OrganizeText.Format("tags.editing",tag.Name):OrganizeText.Get("tags.new");
+                    ResetDraft();
+                }
                 bool CanNavigate()
                 {
                     if(!Dirty())return true;
-                    feedback.Text="Save or discard the unapplied name and color before changing the tag or scope.";return false;
+                    feedback.Text=OrganizeText.Get("tags.status.unsaved");return false;
                 }
                 void Populate(long? id=null)
                 {
                     var rows=definitions.Where(t=>t.AppliesTo(scope)).OrderBy(t=>t.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(t=>t.Id)
-                        .Select(t=>new TagChoice(t,t.Name+(t.GameId==null?" (global)":" ("+ScopeLabel(scopes,t.GameId)+")"))).ToArray();
+                        .Select(t=>new TagChoice(t,t.GameId==null?OrganizeText.Format("tags.row.global",t.Name):OrganizeText.Format("tags.row.game",t.Name,ScopeLabel(scopes,t.GameId)))).ToArray();
                     reloading=true;
                     try{list.ItemsSource=rows;list.SelectedItem=rows.FirstOrDefault(x=>x.Definition.Id==id);LoadDraft();}
                     finally{reloading=false;}
+                    emptyList.Visibility=rows.Length==0?Visibility.Visible:Visibility.Collapsed;
                 }
                 async Task Reload(long? id=null,bool keepName=false,bool keepColor=false)
                 {
@@ -482,77 +528,76 @@ public partial class NativeWindow
                 async Task Perform(Func<Task> work)
                 {
                     if(overlay.Busy)return;
-                    feedback.Text="Saving tag changes…";
-                    overlay.Busy=true;actions.IsEnabled=navigation.IsEnabled=membership.IsEnabled=list.IsEnabled=name.IsEnabled=confirmation.IsEnabled=conversionConfirmation.IsEnabled=scopeChoice.IsEnabled=color.IsEnabled=false;updateDismiss();
+                    feedback.Text=OrganizeText.Get("tags.status.saving");
+                    overlay.Busy=true;actions.IsEnabled=more.IsEnabled=navigation.IsEnabled=membership.IsEnabled=list.IsEnabled=name.IsEnabled=confirmation.IsEnabled=conversionConfirmation.IsEnabled=scopeChoice.IsEnabled=color.IsEnabled=false;updateDismiss();
                     try{await work();}
                     catch(OperationCanceledException){}
-                    catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Tag operation rejected",ex);feedback.Text=ex is LibraryConflictException or ArgumentException?ex.Message:"Operation unavailable; refresh and try again.";}
-                    finally{overlay.Busy=false;actions.IsEnabled=navigation.IsEnabled=membership.IsEnabled=list.IsEnabled=name.IsEnabled=confirmation.IsEnabled=conversionConfirmation.IsEnabled=scopeChoice.IsEnabled=color.IsEnabled=true;updateDismiss();}
+                    catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Tag operation rejected",ex);feedback.Text=ex is LibraryConflictException or ArgumentException?ex.Message:OrganizeText.Get("tags.status.failed");}
+                    finally{overlay.Busy=false;actions.IsEnabled=more.IsEnabled=navigation.IsEnabled=membership.IsEnabled=list.IsEnabled=name.IsEnabled=confirmation.IsEnabled=conversionConfirmation.IsEnabled=scopeChoice.IsEnabled=color.IsEnabled=true;updateDismiss();}
                 }
                 async Task Create(string? game)=>await Perform(async()=>{
-                    var tag=await session.CreateTagAsync(name.Text,game,lifetime.Token,ChosenOrganizationColor(color));changed=true;await Reload(tag.Id);feedback.Text="Tag created.";
+                    var tag=await session.CreateTagAsync(name.Text,game,lifetime.Token,ChosenOrganizationColor(color));changed=true;await Reload(tag.Id);feedback.Text=OrganizeText.Get("tags.status.created");
                 });
-                var globalCreate=Btn("Create global tag",async()=>await Create(null),null,"PrimaryButton",32,"CreateGlobalTag");Append(actions,globalCreate);
-                var scopedCreate=Btn("Create game tag",async()=>await Create(scope??throw new ArgumentException("Choose a game scope.")),null,"PrimaryButton",32,"CreateGameTag");Append(actions,scopedCreate,6);
-                var newDraft=Btn("New tag",()=>{if(!CanNavigate())return;list.SelectedItem=null;LoadDraft();name.Focus();},"plus","GhostButton",32,"NewTagDraft");Append(navigation,newDraft);
-                var view=Btn("View tag clips",()=>{
+                var globalCreate=Btn(OrganizeText.Get("tags.create.global"),async()=>await Create(null),"plus","PrimaryButton",32,"CreateGlobalTag");Append(actions,globalCreate);
+                var scopedCreate=Btn(OrganizeText.Get("tags.create.game"),async()=>await Create(scope??throw new ArgumentException(OrganizeText.Get("tags.status.choosegame"))),"plus","PrimaryButton",32,"CreateGameTag");Append(actions,scopedCreate);
+                var newDraft=Btn(OrganizeText.Get("tags.newdraft"),()=>{if(!CanNavigate())return;list.SelectedItem=null;LoadDraft();name.Focus();},"plus","GhostButton",32,"NewTagDraft");Append(navigation,newDraft);
+                var view=Btn(OrganizeText.Get("tags.view"),()=>{
                     if(!CanNavigate())return;
-                    if(Current() is not {} tag){feedback.Text="Select a tag definition first.";return;}
+                    if(Current() is not {} tag){feedback.Text=OrganizeText.Get("tags.status.selectfirst");return;}
                     requestedFilter=("tag-definition",tag.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),"#"+tag.Name+" · "+ScopeLabel(scopes,tag.GameId));
                     overlay.Complete();
-                },null,"GhostButton",32,"ViewScopedTagClips");Append(navigation,view,6);
-                var rename=Btn("Save name",async()=>await Perform(async()=>{
+                },"filter","GhostButton",32,"ViewScopedTagClips");Append(navigation,view,6);
+                var rename=Btn(OrganizeText.Get("organize.savename"),async()=>await Perform(async()=>{
                     if(Current() is not {} tag)return;
-                    await session.EditTagAsync(tag,name.Text,lifetime.Token);changed=true;await Reload(tag.Id,keepColor:true);feedback.Text="Tag renamed.";
-                }),null,"StandardButton",32,"RenameTag");Append(actions,rename,6);
-                var applyColor=Btn("Save color",async()=>await Perform(async()=>{
-                    if(Current() is not {} tag){feedback.Text="Select a tag first.";return;}
+                    await session.EditTagAsync(tag,name.Text,lifetime.Token);changed=true;await Reload(tag.Id,keepColor:true);feedback.Text=OrganizeText.Get("tags.status.renamed");
+                }),null,"StandardButton",32,"RenameTag");Append(actions,rename);
+                var applyColor=Btn(OrganizeText.Get("organize.savecolor"),async()=>await Perform(async()=>{
+                    if(Current() is not {} tag){feedback.Text=OrganizeText.Get("tags.status.selectfirst");return;}
                     await session.SetTagDefinitionColorAsync(tag,ChosenOrganizationColor(color),lifetime.Token);
-                    changed=true;await Reload(tag.Id,keepName:true);feedback.Text="Tag color saved.";
+                    changed=true;await Reload(tag.Id,keepName:true);feedback.Text=OrganizeText.Get("tags.status.colorsaved");
                 }),null,"StandardButton",32,"ApplyTagColor");Append(actions,applyColor,6);
-                var delete=Btn("Delete tag",()=>{
+                var convert=Btn(OrganizeText.Get("tags.convert"),()=>{
+                    if(!CanNavigate())return;
+                    if(Current() is not {} tag){feedback.Text=OrganizeText.Get("tags.status.selectfirst");return;}
+                    Disarm();armedConversion=tag;
+                    conversionText.Text=OrganizeText.Format(tag.GameId==null?"tags.convert.confirm.global":"tags.convert.confirm.game",tag.Name);
+                    ShowOrganizationConfirmation(conversionConfirmation,conversionActions.Children[0]);
+                },"folder","GhostButton",32,"ConvertTagToFolder");Append(more,convert);
+                var delete=Btn(OrganizeText.Get("tags.delete"),()=>{
                     if(!CanNavigate())return;
                     if(Current() is {} tag)
                     {
                         Disarm();armed=tag;
-                        removalWarning.Text=$"Remove #{tag.Name} ({ScopeLabel(scopes,tag.GameId)}) and its assignments? No recordings will be deleted.";
-                        confirmation.Visibility=Visibility.Visible;confirmation.BringIntoView();confirmActions.Children[0].Focus();
+                        removalWarning.Text=OrganizeText.Format("tags.delete.confirm",tag.Name,ScopeLabel(scopes,tag.GameId));
+                        ShowOrganizationConfirmation(confirmation,confirmActions.Children[0]);
                     }
-                },null,"GhostButton",32,"DeleteTag");Append(actions,delete,6);
-                var convert=Btn("Make folder",()=>{
-                    if(!CanNavigate())return;
-                    if(Current() is not {} tag){feedback.Text="Select a tag definition first.";return;}
-                    Disarm();armedConversion=tag;
-                    conversionText.Text="Convert #"+tag.Name+" into a "+(tag.GameId==null?"global":"game-local")+" folder? All clips with this tag will join that folder; the tag will be removed. Existing folder assignments are never replaced. Video files stay where they are.";
-                    conversionConfirmation.Visibility=Visibility.Visible;conversionConfirmation.BringIntoView();conversionActions.Children[0].Focus();
-                },null,"GhostButton",32,"ConvertTagToFolder");Append(actions,convert,6);
-                Append(conversionActions,Btn("Keep tag",()=>{Disarm();convert.Focus();},null,"GhostButton",32,"CancelTagConversion"));
-                Append(conversionActions,Btn("Confirm conversion",async()=>await Perform(async()=>{
+                },null,"GhostButton",32,"DeleteTag");MarkDestructive(delete);Append(more,delete,6);
+                Append(conversionActions,Btn(OrganizeText.Get("tags.keep"),()=>{Disarm();convert.Focus();},null,"GhostButton",32,"CancelTagConversion"));
+                Append(conversionActions,Btn(OrganizeText.Get("tags.convert.yes"),async()=>await Perform(async()=>{
                     if(armedConversion is not {} tag||Current()!=tag||!CanNavigate())return;
                     Disarm();int count=await session.ConvertTagToCollectionAsync(tag,lifetime.Token);
-                    changed=true;await Reload();feedback.Text=$"Folder created with {count} clip(s). Video files unchanged.";
+                    changed=true;await Reload();feedback.Text=OrganizeText.Plural("tags.status.converted",count);
                 }),null,"PrimaryButton",32,"ConfirmTagConversion"),6);
-                Append(confirmActions,Btn("Keep tag",()=>{Disarm();delete.Focus();}));
-                Append(confirmActions,Btn("Confirm removal",async()=>await Perform(async()=>{
+                Append(confirmActions,Btn(OrganizeText.Get("tags.keep"),()=>{Disarm();delete.Focus();},null,"GhostButton",32,"Keep tag"));
+                Append(confirmActions,Btn(OrganizeText.Get("tags.delete.yes"),async()=>await Perform(async()=>{
                     if(armed is not {} tag||Current()!=tag||!CanNavigate())return;
-                    Disarm();await session.EditTagAsync(tag,null,lifetime.Token);changed=true;await Reload();feedback.Text="Tag and assignments removed.";
+                    Disarm();await session.EditTagAsync(tag,null,lifetime.Token);changed=true;await Reload();feedback.Text=OrganizeText.Get("tags.status.deleted");
                 }),null,"PrimaryButton",32,"ConfirmTagRemoval"),6);
                 async Task Apply(bool add)=>await Perform(async()=>{
-                    if(Current() is not {} tag){feedback.Text="Select a tag definition first.";return;}
-                    if(!organization.CanTag(tag.GameId)){feedback.Text="This tag belongs to another game, or a selected clip has no game identity. Associate unknown clips through game folders first.";return;}
-                    int count=await session.ApplyTagDefinitionAsync(ids,tag,add,lifetime.Token);changed=true;feedback.Text=$"{count} clip(s) updated.";
+                    if(Current() is not {} tag){feedback.Text=OrganizeText.Get("tags.status.selectfirst");return;}
+                    if(!organization.CanTag(tag.GameId)){feedback.Text=OrganizeText.Get("tags.status.otherscope");return;}
+                    int count=await session.ApplyTagDefinitionAsync(ids,tag,add,lifetime.Token);changed=true;feedback.Text=OrganizeText.Plural("tags.status.applied",count);
                 });
-                if(ids.Length is >0 and <=256)
+                Button? addTag=null,removeTag=null;
+                if(canApply)
                 {
-                    Append(membershipActions,Btn($"Add to {ids.Length} selected",async()=>await Apply(true),null,"PrimaryButton",32,"BulkTagAdd"));
-                    Append(membershipActions,Btn("Remove from selected",async()=>await Apply(false),null,"GhostButton",32,"BulkTagRemove"),6);
+                    addTag=Btn(OrganizeText.Plural("tags.add",ids.Length),async()=>await Apply(true),null,"PrimaryButton",32,"BulkTagAdd");Append(membershipActions,addTag);
+                    removeTag=Btn(OrganizeText.Plural("tags.remove",ids.Length),async()=>await Apply(false),null,"GhostButton",32,"BulkTagRemove");Append(membershipActions,removeTag,6);
                 }
                 void RefreshScope()
                 {
                     scope=(scopeChoice.SelectedItem as OrganizationScope)?.Id;
-                    globalCreate.Visibility=scope==null?Visibility.Visible:Visibility.Collapsed;
-                    scopedCreate.Visibility=scope==null?Visibility.Collapsed:Visibility.Visible;
-                    Populate();
+                    Populate();updateDismiss();
                 }
                 scopeChoice.SelectionChanged+=(_,e)=>{
                     if(reloading)return;
@@ -569,31 +614,41 @@ public partial class NativeWindow
                 var dismiss=BindLibraryDialogDismiss(overlay,layout,Dirty,ResetDraft,"BulkTagCancel",()=>armed!=null||armedConversion!=null);
                 var done=layout.Actions.Children.OfType<Button>().Single(b=>System.Windows.Automation.AutomationProperties.GetAutomationId(b)=="BulkTagCancel");
                 overlay.AllowDismiss=()=>{
-                    if(armed!=null||armedConversion!=null){Disarm();feedback.Text="Confirmation cancelled.";return false;}
+                    if(armed!=null||armedConversion!=null){Disarm();feedback.Text=OrganizeText.Get("organize.confirmcancelled");return false;}
                     if(!Dirty())return true;
-                    feedback.Text="Save the unapplied name and color, or choose Discard draft before closing.";
+                    feedback.Text=OrganizeText.Get("tags.status.unsavedclose");
                     layout.Actions.Children.OfType<Button>().First().Focus();return false;
                 };
                 updateDismiss=()=>{
                     dismiss();
-                    if(done.Content is Panel panel&&panel.Children.OfType<TextBlock>().FirstOrDefault() is {} label)label.Text="Done";
-                    System.Windows.Automation.AutomationProperties.SetName(done,"Done");
+                    SetOrganizationLabel(done,OrganizeText.Get("organize.done"));
                     bool ready=!overlay.Busy,selectedItem=Current()!=null,validName=ClipDetails.IsValidTag(name.Text.Trim());
-                    globalCreate.IsEnabled=scopedCreate.IsEnabled=ready&&validName;
-                    nameHint.Text=validName||name.Text.Length==0?$"Use 1–{ClipDetails.MaxTagLength} characters. Names must be unique within their scope.":"Enter a non-empty tag name without control characters.";
+                    // New-tag mode shows create; edit mode shows save and the rarer actions.
+                    globalCreate.Visibility=!selectedItem&&scope==null?Visibility.Visible:Visibility.Collapsed;
+                    scopedCreate.Visibility=!selectedItem&&scope!=null?Visibility.Visible:Visibility.Collapsed;
+                    rename.Visibility=applyColor.Visibility=more.Visibility=selectedItem?Visibility.Visible:Visibility.Collapsed;
+                    globalCreate.IsEnabled=ready&&!selectedItem&&scope==null&&validName;
+                    scopedCreate.IsEnabled=ready&&!selectedItem&&scope!=null&&validName;
+                    nameHint.Text=validName||name.Text.Length==0?OrganizeText.Format("tags.name.hint",ClipDetails.MaxTagLength):OrganizeText.Get("tags.name.invalid");
                     Res(nameHint,TextBlock.ForegroundProperty,validName||name.Text.Length==0?"Fg2":"Err");
                     rename.IsEnabled=ready&&selectedItem&&validName&&name.Text!=loadedName;
                     applyColor.IsEnabled=ready&&selectedItem&&ChosenOrganizationColor(color)!=loadedColor;
                     delete.IsEnabled=convert.IsEnabled=view.IsEnabled=ready&&selectedItem&&!Dirty();
                     newDraft.IsEnabled=ready&&!Dirty();
+                    if(addTag!=null&&removeTag!=null)
+                    {
+                        addTag.IsEnabled=removeTag.IsEnabled=ready&&selectedItem;
+                        SetOrganizationLabel(addTag,Current() is {} tag?OrganizeText.Plural("tags.add.named",ids.Length,tag.Name):OrganizeText.Plural("tags.add",ids.Length));
+                        SetOrganizationLabel(removeTag,Current() is {} chosen?OrganizeText.Plural("tags.remove.named",ids.Length,chosen.Name):OrganizeText.Plural("tags.remove",ids.Length));
+                    }
                 };
-                updateDismiss();overlay.InitialFocus=scopeChoice;return layout.Root;
+                updateDismiss();overlay.InitialFocus=canApply?list:scopeChoice;return layout.Root;
             },contentOwnsScroll:true);
             if(changed)
             {
                 try{await ReconcileGalleryTagFiltersAsync(lifetime.Token);}
                 catch(OperationCanceledException){throw;}
-                catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Tag filter refresh unavailable",ex);Notify("Tag filters retained; refresh to retry.");}
+                catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Tag filter refresh unavailable",ex);Notify(OrganizeText.Get("tags.filters.retained"));}
             }
             if(requestedFilter is {} request)
             {
@@ -605,14 +660,14 @@ public partial class NativeWindow
                 if(filter=="tag-definition")
                 {
                     var current=(await session.TagsAsync(lifetime.Token)).FirstOrDefault(t=>t.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)==filterValue);
-                    if(current==null)ApplyOrganizationFilter("all","","All clips");
+                    if(current==null)ApplyOrganizationFilter("all","",OrganizeText.Get("organize.allclips"));
                     else filterLabel="#"+current.Name+" · "+ScopeLabel(scopes,current.GameId);
                 }
                 await RefreshAsync(true,preserveScroll:true);
             }
         }
         catch(OperationCanceledException){}
-        catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Tag manager unavailable",ex);Notify("Tag management unavailable.");}
+        catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Tag manager unavailable",ex);Notify(OrganizeText.Get("tags.unavailable"));}
         finally{libraryMutation=false;if(!closed)BuildHeader();}
     }
 }

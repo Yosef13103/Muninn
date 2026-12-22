@@ -37,18 +37,23 @@ namespace qc
         {
             std::lock_guard guard(lock_);
             if (token == 0 || token != token_) return false;
-            open_.store(false, std::memory_order_release);
-            std::vector<float>().swap(ring_);
-            head_ = count_ = 0;
-            dropped_ = 0;
-            token_ = 0;
+            ClearLocked();
             return true;
+        }
+
+        // Changing microphone authorization invalidates even a reader that
+        // hasn't yet observed its old endpoint disappearing.
+        void Revoke(int64_t firstFrame)
+        {
+            std::lock_guard guard(lock_);
+            ClearLocked();
+            firstFrame_ = firstFrame;
         }
 
         bool IsOpen() const { return open_.load(std::memory_order_acquire); }
 
         /// Audio thread: averages each stereo pair into the ring. Never blocks.
-        void Push(const float* stereo, size_t frames)
+        void Push(const float* stereo, size_t frames, int64_t startFrame = 0)
         {
             if (!stereo || frames == 0 || !IsOpen()) return;
             std::unique_lock guard(lock_, std::try_to_lock);
@@ -57,7 +62,9 @@ namespace qc
                 busyDropped_.fetch_add(static_cast<int64_t>(frames), std::memory_order_relaxed);
                 return;
             }
-            if (!open_.load(std::memory_order_relaxed) || ring_.size() != Capacity) return;
+            // The encoder intentionally runs behind capture. A newly opened
+            // listener must not receive samples from the former authorization.
+            if (!open_.load(std::memory_order_relaxed) || ring_.size() != Capacity || startFrame < firstFrame_) return;
             if (frames > Capacity)
             {
                 dropped_ += static_cast<int64_t>(frames - Capacity);
@@ -109,11 +116,21 @@ namespace qc
         std::unique_lock<std::mutex> TestHold() { return std::unique_lock(lock_); }
 
     private:
+        void ClearLocked()
+        {
+            open_.store(false, std::memory_order_release);
+            std::vector<float>().swap(ring_);
+            head_ = count_ = 0;
+            dropped_ = 0;
+            token_ = 0;
+        }
+
         std::mutex lock_;
         std::atomic<bool> open_{ false };
         std::vector<float> ring_;
         size_t head_ = 0, count_ = 0;
         int64_t dropped_ = 0, token_ = 0;
+        int64_t firstFrame_ = 0;
         std::atomic<int64_t> busyDropped_{ 0 };
     };
 }

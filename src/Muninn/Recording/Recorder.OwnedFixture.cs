@@ -65,7 +65,7 @@ internal sealed class OwnedUtilityFixtureScope
     // Explicit endpoint mode with an EMPTY plan is video-only. Null means
     // legacy desktop loopback, not silence. No enumeration or substitution.
     internal static bool SafeSettings(AppSettings s, UtilityTarget target, string media) =>
-        s.UseAudioEndpoints && s.EndpointTracks.Count == 0 && EndpointAudio.Plan(s) is { Count: 0 } &&
+        !s.AppAudio.Enabled && s.UseAudioEndpoints && s.EndpointTracks.Count == 0 && EndpointAudio.Plan(s) is { Count: 0 } &&
         !s.RecordMic && !s.Camera.Enabled && !s.Voice.Enabled && !s.CaptureCursor &&
         !s.DiscordCaptureEnabled && !s.AllowRecordingDisplaysByDefault &&
         s.AllowedRecordingDisplays is { Length: 1 } &&
@@ -267,7 +267,7 @@ internal sealed partial class Recorder
             if (!AppProfile.IsPersonal || AppSettings.SaveDisabled || App.Host != null || _ownedFixture != null ||
                 IsRunning || _poll != null || AppSettings.Current.RecordingEnabled ||
                 _voiceClipping != null || !OwnedUtilityFixtureScope.WindowRouteAvailable(
-                    CaptureSourcePolicy.GameWindowOptionsAvailable, true, Environment.OSVersion.Version.Build) ||
+                    CaptureSourcePolicy.UtilityWindowAvailable, true, Environment.OSVersion.Version.Build) ||
                 !scope.Current(AppSettings.Current))
                 throw new InvalidOperationException("Owned fixture recorder admission refused.");
             _ownedFixtureTopologyRevision = Volatile.Read(ref _displayTopologyRevision);

@@ -119,6 +119,17 @@ internal sealed class RecordingLifecycle(Func<CaptureActivation, string?> start,
     // old graph on the first mismatch, so even the same desired source needs a new buffer.
     public void InvalidateGraph() => StopGraph();
 
+    // The target can disappear and return between two observations. Retire all
+    // packets, then let normal reconciliation recheck the owner and display.
+    internal bool RetireHiddenWindow(CaptureEngine.VideoLoss loss)
+    {
+        if (_active?.GameOwner == null ||
+            loss is not (CaptureEngine.VideoLoss.WindowMinimized or CaptureEngine.VideoLoss.WindowHidden)) return false;
+        InvalidateGraph();
+        ClearFailure();
+        return true;
+    }
+
     public void FailActive(string message)
     {
         if (_active == null) return;

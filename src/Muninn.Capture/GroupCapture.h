@@ -8,11 +8,14 @@ extern "C" {
 }
 #include <vector>
 #include <memory>
+#include <functional>
 
 namespace qc {
 // Implemented in C++/WinRT's dedicated /await compilation unit.
 void ClearWinrtFactoryCache() noexcept;
 int DiscordBorderAccess(bool request) noexcept;
+bool HasHrimthurIdentity() noexcept;
+bool BorderlessAccessGranted() noexcept;
 // An item-only acquisition probe never creates a frame pool or starts capture.
 // Unknown failures (including access denied/protected content) must not widen scope.
 inline bool WindowItemRefusal(HRESULT hr) noexcept
@@ -29,7 +32,7 @@ bool ProbeMonitorItemRefusal(HMONITOR monitor) noexcept;
 // cloaked or display-affinity-protected window, or any capture failure.
 struct WindowMotion { int32_t samples = 0, changes = 0, misses = 0; int64_t startedUs = 0, finishedUs = 0; };
 bool ProbeWindowMotion(HWND window, DWORD processId, DWORD threadId, uint64_t processCreated,
-    int durationMs, WindowMotion& result) noexcept;
+    int durationMs, WindowMotion& result, const std::function<bool()>& currentEpoch = {}) noexcept;
 // A single authorized application's HWND group. WGC is never replaced by a monitor capture.
 // The owner calls Update/Render only on its video thread; authorization changes revoke
 // packet publication synchronously through the owning engine's video generation.

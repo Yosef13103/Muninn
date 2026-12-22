@@ -381,7 +381,10 @@ public sealed class DisplayAndFeedbackAuditTests
         if (!AppProfile.IsPersonal) return;
         var settings = AppSettings.Current;
         var before = DisplaySettings(settings);
-        var view = new SettingsView();
+        // The test profile forbids persistent saves. Exercise the real click and mutation
+        // against fixture identities only, without enumerating or granting a real display.
+        var view = new SettingsView(() => [], update => Task.FromResult(
+            Recorder.TryUpdateDisplayPermission(settings, update, _ => true, () => [A, B])));
         var window = new Window
         {
             ShowInTaskbar = false, ShowActivated = true, Width = 1100, Height = 750,
@@ -430,6 +433,15 @@ public sealed class DisplayAndFeedbackAuditTests
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             permission = CardControl<CheckBox>(view, A);
             Assert.Same(permission, Keyboard.FocusedElement);
+            Assert.False(CardControl<RadioButton>(view, A).IsEnabled);
+            // Tab skips a disabled target. Reapprove the fixture before checking traversal.
+            permission.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Space)
+                { RoutedEvent = Keyboard.KeyDownEvent });
+            permission.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, Key.Space)
+                { RoutedEvent = Keyboard.KeyUpEvent });
+            await WaitForPermissions(view);
+            permission = CardControl<CheckBox>(view, A);
+            Assert.True(permission.IsChecked);
             Assert.True(permission.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next)));
             var defaultTarget = CardControl<RadioButton>(view, A);
             Assert.Same(defaultTarget, Keyboard.FocusedElement);

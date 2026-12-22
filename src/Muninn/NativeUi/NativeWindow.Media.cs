@@ -92,7 +92,7 @@ public partial class NativeWindow
         OpenMediaAsync(clip,target,resume,standalone,null);
     private async Task OpenMediaAsync(ClipDto clip,string target,EditorReturn? resume,NativeLibrarySession.StandaloneMedia? standalone,GalleryAction? launchCard)
     {
-        if(closed||closingPending||transition||libraryMutation||session.MutationActive||modalDepth>0)return;
+        if(closed||closingPending||transition||libraryMutation||session.MutationActive||modalDepth>0||!DismissJobsPage())return;
         if(activeClip?.Id==clip.Id){await ChangeModeAsync(target);return;}
         transition=true;
         try
@@ -1186,7 +1186,7 @@ public partial class NativeWindow
     }
     private bool mediaLayoutQueued;
     private uint lastPlacementDpi;
-    private bool MediaLayoutAllowed => !closed&&modalDepth==0&&WindowState!=WindowState.Minimized&&
+    private bool MediaLayoutAllowed => !closed&&modalDepth==0&&!JobsPageOpen&&WindowState!=WindowState.Minimized&&
         IsVisible&&watch is {IsVisible:true}&&watch.VideoSlot.IsVisible&&ReferenceEquals(OtherWorkspace.Content,watch)&&Ready;
 
     // Shell SizeChanged/DpiChanged/StateChanged call this same entry. A resize is not

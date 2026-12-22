@@ -138,7 +138,6 @@ internal sealed partial class NativeSettingsView : UserControl
         InitializeSettingSearch(page);
 
         BuildRecording(page, model, settings, overlap);
-        BuildDesktopCapture(page, settings);
         BuildQuality(page, model, settings, fps);
         BuildCapture(page, settings);
         BuildAudio(page, settings);
@@ -152,6 +151,7 @@ internal sealed partial class NativeSettingsView : UserControl
         ApplySettingsSizing(settings.NativeSettingsScale);
         BuildResourceStatus(page);
         BuildDiagnostics(page);
+        BuildLabs(page);
 
         emptyTitle.HorizontalAlignment = HorizontalAlignment.Center;
         var emptyHint = Note("Try “frame”, “audio”, “display” or “storage”.");
@@ -177,7 +177,7 @@ internal sealed partial class NativeSettingsView : UserControl
         var nav = new StackPanel { Margin = new Thickness(8, NativeFocusRing.Gutter, 8, 12) };
         NavItem(nav, AllKey, "All settings", false);
         NavHead(nav, "Capture");
-        AddNav(nav, "recording", "desktop", "quality", "capture", "audio", "camera");
+        AddNav(nav, "recording", "quality", "capture", "audio", "camera");
         nav.Children.Add(GamesEntry());
         NavHead(nav, "Feedback");
         AddNav(nav, "notifications");
@@ -186,7 +186,7 @@ internal sealed partial class NativeSettingsView : UserControl
         NavHead(nav, "Library");
         AddNav(nav, "storage", "sharing");
         NavHead(nav, "App");
-        AddNav(nav, "appearance", "general");
+        AddNav(nav, "appearance", "general", "labs");
         NavHead(nav, "Diagnostics");
         AddNav(nav, "status", "diagnostics");
 
@@ -196,6 +196,7 @@ internal sealed partial class NativeSettingsView : UserControl
         AutomationProperties.SetAutomationId(search, "SettingsSearch");
         search.TextChanged += (_, _) =>
         {
+            ClearSettingReturn();
             ApplyFilter();
             scroller.ScrollToTop();
         };
@@ -434,15 +435,6 @@ internal sealed partial class NativeSettingsView : UserControl
         Sync();
     }
 
-    private void BuildDesktopCapture(Panel page, AppSettings settings)
-    {
-        var section = Section(page, "desktop", "Desktop Capture",
-            "Record your chosen display when no game is recording.");
-        var desktop = Group(section, "Desktop recording");
-        BuildDesktopEligibility(desktop, settings);
-        BuildDisplayPermissions(desktop, settings, recordingPage: true);
-    }
-
     private void BuildQuality(Panel page, NativeSettingsModel model, AppSettings settings, Action<int> fps)
     {
         var section = Section(page, "quality", "Video quality",
@@ -516,13 +508,15 @@ internal sealed partial class NativeSettingsView : UserControl
 
         BoolRow(Group(section, "Cursor"), "Capture cursor", "Include the mouse pointer in recordings.", () => settings.CaptureCursor, value => settings.CaptureCursor = value);
         BuildDisplayPermissions(Group(section, "Displays"), settings);
+        BuildDesktopEligibility(Group(section, "Desktop recording"), settings);
+        BuildHrimthur(section);
         BuildCaptureMethods(Group(section, "Capture Methods"), settings);
     }
 
     private void BuildAudio(Panel page, AppSettings settings)
     {
         var section = Section(page, "audio", "Audio",
-            "Choose desktop and microphone audio, or configure exact Windows endpoints.");
+            UiText.Get("appaudio.section"));
         var sources = Group(section, "Sources");
         BuildAudioRouting(sources, settings);
         // The panel supplies separate route, device and apply cards.
@@ -543,6 +537,7 @@ internal sealed partial class NativeSettingsView : UserControl
             (RecordingCommand.SaveClip,"Save clip","Save the last moments of your recording."),
             (RecordingCommand.ToggleMaster,"Toggle recording","Turn instant replay on or off."),
             (RecordingCommand.ToggleDesktop,"Toggle desktop recording","Start or stop manual display recording."),
+            (RecordingCommand.ToggleRecording,RecordingText.Get("recording.hotkey.label"),RecordingText.Get("recording.hotkey.description")),
             (RecordingCommand.SwitchMonitor,"Switch recording display","Switch the manual-capture display."),
             (RecordingCommand.ToggleCameraVisibility,"Toggle camera visibility","Show or hide the recording camera.")})
         {
@@ -787,11 +782,11 @@ internal sealed partial class NativeSettingsView : UserControl
 
         BoolRow(library,"Autoplay editor clips","Play a newly opened clip in Quick Edit or Advanced. Returning to an existing editor restores its previous playing or paused state.",
             ()=>settings.GalleryEditorAutoplay,value=>settings.GalleryEditorAutoplay=value);
-        BoolRow(library,"Auto crop new recordings","Check saved clips for stable black bars in the background. Open the editor to see or clear the crop. Original recordings stay intact.",
+        BoolRow(library,UiText.Get("fit.new"),UiText.Get("fit.new.hint"),
             ()=>settings.AutoCropNewRecordings,value=>settings.AutoCropNewRecordings=value);
-        BoolRow(library,"Auto-fit playback","Watch only: when a clip has verified black bars and removing them makes the picture larger in this window, enlarge it automatically. Preview only; the file, edits and exports are unchanged. Shift+C toggles it; Ctrl+0 shows the original frame.",
+        BoolRow(library,UiText.Get("fit.player"),UiText.Get("fit.player.hint"),
             ()=>settings.AutoFitPlayback,value=>settings.AutoFitPlayback=value);
-        BoolRow(library,"Preserve overlays during auto-fit and auto crop","Off: small overlays inside verified black bars (game HUD, chat or voice overlay, notification, logo, burned-in text) do not stop auto-fit, so they can be hidden while it is active. On: such overlays stay visible; auto-fit crops around them or not at all. Overlays are recognised only as pixels, never by meaning. Ctrl+0 always shows the original frame.",
+        BoolRow(library,UiText.Get("fit.hud"),UiText.Get("fit.hud.hint"),
             ()=>settings.AutoFitPreserveOverlays,value=>settings.AutoFitPreserveOverlays=value);
         const string editorHelp = "Initial editor mode for a new edit, independently of how the library opens clips.";
         var editor = Select("Default editor mode", editorHelp,
@@ -847,10 +842,9 @@ internal sealed partial class NativeSettingsView : UserControl
         var creator = Text(ProjectCredits.Creator, "Fg2", 12, FontWeights.Normal);
         AutomationProperties.SetAutomationId(creator, "SettingsCreator");
         Row(about, UiText.Get("settings.about.creator"), null, creator);
-        var version = typeof(AppSettings).Assembly.GetName().Version?.ToString() ?? "Not reported";
-        var versionText = Text(version, "Fg2", 12, FontWeights.Normal);
+        var versionText = Text(Muninn.Updates.AppVersion.InstalledDisplay, "Fg2", 12, FontWeights.Normal);
         AutomationProperties.SetAutomationId(versionText, "SettingsVersion");
-        Row(about, "Version", "Version of the running assembly.", versionText);
+        Row(about, "Version", null, versionText);
         BoolRow(about, "Check for updates automatically", "Session preference. No update check is started here.",
             () => settings.CheckForUpdates, value => settings.CheckForUpdates = value);
         Unavailable(about, "Updates", null, "This preview does not contact an update service.", action: true);
@@ -1068,17 +1062,20 @@ internal sealed partial class NativeSettingsView : UserControl
         "general" => "M4,7 H20 M4,12 H20 M4,17 H20 M9,5 V9 M15,10 V14 M8,15 V19",
         "appearance" => "M12,3 A9,9 0 1 0 12,21 C15,21 11,15 16,15 H21 V12 C21,7 17,3 12,3 Z",
         "status" => "M3,12 H7 L10,5 L14,19 L17,12 H21",
+        "labs" => "M9,3 H15 M10,3 V10 L4,20 H20 L14,10 V3 M8,14 H16",
         "diagnostics" => "M12,3 A9,9 0 1 1 11.9,3 Z M12,11 V17 M12,7 V8",
         _ => "M4,4 H10 V10 H4 Z M14,4 H20 V10 H14 Z M4,14 H10 V20 H4 Z M14,14 H20 V20 H14 Z",
     };
 
     internal void SelectFromShell(string key)
     {
+        if (key == "desktop") key = "capture";
         if(guideCategories.TryGetValue(key,out var category)){category.IsChecked=true;Select(key);}
     }
 
     private void Select(string key)
     {
+        if (!settingJumpActive) ClearSettingReturn();
         if(selected!=key&&string.IsNullOrWhiteSpace(search.Text))categoryOffsets[selected]=scroller.VerticalOffset;
         selected = key;
         RefreshPresentation();

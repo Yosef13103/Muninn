@@ -746,7 +746,7 @@
                         <StackPanel Margin="0,8,0,0">
                             <ComboBox x:Name="BackendCombo" SelectionChanged="Changed" AutomationProperties.Name="Monitor capture backend" />
                             <TextBlock Style="{StaticResource Hint}" TextWrapping="Wrap"
-                                       Text="Desktop Duplication records everything visible on the selected display, including windows covering the game, and avoids the Windows capture indicator. Windows Graphics Capture may show an indicator. This preference applies to monitor capture. Game-window capture always uses Windows Graphics Capture." />
+                                       Text="Desktop Duplication records everything visible on the selected display, including windows covering the game. This preference applies to monitor capture." />
                         </StackPanel>
                     </Expander>
                     </StackPanel>

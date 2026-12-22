@@ -22,6 +22,20 @@ public sealed class NativeGalleryStabilityTests(ITestOutputHelper output)
     private static ClipDto Clip(int i)=>new($"fixture-{i}",$"Fixture {i}","Game","2026-11-30T00:00:00Z",3,10,false,false,["tag"],null);
 
     [Fact]
+    public Task Date_heading_keeps_the_workspace_gradient_and_mouse_target()=>NativeOverlayTests.Sta(async()=>{
+        var window=new NativeWindow();
+        try
+        {
+            var row=new NativeGalleryRow(window,"heading","Today","",[Clip(1)],640,50,1);
+            var panel=Assert.IsAssignableFrom<Panel>(window.RenderRow(row));
+            Assert.Same(Brushes.Transparent,panel.Background);
+            Assert.True(panel.IsHitTestVisible);
+            await Task.CompletedTask;
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
     public Task Equivalent_refresh_keeps_rows_but_changed_favorite_reprojects()=>NativeOverlayTests.Sta(async()=>{
         Assert.True(AppSettings.SaveDisabled);
         var window=new NativeWindow();

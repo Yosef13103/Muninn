@@ -86,19 +86,21 @@ internal sealed partial class NativeSettingsView
             async () => Window.GetWindow(this) is NativeWindow window &&
                 await window.ConfirmOperationOverlayAsync("Change recording encoder?",
                     "Changing the encoder or speed preset may restart an active replay buffer. Unsaved replay footage may be lost; saved clips are unaffected.",
-                    "Apply change", warning: true, confirmId: "ConfirmLibraryOperation")), "Encoder and hardware check", "NVENC preset recording encoder capability active graph");
+                    "Apply change", warning: true, confirmId: "ConfirmLibraryOperation"),
+            () => App.Host!.ReadRecordingEncoderCapabilitiesAsync(refresh: true)), "Encoder and hardware check", "NVENC preset recording encoder capability active graph");
     }
 
     internal FrameworkElement CreateEncoderPanel(Func<RecordingEncoderPreferences> readSaved, Func<bool> admitted,
         Func<bool> masterEnabled, Func<Task<RecordingEncoderCapabilities>> read,
         Func<RecordingEncoderPreferences, RecordingEncoderPreferences, Task<RecordingPreferenceResult>> request,
-        Func<Task<bool>> confirm)
+        Func<Task<bool>> confirm, Func<Task<RecordingEncoderCapabilities>>? recheck = null)
     {
         var cap = RecordingEncoderCapabilities.Create(readSaved(), null, null);
+        bool loading = false;
         var panel = new StackPanel();
         var encoder = RecordingPicker("RecordingEncoder", "Recording encoder");
         var preset = RecordingPicker("NVENCpreset", "NVENC speed preset");
-        var refresh = ActionButton("Check hardware", "RefreshRecordingEncoders");
+        var refresh = ActionButton(UiText.Get("encoder.recheck"), "RefreshRecordingEncoders");
         var applyEncoder = ActionButton("Apply encoder", "ApplyRecordingEncoder");
         var applyPreset = ActionButton("Apply preset", "ApplyNvencPreset");
         var saved = RecordingStatus("RecordingEncoderSaved");
@@ -127,7 +129,7 @@ internal sealed partial class NativeSettingsView
 
         void Enable()
         {
-            bool ready = admitted() && !recordingBindingBusy;
+            bool ready = admitted() && !recordingBindingBusy && !loading;
             refresh.IsEnabled = ready;
             encoder.IsEnabled = ready && cap.Probed && cap.Choices.Any(c => c.Available);
             preset.IsEnabled = ready && cap.NvencPresetAvailable;
@@ -150,11 +152,12 @@ internal sealed partial class NativeSettingsView
             }
             finally { syncingChoices = false; Enable(); }
         }
-        async Task Run(RecordingEncoderPreferences? requested)
+        async Task Run(RecordingEncoderPreferences? requested, bool initial = false)
         {
-            if (!admitted() || recordingBindingBusy) { Render(); return; }
+            if (!admitted() || recordingBindingBusy || loading) { Render(); return; }
             var expected = cap.Saved;
-            SetRecordingBindingBusy(true);
+            if (initial) { loading = true; Enable(); }
+            else SetRecordingBindingBusy(true);
             try
             {
                 if (requested != null)
@@ -167,7 +170,8 @@ internal sealed partial class NativeSettingsView
                     result.Text = outcome.Message ?? (outcome.Accepted ? "Encoder preference saved." : "Encoder change not confirmed.");
                 }
                 else result.Text = "Checking encoder capabilities...";
-                cap = admitted() ? await read() : RecordingEncoderCapabilities.Create(readSaved(), null, null);
+                var check = !initial && requested == null && recheck != null ? recheck : read;
+                cap = admitted() ? await check() : RecordingEncoderCapabilities.Create(readSaved(), null, null);
                 if (requested == null) result.Text = cap.Probed ? "Hardware check complete." : "Hardware check unavailable.";
             }
             catch (Exception)
@@ -181,7 +185,11 @@ internal sealed partial class NativeSettingsView
                 {
                     if (!admitted() || cap.Saved != readSaved()) cap = RecordingEncoderCapabilities.Create(readSaved(), null, null);
                 }
-                finally { SetRecordingBindingBusy(false); }
+                finally
+                {
+                    if (initial) loading = false;
+                    else SetRecordingBindingBusy(false);
+                }
                 Render();
             }
         }
@@ -199,6 +207,10 @@ internal sealed partial class NativeSettingsView
                 await Run(cap.Saved with { Preset = speed });
         };
         RecordingBindingBusyChanged += Enable;
+        panel.Loaded += async (_, _) =>
+        {
+            if (!cap.Probed && admitted()) await Run(null, initial: true);
+        };
         Present(() =>
         {
             if (!recordingBindingBusy && cap.Saved != readSaved())

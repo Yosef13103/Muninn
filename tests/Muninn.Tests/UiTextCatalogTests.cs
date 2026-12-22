@@ -55,9 +55,21 @@ public sealed class UiTextCatalogTests
         var catalog = Read(Catalog);
         var use = new Regex(@"UiText\.(Get|Format|Plural)\(\s*""([^""]+)""", RegexOptions.Compiled);
         var used = new HashSet<string>(StringComparer.Ordinal);
+        // Audio choices and Hrimthur results pass keys through conditionals and
+        // status methods. Validate each possible literal, including error paths.
+        var indirect = new Regex(@"""((?:appaudio|borderlab|border)\.[\w.]+)""");
+        var statusKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var file in Directory.EnumerateFiles(Path.Combine(RepoRoot(), "src", "Muninn"), "*.cs", SearchOption.AllDirectories)
                      .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) && !f.EndsWith("UiText.cs")))
-            foreach (Match m in use.Matches(File.ReadAllText(file)))
+        {
+            var code = File.ReadAllText(file);
+            foreach (Match match in indirect.Matches(code))
+            {
+                string key = match.Groups[1].Value;
+                Assert.Contains(key, catalog.Keys);
+                statusKeys.Add(key);
+            }
+            foreach (Match m in use.Matches(code))
             {
                 string key = m.Groups[2].Value;
                 if (m.Groups[1].Value == "Plural") { Assert.True(catalog.ContainsKey(key + ".other"), key + ".other is missing"); used.Add(key + ".other"); used.Add(key + ".one"); used.Add(key + ".few"); used.Add(key + ".many"); }
@@ -65,7 +77,8 @@ public sealed class UiTextCatalogTests
                 // Keys built at the call site (prefix + variable) are checked by their literal prefix.
                 if (!key.EndsWith('.') && m.Groups[1].Value != "Plural") Assert.True(catalog.ContainsKey(key) || catalog.Keys.Any(k => k.StartsWith(key)), key + " is not in the catalog");
             }
-        var orphans = catalog.Keys.Where(k => !used.Contains(k) && !used.Any(u => u.Length > 0 && k.StartsWith(u))).ToArray();
+        }
+        var orphans = catalog.Keys.Where(k => !statusKeys.Contains(k) && !used.Contains(k) && !used.Any(u => u.Length > 0 && k.StartsWith(u))).ToArray();
         // Keys assembled from a literal prefix at the call site ("trash.result.failed." + ...) count as used.
         orphans = orphans.Where(k => !k.StartsWith("trash.result.failed.")).ToArray();
         Assert.True(orphans.Length == 0, "Unused catalog keys: " + string.Join(", ", orphans));

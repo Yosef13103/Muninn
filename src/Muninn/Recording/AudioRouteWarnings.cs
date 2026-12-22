@@ -1,7 +1,10 @@
 namespace Muninn.Recording;
 
 // One status read of the running graph. A null generation means no exact graph is running.
-internal sealed record AudioGraphReading(long? Generation, RunningEndpointLane[] Lanes);
+internal sealed record AudioGraphReading(long? Generation, RunningEndpointLane[] Lanes)
+{
+    internal AppAudioSelection? AppAudio { get; init; }
+}
 
 // A null HResult means a successful device list did not contain the endpoint.
 internal sealed record AudioRouteWarning(EndpointFlow Flow, string DeviceId, EndpointStage? Stage, int? HResult)
@@ -87,7 +90,7 @@ internal sealed class AudioRouteWarnings
             if (generation is long previous && reading.Generation != previous) retiredThrough = previous;
             generation = reading.Generation;
         }
-        if (!selection.Exact) return [];
+        if (!selection.Exact || selection.AppAudio.Enabled || reading?.AppAudio != null) return [];
         Observe(selection, reading);
         var result = new List<AudioRouteWarning>();
         foreach (var track in selection.Tracks.Where(t => t.Enabled))

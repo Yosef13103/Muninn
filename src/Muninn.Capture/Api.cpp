@@ -31,6 +31,20 @@ namespace
     std::shared_mutex g_saveLock;   // Save holds it shared; start/stop exclusively
 #endif
     std::unique_ptr<qc::Engine> g_engine;
+    // One-shot layout for the next synchronous start on this caller thread.
+    // Existing v1 callers still supply only exact, stamped process roots.
+    thread_local qc::AppAudioPlan pendingMixer;
+    bool ResolveApps(qc::AppAudioPlan& plan, const qc::AppAudioRequest& request)
+    {
+        if (request.count == 1 && request.roots && request.roots->role == UINT32_MAX &&
+            request.roots->pid == 0 && request.roots->started > 0 && request.roots->started == pendingMixer.mixerId)
+        {
+            plan = std::move(pendingMixer);
+            pendingMixer = {};
+            return qc::AppAudioAvailable();
+        }
+        return plan.Assign(request,GetCurrentProcessId()) && qc::Engine::CheckAppAudio(plan);
+    }
     std::unique_ptr<qc::Engine> g_retiring;
 
     // Pin the validated engine before releasing its publication lock. No save
@@ -42,6 +56,16 @@ namespace
 
         explicit SaveLease(std::shared_lock<std::shared_mutex>& guard) { guard.unlock(); }
     };
+
+    // The explicit recording sink outlives the engine so its final result can still be read after a stop.
+    // Intentionally leaked: the writer must never be joined from DLL unload.
+    std::mutex g_recordingLock;
+    std::shared_ptr<qc::RecordingSink>& RecordingSlot()
+    {
+        static auto* slot = new std::shared_ptr<qc::RecordingSink>();
+        return *slot;
+    }
+    int64_t g_recordingId = 0;
 
     std::mutex g_settingsCameraLock;
     std::unique_ptr<qc::CameraCapture> g_settingsCamera;
@@ -138,7 +162,7 @@ namespace
     int StartEngine(const QcConfig& config, bool endpointMode, const QcEndpointTrack* endpoints, int count, wchar_t* error, int length,
         QcVideoOptions video = {}, const wchar_t* displayIdentity = nullptr, const QcGameWindow* game = nullptr,
         const QcGameWindow* companion = nullptr, int companionCount = 0, HWND companionMain = nullptr,
-        const QcDiscordConfig* discord = nullptr, ObsNtCapability obsLease = {})
+        const QcDiscordConfig* discord = nullptr, ObsNtCapability obsLease = {}, const qc::AppAudioRequest* request = nullptr)
     {
         // Refuse invalid duration before touching any running graph.
         if (config.bufferSeconds < 1 || config.bufferSeconds > 300)
@@ -149,6 +173,14 @@ namespace
         if (const auto* refusal = qc::IsolatedAudioGraphRefusal(endpointMode, config.splitChat != 0, config.splitMusic != 0))
         {
             CopyError(refusal, error, length);
+            return 0;
+        }
+        qc::AppAudioPlan apps;
+        if (request && (!endpointMode || count > 1 || (count && endpoints[0].flow != 1) ||
+            config.micCount || config.splitChat || config.splitMusic ||
+            !ResolveApps(apps,*request)))
+        {
+            CopyError("Application audio requires separate live process trees, process loopback and at most one exact microphone.", error, length);
             return 0;
         }
         std::lock_guard lifecycle(g_lifecycleLock);
@@ -166,7 +198,7 @@ namespace
         }
         try
         {
-            auto engine = std::make_unique<qc::Engine>(config, endpointMode, endpoints, count, video, displayIdentity, game, companion, companionCount, companionMain, discord, obsLease);
+            auto engine = std::make_unique<qc::Engine>(config, endpointMode, endpoints, count, video, displayIdentity, game, companion, companionCount, companionMain, discord, obsLease, apps);
             std::string message;
             bool windowUnavailable = false;
             if (engine->Start(message, windowUnavailable))
@@ -384,6 +416,58 @@ extern "C"
         if (!statuses || capacity <= 0) return 0;
         std::shared_lock guard(g_engineLock);
         return g_engine ? g_engine->GetEndpointStatus(statuses, capacity) : 0;
+    }
+
+    __declspec(dllexport) int64_t qc_prepare_mixer_v1(const wchar_t* titles)
+    {
+        static std::atomic<int64_t> next{0};
+        pendingMixer = {};
+        if (!titles) return 0;
+        const std::wstring text(titles);
+        for (size_t pos=0;;)
+        {
+            const auto end = text.find(L'\n',pos);
+            auto title = text.substr(pos,end-pos);
+            if (title.empty() || title.size()>260 || pendingMixer.count >= 7) return 0;
+            pendingMixer.titles[pendingMixer.count++] = std::move(title);
+            if (end == std::wstring::npos) break;
+            pos = end+1;
+        }
+        return pendingMixer.mixerId = ++next;
+    }
+
+    __declspec(dllexport) int qc_update_mixer_v1(int64_t id, const qc::MixerSource* sources, int count, int size)
+    {
+        if (size != sizeof(qc::MixerSource)) return 0;
+        std::unique_lock guard(g_engineLock);
+        try { return g_engine && g_engine->UpdateMixer(id,sources,count) ? 1 : 0; }
+        catch (...) { return 0; }
+    }
+
+    __declspec(dllexport) int64_t qc_audio_session_v1()
+    {
+        std::shared_lock guard(g_engineLock);
+        return g_engine ? g_engine->AudioSession() : 0;
+    }
+
+    __declspec(dllexport) int qc_replace_audio_v1(int64_t session, int mode,
+        const QcEndpointTrack* endpoints, int count, const QcAppAudioV1* roots, int rootCount)
+    {
+        std::unique_lock guard(g_engineLock);
+        try { return g_engine ? g_engine->ReplaceAudio(session,mode,endpoints,count,roots,rootCount) : 0; }
+        catch (...) { return 0; }
+    }
+
+    __declspec(dllexport) int qc_test_audio_replace_v1()
+    {
+        try { return qc::Engine::TestAudioReplace() ? 1 : 0; }
+        catch (...) { return 0; }
+    }
+
+    __declspec(dllexport) int qc_app_audio_current_v1()
+    {
+        std::shared_lock guard(g_engineLock);
+        return g_engine && g_engine->AppAudioCurrent() ? 1 : 0;
     }
 
     __declspec(dllexport) int qc_read_audio_signals(QcAudioSignal* signals, int capacity, int size)
@@ -666,7 +750,7 @@ extern "C"
 
     static int StartFixedSource(const QcConfig* config, const QcEndpointTrack* endpoints, int count,
         const QcVideoOptions* video, const wchar_t* displayIdentity, const QcGameWindow* game, wchar_t* error, int errorLength,
-        ObsNtCapability obsLease = {})
+        ObsNtCapability obsLease = {}, const qc::AppAudioRequest* request = nullptr)
     {
         if (!config || !video || count < -1 || count > 16 || (count > 0 && !endpoints) ||
             video->backend < 0 || video->backend == 5 || video->backend > ObsGameBackend ||
@@ -721,7 +805,7 @@ extern "C"
             return 0;
         }
         const int result = StartEngine(*config, count >= 0, endpoints, std::max(0, count), error, errorLength,
-            *video, displayIdentity, game, nullptr, 0, nullptr, nullptr, obsLease);
+            *video, displayIdentity, game, nullptr, 0, nullptr, nullptr, obsLease, request);
         if (obs && result <= 0) obsLease->Revoke();
         return result;
     }
@@ -730,6 +814,14 @@ extern "C"
         const QcVideoOptions* video, const wchar_t* displayIdentity, const QcGameWindow* game, wchar_t* error, int errorLength)
     {
         return StartFixedSource(config,endpoints,count,video,displayIdentity,game,error,errorLength);
+    }
+
+    __declspec(dllexport) int qc_start_with_source_apps_v1(const QcConfig* config, const QcEndpointTrack* endpoints,
+        int count, const QcAppAudioV1* apps, int appCount, const QcVideoOptions* video,
+        const wchar_t* displayIdentity, const QcGameWindow* game, wchar_t* error, int errorLength)
+    {
+        const qc::AppAudioRequest request{ apps, appCount };
+        return StartFixedSource(config, endpoints, count, video, displayIdentity, game, error, errorLength, {}, &request);
     }
 
     // Private, in-process broker ABI. The caller owns the opaque capability until release.
@@ -803,6 +895,20 @@ extern "C"
         return StartFixedSource(config, endpoints, count, video, displayIdentity, game, error, errorLength, *capability);
     }
 
+    __declspec(dllexport) int qc_start_obs_nt_apps_v1(const QcConfig* config, const QcEndpointTrack* endpoints,
+        int count, const QcAppAudioV1* apps, int appCount, const QcVideoOptions* video,
+        const wchar_t* displayIdentity, const QcGameWindow* game,
+        const ObsNtCapability* capability, wchar_t* error, int errorLength)
+    {
+        if (!capability || !video || video->backend != ObsGameBackend)
+        {
+            CopyError("OBS NT capture requires a private broker capability.", error, errorLength);
+            return 0;
+        }
+        const qc::AppAudioRequest request{ apps, appCount };
+        return StartFixedSource(config, endpoints, count, video, displayIdentity, game, error, errorLength, *capability, &request);
+    }
+
     // Legacy callers cannot pin the producer with this PID-only signature.
     __declspec(dllexport) int qc_start_obs_game_v2(const QcConfig*, const QcEndpointTrack*, int,
         const QcVideoOptions* video, const wchar_t*, const QcGameWindow*, uint32_t, DWORD, const wchar_t*,
@@ -828,10 +934,10 @@ extern "C"
         return qc::Engine::DisplayAdapterIndex(device);
     }
 
-    __declspec(dllexport) int qc_start_obs_game_v3(const QcConfig* config, const QcEndpointTrack* endpoints,
+    static int StartObsGame(const QcConfig* config, const QcEndpointTrack* endpoints,
         int count, const QcVideoOptions* video, const wchar_t* displayIdentity, const QcGameWindow* game,
         uint32_t texture, HANDLE host, uint64_t hostCreated, HANDLE revoked,
-        const wchar_t* const* displays, int displayCount, wchar_t* error, int errorLength)
+        const wchar_t* const* displays, int displayCount, wchar_t* error, int errorLength, const qc::AppAudioRequest* request)
     {
         if (!config || !video || video->backend != ObsGameBackend || !game || !game->handle ||
             !config->monitorDevice || !*config->monitorDevice || !displayIdentity || !*displayIdentity ||
@@ -863,14 +969,33 @@ extern "C"
             CopyError("The OBS game source or host authorization expired.", error, errorLength);
             return 0;
         }
-        return StartFixedSource(config, endpoints, count, video, displayIdentity, game, error, errorLength, lease);
+        return StartFixedSource(config, endpoints, count, video, displayIdentity, game, error, errorLength, lease, request);
     }
 
+    __declspec(dllexport) int qc_start_obs_game_v3(const QcConfig* config, const QcEndpointTrack* endpoints,
+        int count, const QcVideoOptions* video, const wchar_t* displayIdentity, const QcGameWindow* game,
+        uint32_t texture, HANDLE host, uint64_t hostCreated, HANDLE revoked,
+        const wchar_t* const* displays, int displayCount, wchar_t* error, int errorLength)
+    {
+        return StartObsGame(config, endpoints, count, video, displayIdentity, game, texture, host, hostCreated,
+            revoked, displays, displayCount, error, errorLength, nullptr);
+    }
+
+    __declspec(dllexport) int qc_start_obs_game_apps_v1(const QcConfig* config, const QcEndpointTrack* endpoints,
+        int count, const QcAppAudioV1* apps, int appCount, const QcVideoOptions* video,
+        const wchar_t* displayIdentity, const QcGameWindow* game,
+        uint32_t texture, HANDLE host, uint64_t hostCreated, HANDLE revoked,
+        const wchar_t* const* displays, int displayCount, wchar_t* error, int errorLength)
+    {
+        const qc::AppAudioRequest request{ apps, appCount };
+        return StartObsGame(config, endpoints, count, video, displayIdentity, game, texture, host, hostCreated,
+            revoked, displays, displayCount, error, errorLength, &request);
+    }
 
     // Companion acquisition is isolated from all monitor capture backends.
-    __declspec(dllexport) int qc_start_discord_group(const QcConfig* config, const QcEndpointTrack* endpoints,
+    static int StartDiscordGroup(const QcConfig* config, const QcEndpointTrack* endpoints,
         int count, const QcVideoOptions* video, const QcGameWindow* windows, int windowCount, HWND main,
-        const QcDiscordConfig* discord, wchar_t* error, int errorLength)
+        const QcDiscordConfig* discord, wchar_t* error, int errorLength, const qc::AppAudioRequest* request)
     {
         if (!config || !video || !discord ||
             (discord->flags & ~(DiscordWide | DiscordHideCaptureBorder)) != 0 ||
@@ -910,13 +1035,29 @@ extern "C"
                 qc::VerifyDiscordPublishers(windows, windowCount) &&
                 qc::DiscordGrantCurrent(discord->grantUntil))
                 return StartEngine(*config, count >= 0, endpoints, std::max(0, count),
-                    error, errorLength, *video, nullptr, nullptr, windows, windowCount, main, discord);
+                    error, errorLength, *video, nullptr, nullptr, windows, windowCount, main, discord, {}, request);
         }
         catch (const std::exception&) {}
         CopyError(qc::DiscordGrantCurrent(discord->grantUntil)
             ? "Discord window identity or publisher could not be verified."
             : "Discord startup authorization expired.", error, errorLength);
         return 0;
+    }
+
+    __declspec(dllexport) int qc_start_discord_group(const QcConfig* config, const QcEndpointTrack* endpoints,
+        int count, const QcVideoOptions* video, const QcGameWindow* windows, int windowCount, HWND main,
+        const QcDiscordConfig* discord, wchar_t* error, int errorLength)
+    {
+        return StartDiscordGroup(config, endpoints, count, video, windows, windowCount, main, discord, error, errorLength, nullptr);
+    }
+
+    __declspec(dllexport) int qc_start_discord_group_apps_v1(const QcConfig* config, const QcEndpointTrack* endpoints,
+        int count, const QcAppAudioV1* apps, int appCount, const QcVideoOptions* video,
+        const QcGameWindow* windows, int windowCount, HWND main,
+        const QcDiscordConfig* discord, wchar_t* error, int errorLength)
+    {
+        const qc::AppAudioRequest request{ apps, appCount };
+        return StartDiscordGroup(config, endpoints, count, video, windows, windowCount, main, discord, error, errorLength, &request);
     }
 
     __declspec(dllexport) int qc_update_discord_group(const QcGameWindow* windows, int count, HWND main)
@@ -970,9 +1111,19 @@ extern "C"
 
     __declspec(dllexport) void qc_stop()
     {
-        std::lock_guard lifecycle(g_lifecycleLock);
-        std::unique_lock guard(g_engineLock);
-        StopEngine(guard);
+        {
+            std::lock_guard lifecycle(g_lifecycleLock);
+            std::unique_lock guard(g_engineLock);
+            StopEngine(guard);
+        }
+        // The engine already told an active recording to finalize. Wait for its trailer and verification here, outside
+        // every engine lock, so a quit or restart does not leave a half-written file behind.
+        std::shared_ptr<qc::RecordingSink> sink;
+        {
+            std::lock_guard guard(g_recordingLock);
+            sink = RecordingSlot();
+        }
+        if (sink) sink->Finish(qc::RecordingSink::EngineStopped);
     }
 
     __declspec(dllexport) void qc_set_audio_processes(uint32_t desktopExclude, const uint32_t*, int desktopCount,
@@ -1147,6 +1298,20 @@ extern "C"
             durationMs, *result) ? 1 : 0;
     }
 
+    __declspec(dllexport) int qc_probe_quiet_window_v1(void* window, uint32_t processId, uint32_t threadId,
+        uint64_t processCreated, int32_t durationMs, int64_t session, int64_t source, qc::WindowMotion* result)
+    {
+        if (!result || session <= 0 || source <= 0) return 0;
+        // Do not pin a dying engine for the duration of a motion sample.
+        const QcGameWindow owner{static_cast<HWND>(window), threadId, processId, static_cast<int64_t>(processCreated)};
+        auto current = [&] {
+            std::shared_lock guard(g_engineLock);
+            return g_engine && g_engine->MayProbeQuietWindow(owner, session, source);
+        };
+        return qc::ProbeWindowMotion(static_cast<HWND>(window), processId, threadId, processCreated,
+            durationMs, *result, current) ? 1 : 0;
+    }
+
     __declspec(dllexport) int qc_video_source_lost()
     {
         std::shared_lock guard(g_engineLock);
@@ -1220,6 +1385,12 @@ extern "C"
         return qc::Engine::TestStillRepeat();
     }
 
+    // Synthetic clock and packets: never creates a window item or session; 0 = pass, else the failed check.
+    __declspec(dllexport) int qc_test_quiet_window_capture()
+    {
+        return qc::Engine::TestQuietWindowCapture();
+    }
+
     __declspec(dllexport) int qc_test_window_item_refusal(int32_t hr)
     {
         return qc::WindowItemRefusal(static_cast<HRESULT>(hr));
@@ -1260,7 +1431,7 @@ extern "C"
         std::shared_lock guard(g_engineLock);
         if (!g_engine || !position || !sourceStartUs || requestClockUs < 0 ||
             requestClockUs > qc::NowUs() || g_engine->VideoSourceLost()) return 0;
-        g_engine->GetReplayPosition(*position, sourceStartUs, nullptr, requestClockUs);
+        g_engine->GetReplayPosition(*position, sourceStartUs, nullptr, requestClockUs, true);
         return position->eventUs >= 0 && *sourceStartUs >= 0 && position->sequence > 0;
     }
 
@@ -1270,6 +1441,12 @@ extern "C"
         if (!g_engine || !position || !sourceStartUs || !retainedStartUs || g_engine->VideoSourceLost()) return 0;
         g_engine->GetReplayPosition(*position, sourceStartUs, retainedStartUs);
         return *sourceStartUs >= 0;
+    }
+
+    __declspec(dllexport) int qc_get_window_capture_status_v1(QcWindowCaptureStatus* status)
+    {
+        std::shared_lock guard(g_engineLock);
+        return g_engine && status && !g_engine->VideoSourceLost() && g_engine->GetWindowCaptureStatus(*status);
     }
 
     __declspec(dllexport) int qc_is_discord_replay_epoch_current(int64_t session, int64_t source)
@@ -1350,7 +1527,9 @@ extern "C"
         std::shared_lock guard(g_engineLock);
         QcReplayPosition position{};
         int64_t sourceStartUs = -1;
-        if (g_engine) g_engine->GetReplayPosition(position, &sourceStartUs);
+        // Revalidate a bounded save, including a verified quiet window. The
+        // requested endpoint stays pinned to the originally selected frame.
+        if (g_engine) g_engine->GetReplayPosition(position, &sourceStartUs, nullptr, -1, true);
         if (!g_engine || position.session != session || position.source != source || sourceStartUs < 0 ||
             g_engine->VideoSourceLost() || toUs > position.eventUs)
         {
@@ -1406,6 +1585,110 @@ extern "C"
         return qc_save_replay_with_video(path, seconds, title, session, requestUs, span, anchors, count, nullptr, error, errorLength);
     }
 
+    // ---- Explicit recording (ABI v1). Requires a running, authorized capture epoch; never starts capture itself.
+    __declspec(dllexport) int qc_recording_start_v1(const wchar_t* path, int64_t session, int64_t source,
+        int64_t queueLimitBytes, const wchar_t* title, int64_t* id, wchar_t* error, int errorLength)
+    {
+        try
+        {
+            if (!path || !*path || session <= 0 || source <= 0 || queueLimitBytes < (1 << 20) || queueLimitBytes > (2LL << 30))
+            {
+                CopyError("Invalid recording request.", error, errorLength);
+                return 0;
+            }
+            std::lock_guard recording(g_recordingLock);
+            if (RecordingSlot() && !RecordingSlot()->Done())
+            {
+                CopyError("A recording is already in progress.", error, errorLength);
+                return 0;
+            }
+            std::shared_lock guard(g_engineLock);
+            if (!g_engine || g_retiring)
+            {
+                CopyError("Recording is off.", error, errorLength);
+                return 0;
+            }
+            qc::RecordingSink::Options options;
+            options.finalPath = path;
+            options.title = title ? qc::Narrow(title) : std::string{};
+            options.id = ++g_recordingId;
+            options.session = session;
+            options.source = source;
+            options.queueLimitBytes = queueLimitBytes;
+            std::string message;
+            auto sink = g_engine->StartRecording(options, message);
+            if (!sink)
+            {
+                CopyError(message, error, errorLength);
+                return 0;
+            }
+            RecordingSlot() = sink;
+            if (id) *id = options.id;
+            return 1;
+        }
+        catch (...) { CopyError("Couldn't start the recording.", error, errorLength); return 0; }
+    }
+
+    // 1 when a recording (running or finished, not yet cleared) exists; the status carries its phase.
+    __declspec(dllexport) int qc_recording_status_v1(QcRecordingStatus* status)
+    {
+        if (!status) return 0;
+        *status = {};
+        try
+        {
+            std::shared_ptr<qc::RecordingSink> sink;
+            {
+                std::lock_guard guard(g_recordingLock);
+                sink = RecordingSlot();
+            }
+            if (!sink) return 0;
+            *status = sink->Status();
+            return 1;
+        }
+        catch (...) { return 0; }
+    }
+
+    // User stop: keep the audio tail, finalize, verify and publish under the real name. Blocking.
+    __declspec(dllexport) int qc_recording_stop_v1(QcRecordingStatus* status, wchar_t* error, int errorLength)
+    {
+        try
+        {
+            std::shared_ptr<qc::RecordingSink> sink;
+            {
+                std::lock_guard guard(g_recordingLock);
+                sink = RecordingSlot();
+            }
+            if (!sink) { CopyError("No recording is in progress.", error, errorLength); return 0; }
+            if (!sink->Done())
+            {
+                std::shared_lock guard(g_engineLock, std::try_to_lock);
+                if (guard && g_engine && !g_retiring) g_engine->AwaitAudioTail();
+            }
+            sink->Finish(qc::RecordingSink::UserStop);
+            if (status) *status = sink->Status();
+            return sink->Status().phase == qc::RecordingSink::Finished ? 1 : 0;
+        }
+        catch (...) { CopyError("Couldn't finish the recording.", error, errorLength); return 0; }
+    }
+
+    // Forget a finished result once the caller has consumed it. A running recording is never cleared.
+    __declspec(dllexport) int qc_recording_clear_v1()
+    {
+        std::lock_guard guard(g_recordingLock);
+        auto& sink = RecordingSlot();
+        if (!sink) return 1;
+        if (!sink->Done()) return 0;
+        sink.reset();
+        return 1;
+    }
+
+    __declspec(dllexport) int qc_test_recording_sink_v1(const wchar_t* path, int scenario, QcRecordingStatus* result,
+        int64_t* extra, int extraCount)
+    {
+        try { return qc::TestRecordingSink(path, scenario, result, extra, extraCount); }
+        catch (...) { return 0; }
+    }
+
     // Deterministic packet fixture for the managed tests. No encoder, audio endpoints or desktop are opened.
     struct QcTestReplayFrame { int64_t timeUs, source; int key, clearBefore, audioOffsetUs; };
 
@@ -1448,6 +1731,42 @@ extern "C"
             av_packet_free(&entry.packet);
         }
         return !packets.empty();
+    }
+
+    __declspec(dllexport) int qc_test_encoded_packet_capacity(int capacity, int payload, int offset, int compact)
+    {
+        if (capacity < 1 || capacity > 8 * 1024 * 1024 || payload < 1 || payload > capacity ||
+            offset < 0 || offset > capacity - payload) return 0;
+        auto release = [](AVPacket* p) { av_packet_free(&p); };
+        using Packet = std::unique_ptr<AVPacket, decltype(release)>;
+        Packet input(av_packet_alloc(), release);
+        if (!input || av_new_packet(input.get(), capacity) < 0) return 0;
+        input->data += offset;
+        input->size -= offset;
+        av_shrink_packet(input.get(), payload);
+        memset(input->data, 37, payload);
+        input->pts = 91;
+        input->dts = 89;
+        input->duration = 2;
+        input->flags = AV_PKT_FLAG_KEY;
+        auto* side = av_packet_new_side_data(input.get(), AV_PKT_DATA_NEW_EXTRADATA, 1);
+        if (!side) return 0;
+        *side = 42;
+        Packet observer(av_packet_clone(input.get()), release);
+        Packet owned(qc::MoveEncodedPacket(input.get()), release);
+        if (!observer || !owned || !owned->buf || input->buf || input->data || input->side_data_elems ||
+            owned->size != payload || owned->pts != 91 || owned->dts != 89 || owned->duration != 2 ||
+            owned->flags != AV_PKT_FLAG_KEY || owned->side_data_elems != 1 || owned->side_data[0].data != side ||
+            *side != 42 || (owned->data != observer->data) != bool(compact) ||
+            owned->buf->size != size_t(compact ? payload : capacity) + AV_INPUT_BUFFER_PADDING_SIZE) return 0;
+        observer.reset();
+        for (int i = 0; i < payload; ++i) if (owned->data[i] != 37) return 0;
+        for (int i = 0; i < AV_INPUT_BUFFER_PADDING_SIZE; ++i) if (owned->data[payload + i]) return 0;
+        qc::PacketRing ring(1'000'000);
+        ring.Push(owned.release(), 0, 0, true, 1);
+        QcReplayMemoryStats stats{};
+        return ring.TryMemoryStats(stats) && stats.videoPayloadBytes == payload &&
+            stats.referencedBufferBytes == (compact ? payload : capacity) + AV_INPUT_BUFFER_PADDING_SIZE;
     }
 
     __declspec(dllexport) int qc_test_replay_packet_ownership()

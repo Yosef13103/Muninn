@@ -280,6 +280,13 @@ internal static class NativeThemePreferences
             ["AccentPressed"] = ThemeResources.Frozen(hover), ["AccentLine"] = Solid(ThemeColor.Accent),
             ["AccentTint"] = Solid(ThemeColor.Selection), ["OnAccent"] = On(ColorFor(ThemeColor.Accent)),
             ["Ok"] = Solid(ThemeColor.Success), ["Warn"] = Solid(ThemeColor.Warning), ["Err"] = Solid(ThemeColor.Danger),
+            // The manual recording signal has its own hue. Keep system contrast overrides.
+            ["Rec"] = highContrast ? Solid(ThemeColor.PrimaryText) : ThemeResources.Frozen(
+                ThemePalette.Contrast(Shell.RecordingStatusIcon.ColorFor(Shell.RecordingBadge.Manual), ColorFor(ThemeColor.ElevatedSurface)) >= 4.5
+                    ? Shell.RecordingStatusIcon.ColorFor(Shell.RecordingBadge.Manual) : Colors.Teal),
+            // Editor lane Mute / Solo: the theme's warning and accent colours, each with computed readable text.
+            ["LaneMute"] = Solid(ThemeColor.Warning), ["LaneMuteFg"] = On(ColorFor(ThemeColor.Warning)),
+            ["LaneSolo"] = Solid(ThemeColor.Accent), ["LaneSoloFg"] = On(ColorFor(ThemeColor.Accent)),
             ["OverlayBackground"] = Surface(ThemeColor.OverlayBackground), ["Disabled"] = Solid(ThemeColor.Disabled),
             ["Viewer"] = Brushes.Black, ["DialogScrim"] = ThemeResources.Frozen(Color.FromArgb(153, 0, 0, 0))
         };

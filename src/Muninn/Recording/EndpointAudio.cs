@@ -18,6 +18,7 @@ internal sealed record EndpointStatus(int TrackIndex, EndpointFlow Flow, Endpoin
     public long TimestampFallbacks { get; init; }
     public long Discontinuities { get; init; }
     public float? LastPacketRms { get; init; }
+    public float? RecentPeak { get; init; }
     public float MaxPacketPeak { get; init; }
     public float MaxPacketRms { get; init; }
 }

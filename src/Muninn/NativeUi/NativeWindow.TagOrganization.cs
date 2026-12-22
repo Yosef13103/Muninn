@@ -33,13 +33,13 @@ public partial class NativeWindow
     }
     private Button CreateGalleryTagFilterButton()
     {
-        galleryTagFilterButton??=Btn("Tags",async()=>await ShowGalleryTagFilterAsync(),"tag","SmallTextActionButton",26,"GalleryTagFilter");
+        galleryTagFilterButton??=Btn(OrganizeText.Get("filter.button"),async()=>await ShowGalleryTagFilterAsync(),"tag","SmallTextActionButton",26,"GalleryTagFilter");
         UpdateGalleryTagFilterButton();return galleryTagFilterButton;
     }
     private void UpdateGalleryTagFilterButton()
     {
         if(galleryTagFilterButton is not {} button)return;
-        string label=galleryTagDefinitions.Length==0?"Tags":$"Tags ({galleryTagDefinitions.Length} {(galleryMatchAllTags?"all":"any")})";
+        string label=galleryTagDefinitions.Length==0?OrganizeText.Get("filter.button"):OrganizeText.Plural(galleryMatchAllTags?"filter.button.all":"filter.button.any",galleryTagDefinitions.Length);
         if(button.Content is StackPanel panel)
         {
             var text=panel.Children.OfType<TextBlock>().SingleOrDefault();
@@ -47,11 +47,11 @@ public partial class NativeWindow
         }
         else button.Content=label;
         Auto(button,"GalleryTagFilter",label);
-        button.ToolTip=galleryTagDefinitions.Length==0?"Filter by one or more tags":string.Join(", ",galleryTagDefinitions.Select(FilterTagLabel));
+        button.ToolTip=galleryTagDefinitions.Length==0?OrganizeText.Get("filter.button.tip"):string.Join(", ",galleryTagDefinitions.Select(FilterTagLabel));
         button.IsEnabled=libraryReady&&!libraryMutation&&!session.MutationActive;
     }
     private static string FilterTagLabel(LibraryTagDefinition tag)=>
-        tag.Name+(tag.GameId==null?" (global)":" ("+tag.GameId+")");
+        tag.GameId==null?OrganizeText.Format("tags.row.global",tag.Name):OrganizeText.Format("tags.row.game",tag.Name,tag.GameId);
 
     private async Task ShowGalleryTagFilterAsync()
     {
@@ -66,34 +66,34 @@ public partial class NativeWindow
             all=await session.TagsAsync(lifetime.Token);
         }
         catch(OperationCanceledException){return;}
-        catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Tag filters unavailable",ex);Notify("Tag filters unavailable. Current filters retained.");return;}
+        catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Tag filters unavailable",ex);Notify(OrganizeText.Get("filter.unavailable"));return;}
         if(closed||!IsGallery||filterValue!=baseValue||(filter=="favorites"?"all":filter)!=baseFilter||activeOverlay!=null)return;
         var byId=all.ToDictionary(t=>t.Id);
         var chosen=galleryTagDefinitions.Where(t=>byId.ContainsKey(t.Id)).Select(t=>byId[t.Id]).ToDictionary(t=>t.Id);
         bool matchAll=galleryMatchAllTags;
         var options=available.Concat(chosen.Values).DistinctBy(t=>t.Id).OrderBy(FilterTagLabel,StringComparer.CurrentCultureIgnoreCase).ThenBy(t=>t.Id).ToArray();
-        var accepted=await ShowInWindowOverlayAsync("Filter by tags",560,overlay=>{
+        var accepted=await ShowInWindowOverlayAsync(OrganizeText.Get("filter.title"),560,overlay=>{
             var layout=new LibraryDialogLayout("GalleryTagFilter");
-            layout.Header.Children.Add(T("Filter by tags",20,"Fg1",true));
-            var description=T("Choose labels available in this Gallery view. Game and global tags keep their separate identities.",13,"Fg2");
+            layout.Header.Children.Add(T(OrganizeText.Get("filter.title"),20,"Fg1",true));
+            var description=T(OrganizeText.Get("filter.intro"),13,"Fg2");
             description.TextWrapping=TextWrapping.Wrap;layout.Header.Children.Add(description);
-            var behavior=FolderSection(layout.Body,"Match labels","Filter clips without changing their labels or files.","GalleryTagMatchCard");
+            var behavior=FolderSection(layout.Body,OrganizeText.Get("filter.match"),OrganizeText.Get("filter.match.hint"),"GalleryTagMatchCard");
             var mode=new CheckBox{IsChecked=matchAll,MinHeight=32,Margin=new Thickness(0,0,0,6)};
-            var modeLabel=T("Require every selected tag",13,"Fg1");modeLabel.TextWrapping=TextWrapping.Wrap;mode.Content=modeLabel;
-            Auto(mode,"GalleryTagMatchAll","Require every selected tag");behavior.Children.Add(mode);
+            var modeLabel=T(OrganizeText.Get("filter.matchall"),13,"Fg1");modeLabel.TextWrapping=TextWrapping.Wrap;mode.Content=modeLabel;
+            Auto(mode,"GalleryTagMatchAll",OrganizeText.Get("filter.matchall"));behavior.Children.Add(mode);
             var meaning=T("",12,"Fg2");meaning.TextWrapping=TextWrapping.Wrap;
-            Auto(meaning,"GalleryTagMatchMeaning","Tag matching rule");behavior.Children.Add(meaning);
-            void UpdateMeaning()=>meaning.Text=matchAll?"Show clips with every selected tag. Uncheck to include clips with any selected tag.":"Show clips with at least one selected tag. Check to require every selected tag.";
+            System.Windows.Automation.AutomationProperties.SetAutomationId(meaning,"GalleryTagMatchMeaning");behavior.Children.Add(meaning);
+            void UpdateMeaning()=>meaning.Text=OrganizeText.Get(matchAll?"filter.meaning.all":"filter.meaning.any");
             mode.Click+=(_,_)=>{matchAll=mode.IsChecked==true;UpdateMeaning();};
-            var labels=FolderSection(layout.Body,"Available tags","Search by label or scope. Selection stays checked when hidden by search.","GalleryTagChoicesCard");
+            var labels=FolderSection(layout.Body,OrganizeText.Get("filter.available"),OrganizeText.Get("filter.available.hint"),"GalleryTagChoicesCard");
             var search=new TextBox{MinHeight=34,Margin=new Thickness(0,0,0,8)};
-            Auto(search,"GalleryTagSearch","Search available tags and scopes");FolderField(labels,"Search tags",search);
+            Auto(search,"GalleryTagSearch",OrganizeText.Get("filter.search.name"));FolderField(labels,OrganizeText.Get("filter.search"),search);
             var choices=new StackPanel();
             labels.Children.Add(choices);
             var count=T("",12,"Fg2");count.TextWrapping=TextWrapping.Wrap;
-            Auto(count,"GalleryTagSelectedCount","Selected tag count");layout.Finish(count);
+            System.Windows.Automation.AutomationProperties.SetAutomationId(count,"GalleryTagSelectedCount");layout.Finish(count);
             System.Windows.Automation.AutomationProperties.SetLiveSetting(count,System.Windows.Automation.AutomationLiveSetting.Polite);
-            void UpdateCount()=>count.Text=$"{chosen.Count} tag(s) selected"+(chosen.Count==0?" · no tag restriction":"");
+            void UpdateCount()=>count.Text=chosen.Count==0?OrganizeText.Get("filter.count.none"):OrganizeText.Plural("filter.count",chosen.Count);
             void Populate()
             {
                 choices.Children.Clear();
@@ -107,15 +107,15 @@ public partial class NativeWindow
                 }
                 if(choices.Children.Count==0)
                 {
-                    var empty=T(options.Length==0?"No tags available in this view.":"No matching tags. Try another label or scope.",12,"Fg2");
+                    var empty=T(OrganizeText.Get(options.Length==0?"filter.empty":"filter.nomatch"),12,"Fg2");
                     empty.TextWrapping=TextWrapping.Wrap;choices.Children.Add(empty);
                 }
                 UpdateCount();
             }
             search.TextChanged+=(_,_)=>Populate();
-            Append(layout.Actions,Btn("Clear tags",()=>{chosen.Clear();Populate();},null,"GhostButton",32,"GalleryClearTags"));
-            Append(layout.Actions,Btn("Cancel",()=>overlay.RequestDismiss(false),null,"GhostButton",32,"GalleryCancelTags"),6);
-            Append(layout.Actions,Btn("Apply",overlay.Complete,null,"PrimaryButton",32,"GalleryApplyTags"),6);
+            Append(layout.Actions,Btn(OrganizeText.Get("filter.clear"),()=>{chosen.Clear();Populate();},null,"GhostButton",32,"GalleryClearTags"));
+            Append(layout.Actions,Btn(OrganizeText.Get("organize.cancel"),()=>overlay.RequestDismiss(false),null,"GhostButton",32,"GalleryCancelTags"),6);
+            Append(layout.Actions,Btn(OrganizeText.Get("filter.apply"),overlay.Complete,null,"PrimaryButton",32,"GalleryApplyTags"),6);
             Populate();UpdateMeaning();overlay.InitialFocus=search;overlay.AllowOutsideDismiss=()=>true;return layout.Root;
         },galleryTagFilterButton,contentOwnsScroll:true);
         if(accepted!=true||closed||!IsGallery)return;
@@ -151,7 +151,7 @@ public partial class NativeWindow
             else Append(panel,text,panel.Children.Count==0?0:6);
         }
         if(clip.FolderDefinition is {} folder)
-            Badge(folder.Name,folder.Color,folder.Name+(folder.GameId==null?" (global folder)":" ("+folder.GameId+")"));
+            Badge(folder.Name,folder.Color,folder.GameId==null?OrganizeText.Format("badge.folder.global",folder.Name):OrganizeText.Format("tags.row.game",folder.Name,folder.GameId));
         foreach(var tag in clip.TagDefinitions.Take(12))
             Badge("#"+tag.Name,tag.Color,FilterTagLabel(tag));
         foreach(var tag in clip.Tags.Where(name=>!clip.TagDefinitions.Any(t=>string.Equals(t.Name,name,StringComparison.OrdinalIgnoreCase))).Take(Math.Max(0,12-clip.TagDefinitions.Count)))

@@ -7,11 +7,12 @@ using Muninn.Recording;
 
 namespace Muninn.Shell;
 
-internal enum RecordingBadge { Off, Standby, Game, Desktop, Companion }
+internal enum RecordingBadge { Off, Standby, Game, Desktop, Companion, Manual }
 
 internal static class RecordingStatusIcon
 {
-    internal static RecordingBadge From(bool enabled, RecorderState state) =>
+    internal static RecordingBadge From(bool enabled, RecorderState state, FullRecordingPhase phase = FullRecordingPhase.Idle) =>
+        phase == FullRecordingPhase.Recording ? RecordingBadge.Manual :
         !enabled ? RecordingBadge.Off : !state.Running ? RecordingBadge.Standby :
         state.Mode == RecordingMode.ManualDesktop ? RecordingBadge.Desktop :
         state.Mode is RecordingMode.Companion or RecordingMode.Utility ? RecordingBadge.Companion :
@@ -28,6 +29,7 @@ internal static class RecordingStatusIcon
 
     internal static Color ColorFor(RecordingBadge badge) => badge switch
     {
+        RecordingBadge.Manual => Colors.Turquoise,
         RecordingBadge.Game => Color.FromRgb(239, 72, 85),
         RecordingBadge.Desktop => Color.FromRgb(67, 169, 255),
         RecordingBadge.Companion => Color.FromRgb(135, 115, 255),
@@ -121,7 +123,8 @@ internal static class RecordingStatusIcon
 
     internal static ImageSource? Overlay(RecordingBadge badge)
     {
-        if (badge != RecordingBadge.Off && BrandIcon(badge, overlay: true) is { } branded) return branded;
+        // Pinned buttons can retain the launcher icon. Only the tray bakes status into the raven.
+        if (badge is not (RecordingBadge.Off or RecordingBadge.Manual) && BrandIcon(badge, overlay: true) is { } branded) return branded;
         if (badge == RecordingBadge.Off) return null;
         var group = new DrawingGroup();
         using (var dc = group.Open())

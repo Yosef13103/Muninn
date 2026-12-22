@@ -18,7 +18,7 @@ internal sealed partial class Recorder
     private (UtilityTarget? Target, bool CoolingDown) ChooseUtility(AppSettings settings, bool higherPriority, IReadOnlyList<UtilityRule> rules,
         Func<IReadOnlyList<MonitorInfo>> displays)
     {
-        if (higherPriority || !settings.RecordingEnabled || !CaptureSourcePolicy.GameWindowOptionsAvailable ||
+        if (higherPriority || !settings.RecordingEnabled || !CaptureSourcePolicy.UtilityWindowAvailable ||
             !rules.Any(r => r.Id != Guid.Empty && r.Enabled)) return (null, false);
         bool coolingDown = false;
         var target = UtilityRecordingPolicy.Select(rules,true,false,true,GameDetector.ReadPassiveWindows(),
@@ -42,7 +42,7 @@ internal sealed partial class Recorder
         var rule = UtilityRecordingPolicy.Get(settings).FirstOrDefault(r => r.Id == target.Rule.Id);
         if (rule == null || rule != target.Rule || !rule.Enabled || !settings.RecordingEnabled || _manualDisplay != null ||
             _observedGame != null || !OwnedUtilityFixtureScope.WindowRouteAvailable(
-                CaptureSourcePolicy.GameWindowOptionsAvailable, _ownedFixture != null, Environment.OSVersion.Version.Build) ||
+                CaptureSourcePolicy.UtilityWindowAvailable, _ownedFixture != null, Environment.OSVersion.Version.Build) ||
             !GameDetector.IsObservableOwner(target.Owner)) return false;
         string? path = ProcessScan.ExePath(target.Owner.ProcessId);
         bool foreground = GameDetector.IsForegroundOwner(target.Owner);

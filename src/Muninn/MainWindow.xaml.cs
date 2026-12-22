@@ -415,7 +415,7 @@ public partial class MainWindow : Window
             if (AppProfile.IsPersonal)
             {
                 TaskbarItemInfo ??= new System.Windows.Shell.TaskbarItemInfo();
-                if(RecordingStatusIcon.StatusIcon(badge) is {} icon)Icon=icon;
+                if(RecordingStatusIcon.StatusIcon(RecordingBadge.Off) is {} icon)Icon=icon;
                 TaskbarItemInfo.Overlay = RecordingStatusIcon.Overlay(badge);
                 TaskbarItemInfo.Description = badge switch
                 {

@@ -661,7 +661,7 @@ bool MotionTargetCurrent(HWND window, DWORD processId, DWORD threadId, uint64_t 
 }
 
 bool ProbeWindowMotion(HWND window, DWORD processId, DWORD threadId, uint64_t processCreated,
-    int durationMs, WindowMotion& result) noexcept
+    int durationMs, WindowMotion& result, const std::function<bool()>& currentEpoch) noexcept
 {
     result = {};
     if (!window || !processId || !threadId || !processCreated || durationMs < 1000 || durationMs > 5000) return false;
@@ -670,7 +670,10 @@ bool ProbeWindowMotion(HWND window, DWORD processId, DWORD threadId, uint64_t pr
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, processId);
     if (!process) return false;
     struct Handle { HANDLE h; ~Handle() { CloseHandle(h); } } processScope{process};
-    const auto current = [&] { return MotionTargetCurrent(window, processId, threadId, processCreated, process); };
+    const auto current = [&] {
+        return (!currentEpoch || currentEpoch()) &&
+            MotionTargetCurrent(window, processId, threadId, processCreated, process);
+    };
     wc::GraphicsCaptureSession session{nullptr};
     wc::Direct3D11CaptureFramePool pool{nullptr};
     struct Close {
@@ -694,6 +697,12 @@ bool ProbeWindowMotion(HWND window, DWORD processId, DWORD threadId, uint64_t pr
             wg::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, extent);
         session = pool.CreateCaptureSession(item);
         session.IsCursorCaptureEnabled(false);
+        if (currentEpoch && HasHrimthurIdentity()) {
+            // A second session requiring a border would undo the main session's preference.
+            if (!BorderlessAccessGranted()) return false;
+            auto border = session.try_as<CaptureSessionBorder>();
+            if (!border || FAILED(border->put_IsBorderRequired(false))) return false;
+        }
         if (!current()) return false;
         ObsContentSampler sampler;
         const auto clock = [] { return static_cast<int64_t>(GetTickCount64()) * 1000; };
@@ -733,6 +742,17 @@ bool ProbeWindowMotion(HWND window, DWORD processId, DWORD threadId, uint64_t pr
         return false;
     }
 }
+
+bool HasHrimthurIdentity() noexcept
+{
+    wchar_t name[256]{};
+    UINT32 length = ARRAYSIZE(name);
+    constexpr wchar_t expected[] = L"Muninn.Hrimthur_0.4.0.1_x64__s8rrd2c4jkh72";
+    return GetCurrentPackageFullName(&length, name) == ERROR_SUCCESS &&
+        _wcsicmp(name, expected) == 0;
+}
+
+bool BorderlessAccessGranted() noexcept { return DiscordBorderAccess(false) == Granted; }
 
 int DiscordBorderAccess(bool request) noexcept
 {

@@ -133,7 +133,7 @@
   <data name="tour.setup.5.title" xml:space="preserve"><value>Games to record</value><comment>Setup tour step title.</comment></data>
   <data name="tour.setup.5.why" xml:space="preserve"><value>Muninn records only the games switched on here. Installed games are found for you.</value><comment>Setup tour step purpose.</comment></data>
   <data name="tour.setup.6.1.term" xml:space="preserve"><value>Allowed displays</value><comment>Marker name; the real control it points at.</comment></data>
-  <data name="tour.setup.6.1.text" xml:space="preserve"><value>Only displays you allow here can be recorded.</value><comment>Marker explanation.</comment></data>
+  <data name="tour.setup.6.1.text" xml:space="preserve"><value>Automatic tries OBS first. If it cannot capture the game, Muninn can record everything visible on an allowed display. Choose Stay off under Automatic fallback to prevent this.</value><comment>Marker explanation.</comment></data>
   <data name="tour.setup.6.title" xml:space="preserve"><value>Allowed displays</value><comment>Setup tour step title.</comment></data>
   <data name="tour.setup.6.why" xml:space="preserve"><value>Muninn only records displays you allow. Leave private screens off.</value><comment>Setup tour step purpose.</comment></data>
   <data name="tour.setup.8.1.term" xml:space="preserve"><value>Clips</value><comment>Marker name; the real control it points at.</comment></data>

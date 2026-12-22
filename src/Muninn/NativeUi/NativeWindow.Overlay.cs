@@ -117,7 +117,7 @@ public partial class NativeWindow
         var revision=++overlayFocusRevision;
         var previousPage=page;
         var previousWorkspace=OtherWorkspace.Content;
-        CloseGalleryMenu();
+        CloseGalleryMenu();CloseJobsPopout(false);
         var siblings=Root.Children.OfType<UIElement>().Select(c=>(Element:c,Enabled:c.IsEnabled)).ToArray();
         var layer=new Grid{Focusable=true};
         Auto(layer,"InWindowOverlay",title);

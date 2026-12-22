@@ -61,7 +61,13 @@ Keep the full 21:9 view for the match, make a 16:9 highlight or frame a 9:16 cut
 
 Muninn can also record multiple audio tracks from Windows audio devices, including a separate microphone. Some headsets expose individual Game and Chat playback devices, and virtual audio routing can provide separate outputs too. With those routes set up, you can adjust those tracks individually after recording.
 
-**If game and voice chat use the same playback device, they are recorded together.** Independent per-app audio capture is something we want to add in a future version.
+**Using one headset for game and chat?** On Windows build 20348 or later, open **Settings → Audio → App audio**. Turn on **Record app audio by group** to [mix apps into channels](docs/help.md#group-app-audio). New apps and background apps join Game by default. To record only the apps you choose, leave grouping off and follow these steps.
+
+1. Open the apps you want to record. Choose **List running apps** and add up to three apps. Each gets its own track. The microphone is off unless you select a specific input.
+2. Routing saves automatically. Replay and manual recording keep running. If a track cannot fit the current recording, a yellow notice appears. That track stays silent until the next capture. Switching audio modes can silence all inputs until you switch back or start a new capture.
+3. Once replay starts, play sound in each app separately and check its meter. Save a short test clip and listen to each track in the editor.
+
+Each selection includes the processes that app launches, potentially including a browser opened from a link. Avoid selecting a launcher if you only want the game. Muninn rejects overlapping or unverifiable process trees. If a selected app closes or the microphone disappears, capture stops without switching to desktop audio. Select the new process after an app restarts.
 
 Play the full mix in a regular media player, or open the individual recorded tracks in Muninn. Export a new mix as a copy while keeping your original recording.
 
@@ -75,7 +81,7 @@ Save your usual upload limits as presets, pick a one-off file size or keep the o
 | --- | --- |
 | **Sources** | Discover installed games, add an executable manually, exclude titles and choose a capture method per game. |
 | **Replay** | Set duration, resolution, frame rate and bitrate. Use hardware encoding on supported systems. Start a manual desktop session on a display you allow. |
-| **Audio** | Record selected playback and microphone devices as tracks, check mic levels, and adjust recorded track levels in the editor. |
+| **Audio** | Choose desktop audio, exact Windows devices or selected apps. Check levels and remix individual tracks in the editor. |
 | **Gallery** | Preview clips on hover, search by game, browse by date, tag favorites, organize collections and select multiple clips at once. |
 | **Editing** | Mark in and out points, keep multiple ranges, step through frames, add bookmarks, crop and adjust levels. |
 | **Sharing** | Save named size limits, choose a one-off target or keep original quality. Track exports in Media Jobs and cancel queued work. |
@@ -101,9 +107,11 @@ Muninn includes discovery providers for Steam, Epic Games, GOG, Xbox, EA, Riot, 
 
 Installed copies can check for and install updates in **Settings → General → Updates**. Portable copies are updated manually.
 
+Windows 11 Setup includes [Hrimthur](docs/help.md#optional-hrimthur-add-on-for-windows-11), an optional add-on for requesting borderless window capture. It is off by default. Installing it requires administrator approval to trust a self-signed certificate for all users. Windows asks separately about border permission.
+
 ### Code signing policy
 
-**The Muninn installer and portable executable are unsigned.** We are applying to the [SignPath Foundation](https://signpath.org/apply) for free code signing through [SignPath.io](https://signpath.io/).
+**The Muninn installer and portable executable are unsigned.** The optional Hrimthur package has a separate self-signed certificate.
 
 Download Muninn from [official GitHub Releases](https://github.com/Yosef13103/Muninn/releases). Compare your download with the SHA-256 hashes in the release notes. A matching hash verifies the file against the published download. It does not establish the publisher’s identity.
 
@@ -128,11 +136,11 @@ The previous recorder's final update (1.3.3) automatically installs and opens Mu
 
 | Capture method | What to expect |
 | --- | --- |
-| **Automatic game capture** | Tries OBS Game Capture first for authorized games. Game support varies. When fallback is allowed, Windows 11 can try window capture. Windows 10 skips that automatic step. |
-| **Window capture** | Captures the selected window. Windows 10 shows the system capture border when this method is selected explicitly. |
+| **Automatic game capture** | Tries OBS Game Capture first. If fallback is enabled and you’ve approved the game’s display, Muninn can use Desktop Duplication on that display. |
+| **OBS only** | Keeps capture limited to the game. If OBS can’t hook it, Muninn won’t record the display. |
 | **Display capture** | Requires permission for that display. Other windows, overlays and notifications visible there can appear in the clip. |
 
-Audio follows the selected devices. Apps sharing one output can end up on the same track. Hardware encoding depends on your GPU and driver.
+Device recording combines apps sharing an output. App audio captures process trees. Hardware encoding depends on your GPU and driver.
 
 ## Make Muninn yours
 
@@ -149,7 +157,7 @@ Ever wanted to see what happens between pressing Save and getting a video file? 
 | UI, themes and interaction | [Native UI (WPF)](src/Muninn/NativeUi) &middot; [Themes](src/Muninn/Themes) |
 | Reproducing bugs and adding regression coverage | [Tests](tests) |
 
-Want to help shape what comes next? Per-app audio capture is on the wishlist. Imagine recording game audio and voice chat independently even with a single headset output. That is a future goal, and contributions and ideas are welcome.
+Feedback on selected apps is welcome. Include your Windows build, the tracks you selected and whether each meter matched the saved clip. Leave out private recordings and device identifiers.
 
 **[Fork Muninn](https://github.com/Yosef13103/Muninn/fork)** &nbsp; / &nbsp; [Open an issue](https://github.com/Yosef13103/Muninn/issues/new) &nbsp; / &nbsp; [Contribution guide](CONTRIBUTING.md)
 

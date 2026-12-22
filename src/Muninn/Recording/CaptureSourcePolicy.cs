@@ -15,7 +15,11 @@ internal sealed record AutomaticGameRoute(bool WindowOptionsAvailable, Func<stri
 internal static class CaptureSourcePolicy
 {
     // Utility admission retains its Windows 11 policy; game routing checks its own capability.
-    internal static bool GameWindowOptionsAvailable => SupportsAutomaticGameWindow(Environment.OSVersion.Version.Build);
+    internal static bool UtilityWindowAvailable => SupportsAutomaticGameWindow(Environment.OSVersion.Version.Build);
+    // Keep the window implementation for fixtures and dedicated companion sources.
+    // A game must never open a graphics capture session, including a motion probe.
+    internal static bool GameWindowOptionsAvailable => false;
+    internal static bool DiscordBorderControlsAvailable => false;
     internal static bool SupportsAutomaticGameWindow(int build) => build >= 22000;
     internal static bool SupportsExplicitGameWindow(int build) => build >= 19045;
     internal static bool SupportsMonitorWgc(int build) => build >= 18362;
@@ -25,8 +29,8 @@ internal static class CaptureSourcePolicy
     internal static string WgcBorderNote(int build) => SupportsWgcBorderConsent(build)
         ? "Windows may show a capture border. Border removal requires OS consent; Muninn does not request or bypass it."
         : "Windows shows a system capture border; this build does not support the border-removal consent API.";
-    internal static bool ExplicitGameWindowOptionsAvailable =>
-        SupportsExplicitGameWindow(Environment.OSVersion.Version.Build);
+    internal static bool ExplicitGameWindowOptionsAvailable => Hrimthur.Active &&
+        CaptureEngine.ReadDiscordBorderPermission() == CaptureEngine.DiscordBorderPermission.Granted;
 
     internal static AutomaticGameCaptureSource EffectiveGameSource(AutomaticGameCaptureSource configured, bool legacyObsRequested) =>
         legacyObsRequested ? AutomaticGameCaptureSource.ObsGameHook : configured;
@@ -128,11 +132,8 @@ internal static class CaptureSourcePolicy
 
     internal static string AutomaticSourceNote(bool windowOptionsAvailable) =>
         "Automatic tries OBS game capture first. " +
-        (windowOptionsAvailable
-            ? "If OBS is unavailable, permitted fallback tries the exact game window with Windows Graphics Capture (WGC, Windows border). "
-            : "WGC fallback is unavailable in Automatic on Windows 10. You can select WGC separately where supported. ") +
-        "Stay off uses OBS alone. An individually allowed display (DXGI) is tried only when the Automatic fallback permits it. " +
-        "Whole-display capture includes other visible content.";
+        "If OBS is unavailable, Desktop Duplication (DXGI) can record the individually allowed display, including other visible content. " +
+        "Choose Stay off to use OBS alone.";
 
     // The first fallback step Automatic may take after a definite OBS refusal. For an
     // unsaved choice (null) on a build with game-window WGC that is GameWindow, and a
