@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Compression;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Muninn.Recording;
@@ -280,6 +281,7 @@ internal sealed class DiagnosticSession : IAsyncDisposable
                     expiredBoundaryMeaning = "First/last expired timestamps enclose expired or skipped rows; they do not describe one continuously missing span. Upstream buffer drops do not carry exact timestamps. Logging-off intervals are recorded in sample rows.",
                     sampleLimit, eventLimit, byteLimit, intervalSeconds = 1, monotonicFrequency = clock.TimestampFrequency,
                     build = typeof(DiagnosticSession).Assembly.GetName().Version?.ToString(),
+                    fileVersion = typeof(DiagnosticSession).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version,
                     buildModule = typeof(DiagnosticSession).Assembly.ManifestModule.ModuleVersionId,
                     runtime = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
                     operatingSystem = Environment.OSVersion.Version.ToString(),
@@ -345,7 +347,8 @@ internal sealed class DiagnosticSession : IAsyncDisposable
     internal static object RecordingData(RecorderDiagnosticsSnapshot recording, object resourceData) =>
         new { status = recording.Busy ? "busy" : recording.State == null ? "unavailable" : "available",
             mode = recording.State?.Mode.ToString(), running = recording.State?.Running,
-            epoch = recording.State?.ReadyEpoch, recording.SamplingRequested, recording.SamplingActive,
+            epoch = recording.State?.ReadyEpoch, awaitingFrames = recording.State?.AwaitingFrames,
+            retainedWindowEpoch = recording.State?.RetainedWindowEpoch, recording.SamplingRequested, recording.SamplingActive,
             recording.MasterEnabled, recording.ActiveEncoder, targetFps = recording.ActiveVideo?.Fps,
             recording.Stats, recording.Position, recording.ReplayMemory, recording.VideoTiming, recording.LastSaveTiming,
             recording.GraphGeneration, recording.RecordingSession, recording.BackendDescription,

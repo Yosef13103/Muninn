@@ -211,7 +211,7 @@ internal sealed class NativeRecordingPreviewPopover : IDisposable
             desktopRow.Children.Add(desktopLabel);
             manualSettings.SetResourceReference(FrameworkElement.StyleProperty, "StandardButton");
             AutomationProperties.SetAutomationId(manualSettings, "PopoverDesktopSettings");
-            manualSettings.Click += (_, _) => { Close(); openSettings?.Invoke("desktop"); };
+            manualSettings.Click += (_, _) => { Close(); openSettings?.Invoke("capture"); };
             body.Children.Add(desktopRow);
             body.Children.Add(manualReason);
             body.Children.Add(manualSettings);

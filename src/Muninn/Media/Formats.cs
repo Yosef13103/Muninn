@@ -135,23 +135,46 @@ internal static class VideoEncoders
         // The discovery gate is process-wide. A caller may be a short-lived
         // WPF dispatcher, but its shutdown must not strand the probe or gate.
         // Cached reads do not schedule work; cold discovery runs on the pool.
-        return _available is { } cached ? Task.FromResult(cached) : Task.Run(DiscoverAsync);
+        return _available is { } cached ? Task.FromResult(cached) : Task.Run(() => DiscoverAsync(false));
     }
 
-    private static async Task<HashSet<string>> DiscoverAsync()
+    public static Task<HashSet<string>> RefreshAsync() => Task.Run(() => DiscoverAsync(true));
+
+    internal static string ProbePixelFormat(string id) =>
+        id.EndsWith("_mf", StringComparison.Ordinal) || id.EndsWith("_qsv", StringComparison.Ordinal)
+            ? "nv12" : "yuv420p";
+
+    internal static string[] HardwareProbeArguments(string id)
+    {
+        bool windows = id.EndsWith("_mf", StringComparison.Ordinal);
+        // Some hardware MFTs report success while returning undecodable packets.
+        // Decode the actual output in the same process before caching support.
+        return
+        [
+            "-hide_banner", "-v", "error", "-xerror", "-abort_on", "empty_output_stream",
+            "-f", "lavfi", "-i", "color=c=black:s=640x360:r=30:d=0.2",
+            "-frames:v", "3", "-pix_fmt", ProbePixelFormat(id), "-c:v", id,
+            .. windows ? ["-hw_encoding", "1"] : Array.Empty<string>(),
+            "-f", "null", "-",
+            .. windows ? ["-dec", "0:0", "-filter_complex", "[dec:0]null[check]",
+                "-map", "[check]", "-c:v", "wrapped_avframe", "-f", "null", "-"] : Array.Empty<string>(),
+        ];
+    }
+
+    private static async Task<HashSet<string>> DiscoverAsync(bool refresh)
     {
         await Gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (_available != null) return _available;
+            if (!refresh && _available != null) return _available;
             var result = new HashSet<string>();
             if (Deps.FFmpeg == null) return _available = result;
 
             // Tested again when FFmpeg, the encoders or a graphics driver change.
             var fi = new FileInfo(Deps.FFmpeg);
-            string cacheKey = $"{fi.FullName}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}|{string.Join(",", All.Select(e => e.Id))}|{GraphicsDrivers()}";
+            string cacheKey = $"nv12-qsv-mf-decode-v2|{fi.FullName}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}|{string.Join(",", All.Select(e => e.Id))}|{GraphicsDrivers()}";
             var settings = AppSettings.Current;
-            if (settings.EncoderCacheKey == cacheKey && settings.EncoderCache is { Count: > 0 })
+            if (!refresh && settings.EncoderCacheKey == cacheKey && settings.EncoderCache is { Count: > 0 })
                 return _available = new HashSet<string>(settings.EncoderCache);
 
             var (_, listing, _) = await Proc.RunAsync(Deps.FFmpeg, ["-hide_banner", "-encoders"]);
@@ -165,19 +188,13 @@ internal static class VideoEncoders
                 if (!e.Hardware) return (e.Id, true);
                 // GPU encoders are compiled in regardless of hardware; try a tiny encode. Through Windows, only the
                 // graphics card's encoder counts, not Windows' own software one, and it takes NV12 pictures.
-                bool windows = e.Id.EndsWith("_mf", StringComparison.Ordinal);
                 // A driver can leave a test hanging (AMD's, through Windows, never finishes some): it doesn't work then,
                 // and recording mustn't wait on it.
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 int code;
                 try
                 {
-                    (code, _, _) = await Proc.RunAsync(Deps.FFmpeg,
-                    [
-                        "-hide_banner", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=640x360:r=30:d=0.2",
-                        "-frames:v", "3", "-pix_fmt", windows ? "nv12" : "yuv420p", "-c:v", e.Id,
-                        .. windows ? ["-hw_encoding", "1"] : Array.Empty<string>(), "-f", "null", "-",
-                    ], timeout.Token);
+                    (code, _, _) = await Proc.RunAsync(Deps.FFmpeg, HardwareProbeArguments(e.Id), timeout.Token);
                 }
                 catch (OperationCanceledException)
                 {

@@ -73,7 +73,7 @@ public sealed class NativeRecorderSettingsWave2PersistenceTests
     [Theory]
     [InlineData("{}", null)]
     [InlineData("""{"AutomaticObsFallback":"None"}""", 0)]
-    [InlineData("""{"AutomaticObsFallback":"GameWindow"}""", 1)]
+    [InlineData("""{"AutomaticObsFallback":"GameWindow"}""", 0)]
     [InlineData("""{"AutomaticObsFallback":"WholeDisplay"}""", 2)]
     [InlineData("""{"AutomaticObsFallback":2}""", 2)]
     [InlineData("""{"AutomaticObsFallback":"future","ClipSoundVolume":37}""", 3)]

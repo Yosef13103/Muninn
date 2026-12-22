@@ -151,6 +151,9 @@ public sealed class DiagnosticSessionTests(Xunit.Abstractions.ITestOutputHelper 
             string path = Path.Combine(scratch.FullName, "stopped.zip"); await session.ExportAsync(path);
             var contents = ReadBundle(path); Assert.Contains("\"purpose\":\"final\"", contents["recording-audio-resources.jsonl"]);
             Assert.Contains("\"active\":false", contents["summary.json"]); Assert.Equal(3, reads);
+            using var summary = JsonDocument.Parse(contents["summary.json"]);
+            Assert.True(Version.TryParse(summary.RootElement.GetProperty("fileVersion").GetString(), out _));
+            Assert.Equal(typeof(DiagnosticSession).Assembly.ManifestModule.ModuleVersionId, summary.RootElement.GetProperty("buildModule").GetGuid());
             session.Start(); Assert.NotEqual(first, session.SessionId); await session.StopAsync();
             lock (clock.Timers) Assert.Empty(clock.Timers);
         }
@@ -353,6 +356,12 @@ public sealed class DiagnosticSessionTests(Xunit.Abstractions.ITestOutputHelper 
         Assert.Contains("\"GraphGeneration\":3", json); Assert.Contains("disk flush 900 ms", json);
         Assert.Contains("\"PacketCount\":91", json); Assert.Contains("\"TimestampFallbacks\":2", json);
         Assert.Contains("\"MaxPacketPeak\":null", json);
+        var paused = state with { ReadyEpoch = null, AwaitingFrames = true, RetainedWindowEpoch = 4 };
+        using var pause = JsonDocument.Parse(JsonSerializer.Serialize(DiagnosticSession.RecordingData(snapshot with { State = paused }, new { })));
+        Assert.True(pause.RootElement.GetProperty("awaitingFrames").GetBoolean());
+        Assert.Equal(4, pause.RootElement.GetProperty("retainedWindowEpoch").GetInt64());
+        Assert.Equal(JsonValueKind.Null, pause.RootElement.GetProperty("epoch").ValueKind);
+        Assert.DoesNotContain("SECRET", pause.RootElement.GetRawText());
         bool prior = Log.Enabled;
         try
         {

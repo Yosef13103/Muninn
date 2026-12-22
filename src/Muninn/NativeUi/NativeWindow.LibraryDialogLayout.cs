@@ -43,9 +43,9 @@ public partial class NativeWindow
     private Action BindLibraryDialogDismiss(NativeOverlaySession overlay,LibraryDialogLayout layout,
         Func<bool> dirty,Action discard,string closeId,Func<bool>? armed=null)
     {
-        var discardButton=Btn("Discard draft",()=>{if(!overlay.Busy)discard();},null,"GhostButton",32,closeId+"DiscardDraft");
+        var discardButton=Btn(OrganizeText.Get("organize.discard"),()=>{if(!overlay.Busy)discard();},null,"GhostButton",32,closeId+"DiscardDraft");
         Append(layout.Actions,discardButton,6);
-        var done=Btn("Done",()=>overlay.RequestDismiss(false),null,"StandardButton",32,closeId);
+        var done=Btn(OrganizeText.Get("organize.done"),()=>overlay.RequestDismiss(false),null,"StandardButton",32,closeId);
         Append(layout.Actions,done,6);
         overlay.AllowOutsideDismiss=()=>!dirty()&&armed?.Invoke()!=true;
         void Update()
@@ -53,7 +53,7 @@ public partial class NativeWindow
             bool pending=dirty();
             discardButton.Visibility=pending?Visibility.Visible:Visibility.Collapsed;
             discardButton.IsEnabled=done.IsEnabled=!overlay.Busy;
-            string label=pending?"Discard draft & close":"Done";
+            string label=OrganizeText.Get(pending?"organize.discardclose":"organize.done");
             if(done.Content is Panel panel&&panel.Children.OfType<TextBlock>().FirstOrDefault() is {} text)text.Text=label;
             System.Windows.Automation.AutomationProperties.SetName(done,label);
         }

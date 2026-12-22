@@ -28,9 +28,7 @@ internal sealed class ObsPrivateGameTrial : IDisposable
     {
         if (!targetControl || width is < 16 or > 8192 || height is < 16 or > 4320 ||
             (width & 7) != 0 || (height & 1) != 0 || (ulong)width * height > 35_389_440 ||
-            fps is < 10 or > 240 || eventName is null ||
-            !eventName.StartsWith(@"Local\MuninnObsRevoke-", StringComparison.Ordinal) ||
-            !Guid.TryParseExact(eventName[25..], "N", out _)) return false;
+            fps is < 10 or > 240 || !ObsStockModuleGate.ValidRevokeEvent(eventName)) return false;
         using var identity = WindowsIdentity.GetCurrent();
         if (new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return false;
         return true;

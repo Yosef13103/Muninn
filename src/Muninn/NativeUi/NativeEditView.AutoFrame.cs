@@ -39,7 +39,7 @@ internal sealed partial class NativeEditView
         if (!previewEdits) SetPreview(true);
     }
 
-    private void AddFrameChoices(ItemCollection items)
+    private void AddFrameChoices(ItemCollection items, ItemCollection? quickMenu = null)
     {
         var part = Parts.Selected;
         bool manual = part.Framing is { Dynamic:null };
@@ -49,11 +49,12 @@ internal sealed partial class NativeEditView
             AutomationProperties.SetAutomationId(item,id);
             AutomationProperties.SetName(item,title);
             if (click != null) item.Click += (_,_) => { if (Parts.SelectedId == part.Id) click(); };
-            items.Add(item);
+            if (quickMenu != null && id == "FrameCropBars") quickMenu.Insert(1,item);
+            else items.Add(item);
             return item;
         }
-        Choice("Crop Bars",part.Crop != null ? "Clear the existing crop first" :
-            manual ? "Turn off Manual Zoom first" : "Check every frame and trim this Part",
+        Choice(UiText.Get("fit.export"),part.Crop != null ? UiText.Get("fit.clear") :
+            manual ? UiText.Get("fit.manual") : UiText.Get("fit.export.hint"),
             "FrameCropBars",()=>AutoFrameRequested?.Invoke(false)).IsEnabled = part.Crop == null && !manual;
         Choice("Dynamic Zoom",manual ? "Turn off Manual Zoom first" : "Fit scenes inside the crop · encodes video",
             "FrameDynamic",()=>AutoFrameRequested?.Invoke(true)).IsEnabled = !manual;

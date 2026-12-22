@@ -6,6 +6,21 @@ namespace Muninn.Tests;
 public sealed class CaptureSourcePolicyTests
 {
     [Fact]
+    public void Production_game_routes_skip_window_capture_and_preserve_window_only_privacy()
+    {
+        Assert.False(CaptureSourcePolicy.GameWindowOptionsAvailable);
+        Assert.False(CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable);
+        var fresh = AppSettings.Parse("{}");
+        Assert.Equal(AutomaticGameCaptureSource.Automatic, fresh.AutomaticGameCaptureSource);
+        Assert.Equal(new[] { Backend.ObsGame, Backend.MonitorOnlyDuplication },
+            GameCaptureRouting.Plan(fresh.AutomaticGameCaptureSource, fresh.AutomaticObsFallback, CaptureSourcePolicy.GameWindowOptionsAvailable));
+        var previous = AppSettings.Parse("""{"AutomaticGameCaptureSource":1}""");
+        Assert.Equal(AutomaticGameCaptureSource.ObsGameHook, previous.AutomaticGameCaptureSource);
+        Assert.Equal(new[] { Backend.ObsGame }, GameCaptureRouting.Plan(previous.AutomaticGameCaptureSource, null, false));
+        Assert.False(CaptureSourcePolicy.HasExplicitDisplayPermission(previous, "unapproved"));
+    }
+
+    [Fact]
     public void Windows10_uses_individual_grants_without_confirmation_or_broad_fallback()
     {
         var settings = new AppSettings { AutomaticGameCaptureSource = AutomaticGameCaptureSource.Automatic,
@@ -191,8 +206,8 @@ public sealed class CaptureSourcePolicyTests
     [Fact]
     public void Automatic_settings_describe_the_missing_choice_on_each_os()
     {
-        Assert.Contains("exact game window", CaptureSourcePolicy.AutomaticSourceNote(true));
-        Assert.Contains("Windows border", CaptureSourcePolicy.AutomaticSourceNote(true));
+        Assert.Contains("OBS game capture first", CaptureSourcePolicy.AutomaticSourceNote(true));
+        Assert.DoesNotContain("WGC", CaptureSourcePolicy.AutomaticSourceNote(true));
         Assert.Contains("individually allowed display", CaptureSourcePolicy.AutomaticSourceNote(false));
         Assert.Contains("unavailable", CaptureSourcePolicy.AutomaticSourceNote(false));
     }
@@ -303,7 +318,10 @@ public sealed class CaptureSourcePolicyTests
         Assert.Equal(AutomaticGameCaptureSource.Automatic, AppSettings.Parse("{}").AutomaticGameCaptureSource);
         var settings = new AppSettings { AutomaticGameCaptureSource = AutomaticGameCaptureSource.AllowDisplayFallback, AllowRecordingDisplaysByDefault = false };
         var restored = AppSettings.Parse(settings.ToJson());
-        Assert.Equal(settings.AutomaticGameCaptureSource, restored.AutomaticGameCaptureSource);
+        Assert.Equal(AutomaticGameCaptureSource.Automatic, restored.AutomaticGameCaptureSource);
+        Assert.Equal(new[] { Backend.ObsGame, Backend.MonitorOnlyDuplication },
+            GameCaptureRouting.Plan(restored.AutomaticGameCaptureSource, restored.AutomaticObsFallback, CaptureSourcePolicy.GameWindowOptionsAvailable));
+        Assert.False(CaptureSourcePolicy.HasExplicitDisplayPermission(restored, "fixture"));
         Assert.False(CaptureSourcePolicy.AllowsRecordingDisplay(restored, "fixture"));
     }
 

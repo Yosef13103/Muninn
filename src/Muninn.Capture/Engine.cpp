@@ -4,9 +4,11 @@
 #include "ObsConsumerPacing.h"
 #include "ObsContentSampler.h"
 #include "GpuScale.h"
+#include "QuickSyncFrames.h"
 #include "RecordingPreviewTap.h"
 #include "CameraOverlay.h"
 #include "ReplayUnion.h"
+#include "RecordingSink.h"
 #ifdef QC_REPLAY_STOP_FIXTURE
 #include "../../tests/Native/ReplayStopFixture.h"
 #endif
@@ -14,6 +16,7 @@
 #include <dxgi1_2.h>
 #include <dwmapi.h>
 #include <timeapi.h>
+#include <tlhelp32.h>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -48,7 +51,7 @@ namespace qc
     // ---------------------------------------------------------------------------------------------
 
     void PacketRing::Push(AVPacket* packet, int stream, int64_t timeUs, bool key, int64_t source,
-        std::shared_ptr<const DiscordFrameLayout> discordLayout)
+        std::shared_ptr<const DiscordFrameLayout> discordLayout, bool keepWindowAudio)
     {
         std::lock_guard guard(lock_);
         entries_.push_back({ packet, stream, timeUs, key, stream == 0 ? ++sequence_ : 0, source, std::move(discordLayout) });
@@ -84,17 +87,20 @@ namespace qc
         // ends at the newest audio, so trim it independently. Video and keyframes are left untouched.
         if (stream != 0 && newestVideoUs_ >= 0 && newestAudioUs_ - newestVideoUs_ > 2000000)
         {
+            // Batch the scan across audio tracks while the picture is stationary.
+            if (keepWindowAudio && newestAudioUs_ < nextWindowTrimUs_) return;
+            if (keepWindowAudio) nextWindowTrimUs_ = newestAudioUs_ + 250'000;
             const int64_t audioCutoff = newestAudioUs_ - windowUs_ - 2000000;
-            for (auto it = entries_.begin(); it != entries_.end();)
+            std::erase_if(entries_, [&](Entry& entry)
             {
-                if (it->stream != 0 && it->timeUs < audioCutoff)
-                {
-                    bytes_ -= it->packet->size;
-                    av_packet_free(&it->packet);
-                    it = entries_.erase(it);
-                }
-                else ++it;
-            }
+                // A quiet window can still save the earlier picture. Keep its matching
+                // audio plus the rolling tail for resume, never the entire idle gap.
+                if (entry.stream == 0 || entry.timeUs >= audioCutoff ||
+                    (keepWindowAudio && entry.timeUs >= cutoff && entry.timeUs <= newestVideoUs_)) return false;
+                bytes_ -= entry.packet->size;
+                av_packet_free(&entry.packet);
+                return true;
+            });
         }
     }
 
@@ -297,6 +303,7 @@ namespace qc
         sourceFirstKeyUs_ = -1;
         sourceFirstKeyStartsSession_ = false;
         newestAudioUs_ = -1;
+        nextWindowTrimUs_ = 0;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -724,16 +731,113 @@ namespace qc
                 preview.Revoke();
                 camera.Revoke();
                 ring.Clear();
+                windowFlow = {};
+                AbortRecording(RecordingSink::SourceChanged);
             }
         }
-        void CheckAuthorizedVideoStall(int64_t now)
+        // An explicit recording follows exactly one authorized capture epoch. It is told the moment that epoch ends.
+        std::mutex recordingLock;
+        std::shared_ptr<RecordingSink> recording;
+        std::shared_ptr<RecordingSink> CurrentRecording()
+        {
+            std::lock_guard guard(recordingLock);
+            return recording;
+        }
+        void AbortRecording(RecordingSink::Reason reason)
+        {
+            if (auto active = CurrentRecording()) active->Abort(reason);
+        }
+        // Exact-window Graphics Capture sends a frame only when that window changes: a still page, or a browser
+        // that stops drawing without focus, is silent while its capture is healthy. Nothing is invented for that
+        // time. This records what the worker saw, so silence can be told from a stopped worker, a source that
+        // never delivered, or an encoder that swallows frames.
+        struct WindowFlow
+        {
+            int64_t source = 0, frames = 0, pending = 0; // pending: accepted since the last encoded packet
+            int64_t acceptedUs = 0, observedUs = 0;      // last real frame; last identity-verified poll
+            int64_t readStartedUs = 0;
+            int readGeneration = -1;
+        };
+        WindowFlow windowFlow; // videoLock
+        static constexpr int64_t WindowObservedUs = 1'000'000;
+        void NoteWindowLocked(int capturedGeneration, int64_t source, int64_t now, bool accepted)
+        {
+            if (!FixedGameWindow() || !ReplayEpochCurrentLocked(capturedGeneration, source)) return;
+            if (windowFlow.source != source)
+            {
+                windowFlow = {};
+                windowFlow.source = source;
+            }
+            windowFlow.observedUs = now;
+            if (!accepted) return;
+            ++windowFlow.frames;
+            ++windowFlow.pending;
+            windowFlow.acceptedUs = now;
+        }
+        // Encoders hold back a few frames; more than a second of them without a packet is a fault, not a quiet window.
+        bool WindowDeliveredLocked() const
+        {
+            return FixedGameWindow() && windowFlow.source > 0 && windowFlow.source == nextSource &&
+                windowFlow.frames > 0 && windowFlow.pending <= fps;
+        }
+        bool WindowSaveAvailableLocked(int64_t now) const
+        {
+            return !companionMode && AuthorizedVideo() && WindowDeliveredLocked() &&
+                now >= windowFlow.observedUs && now - windowFlow.observedUs <= WindowObservedUs &&
+                ReplayEpochCurrentLocked(generation, windowFlow.source);
+        }
+        bool WindowStatusLocked(QcWindowCaptureStatus& status, int64_t now)
+        {
+            status = { 0, 0, 0, -1, -1 };
+            if (!FixedGameWindow() || stop || VideoLost() || nextSource <= 0) return false;
+            status.session = replaySession;
+            status.source = nextSource;
+            if (windowFlow.source != nextSource) return true;
+            status.frames = windowFlow.frames;
+            if (WindowSaveAvailableLocked(now))
+                status.quietUs = std::max<int64_t>(0, now - windowFlow.acceptedUs);
+            QcReplayPosition position{};
+            position.eventUs = now - t0;
+            int64_t sourceStartUs = -1, retainedStartUs = -1;
+            ring.RetainedPosition(position, &sourceStartUs, &retainedStartUs);
+            if (position.source == nextSource && retainedStartUs >= 0) status.retainedUs = position.frameUs - retainedStartUs;
+            return true;
+        }
+        void SetWindowRead(int capturedGeneration, int64_t source, int64_t startedUs)
         {
             std::lock_guard guard(videoLock);
-            const int64_t last = lastFrameUs;
+            if (windowFlow.source != source || !ReplayEpochCurrentLocked(capturedGeneration, source)) return;
+            windowFlow.readStartedUs = startedUs;
+            windowFlow.readGeneration = capturedGeneration;
+        }
+        void CheckAuthorizedVideoStall(int64_t now, bool verifiedTarget = false)
+        {
+            std::unique_lock guard(videoLock);
+            if (stop || VideoLost()) return;
+            int64_t last = lastFrameUs;
+            if (!last) return;
+            // gfxcapture can wait inside av_buffersink_get_frame on a still window.
+            // Only the watchdog's own HWND, process and physical display verification
+            // can cover such a wait. Never advance the encoded endpoint or live clock.
+            if (verifiedTarget && !companionMode && WindowDeliveredLocked() &&
+                windowFlow.readStartedUs > 0 && windowFlow.readStartedUs <= now &&
+                ReplayEpochCurrentLocked(windowFlow.readGeneration, windowFlow.source))
+                windowFlow.observedUs = std::max(windowFlow.observedUs, now);
             // A stationary authorized display still produces frames (StillRepeat),
             // so no output for this long means the worker or its source stopped.
-            if (!last || now - last < 10'000'000) return;
+            // A window that has delivered is judged by its verified polling instead.
+            if (WindowDeliveredLocked()) last = std::max(last, windowFlow.observedUs);
+            if (now - last < 10'000'000) return;
+            const char* detail = nullptr;
+            if (FixedGameWindow() && !companionMode)
+                detail = windowFlow.source != nextSource || windowFlow.frames == 0
+                    ? "Window timeout before the current source delivered a frame"
+                    : windowFlow.pending > fps
+                    ? "Window timeout with frames submitted but no encoded output"
+                    : "Window timeout after verified capture polling stopped";
             InvalidateVideoLocked(VideoLoss::FrameTimeout);
+            guard.unlock();
+            if (detail) Log(LogCategory::Capture, detail, LogSeverity::Warning);
         }
         // Caller holds videoLock. A snapshot/packet belongs to exactly one encoder epoch.
         // OBS: lifetime/revocation only. Pixels were admitted by the display gate
@@ -764,11 +868,13 @@ namespace qc
                 av_packet_free(&packet);
                 return false;
             }
+            if (auto active = CurrentRecording()) active->OfferVideo(packet, timeUs, key, source);
             ring.Push(packet, 0, timeUs, key, source, std::move(frameLayout));
             if (AuthorizedVideo())
             {
                 lastFrameUs = now;
                 hasVideoOutput = true;
+                windowFlow.pending = 0;
             }
             return true;
         }
@@ -783,10 +889,18 @@ namespace qc
                 std::lock_guard guard(videoLock);
                 if (obsEnded) InvalidateVideoLocked(VideoLoss::WindowChanged);
                 if (stop || VideoLost()) av_packet_free(&packet);
-                else ring.Push(packet, stream, timeUs, true);
+                else
+                {
+                    if (auto active = CurrentRecording()) active->OfferAudio(packet, stream, timeUs);
+                    ring.Push(packet, stream, timeUs, true, 0, {}, FixedGameWindow() && !companionMode);
+                }
             }
             else if (stop) av_packet_free(&packet);
-            else ring.Push(packet, stream, timeUs, true);
+            else
+            {
+                if (auto active = CurrentRecording()) active->OfferAudio(packet, stream, timeUs);
+                ring.Push(packet, stream, timeUs, true);
+            }
         }
         int aspectWidth = 0, aspectHeight = 0;     // record the centered part with this shape; 0 = the whole monitor
         int fps = 60, outWidth = 0, outHeight = 0, videoKbps = 0;
@@ -853,6 +967,8 @@ namespace qc
             AVFilterContext* sink = nullptr;
             AVCodecContext* encoder = nullptr;
             GpuScale scaler;
+            QuickSyncFrames quickSync;
+            bool useQuickSync = false;
             CameraOverlay cameraOverlay;
             bool duplication = false;
             bool fallback = false; // Graphics Capture only because Desktop Duplication wasn't available
@@ -862,6 +978,8 @@ namespace qc
             void Close()
             {
                 avcodec_free_context(&encoder);
+                quickSync.Close();
+                useQuickSync = false;
                 cameraOverlay.Close();
                 scaler.Close();
                 avfilter_graph_free(&graph);
@@ -959,10 +1077,17 @@ namespace qc
             /// its size changes it's scaled to the size it started at, keeping its shape.
             bool BuildWindow(const Engine::Shared& s, HWND window, int width, int height, AVBufferRef* device, std::string& error)
             {
+                // Only the isolated test package may request a borderless fixed game window.
+                const bool lab = s.FixedGameWindow() && HasHrimthurIdentity();
+                if (lab && !BorderlessAccessGranted())
+                {
+                    error = "Windows has not granted borderless window capture.";
+                    return false;
+                }
                 char wgc[256];
                 snprintf(wgc, sizeof wgc, "hwnd=%llu:max_framerate=%d:capture_cursor=%d:width=%d:height=%d:resize_mode=scale_aspect%s",
                     static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(window)), s.fps, s.cursor ? 1 : 0, width, height,
-                    s.FixedGameWindow() ? ":display_border=1" : "");
+                    lab ? ":display_border=0" : s.FixedGameWindow() ? ":display_border=1" : "");
                 fallback = false;
                 duplication = false;
                 return TryBuild("gfxcapture", wgc, device, NeedsSystemFrames(s), error);
@@ -977,12 +1102,24 @@ namespace qc
                 encoder->width = groupFrames ? s.outWidth : av_buffersink_get_w(sink);
                 encoder->height = groupFrames ? s.outHeight : av_buffersink_get_h(sink);
                 encoder->pix_fmt = groupFrames ? AV_PIX_FMT_D3D11 : static_cast<AVPixelFormat>(av_buffersink_get_format(sink));
-                if (AVBufferRef* frames = groupFrames ? groupFrames : scaler.Frames() ? scaler.Frames() : av_buffersink_get_hw_frames_ctx(sink))
+                auto* frames = groupFrames ? groupFrames : scaler.Frames() ? scaler.Frames() : av_buffersink_get_hw_frames_ctx(sink);
+                if (frames)
                 {
-                    encoder->hw_frames_ctx = av_buffer_ref(frames);
                     auto* context = reinterpret_cast<AVHWFramesContext*>(frames->data);
                     encoder->width = context->width;
                     encoder->height = context->height;
+                    useQuickSync = s.encoder.ends_with("_qsv");
+                    if (useQuickSync)
+                    {
+                        if (context->format != AV_PIX_FMT_D3D11 ||
+                            !quickSync.Open(context->sw_format, context->width, context->height))
+                        {
+                            error = "Opening encoder " + s.encoder + " failed: incompatible Quick Sync input.";
+                            return false;
+                        }
+                        encoder->pix_fmt = AV_PIX_FMT_NV12;
+                    }
+                    else encoder->hw_frames_ctx = av_buffer_ref(frames);
                 }
                 encoder->time_base = AVRational{ 1, s.fps };
                 encoder->framerate = AVRational{ s.fps, 1 };
@@ -1032,6 +1169,12 @@ namespace qc
                     return false;
                 }
                 return true;
+            }
+
+            int Submit(AVFrame* frame)
+            {
+                if (useQuickSync) frame = quickSync.Prepare(frame);
+                return frame ? avcodec_send_frame(encoder, frame) : AVERROR(EINVAL);
             }
         };
 
@@ -1176,7 +1319,7 @@ namespace qc
                             lastKey=index;
                         }
                         else frame->pict_type=AV_PICTURE_TYPE_NONE;
-                        if(avcodec_send_frame(pipe.encoder,frame)<0)
+                        if(pipe.Submit(frame)<0)
                             throw std::runtime_error("Companion GPU encoding failed");
                         if (camera.pixels)
                             s->camera.ReportComposition(cameraComposed, static_cast<int>(layout.crop.width), static_cast<int>(layout.crop.height));
@@ -1485,7 +1628,7 @@ namespace qc
                             // Preserve video -> camera lock order.
                             const auto camera = s->camera.LockFrame(NowUs());
                             const bool cameraComposed = pipe.cameraOverlay.Apply(frame, camera);
-                            submitted=avcodec_send_frame(pipe.encoder,frame);
+                            submitted=pipe.Submit(frame);
                             if (submitted >= 0 && camera.pixels)
                                 s->camera.ReportComposition(cameraComposed, frame->width, frame->height);
                         }
@@ -1641,7 +1784,7 @@ namespace qc
                 {
                     const auto camera = s->camera.LockFrame(std::min(now, s->t0 + captureUs));
                     const bool cameraComposed = pipe.cameraOverlay.Apply(f, camera);
-                    ret = avcodec_send_frame(pipe.encoder, f);
+                    ret = pipe.Submit(f);
                     if (ret >= 0 && camera.pixels)
                         s->camera.ReportComposition(cameraComposed, f->width, f->height);
                 }
@@ -1876,7 +2019,9 @@ namespace qc
                 if (int freeze = s->testFreezeMs.exchange(0); freeze > 0) Sleep(freeze);
 
                 int64_t waitStartUs = diagnostics ? NowUs() : 0;
+                if (fixedGameWindow) s->SetWindowRead(generation, source, NowUs());
                 int ret = av_buffersink_get_frame(pipe.sink, frame);
+                if (fixedGameWindow) s->SetWindowRead(generation, source, 0);
                 int64_t gotFrameUs = diagnostics || !s->displayIdentity.empty() ? NowUs() : 0;
                 // Tests: polls see no new frame, the way they do while the display shows no change.
                 if (int64_t quiet = s->testQuietUntilUs.load(std::memory_order_relaxed); quiet && ret >= 0 && NowUs() < quiet)
@@ -1897,6 +2042,11 @@ namespace qc
                     break;
                 }
                 if (checkDisplay) nextDisplayCheck = gotFrameUs + 250'000;
+                if (fixedGameWindow && checkDisplay)
+                {
+                    std::lock_guard guard(s->videoLock);
+                    s->NoteWindowLocked(generation, source, gotFrameUs, false);
+                }
                 const int64_t pollUs = gotFrameUs - s->t0;
                 if (repeatStatic) still.Polled(pollUs, s->fps, checkDisplay);
                 if (ret < 0)
@@ -2001,6 +2151,11 @@ namespace qc
                     const int64_t submitUs = submitEndUs - submitStartUs;
                     timing.submitUs += submitUs;
                     timing.maxSubmitUs = std::max(timing.maxSubmitUs, submitUs);
+                }
+                if (fixedGameWindow)
+                {
+                    std::lock_guard guard(s->videoLock);
+                    s->NoteWindowLocked(generation, source, now, true);
                 }
                 const bool flatPicture = drain(now);
                 if (!s->AuthorizedVideo()) s->lastFrameUs = now;
@@ -2147,14 +2302,252 @@ namespace qc
         return device && *device && FindMonitor(device, monitor) ? monitor.adapter : -1;
     }
 
+    bool Engine::CheckAppAudio(const AppAudioPlan& apps)
+    {
+        // A selected root captures its entire Windows process tree. Reject
+        // nested selections and ancestry that cannot be proved disjoint.
+        // Parentage cannot change for a living process. Check once at admission,
+        // then let each AudioSource hold and monitor the exact process object.
+        const auto created = [](DWORD pid) -> int64_t {
+            HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+            if (!process) return 0;
+            FILETIME start{}, exit{}, kernel{}, user{};
+            const bool alive = GetProcessTimes(process, &start, &exit, &kernel, &user) &&
+                WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+            CloseHandle(process);
+            return alive ? static_cast<int64_t>(start.dwHighDateTime) << 32 | start.dwLowDateTime : 0;
+        };
+        for (int i = 0; i < apps.count; ++i)
+            if (created(apps.roots[i].pid) != apps.roots[i].started) return false;
+        HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snapshot == INVALID_HANDLE_VALUE) return false;
+        const DWORD self = GetCurrentProcessId();
+        const bool valid = apps.Disjoint(self, created(self), [&](DWORD pid, uint32_t& parent, int64_t& stamp) {
+            PROCESSENTRY32W entry{};
+            entry.dwSize = sizeof(entry);
+            for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry))
+                if (entry.th32ProcessID == pid)
+                {
+                    parent = entry.th32ParentProcessID;
+                    stamp = parent > 4 ? created(parent) : 0;
+                    return true;
+                }
+            return false;
+        });
+        CloseHandle(snapshot);
+        return valid && AppAudioAvailable();
+    }
+
+    bool Engine::UpdateMixer(int64_t id, const MixerSource* sources, int count)
+    {
+        std::lock_guard guard(sourcesLock_);
+        if (audioMuted_ || !id || id != apps_.mixerId || shared_->stop || count < 0 || count > 64 || (count && !sources)) return false;
+        for (int i=0; i<count; ++i)
+        {
+            const auto& s = sources[i];
+            if (s.track < 0 || s.track >= apps_.count || s.pid <= 4 || DWORD(s.pid) == GetCurrentProcessId() ||
+                s.started <= 0 || s.gain <= 0 || s.gain > 22500) return false;
+            for (int j=0; j<i; ++j) if (sources[j].pid == s.pid) return false;
+        }
+        // Capture only live session owners. Never subtract from a desktop mix.
+        // Each worker holds its process creation stamp for its entire lifetime.
+        std::erase_if(mixerSources_,[&](const auto& item) {
+            return !count || item.second->TestFinished() ||
+                std::find(sources,sources+count,item.first)==sources+count;
+        });
+        for (int i=0; i<count; ++i)
+        {
+            const auto& s = sources[i];
+            if (mixerSources_.contains(s)) continue;
+            auto sink = std::make_unique<MixerSink>(*tracks_[s.track]->mixer,SampleRate,s.gain / 10000.f);
+            mixerSources_.emplace(s,std::make_unique<AudioSource>(SourceKind::ProcessInclude,s.pid,L"",
+                SampleRate,std::move(sink),s.track,false,0,s.started));
+        }
+        return true;
+    }
+
+    int64_t Engine::AudioSession() const
+    {
+        return shared_->stop ? 0 : shared_->replaySession;
+    }
+
+    std::vector<int> Engine::EndpointSlots(const QcEndpointTrack* endpoints, int count) const
+    {
+        const auto& original = endpointMode_ ? endpoints_ : mics_;
+        std::vector<int> slots(count, -1);
+        if (original.empty()) return slots;
+        if (apps_.count || (!endpointMode_ && !micSeparate_))
+        {
+            // One optional mic after the app lanes, or a shared legacy mic stem.
+            std::fill(slots.begin(), slots.end(), static_cast<int>(tracks_.size()) - 1);
+            return slots;
+        }
+        const int first = static_cast<int>(tracks_.size() - original.size());
+        // Reserve all surviving identities before matching a replacement by
+        // the original slot name. A rename cannot steal a still-active device.
+        for (bool identity : {true, false})
+            for (int i = 0; i < count; ++i)
+            {
+                if (slots[i] >= 0) continue;
+                const auto& e = endpoints[i];
+                const auto kind = e.flow ? SourceKind::Microphone : SourceKind::RenderLoopback;
+                const auto title = identity ? std::string{} : Narrow(e.title);
+                for (size_t j = 0; j < original.size(); ++j)
+                {
+                    const int track = first + static_cast<int>(j);
+                    if (original[j].kind != kind || std::find(slots.begin(),slots.end(),track) != slots.end()) continue;
+                    if (identity ? !_wcsicmp(original[j].deviceId.c_str(),e.deviceId) : original[j].title == title)
+                    {
+                        slots[i] = track;
+                        break;
+                    }
+                }
+            }
+        return slots;
+    }
+
+    // Track encoders, stream titles, the ring and the recording writer are
+    // immutable for this session. Only the workers feeding TrackMixer change.
+    // A missing stream is never approximated by a different device or role.
+    int Engine::ReplaceAudio(int64_t session, int mode, const QcEndpointTrack* endpoints, int count,
+        const QcAppAudioV1* roots, int rootCount)
+    {
+        std::lock_guard guard(sourcesLock_);
+        if (session <= 0 || session != AudioSession() || fixtureArmed_) return 0;
+
+        const auto retireInputs = [&] {
+            voiceTrack_ = -1;
+            for (auto& input : endpointSources_) input->RequestStop();
+            endpointSources_.clear(); // joins workers before reusing the same mixer
+            voiceTap_.Revoke((NowUs() - shared_->t0) * SampleRate / 1000000);
+        };
+        const auto mute = [&] {
+            audioMuted_ = true;
+            for (auto& entry : sources_) entry.second->RequestStop();
+            for (auto& entry : mixerSources_) entry.second->RequestStop();
+            retireInputs();
+            sources_.clear();
+            mixerSources_.clear();
+            expectedAppSources_ = 0;
+            return 3;
+        };
+        try
+        {
+            constexpr int Exact = 1, Desktop = 2, Selected = 3, Mixer = 4;
+            const int originalMode = !endpointMode_ ? Desktop : !apps_.count ? Exact : apps_.mixerId ? Mixer : Selected;
+            if (mode != originalMode ||
+                count < 0 || count > 16 || (count && !endpoints) || (apps_.count && count > 1) ||
+                (mode != Selected && rootCount) || rootCount < 0 || rootCount > 3)
+                return mute();
+            for (int i = 0; i < count; ++i)
+            {
+                const auto& e = endpoints[i];
+                if ((e.flow != 1 && !(mode == Exact && e.flow == 0)) || !e.deviceId ||
+                    (!*e.deviceId && mode != Desktop) || wcsnlen_s(e.deviceId, 512) >= 512 ||
+                    !e.title || wcsnlen_s(e.title, 1024) >= 1024)
+                    return mute();
+                for (int j = 0; j < i; ++j)
+                    if (!_wcsicmp(e.deviceId, endpoints[j].deviceId)) return mute();
+            }
+
+            // The mixer updates its process workers separately. Gain and routing
+            // edits should not momentarily interrupt an unchanged microphone.
+            if (mode == Mixer && !audioMuted_ && (count == 0 ? endpointSources_.empty() :
+                !endpointSources_.empty() && endpointSources_.front()->Streaming() &&
+                !_wcsicmp(endpointSources_.front()->SignalStatus().selectedId, endpoints[0].deviceId)))
+                return 1;
+
+            retireInputs();
+            AppAudioPlan selected;
+            if (rootCount && (!selected.Assign({roots,rootCount},GetCurrentProcessId()) || !CheckAppAudio(selected)))
+                return mute();
+
+            bool pending = false;
+            const bool diagnostics = endpointMode_ && shared_->videoOptions.diagnostics;
+            for (int i = 0; i < selected.count; ++i)
+            {
+                const auto& root = selected.roots[i];
+                int track = 0;
+                while (track < apps_.count && apps_.roots[track].role != root.role) ++track;
+                if (track == apps_.count) { pending = true; continue; }
+                endpointSources_.push_back(std::make_unique<AudioSource>(SourceKind::ProcessInclude, root.pid, L"",
+                    SampleRate, std::make_unique<MixerSink>(*tracks_[track]->mixer, SampleRate), track,
+                    diagnostics, 0, root.started));
+            }
+
+            std::shared_ptr<LegacyMicEndpointClaims> claims;
+            if (mode == Desktop)
+            {
+                // Desktop is authorized only in this explicit legacy mode.
+                if (sources_.empty())
+                {
+                    const SourceKey key{SourceKind::ProcessExclude, GetCurrentProcessId(), 0, false};
+                    sources_.emplace(key,std::make_unique<AudioSource>(key.kind,key.pid,L"",SampleRate,
+                        std::make_unique<MixerSink>(*tracks_.front()->mixer,SampleRate)));
+                }
+                std::vector<std::wstring> ids;
+                for (int i = 0; i < count; ++i) if (*endpoints[i].deviceId) ids.emplace_back(endpoints[i].deviceId);
+                claims = std::make_shared<LegacyMicEndpointClaims>(ids);
+            }
+            const auto slots = EndpointSlots(endpoints, count);
+            int voice = -1;
+            for (int i = 0; i < count; ++i)
+            {
+                const auto& e = endpoints[i];
+                const auto kind = e.flow ? SourceKind::Microphone : SourceKind::RenderLoopback;
+                const int track = slots[i];
+                if (track < 0) { pending = true; continue; }
+                if (kind == SourceKind::Microphone && voice < 0) voice = track;
+                endpointSources_.push_back(std::make_unique<AudioSource>(kind,0,e.deviceId,SampleRate,
+                    std::make_unique<MixerSink>(*tracks_[track]->mixer,SampleRate),track,diagnostics,0,
+                    std::nullopt,claims,apps_.count != 0));
+            }
+
+            // Watch and replay must never see an incompletely admitted strict
+            // source set. Failure leaves a live silent graph, never a retry on
+            // another process or the default endpoint.
+            if (apps_.count)
+            {
+                const auto until = GetTickCount64() + 1500;
+                for (const auto& input : endpointSources_)
+                    while (!input->Streaming())
+                    {
+                        if (shared_->stop || input->TestFinished() || GetTickCount64() >= until) return mute();
+                        Sleep(5);
+                    }
+            }
+            if (shared_->stop) return mute();
+            voiceTrack_ = voice;
+            audioMuted_ = false;
+            expectedAppSources_ = endpointSources_.size();
+            return pending ? 2 : 1;
+        }
+        catch (...)
+        {
+            return mute();
+        }
+    }
+
+    bool Engine::AppAudioCurrent() const
+    {
+        // Video loss has its own recovery path and must not look like a lost app.
+        // A revoked input is silent. The remaining live inputs must still
+        // hold their original process leases or explicit device selection.
+        std::lock_guard guard(sourcesLock_);
+        return apps_.count && !shared_->stop && endpointSources_.size() == expectedAppSources_ &&
+            std::all_of(endpointSources_.begin(), endpointSources_.end(), [](const auto& source) {
+                return source->Streaming();
+            });
+    }
+
     Engine::Engine(const QcConfig& c, bool endpointMode, const QcEndpointTrack* endpoints, int endpointCount,
         QcVideoOptions video, const wchar_t* displayIdentity, const QcGameWindow* game,
         const QcGameWindow* companion, int companionCount, HWND companionMain, const QcDiscordConfig* discord,
-        std::shared_ptr<ObsTransportLease> obsLease)
+        std::shared_ptr<ObsTransportLease> obsLease, AppAudioPlan apps)
         : shared_(std::make_shared<Shared>(static_cast<int64_t>(c.bufferSeconds) * 1000000)),
           monitor_(c.monitorDevice ? c.monitorDevice : L""),
           splitChat_(c.splitChat != 0), splitMusic_(c.splitMusic != 0), micSeparate_(c.micSeparate != 0),
-          endpointMode_(endpointMode), audioKbps_(c.audioKbps)
+          endpointMode_(endpointMode), audioKbps_(c.audioKbps), apps_(apps)
     {
         shared_->videoOptions = video;
         shared_->obsLease = std::move(obsLease);
@@ -2181,7 +2574,8 @@ namespace qc
         }
         for (int i = 0; i < endpointCount; i++)
             endpoints_.push_back({ endpoints[i].flow == 0 ? SourceKind::RenderLoopback : SourceKind::Microphone,
-                endpoints[i].deviceId, Narrow(endpoints[i].title) });
+                endpoints[i].deviceId, apps_.count ? "Microphone" : Narrow(endpoints[i].title) });
+        expectedAppSources_ = endpoints_.size() + (apps_.mixerId ? 0 : apps_.count);
         // Any pending test plan is consumed here, whether or not this graph may use it.
         fixtureArmed_ = TakeArmedFixtureAudio(fixtureStems_, GetTickCount64());
         shared_->fps = std::clamp(c.fps, 10, 240);
@@ -2203,7 +2597,7 @@ namespace qc
         }
         // Generated fixture stems never share a graph with a real endpoint,
         // microphone, legacy desktop routing or companion capture.
-        if (fixtureArmed_ && (fixtureStems_.empty() || !endpointMode_ || !endpoints_.empty() || !mics_.empty() ||
+        if (fixtureArmed_ && (apps_.count || fixtureStems_.empty() || !endpointMode_ || !endpoints_.empty() || !mics_.empty() ||
             shared_->companionMode))
         {
             error = "Fixture audio requires a fresh plan and an endpoint-free graph.";
@@ -2293,6 +2687,8 @@ namespace qc
         std::vector<int> micTracks;
         if (endpointMode_)
         {
+            for (int i = 0; i < apps_.count; ++i)
+                if (addTrack(apps_.mixerId ? Narrow(apps_.titles[i].c_str()).c_str() : AppAudioPlan::Names[apps_.roots[i].role - 1], true) < 0) return false;
             for (const auto& endpoint : endpoints_)
                 if (addTrack(endpoint.title.c_str(), true) < 0) return false;
             static constexpr const char* FixtureTitles[] = { "Game", "Chat", "Music" };
@@ -2317,7 +2713,7 @@ namespace qc
         if (endpointMode_)
         {
             for (size_t i = 0; i < endpoints_.size() && voiceTrack_ < 0; i++)
-                if (endpoints_[i].kind == SourceKind::Microphone) voiceTrack_ = static_cast<int>(i);
+                if (endpoints_[i].kind == SourceKind::Microphone) voiceTrack_ = apps_.count + static_cast<int>(i);
         }
         else if (!micTracks.empty()) voiceTrack_ = micTracks[0];
 
@@ -2371,11 +2767,18 @@ namespace qc
         {
             endpointSources_.push_back(std::make_unique<AudioSource>(endpoint.kind, 0, endpoint.deviceId, SampleRate,
                 std::make_unique<MixerSink>(*tracks_[track]->mixer, SampleRate), static_cast<int>(track),
-                endpointMode_ && shared_->videoOptions.diagnostics != 0, 0, std::nullopt, std::move(legacyMicClaims)));
+                endpointMode_ && shared_->videoOptions.diagnostics != 0, 0, std::nullopt, std::move(legacyMicClaims), apps_.count != 0));
         };
         if (endpointMode_)
         {
-            for (size_t i = 0; i < endpoints_.size(); i++) captureEndpoint(endpoints_[i], i);
+            for (int i = 0; !apps_.mixerId && i < apps_.count; ++i)
+            {
+                const auto& root = apps_.roots[i];
+                endpointSources_.push_back(std::make_unique<AudioSource>(SourceKind::ProcessInclude, root.pid, L"",
+                    SampleRate, std::make_unique<MixerSink>(*tracks_[i]->mixer, SampleRate), i,
+                    shared_->videoOptions.diagnostics != 0, 0, root.started));
+            }
+            for (size_t i = 0; i < endpoints_.size(); i++) captureEndpoint(endpoints_[i], apps_.count + i);
             // Strict INCLUDE of each generated process tree: one admitted activation bound to
             // the creation stamp, no PID reconnect and no system/endpoint fallback. With no
             // endpoints, endpointSources_[i] still pairs with tracks_[i] for diagnostics.
@@ -2396,6 +2799,28 @@ namespace qc
             const auto claims = std::make_shared<LegacyMicEndpointClaims>(explicitMicIds);
             for (size_t i = 0; i < mics_.size(); i++)
                 captureEndpoint(mics_[i], static_cast<size_t>(micTracks[i]), claims);
+        }
+        if (apps_.count)
+        {
+            // WASAPI Start, not audible samples, is the admission boundary.
+            const auto until = GetTickCount64() + 5000;
+            for (;;)
+            {
+                if (shared_->VideoLost())
+                {
+                    error = GameWindowError(shared_->videoLoss);
+                    return false;
+                }
+                if (AppAudioCurrent()) break;
+                if (GetTickCount64() >= until ||
+                    std::any_of(endpointSources_.begin(), endpointSources_.end(),
+                        [](const auto& source) { return source->TestFinished(); }))
+                {
+                    error = "A selected application or microphone could not start. No alternate audio was recorded.";
+                    return false;
+                }
+                Sleep(10);
+            }
         }
         if (!tracks_.empty()) audioThread_ = std::thread([this] { AudioLoop(); });
         watchThread_ = std::thread([this] { WatchLoop(); });
@@ -2542,13 +2967,19 @@ namespace qc
         {
             Sleep(250);
             if (shared_->stop) break;
+            if (apps_.count && !AppAudioCurrent())
+            {
+                shared_->InvalidateVideo();
+                RequestStop();
+                break;
+            }
             shared_->preview.Expire();
             int64_t now = NowUs(), quiet = now - shared_->lastFrameUs;
             if (shared_->AuthorizedVideo())
             {
                 // A minimized/paused hooked game may stop presenting. Keep the
                 // already authorized replay instead of clearing it for lack of focus.
-                if (!VideoSourceLost() && !shared_->IsObsGame()) shared_->CheckAuthorizedVideoStall(now);
+                if (!VideoSourceLost() && !shared_->IsObsGame()) shared_->CheckAuthorizedVideoStall(now, true);
                 continue;
             }
             if (quiet < 1'000'000) retryUs = 3'000'000;
@@ -2612,10 +3043,15 @@ namespace qc
         // Close admission before waiting on any worker. OBS can hold videoLock
         // inside the encoder. The destructor fences in-flight pushes before clear.
         if (shared_->stop.exchange(true)) return;
+        shared_->AbortRecording(RecordingSink::EngineStopped);
         // API writers exclude route changes. Signal independent device workers
         // now, keeping mixers, encoders and source authority alive for Save.
-        for (const auto& entry : sources_) entry.second->RequestStop();
-        for (const auto& source : endpointSources_) source->RequestStop();
+        {
+            std::lock_guard guard(sourcesLock_);
+            for (const auto& entry : sources_) entry.second->RequestStop();
+            for (const auto& entry : mixerSources_) entry.second->RequestStop();
+            for (const auto& source : endpointSources_) source->RequestStop();
+        }
         shared_->preview.Revoke();
         shared_->camera.Stop();
     }
@@ -2636,6 +3072,7 @@ namespace qc
             std::lock_guard guard(sourcesLock_);
             sources_.clear();
         }
+        mixerSources_.clear();
         endpointSources_.clear();
         canceller_.reset(); // after the sources that feed it
         // A capture call returns with the next frame; with a frozen screen that may take a while.
@@ -2669,6 +3106,7 @@ namespace qc
             wanted.insert({ SourceKind::ProcessExclude, GetCurrentProcessId(), 0, false }); // falls back to all system audio
 
         std::lock_guard guard(sourcesLock_);
+        if (audioMuted_ || shared_->stop) return;
         size_t stopped = 0;
         for (auto it = sources_.begin(); it != sources_.end();)
         {
@@ -2718,7 +3156,8 @@ namespace qc
             {
                 tracks_[i]->mixer->Take(upTo, samples);
                 if (static_cast<int>(i) == voiceTrack_ && !samples.empty() && voiceTap_.IsOpen())
-                    voiceTap_.Push(samples.data(), samples.size() / Channels);
+                    voiceTap_.Push(samples.data(), samples.size() / Channels,
+                        upTo - static_cast<int64_t>(samples.size() / Channels));
                 if (hybridAudio_ && !samples.empty())
                 {
                     if (playbackMix.size() < samples.size())
@@ -2760,7 +3199,8 @@ namespace qc
         return shared_->DesktopPublicationEpochCurrentLocked(session, source);
     }
 
-    void Engine::GetReplayPosition(QcReplayPosition& position, int64_t* sourceStartUs, int64_t* retainedStartUs, int64_t requestClockUs)
+    void Engine::GetReplayPosition(QcReplayPosition& position, int64_t* sourceStartUs, int64_t* retainedStartUs,
+        int64_t requestClockUs, bool forSave)
     {
         // Match the position to the active encoder, including a handoff whose
         // new encoder has opened but has yet to emit its first packet.
@@ -2772,8 +3212,10 @@ namespace qc
         // The Personal save and source-authorization path asks for an epoch.
         // For the hook backend allow saving already encoded frames even when
         // GPU load or focus changes delay the next packet. Markers keep the
-        // strict 250ms freshness rule; other capture backends are unchanged.
-        if (sourceStartUs && shared_->IsObsGame())
+        // strict 250ms freshness rule. Only timestamped saves may read an earlier
+        // WGC endpoint. Status, markers and manual recording still require fresh frames.
+        if (sourceStartUs && (shared_->IsObsGame() ||
+            (forSave && shared_->WindowSaveAvailableLocked(NowUs()))))
             shared_->ring.RetainedPosition(position, sourceStartUs, retainedStartUs);
         else shared_->ring.Position(position, sourceStartUs, retainedStartUs);
         if ((sourceStartUs || retainedStartUs) && position.source != shared_->nextSource)
@@ -2781,6 +3223,79 @@ namespace qc
             if (sourceStartUs) *sourceStartUs = -1;
             if (retainedStartUs) *retainedStartUs = -1;
         }
+    }
+
+    bool Engine::GetWindowCaptureStatus(QcWindowCaptureStatus& status) const
+    {
+        std::lock_guard guard(shared_->videoLock);
+        return shared_->WindowStatusLocked(status, NowUs());
+    }
+
+    bool Engine::MayProbeQuietWindow(const QcGameWindow& owner, int64_t session, int64_t source) const
+    {
+        std::lock_guard guard(shared_->videoLock);
+        const auto& s = *shared_;
+        auto now = NowUs();
+        return !s.stop && !s.VideoLost() && s.WindowDeliveredLocked() &&
+            s.replaySession == session && s.nextSource == source &&
+            s.game.handle == owner.handle && s.game.thread == owner.thread &&
+            s.game.process == owner.process && s.game.started == owner.started &&
+            now - s.windowFlow.observedUs <= s.WindowObservedUs && now - s.windowFlow.acceptedUs >= 10'000'000;
+    }
+
+    bool Engine::TestAudioReplace(std::shared_ptr<RecordingSink> recording)
+    {
+        // No hardware, endpoint or process activation. Exercise actual slot
+        // selection, route revocation and replay retention on unstarted engines.
+        QcConfig config{};
+        config.bufferSeconds = 60;
+        const QcEndpointTrack devices[] = {{0,L"one",L"Game"}, {1,L"mic",L"Voice"}, {0,L"two",L"Other"}};
+        Engine exact(config,true,devices,3,QcVideoOptions{},nullptr,nullptr);
+        exact.tracks_.resize(3);
+        const QcEndpointTrack changed[] = {
+            {0,L"new",L"Game"}, {0,L"ONE",L"Other"}, {1,L"newmic",L"Voice"}, {0,L"alt",L"Other"}
+        };
+        if (exact.EndpointSlots(changed,4) != std::vector<int>{-1,0,1,2}) return false;
+        const QcEndpointTrack wrongFlow{1,L"one",L"Game"};
+        if (exact.EndpointSlots(&wrongFlow,1) != std::vector<int>{-1}) return false;
+
+        AppAudioPlan plan;
+        plan.count = 1;
+        plan.mixerId = 111;
+        Engine engine(config,true,nullptr,0,QcVideoOptions{},nullptr,nullptr,nullptr,0,nullptr,nullptr,{},plan);
+        engine.tracks_.push_back(std::make_unique<Track>());
+        auto& state = *engine.shared_;
+        state.replaySession = 123;
+        state.nextSource = 5;
+        state.recording = recording;
+        auto* packet = av_packet_alloc();
+        if (!packet || av_new_packet(packet, 1) < 0)
+        {
+            av_packet_free(&packet);
+            return false;
+        }
+        state.ring.Push(packet,0,0,true,5);
+        engine.Voice().Open(9);
+        if (engine.ReplaceAudio(122,0,nullptr,0,nullptr,0) != 0 || !engine.Voice().IsOpen()) return false;
+        if (engine.ReplaceAudio(123,0,nullptr,0,nullptr,0) != 3 || engine.Voice().IsOpen() ||
+            engine.Voice().AllocatedSamples() || !engine.AppAudioCurrent() || engine.UpdateMixer(111,nullptr,0)) return false;
+        engine.Voice().Revoke(100);
+        engine.Voice().Open(10);
+        float old[] = {1.f, 1.f}, fresh[] = {.5f, .5f}, sample[2]{};
+        int64_t dropped = 0;
+        engine.Voice().Push(old,1,99);
+        engine.Voice().Push(fresh,1,100);
+        if (engine.Voice().Read(10,sample,2,dropped) != 1 || sample[0] != .5f) return false;
+        if (engine.ReplaceAudio(123,4,nullptr,0,nullptr,0) != 1 || !engine.UpdateMixer(111,nullptr,0)) return false;
+        if (engine.ReplaceAudio(123,4,&devices[1],1,nullptr,0) != 2 || engine.VoiceTrack() >= 0) return false;
+        if (engine.ReplaceAudio(123,2,nullptr,0,nullptr,0) != 3 || !engine.AppAudioCurrent()) return false;
+        QcReplayMemoryStats memory{};
+        // Fixture teardown normally aborts a live writer. Detach it so the
+        // caller can finish feeding packets and verify the complete file.
+        if (state.CurrentRecording() != recording || (recording && recording->Done())) return false;
+        state.recording.reset();
+        return engine.AudioSession() == 123 && state.nextSource == 5 &&
+            state.ring.TryMemoryStats(memory) && memory.videoPackets == 1 && memory.videoPayloadBytes == 1;
     }
 
     bool Engine::TestStoppedReplayOwnership()
@@ -2995,6 +3510,192 @@ namespace qc
         return state.VideoLost() && bytes == 0 && position.sequence == 0;
     }
 
+    int Engine::TestQuietWindowCapture()
+    {
+        // Synthetic clock and packets only. Returns 0 on success, else the number of the failed check.
+        constexpr int64_t second = 1'000'000;
+        const auto prepare = [](Shared& state, int backend) {
+            state.displayIdentity = L"fixture";
+            state.videoOptions.backend = backend;
+            state.replaySession = state.nextSource = 1;
+            state.lastFrameUs = second; // the graph opened here
+        };
+        const auto frame = [](Shared& state, int64_t now, bool encoded) {
+            state.NoteWindowLocked(0, 1, now, true);
+            if (!encoded) return true;
+            auto* packet = av_packet_alloc();
+            if (!packet || av_new_packet(packet, 1) < 0) { av_packet_free(&packet); return false; }
+            return state.PushVideoLocked(packet, now, true, 0, 1, now);
+        };
+        // Verified polling without a new frame, with the watchdog, through `until`.
+        const auto quiet = [](Shared& state, int64_t from, int64_t until) {
+            for (int64_t now = from; now <= until; now += second / 4)
+            {
+                state.NoteWindowLocked(0, 1, now, false);
+                state.CheckAuthorizedVideoStall(now);
+            }
+            return !state.VideoLost();
+        };
+        const auto timedOut = [](Shared& state) { return state.videoLoss == VideoLoss::FrameTimeout; };
+        QcWindowCaptureStatus status{};
+        {
+            // The worker stays inside one read while the watchdog checks the same
+            // target. Only previously delivered video can be saved during the wait.
+            Shared state(60 * second);
+            prepare(state, GameWindowGraphicsBackend);
+            if (!frame(state, second, true) || !frame(state, 2 * second, true)) return 35;
+            state.SetWindowRead(0, 1, 2 * second);
+            for (int64_t now = 2 * second; now <= 50 * second; now += second / 4)
+                state.CheckAuthorizedVideoStall(now, true);
+            if (!state.WindowStatusLocked(status, 50 * second) || status.quietUs != 48 * second ||
+                status.retainedUs != second || status.frames != 2 || state.lastFrameUs != 2 * second) return 36;
+            state.SetWindowRead(0, 1, 0);
+            state.CheckAuthorizedVideoStall(60 * second, true);
+            if (!timedOut(state)) return 37;
+        }
+        for (int scenario = 0; scenario < 4; ++scenario)
+        {
+            Shared state(60 * second);
+            prepare(state, GameWindowGraphicsBackend);
+            if (!frame(state, second, true)) return 38;
+            state.SetWindowRead(0, 1, second);
+            if (scenario == 1) ++state.generation;
+            if (scenario == 2) ++state.nextSource;
+            if (scenario == 3) state.InvalidateVideo(VideoLoss::WindowMinimized);
+            state.CheckAuthorizedVideoStall(11 * second, scenario != 0);
+            if (!state.VideoLost() || state.WindowSaveAvailableLocked(11 * second)) return 39;
+        }
+        {
+            // Exercise the same selector as the API with an unstarted, synthetic engine.
+            QcConfig config{};
+            config.bufferSeconds = 60;
+            Engine engine(config, true, nullptr, 0, QcVideoOptions{}, nullptr, nullptr);
+            auto& state = *engine.shared_;
+            prepare(state, GameWindowGraphicsBackend);
+            const int64_t now = NowUs();
+            state.t0 = now - 50 * second;
+            if (!frame(state, second, true) || !frame(state, 2 * second, true)) return 29;
+            state.NoteWindowLocked(0, 1, now, false);
+            QcReplayPosition endpoint{};
+            int64_t start = -1;
+            engine.GetReplayPosition(endpoint, &start);
+            if (start >= 0 || endpoint.sequence) return 30;
+            engine.GetReplayPosition(endpoint, &start, nullptr, now, true);
+            if (start != second || endpoint.frameUs != 2 * second || endpoint.source != 1) return 31;
+            engine.GetReplayPosition(endpoint, &start, nullptr, state.t0 + second, true);
+            if (start >= 0 || endpoint.sequence) return 32; // second packet is after the request
+            engine.GetReplayPosition(endpoint, &start, nullptr, -1, true);
+            if (start != second || endpoint.frameUs != 2 * second) return 33;
+            state.InvalidateVideo(VideoLoss::WindowHidden);
+            engine.GetReplayPosition(endpoint, &start, nullptr, now, true);
+            if (start >= 0 || endpoint.sequence) return 34;
+        }
+        {
+            // Audio continues through a pause longer than the buffer. Preserve both
+            // stems through the last picture, and keep the audio-only tail bounded.
+            Shared state(5 * second);
+            prepare(state, GameWindowGraphicsBackend);
+            for (int i = 1; i <= 60; ++i)
+            {
+                if (i <= 5 && !frame(state, i * second, true)) return 25;
+                for (int stream : { 1, 2 })
+                {
+                    auto* audio = av_packet_alloc();
+                    if (!audio || av_new_packet(audio, 1) < 0) { av_packet_free(&audio); return 26; }
+                    state.PushAudio(audio, stream, i * second);
+                }
+            }
+            int64_t first = -1;
+            auto saved = state.ring.Snapshot(second, 5 * second, first);
+            bool complete = first == second && saved.size() == 15;
+            for (auto& entry : saved) av_packet_free(&entry.packet);
+            int64_t bytes = 0;
+            double duration = 0;
+            state.ring.Stats(bytes, duration);
+            if (!complete || bytes > 15 + 2 * 8) return 27;
+            state.InvalidateVideo(VideoLoss::WindowMinimized);
+            state.ring.Stats(bytes, duration);
+            if (bytes != 0 || state.WindowSaveAvailableLocked(60 * second)) return 28;
+        }
+        {
+            // Quiet after real frames: the replay and its epoch stay, with nothing added to them.
+            Shared state(30 * second);
+            prepare(state, GameWindowGraphicsBackend);
+            if (!frame(state, second, true) || !frame(state, 2 * second, true)) return 1;
+            if (!quiet(state, 2 * second, 60 * second)) return 2;
+            if (!state.WindowStatusLocked(status, 60 * second) || status.session != 1 || status.source != 1 ||
+                status.frames != 2 || status.quietUs != 58 * second || status.retainedUs != second) return 3;
+            QcReplayMemoryStats memory{};
+            if (!state.ring.TryMemoryStats(memory) || memory.videoPackets != 2) return 4;
+            // Live readiness and markers still need a fresh frame.
+            QcReplayPosition position{};
+            position.eventUs = 60 * second;
+            int64_t sourceStartUs = 0;
+            state.ring.Position(position, &sourceStartUs);
+            if (position.sequence != 0 || sourceStartUs != -1) return 5;
+            if (!state.WindowSaveAvailableLocked(60 * second)) return 21;
+            state.ring.RetainedPosition(position, &sourceStartUs);
+            if (position.frameUs != 2 * second || sourceStartUs != second || position.source != 1) return 22;
+            if (state.WindowSaveAvailableLocked(62 * second)) return 23;
+            state.nextSource = 2;
+            if (state.WindowSaveAvailableLocked(60 * second)) return 24;
+            state.nextSource = 1;
+            // A worker that stops observing is not vouched for, and times out from its last verified poll.
+            if (!state.WindowStatusLocked(status, 62 * second) || status.quietUs != -1) return 6;
+            state.CheckAuthorizedVideoStall(70 * second - 1);
+            if (state.VideoLost()) return 7;
+            state.CheckAuthorizedVideoStall(70 * second);
+            if (!timedOut(state) || state.WindowStatusLocked(status, 70 * second) ||
+                !state.ring.TryMemoryStats(memory) || memory.videoPackets != 0) return 8;
+        }
+        {
+            // A still page may leave its only frame inside the encoder: capture works, but there is no replay yet.
+            Shared state(30 * second);
+            prepare(state, GameWindowGraphicsBackend);
+            if (!frame(state, second, false) || !quiet(state, second, 60 * second)) return 9;
+            if (!state.WindowStatusLocked(status, 60 * second) || status.frames != 1 ||
+                status.quietUs != 59 * second || status.retainedUs != -1) return 10;
+        }
+        {
+            // A source that never delivered still times out, however well it is polled.
+            Shared state(30 * second);
+            prepare(state, GameWindowGraphicsBackend);
+            if (!quiet(state, second, 10 * second) || !state.WindowStatusLocked(status, 10 * second) ||
+                status.frames != 0 || status.quietUs != -1) return 11;
+            if (quiet(state, 11 * second, 11 * second) || !timedOut(state)) return 12;
+        }
+        {
+            // Frames keep going in and nothing comes out: an encoder fault, not a quiet window.
+            Shared state(30 * second);
+            prepare(state, GameWindowGraphicsBackend);
+            for (int i = 0; i <= state.fps; ++i)
+                if (!frame(state, second + i, false)) return 13;
+            if (quiet(state, 11 * second, 11 * second) || !timedOut(state)) return 14;
+        }
+        {
+            // Another worker or source cannot vouch for this one.
+            Shared state(30 * second);
+            prepare(state, GameWindowGraphicsBackend);
+            state.NoteWindowLocked(1, 1, second, true);
+            state.NoteWindowLocked(0, 2, second, true);
+            if (state.windowFlow.source != 0 || !frame(state, second, false)) return 15;
+            state.nextSource = 2;
+            if (!state.WindowStatusLocked(status, second) || status.source != 2 || status.frames != 0) return 16;
+            state.windowFlow.observedUs = 11 * second;
+            state.CheckAuthorizedVideoStall(11 * second);
+            if (!timedOut(state)) return 17;
+        }
+        for (int backend : { 3, 4, GameDisplayFallbackBackend })
+        {
+            // Display routes keep the plain ten-second rule and report no window status.
+            Shared state(30 * second);
+            prepare(state, backend);
+            if (!frame(state, second, true) || state.WindowStatusLocked(status, second)) return 18;
+            if (quiet(state, 11 * second, 11 * second) || !timedOut(state)) return 19;
+        }
+        return 0;
+    }
+
     int Engine::TestStillRepeat()
     {
         // Returns 0 on success, else the number of the failed check.
@@ -3125,6 +3826,98 @@ namespace qc
     extern "C" int qc_replay_union_proof_discard(const wchar_t* path, uint64_t volumeSerial, uint64_t fileIdLow,
         uint64_t fileIdHigh, int64_t bytes) noexcept;
 
+    void Engine::AwaitAudioTail()
+    {
+        const int64_t endSample = (NowUs() - shared_->t0) * SampleRate / 1000000;
+        for (int i = 0; i < 50 && !shared_->stop; i++)
+        {
+            bool ready = std::all_of(tracks_.begin(), tracks_.end(), [&](const auto& t) { return t->mixer->Position() >= endSample + 2048; });
+            if (ready) break;
+            Sleep(20);
+        }
+    }
+
+    std::shared_ptr<RecordingSink> Engine::StartRecording(RecordingSink::Options options, std::string& error)
+    {
+        std::vector<RecordingStream> streams;
+        int generation = -1;
+        auto admissible = [&](int expectedGeneration) {
+            return shared_->video && !shared_->stop && !shared_->VideoLost() && !shared_->companionMode &&
+                (!apps_.count || AppAudioCurrent()) &&
+                options.session > 0 && options.source > 0 && shared_->replaySession == options.session &&
+                shared_->nextSource == options.source && shared_->hasVideoOutput &&
+                shared_->ReplayEpochCurrentLocked(shared_->generation, options.source) &&
+                (expectedGeneration < 0 || expectedGeneration == shared_->generation);
+        };
+        {
+            std::scoped_lock guard(shared_->infoLock, shared_->videoLock);
+            if (!admissible(-1))
+            {
+                error = "The recording source changed or is not ready; a recording was not started.";
+                return nullptr;
+            }
+            generation = shared_->generation;
+            if (auto existing = shared_->CurrentRecording(); existing && !existing->Done())
+            {
+                error = "A recording is already in progress.";
+                return nullptr;
+            }
+            RecordingStream video;
+            video.params = avcodec_parameters_alloc();
+            if (!video.params || avcodec_parameters_copy(video.params, shared_->video->params) < 0)
+            {
+                error = "Couldn't create the recording: out of memory";
+                return nullptr;
+            }
+            video.sourceBase = shared_->video->timeBase;
+            video.title = "Video";
+            options.width = video.params->width;
+            options.height = video.params->height;
+            options.fps = shared_->fps;
+            streams.push_back(std::move(video));
+        }
+        // Audio streams follow the replay layout (stream index == ring stream index): optional full mix, then tracks.
+        auto addAudio = [&](const AVCodecContext* context, const std::string& title, bool isDefault) {
+            RecordingStream stream;
+            stream.params = avcodec_parameters_alloc();
+            if (!stream.params || !context || avcodec_parameters_from_context(stream.params, context) < 0) return false;
+            stream.sourceBase = AVRational{ 1, SampleRate };
+            stream.title = title;
+            stream.isDefault = isDefault;
+            streams.push_back(std::move(stream));
+            return true;
+        };
+        bool ok = true;
+        if (hybridAudio_) ok = addAudio(playbackMixEncoder_.Context(), "Muninn Full Mix", true);
+        for (const auto& track : tracks_)
+            ok = ok && addAudio(track->encoder.Context(), track->title, false);
+        if (!ok)
+        {
+            error = "Couldn't create the recording: audio parameters are unavailable.";
+            return nullptr;
+        }
+        auto sink = RecordingSink::Create(options, std::move(streams), error);
+        if (!sink) return nullptr;
+        bool attached = false;
+        {
+            std::scoped_lock guard(shared_->infoLock, shared_->videoLock);
+            auto existing = shared_->CurrentRecording();
+            if (admissible(generation) && (!existing || existing->Done()))
+            {
+                std::lock_guard recording(shared_->recordingLock);
+                shared_->recording = sink;
+                attached = true;
+            }
+        }
+        if (!attached)
+        {
+            error = "The recording source changed before the recording could begin.";
+            sink->Finish(RecordingSink::SourceChanged);
+            return nullptr;
+        }
+        return sink;
+    }
+
     bool Engine::Save(const std::wstring& path, int seconds, const std::wstring& title, std::string& error,
         QcReplaySpan* span, QcReplayAnchor* anchors, int count, int64_t requestUs, QcReplayVideo* savedVideo,
         int64_t requestedFromUs, bool* shortenedAtSessionStart, int64_t requiredSource, bool roundStartForward,
@@ -3139,7 +3932,7 @@ namespace qc
         }
         const bool muninn = metadata == MetadataProfile::Muninn;
         const char* fullMixTitle = muninn ? "Muninn Full Mix" : "QuickClip Full Mix";
-        if (VideoSourceLost())
+        if (VideoSourceLost() || (apps_.count && !AppAudioCurrent()))
         {
             error = "The recording source changed before the replay could be saved.";
             return false;
@@ -3352,7 +4145,7 @@ namespace qc
             // its original source, encoder generation and live authorization.
             return !shared_->SnapshotStillAuthorizedLocked(capturedGeneration, capturedSource);
         };
-        if (VideoSourceLost() || epochEnded())
+        if (VideoSourceLost() || epochEnded() || (apps_.count && !shared_->stop && !AppAudioCurrent()))
         {
             error = "The recording source changed before the replay could be saved.";
             DeleteFileW(path.c_str());
@@ -3388,7 +4181,8 @@ namespace qc
                 shared_->IsObsGame() ? "game canvas" : video.window ? (video.hasClient ? "window client" : "window request") : "source",
                 video.sourceWidth, video.sourceHeight, video.outputWidth, video.outputHeight, shared_->encoder.c_str(),
                 shared_->encoder.ends_with("_nvenc") ? (preset == 2 ? " p2/HQ" : preset == 1 ? " p3/HQ" : " p4/HQ") : "",
-                shared_->fps, video.kbps, VideoPipe::NeedsSystemFrames(*shared_) ? "CPU readback + NV12 conversion" : "D3D11 hardware frames");
+                shared_->fps, video.kbps, shared_->encoder.ends_with("_qsv") ? "Quick Sync NV12 readback" :
+                    VideoPipe::NeedsSystemFrames(*shared_) ? "CPU readback + NV12 conversion" : "D3D11 hardware frames");
             text = description;
             if (!sample.empty()) text += "\n" + sample;
         }
@@ -3398,9 +4192,9 @@ namespace qc
             for (size_t i = 0; i < endpointSources_.size(); ++i)
             {
                 const auto signal = endpointSources_[i]->SignalStatus();
-                const auto& track = *tracks_[i];
+                const auto& track = *tracks_[signal.trackIndex];
                 const auto& mixer = *track.mixer;
-                text += "\nAudio lane " + std::to_string(i + 1) +
+                text += "\nAudio lane " + std::to_string(signal.trackIndex + 1) +
                     ": capture peak " + std::to_string(signal.maxPeak) +
                     ", mixer peak " + std::to_string(mixer.MaxPeak()) +
                     ", late frames " + std::to_string(mixer.LateFrames()) +
@@ -3433,10 +4227,47 @@ namespace qc
 
     int Engine::GetAudioSignals(QcAudioSignal* signals, int capacity) const
     {
+        if (apps_.mixerId)
+        {
+            // API readers share the engine lock. Updates require exclusive ownership.
+            int count = std::min(capacity,static_cast<int>(tracks_.size()));
+            for (int i=0; i<count; ++i)
+            {
+                auto& lane = signals[i];
+                lane = {};
+                lane.trackIndex = i;
+                lane.recentPeak = -1;
+                if (i >= apps_.count)
+                {
+                    lane.flow = 1;
+                    if (!endpointSources_.empty()) lane = endpointSources_.front()->SignalStatus();
+                }
+                else for (const auto& [source,worker] : mixerSources_)
+                {
+                    if (source.track != i) continue;
+                    auto status = worker->SignalStatus();
+                    if (status.recentPeak >= 0) status.recentPeak *= source.gain / 10000.f;
+                    if (status.recentPeak >= lane.recentPeak) lane = status;
+                }
+                std::fill_n(lane.resolvedId,std::size(lane.resolvedId),L'\0');
+                std::fill_n(lane.defaultCaptureId,std::size(lane.defaultCaptureId),L'\0');
+                lane.nonzeroMixerBlocks = tracks_[i]->mixer->NonzeroBlocks();
+            }
+            return count;
+        }
         int count = std::min(capacity, static_cast<int>(endpointSources_.size()));
         for (int i = 0; i < count; ++i)
         {
             signals[i] = endpointSources_[i]->SignalStatus();
+            if (apps_.count)
+            {
+                // The in-process microphone indicator matches the explicitly
+                // selected input. Only the optional last lane is an endpoint.
+                if (signals[i].trackIndex < apps_.count)
+                    std::fill_n(signals[i].selectedId, std::size(signals[i].selectedId), L'\0');
+                std::fill_n(signals[i].resolvedId, std::size(signals[i].resolvedId), L'\0');
+                std::fill_n(signals[i].defaultCaptureId, std::size(signals[i].defaultCaptureId), L'\0');
+            }
             signals[i].nonzeroMixerBlocks = tracks_[signals[i].trackIndex]->mixer->NonzeroBlocks();
         }
         return count;

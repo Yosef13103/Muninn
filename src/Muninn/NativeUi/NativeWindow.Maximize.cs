@@ -1,0 +1,38 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+
+namespace Muninn.NativeUi;
+
+public partial class NativeWindow
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MinMaxInfo
+    {
+        public NativePoint Reserved, MaxSize, MaxPosition, MinTrackSize, MaxTrackSize;
+    }
+
+    // Root.Margin only moves WPF content. Bound the actual borderless HWND to the
+    // shell work area so maximizing never paints behind a reserved taskbar.
+    private nint MaximizeBounds(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
+    {
+        const int WM_GETMINMAXINFO = 0x0024;
+        if (message != WM_GETMINMAXINFO || lParam == 0 || fullscreen != null) return 0;
+        var monitor = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (!GetMonitorInfo(MonitorFromWindow(hwnd, 2), ref monitor)) return 0;
+        var area = monitor.Work;
+        var bounds = MaximizeArea(monitor.Monitor.Left, monitor.Monitor.Top,
+            area.Left, area.Top, area.Right, area.Bottom);
+        if (bounds.IsEmpty) return 0;
+        var info = Marshal.PtrToStructure<MinMaxInfo>(lParam);
+        info.MaxPosition = new NativePoint { X = bounds.X, Y = bounds.Y };
+        info.MaxSize = new NativePoint { X = bounds.Width, Y = bounds.Height };
+        Marshal.StructureToPtr(info, lParam, false);
+        handled = true;
+        return 0;
+    }
+
+    // Monitor and shell coordinates are already physical pixels, including mixed DPI.
+    internal static Int32Rect MaximizeArea(int x, int y, int left, int top, int right, int bottom) =>
+        left < x || top < y || right <= left || bottom <= top ? Int32Rect.Empty :
+            new Int32Rect(left - x, top - y, right - left, bottom - top);
+}

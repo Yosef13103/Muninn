@@ -89,6 +89,26 @@ public sealed class MicrophoneIndicatorSignalTests
         Assert.Equal(MicrophoneIndicatorState.Hidden, indicator.State);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void App_mode_indicates_only_its_own_exact_microphone(bool endpoints)
+    {
+        var settings = new AppSettings
+        {
+            RecordMic = true, MicDeviceIds = ["legacy"], UseAudioEndpoints = endpoints,
+            EndpointTracks = [new(EndpointFlow.Microphone, "device", "Device")],
+            AppAudio = new(true, Game: new(int.MaxValue, 123, "Synthetic"))
+        };
+        Assert.Empty(MicrophoneIndicatorSignal.SelectedMicrophones(settings));
+        settings.AppAudio = settings.AppAudio with { MicrophoneId = "selected" };
+        Assert.Equal(new[] { "selected" }, MicrophoneIndicatorSignal.SelectedMicrophones(settings));
+        settings.AppAudio = settings.AppAudio with { MicrophoneId = "" };
+        Assert.Empty(MicrophoneIndicatorSignal.SelectedMicrophones(settings));
+        settings.AppAudio = new();
+        Assert.Equal(new[] { endpoints ? "device" : "legacy" }, MicrophoneIndicatorSignal.SelectedMicrophones(settings));
+    }
+
     [Fact]
     public void Only_enabled_microphones_in_the_selected_audio_mode_are_expected()
     {

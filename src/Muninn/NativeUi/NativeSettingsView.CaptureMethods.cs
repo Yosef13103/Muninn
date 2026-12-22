@@ -12,35 +12,49 @@ internal sealed partial class NativeSettingsView
 {
     private void BuildCaptureMethods(GroupUi group, AppSettings settings)
     {
-        int build = Environment.OSVersion.Version.Build;
-        string border = CaptureSourcePolicy.WgcBorderNote(build);
-        bool gameWgc = CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable;
         bool automaticWgc = CaptureSourcePolicy.GameWindowOptionsAvailable;
 
-        var games = new (AutomaticGameCaptureSource Value, string Label, string Hint, bool Available)[]
+        bool active = Hrimthur.Active;
+        bool granted = active && CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable;
+        var gameMethods = AddMethods("Game capture", CaptureSourcePolicy.AutomaticSourceNote(automaticWgc) +
+            " Explicit methods never fall back.",
+            "AutomaticGameCaptureSource", "GameCaptureMethodChoice", GameMethods(active), () => settings.AutomaticGameCaptureSource,
+            value => App.Host!.RequestGameCaptureSourceAsync(value),
+            value => settings.AutomaticGameCaptureSource = value, 155, active ? 4 : 3,
+            "OBS: records the authorized game through bundled OBS Game Capture." +
+            "\nDXGI: records the individually permitted display, including other visible content.");
+        if (active)
         {
-            (AutomaticGameCaptureSource.Automatic, "Automatic", "Uses Automatic fallback", true),
-            (AutomaticGameCaptureSource.ObsGameHook, "OBS", "Bundled game capture only", true),
-            (AutomaticGameCaptureSource.GameWindowOnly, "WGC", "Game window only", gameWgc),
-            (AutomaticGameCaptureSource.DisplayDuplication, "DXGI", "Allowed game display", true)
-        };
+            SetWindowCaptureAvailable(gameMethods.Picker, gameMethods.Tiles, granted);
+            var request = new System.Windows.Controls.Button { Content = UiText.Get("borderlab.ask"), IsEnabled = !granted };
+            AutomationProperties.SetAutomationId(request, "AskBorderlessPermission");
+            var status = Note(UiText.Get(granted ? "borderlab.allowed" : "borderlab.off"));
+            var controls = new StackPanel();
+            controls.Children.Add(request);
+            controls.Children.Add(status);
+            Row(group, UiText.Get("borderlab.title"), UiText.Get("borderlab.description"), controls);
+            request.Click += async (_, _) =>
+            {
+                if (!NativeWindow.LiveRecorderAllowed || App.Host is not { RecorderCommandsAllowed: true }) return;
+                request.IsEnabled = false;
+                var access = await Task.Run(() => CaptureEngine.ReadDiscordBorderPermission(true));
+                bool allowed = access == CaptureEngine.DiscordBorderPermission.Granted;
+                SetWindowCaptureAvailable(gameMethods.Picker, gameMethods.Tiles, allowed);
+                status.Text = UiText.Get(allowed ? "borderlab.allowed" : access == CaptureEngine.DiscordBorderPermission.Denied
+                    ? "borderlab.denied" : "borderlab.unavailable");
+                request.IsEnabled = !allowed;
+            };
+        }
         var manual = new (Backend Value, string Label, string Hint, bool Available)[]
         {
             (Backend.Automatic, "Automatic", "DXGI (stable beta)", true),
             (Backend.DesktopDuplication, "DXGI", "Allowed monitor", true)
         };
-        AddMethods("Game capture", CaptureSourcePolicy.AutomaticSourceNote(automaticWgc) +
-            " Explicit methods never fall back.",
-            "AutomaticGameCaptureSource", "GameCaptureMethodChoice", games, () => settings.AutomaticGameCaptureSource,
-            value => App.Host!.RequestGameCaptureSourceAsync(value),
-            value => settings.AutomaticGameCaptureSource = value, 155, 4,
-            "OBS: records the authorized game through bundled OBS Game Capture." +
-            "\nWGC: " + border + "\nDXGI: records the individually permitted display, including other visible content.");
         AddMethods("Manual desktop capture", "Used on the next deliberate desktop recording. No game method or OBS is used.",
             "Capturemethod", "CapturemethodChoice", manual, () => settings.CaptureBackend,
             value => App.Host!.RequestManualCaptureMethodAsync(value),
             value => settings.CaptureBackend = value, 155, 2,
-            "WGC: " + border + "\nNew monitor WGC is reserved for the experimental build until runtime qualification. Stable Automatic uses DXGI.");
+            "Automatic uses Desktop Duplication on the selected display.");
         var fallback = new ComboBox { MinWidth = 150 };
         AutomationProperties.SetAutomationId(fallback, "AutomaticObsFallback");
         AutomationProperties.SetName(fallback, "Automatic fallback");
@@ -53,8 +67,7 @@ internal sealed partial class NativeSettingsView
         fallback.Items.Add(missingChoice);
         fallback.Items.Add(unknownChoice);
         fallback.Items.Add(new ComboBoxItem { Tag = AutomaticObsFallback.None, Content = "Stay off" });
-        fallback.Items.Add(new ComboBoxItem { Tag = AutomaticObsFallback.GameWindow, Content = automaticWgc ? "Game-window WGC" : "Game-window WGC (unavailable)", IsEnabled = automaticWgc });
-        fallback.Items.Add(new ComboBoxItem { Tag = AutomaticObsFallback.WholeDisplay, Content = automaticWgc ? "Window, then allowed display" : "Allowed display (DXGI)" });
+        fallback.Items.Add(new ComboBoxItem { Tag = AutomaticObsFallback.WholeDisplay, Content = "Allowed display (DXGI)" });
         ComboBoxItem SavedFallback() => AppSettings.Current.AutomaticObsFallback is { } saved
             ? fallback.Items.Cast<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, saved)) ?? unknownChoice
             : missingChoice;
@@ -91,7 +104,7 @@ internal sealed partial class NativeSettingsView
         Row(group, "Automatic fallback", "Applies to Automatic only. Stay off uses OBS alone. Whole-display DXGI requires individual display permission and includes other visible content.", fallback);
 
 
-        void AddMethods<T>(string title, string description, string id, string tileId,
+        (ComboBox Picker, NativeSettingsColumnsPanel Tiles) AddMethods<T>(string title, string description, string id, string tileId,
             (T Value, string Label, string Hint, bool Available)[] choices, Func<T> read,
             Func<T, Task<bool>> apply, Action<T> preview, double width, int columns, string tooltip) where T : struct, Enum
         {
@@ -100,7 +113,7 @@ internal sealed partial class NativeSettingsView
             AutomationProperties.SetName(picker, title);
             var values = choices.Select(c => c.Value).ToList();
             foreach (var c in choices)
-                picker.Items.Add(new ComboBoxItem { Content = c.Label + (c.Available ? "" : " (unavailable)"), IsEnabled = c.Available });
+                picker.Items.Add(new ComboBoxItem { Tag = c.Value, Content = c.Label + (c.Available ? "" : " (unavailable)"), IsEnabled = c.Available });
             if (!values.Contains(read()))
             {
                 values.Add(read());
@@ -121,7 +134,7 @@ internal sealed partial class NativeSettingsView
             {
                 if (syncingMethod || busy || picker.SelectedIndex < 0) return;
                 int index = picker.SelectedIndex;
-                if (index >= choices.Length || !choices[index].Available) { Restore(); return; }
+                if (index >= choices.Length || picker.SelectedItem is not ComboBoxItem { IsEnabled: true }) { Restore(); return; }
                 var requested = values[index];
                 if (EqualityComparer<T>.Default.Equals(requested, read())) return;
                 busy = true;
@@ -160,6 +173,30 @@ internal sealed partial class NativeSettingsView
                 finally { syncingMethod = false; }
             }
             HeadedRow(group, title, description, picker, tiles, info);
+            return (picker, tiles);
         }
+    }
+
+    internal static (AutomaticGameCaptureSource Value, string Label, string Hint, bool Available)[] GameMethods(bool active)
+    {
+        var options = new List<(AutomaticGameCaptureSource, string, string, bool)>
+        {
+            (AutomaticGameCaptureSource.Automatic, "Automatic", "Uses Automatic fallback", true),
+            (AutomaticGameCaptureSource.ObsGameHook, "OBS", "Bundled game capture only", true)
+        };
+        if (active)
+            options.Add((AutomaticGameCaptureSource.GameWindowOnly, UiText.Get("borderlab.window"), UiText.Get("borderlab.hint"), true));
+        options.Add((AutomaticGameCaptureSource.DisplayDuplication, "DXGI", "Allowed game display", true));
+        return options.ToArray();
+    }
+
+    internal static void SetWindowCaptureAvailable(ComboBox picker, NativeSettingsColumnsPanel tiles, bool granted)
+    {
+        var item = picker.Items.OfType<ComboBoxItem>().Single(i => i.Tag is AutomaticGameCaptureSource.GameWindowOnly);
+        var tile = tiles.Children[picker.Items.IndexOf(item)];
+        item.Visibility = tile.Visibility = granted ? Visibility.Visible : Visibility.Collapsed;
+        item.IsEnabled = granted;
+        tile.IsEnabled = granted && picker.IsEnabled;
+        item.Content = UiText.Get(granted ? "borderlab.window" : "borderlab.unavailable.choice");
     }
 }

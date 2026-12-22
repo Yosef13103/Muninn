@@ -1,6 +1,6 @@
 namespace Muninn.Shell;
 
-internal enum RecordingCommand { SaveClip = 1, ToggleMaster, ToggleDesktop, SwitchMonitor, ToggleCameraVisibility }
+internal enum RecordingCommand { SaveClip = 1, ToggleMaster, ToggleDesktop, SwitchMonitor, ToggleCameraVisibility, ToggleRecording }
 internal enum HotkeyRegistration { Unbound, Registered, Invalid, Reserved, Duplicate, Unavailable, SaveFailed, CleanupFailed }
 
 internal static class RecordingHotkeys
@@ -15,6 +15,7 @@ internal static class RecordingHotkeys
         RecordingCommand.ToggleDesktop => settings.DesktopHotkey,
         RecordingCommand.SwitchMonitor => settings.SwitchMonitorHotkey,
         RecordingCommand.ToggleCameraVisibility => settings.CameraVisibilityHotkey,
+        RecordingCommand.ToggleRecording => settings.RecordHotkey,
         _ => default,
     };
 
@@ -27,6 +28,7 @@ internal static class RecordingHotkeys
             case RecordingCommand.ToggleDesktop: settings.DesktopHotkey = hotkey; break;
             case RecordingCommand.SwitchMonitor: settings.SwitchMonitorHotkey = hotkey; break;
             case RecordingCommand.ToggleCameraVisibility: settings.CameraVisibilityHotkey = hotkey; break;
+            case RecordingCommand.ToggleRecording: settings.RecordHotkey = hotkey; break;
         }
     }
 

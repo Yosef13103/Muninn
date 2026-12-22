@@ -130,3 +130,20 @@ extern "C" __declspec(dllexport) const char* qc_fixture_replay_stop(
     }
     catch (...) { return "Native fixture exception."; }
 }
+
+// Exercise the production stereo sinks, gain and concurrent track summation
+// without opening an endpoint or starting a capture engine.
+extern "C" __declspec(dllexport) int qc_fixture_mixer(int firstGain, int secondGain, float* stereo)
+{
+    if (!stereo || firstGain < 0 || secondGain < 0 || firstGain > 22500 || secondGain > 22500) return 0;
+    qc::TrackMixer mixer(0,true);
+    qc::MixerSink a(mixer,qc::SampleRate,firstGain/10000.f), b(mixer,qc::SampleRate,secondGain/10000.f);
+    float left[] = {.25f,0.f}, right[] = {0.f,-.25f};
+    a.Push(left,1,0,false);
+    b.Push(right,1,0,false);
+    std::vector<float> mixed;
+    mixer.Take(1,mixed);
+    if (mixed.size()!=2) return 0;
+    std::copy_n(mixed.begin(),2,stereo);
+    return 1;
+}

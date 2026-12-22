@@ -34,7 +34,8 @@ public partial class NativeWindow
         double? TargetSeconds = null,
         bool SaveInProgress = false,
         bool DisplayDenied = false, bool? SaveSucceeded = null,
-        int? RequestedSeconds = null, double? ActualSeconds = null, bool SaveCancelled = false);
+        int? RequestedSeconds = null, double? ActualSeconds = null, bool SaveCancelled = false,
+        double? RetainedSeconds = null);
 
     internal readonly record struct ReplayChrome(
         string Label, string Ink, ReplayMark Mark, bool CanSave, double? Fill = null);
@@ -60,10 +61,12 @@ public partial class NativeWindow
             return new("Waiting for source", "Warn", ReplayMark.Hollow, false);
 
         if (facts.SaveCancelled)
-            return new("Save cancelled", "Fg2", ReplayMark.Paused, state.ReadyEpoch.HasValue);
+            return new("Save cancelled", "Fg2", ReplayMark.Paused, state.SaveEpoch.HasValue);
         if (facts.SaveSucceeded is bool saved)
             return new(saved ? IsKnownSeconds(facts.ActualSeconds) ? $"Saved {facts.ActualSeconds:0.#} s" : "Clip saved" : "Save failed",
-                saved ? "Ok" : "Err", saved ? ReplayMark.Completed : ReplayMark.Warning, state.ReadyEpoch.HasValue);
+                saved ? "Ok" : "Err", saved ? ReplayMark.Completed : ReplayMark.Warning, state.SaveEpoch.HasValue);
+        if (state.AwaitingFrames && !state.ReadyEpoch.HasValue)
+            return new(UiText.Get("capture.quiet"), "Fg2", ReplayMark.Paused, state.SaveEpoch.HasValue);
         if (state.ReadyEpoch.HasValue && !(IsKnownSeconds(facts.AvailableSeconds) &&
             facts.TargetSeconds is > 0 && facts.AvailableSeconds < facts.TargetSeconds))
             return new(IsKnownSeconds(facts.AvailableSeconds)
@@ -114,7 +117,7 @@ public partial class NativeWindow
         captureFill!.Value = view.Fill.GetValueOrDefault();
         captureFill.Visibility = captureLabel.Visibility == Visibility.Collapsed
             ? Visibility.Collapsed
-            : view.Fill.HasValue ? Visibility.Visible : Visibility.Hidden;
+            : view.Fill.HasValue ? Visibility.Visible : Visibility.Collapsed;
 
         bool reduced = LayoutMotion.ReducedMotion || !IsLoaded;
         var mark = (view.Mark, view.Ink, reduced);
@@ -185,15 +188,16 @@ public partial class NativeWindow
         bool enabled=AppSettings.Current.RecordingEnabled;
         if(allowed)
         {
-            var badge=Shell.RecordingStatusIcon.From(enabled,state);
+            var badge=Shell.RecordingStatusIcon.From(enabled,state,App.Host!.FullRecordingStatusNow.Phase);
             if(windowRecordingBadge!=badge)
             {
                 windowRecordingBadge=badge;
-                if(Shell.RecordingStatusIcon.StatusIcon(badge) is {} icon)Icon=icon;
+                if(Shell.RecordingStatusIcon.StatusIcon(Shell.RecordingBadge.Off) is {} icon)Icon=icon;
                 TaskbarItemInfo??=new System.Windows.Shell.TaskbarItemInfo();
                 TaskbarItemInfo.Overlay=Shell.RecordingStatusIcon.Overlay(badge);
                 TaskbarItemInfo.Description=badge switch
                 {
+                    Shell.RecordingBadge.Manual=>RecordingText.Get("recording.taskbar.active"),
                     Shell.RecordingBadge.Game=>"Recording a game",
                     Shell.RecordingBadge.Desktop=>"Recording the desktop",
                     Shell.RecordingBadge.Companion=>"Recording a companion app",
@@ -212,7 +216,8 @@ public partial class NativeWindow
             DisplayDenied:state.DisplayDenied,
             SaveSucceeded:terminal?(activity?.Stage switch{ReplaySaveStage.Succeeded=>true,ReplaySaveStage.Failed=>false,_=>(bool?)null}):null,
             RequestedSeconds:activity?.RequestedSeconds,ActualSeconds:terminal?activity?.ActualDuration?.TotalSeconds:null,
-            SaveCancelled:terminal&&activity?.Stage==ReplaySaveStage.Cancelled);
+            SaveCancelled:terminal&&activity?.Stage==ReplaySaveStage.Cancelled,
+            RetainedSeconds:recorder?.QuietReplay?.Retained.TotalSeconds);
         var view=PresentReplay(allowed,enabled,state,savingRecording,facts);
         var source=allowed&&enabled&&facts.Source!=ReplaySource.Unknown?" - "+facts.Source:"";
         var description=allowed?view.Label+source+(string.IsNullOrWhiteSpace(state.Summary)?"":" - "+state.Summary)+(state.Error==null?"":" - "+state.Error):"Recording off - isolated preview";
@@ -227,6 +232,7 @@ public partial class NativeWindow
         recordingPreview?.RefreshPresentation();
         UpdateReplayVisual(view,allowed&&enabled?facts.Source:ReplaySource.Unknown);
         captureSave.IsEnabled=view.CanSave;captureSave.ToolTip=allowed?view.CanSave?"Save the available replay buffer":description:"Recording disabled in native qualification";
+        UpdateRecordLane();
     }
     private void ToggleRecordingPreview()=>ShowRecordingPreview(toggle:true);
 
@@ -260,7 +266,7 @@ public partial class NativeWindow
     private void StartRecorderView()
     {
         if(!LiveRecorderAllowed||recorderViewStarted)return;
-        recorderViewStarted=true;captureTimer.Tick+=CaptureTick;captureTimer.Start();
+        recorderViewStarted=true;captureTimer.Tick+=CaptureTick;captureTimer.Start();SubscribeRecordLane(true);
         UpdateCaptureChrome();
         PollAudioWarnings();
     }
@@ -271,7 +277,8 @@ public partial class NativeWindow
     private void PollAudioWarnings()
     {
         if (closed || !LiveRecorderAllowed || !IsVisible || WindowState == WindowState.Minimized) return;
-        RefreshAudioWarnings(AppSettings.Current.UseAudioEndpoints ? Recorder.Instance.ReadAudioGraph() : null);
+        var settings = AppSettings.Current;
+        RefreshAudioWarnings(settings.UseAudioEndpoints || settings.AppAudio.Enabled ? Recorder.Instance.ReadAudioGraph() : null);
     }
 
     internal void RefreshAudioWarnings(AudioGraphReading? reading)
@@ -284,7 +291,7 @@ public partial class NativeWindow
 
     private void StopRecorderView()
     {
-        captureTimer.Stop();captureTimer.Tick-=CaptureTick;StopLiveResources();
+        captureTimer.Stop();captureTimer.Tick-=CaptureTick;SubscribeRecordLane(false);StopLiveResources();
         if (OtherWorkspace.Content is NativeSettingsView view) view.DetachAudioWarnings();
         RetireRecordingPreview();capturePill?.SetPreviewAction(null);
         recorderViewStarted=false;

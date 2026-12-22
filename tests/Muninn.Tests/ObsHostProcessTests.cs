@@ -10,6 +10,17 @@ namespace Muninn.Tests;
 
 public sealed class ObsHostProcessTests(ITestOutputHelper output)
 {
+    [Fact]
+    public void RevokeEventMatchesTheBundledHostScope()
+    {
+        var id = Guid.NewGuid().ToString("N");
+        Assert.True(ObsStockModuleGate.ValidRevokeEvent(@"Local\MuninnObsRevoke-" + id));
+        foreach (string? bad in new[] { null, "", @"Global\MuninnObsRevoke-" + id,
+            ObsStockModuleGate.RevokePrefix + id[1..], ObsStockModuleGate.RevokePrefix + "abc" + id,
+            ObsStockModuleGate.RevokePrefix + new string('x', 32) })
+            Assert.False(ObsStockModuleGate.ValidRevokeEvent(bad));
+    }
+
     private static readonly string HostPath = Path.Combine(AppContext.BaseDirectory, "Muninn.ObsHost.exe");
 
     [Fact]

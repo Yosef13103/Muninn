@@ -267,16 +267,16 @@
     <Style x:Key="EdMuteLaneToggle" TargetType="{x:Type ToggleButton}" BasedOn="{StaticResource EdLaneToggle}">
         <Style.Triggers>
             <Trigger Property="IsChecked" Value="True">
-                <Setter Property="Background" Value="#E0A030"/>
-                <Setter Property="Foreground" Value="#141414"/>
+                <Setter Property="Background" Value="{DynamicResource LaneMute}"/>
+                <Setter Property="Foreground" Value="{DynamicResource LaneMuteFg}"/>
             </Trigger>
         </Style.Triggers>
     </Style>
     <Style x:Key="EdSoloLaneToggle" TargetType="{x:Type ToggleButton}" BasedOn="{StaticResource EdLaneToggle}">
         <Style.Triggers>
             <Trigger Property="IsChecked" Value="True">
-                <Setter Property="Background" Value="#5AA9FF"/>
-                <Setter Property="Foreground" Value="#0D1420"/>
+                <Setter Property="Background" Value="{DynamicResource LaneSolo}"/>
+                <Setter Property="Foreground" Value="{DynamicResource LaneSoloFg}"/>
             </Trigger>
         </Style.Triggers>
     </Style>

@@ -72,6 +72,7 @@
   <data name="settings.shortcuts.editor" xml:space="preserve"><value>Open the editor from Watch</value><comment>E in the player opens the preferred editing mode.</comment></data>
   <data name="settings.shortcuts.fit" xml:space="preserve"><value>Toggle Auto Fit in Watch</value><comment>Shift+C in the player.</comment></data>
   <data name="settings.about.creator" xml:space="preserve"><value>Created by</value><comment>Creator of Muninn.</comment></data>
+  <data name="settings.about.installed.version" xml:space="preserve"><value>Installed version: {0}</value><comment>{0} is the running build version, including any private revision.</comment></data>
   <data name="games.guide.start" xml:space="preserve"><value>Games guide</value><comment>Optional Games walkthrough.</comment></data>
   <data name="games.guide.progress" xml:space="preserve"><value>Step {0} of {1}</value><comment>{0} is the current step and {1} is the total.</comment></data>
   <data name="games.guide.close" xml:space="preserve"><value>Close</value><comment>Optional Games walkthrough.</comment></data>
@@ -87,4 +88,149 @@
   <data name="games.guide.shared.text" xml:space="preserve"><value>Two folders named Half-Life can contain different games. Search by name, then check each row’s executable path. Muninn can group Half-Life 2: Episode One under Half-Life 2 when the same store verifies one shared install and matching game executables. A folder name alone proves no ownership.</value><comment>Optional Games walkthrough.</comment></data>
   <data name="games.guide.mods.title" xml:space="preserve"><value>Keep mods separate</value><comment>Optional Games walkthrough.</comment></data>
   <data name="games.guide.mods.text" xml:space="preserve"><value>Add a modded folder as its own game if it has a distinct executable. In the Library, apply one global tag named for the original game to both sets of clips. Tags don’t nest game entries or grant capture. CS2 + CS:GO and Terraria + tModLoader have no automatic pairing by name. For future tModLoader clips, choose Save location… then Custom folder and enter Terraria\tModLoader.</value><comment>Optional Games walkthrough.</comment></data>
+  <data name="labs.title" xml:space="preserve"><value>Labs</value></data>
+  <data name="labs.help" xml:space="preserve"><value>Experimental tools. Record selected displays in their Windows arrangement.</value></data>
+  <data name="labs.mode" xml:space="preserve"><value>Output</value></data>
+  <data name="labs.native" xml:space="preserve"><value>Native size with black bars</value></data>
+  <data name="labs.up" xml:space="preserve"><value>Upscale smaller display</value></data>
+  <data name="labs.down" xml:space="preserve"><value>Downscale larger display</value></data>
+  <data name="labs.separate" xml:space="preserve"><value>Separate files</value></data>
+  <data name="labs.single" xml:space="preserve"><value>One file · {0} × {1}</value></data>
+  <data name="labs.two" xml:space="preserve"><value>Two files · {0} × {1} and {2} × {3}</value></data>
+  <data name="editor.audio.import" xml:space="preserve"><value>Add audio…</value></data>
+  <data name="editor.audio.import.help" xml:space="preserve"><value>Choose music, sound effects or audio from a video. Up to eight sounds can start at the playhead. Adjust timing and volume below.</value></data>
+  <data name="appaudio.section" xml:space="preserve"><value>Choose all playback, exact Windows devices or individual applications.</value></data>
+  <data name="appaudio.tile" xml:space="preserve"><value>App audio</value></data>
+  <data name="appaudio.tile.hint" xml:space="preserve"><value>Mix all apps into groups or choose specific apps</value></data>
+  <data name="appaudio.route.help" xml:space="preserve"><value>Each route keeps its own settings. Changes save automatically.</value></data>
+  <data name="appaudio.apply" xml:space="preserve"><value>Choose a route above to change what gets recorded.</value></data>
+  <data name="appaudio.silent" xml:space="preserve"><value>No apps or microphone selected. Recording is silent.</value></data>
+  <data name="appaudio.only.mic" xml:space="preserve"><value>Microphone only. App audio is off.</value></data>
+  <data name="appaudio.saving" xml:space="preserve"><value>Saving audio settings…</value></data>
+  <data name="appaudio.saved" xml:space="preserve"><value>Routing saved.</value></data>
+  <data name="appaudio.selected.route" xml:space="preserve"><value>Selected: {0}</value></data>
+  <data name="appaudio.saved.route" xml:space="preserve"><value>Saved preferences: {0}</value></data>
+  <data name="appaudio.session.route" xml:space="preserve"><value>Session preferences: {0}</value></data>
+  <data name="appaudio.stale" xml:space="preserve"><value>Routing changed elsewhere. Current settings were reloaded.</value></data>
+  <data name="appaudio.retry" xml:space="preserve"><value>Retry save</value></data>
+  <data name="appaudio.saved.title" xml:space="preserve"><value>Saved routing</value></data>
+  <data name="appaudio.layout.muted" xml:space="preserve"><value>Video continues without audio. Switch back to a compatible route or start a new capture for the selected audio.</value></data>
+  <data name="appaudio.layout.pending" xml:space="preserve"><value>Replay and recording continue. Unavailable tracks stay silent until the next capture.</value></data>
+  <data name="appaudio.draft" xml:space="preserve"><value>Choose an app, select a microphone or turn on the mixer. Your saved route stays active until then.</value></data>
+  <data name="appaudio.list" xml:space="preserve"><value>List running apps</value></data>
+  <data name="appaudio.refresh" xml:space="preserve"><value>Refresh apps</value></data>
+  <data name="appaudio.intro" xml:space="preserve"><value>Add up to three running apps, each on its own track. Each track includes the app and processes it starts, even another app launched from a link. Choose separate process trees. If an app restarts, select it again.</value></data>
+  <data name="appaudio.privacy" xml:space="preserve"><value>No desktop mix. A missing source blocks capture. Your microphone stays off unless you select a specific input.</value></data>
+  <data name="appaudio.off" xml:space="preserve"><value>Off</value></data>
+  <data name="appaudio.remove" xml:space="preserve"><value>Remove</value></data>
+  <data name="appaudio.remove.name" xml:space="preserve"><value>Remove {0}</value></data>
+  <data name="appaudio.add" xml:space="preserve"><value>+ Add {0}</value></data>
+  <data name="appaudio.full" xml:space="preserve"><value>Three app tracks selected. Remove one to add another.</value></data>
+  <data name="appaudio.background" xml:space="preserve"><value>Include background processes</value></data>
+  <data name="appaudio.search" xml:space="preserve"><value>Search running apps</value></data>
+  <data name="appaudio.more" xml:space="preserve"><value>Show more</value></data>
+  <data name="appaudio.noresults" xml:space="preserve"><value>No matches. Try refreshing or including background processes.</value></data>
+  <data name="appaudio.mic" xml:space="preserve"><value>Microphone</value></data>
+  <data name="appaudio.app.label" xml:space="preserve"><value>{0} (PID {1})</value></data>
+  <data name="appaudio.unavailable" xml:space="preserve"><value>{0} · unavailable</value></data>
+  <data name="appaudio.mic.missing" xml:space="preserve"><value>Saved microphone unavailable</value></data>
+  <data name="appaudio.invalid" xml:space="preserve"><value>Choose different running apps, check your microphone or turn on the mixer.</value></data>
+  <data name="appaudio.summary" xml:space="preserve"><value>Selected apps · {0} tracks including microphone</value></data>
+  <data name="appaudio.summary.no.mic" xml:space="preserve"><value>Selected apps · {0} tracks · microphone off</value></data>
+  <data name="appaudio.single" xml:space="preserve"><value>Selected apps · one track · microphone off</value></data>
+  <data name="appaudio.failed" xml:space="preserve"><value>Unable to list running apps. Saved choices were kept.</value></data>
+  <data name="appaudio.empty" xml:space="preserve"><value>No eligible apps found. Open the app and refresh.</value></data>
+  <data name="appaudio.unavailable.route" xml:space="preserve"><value>Routing saved. Recording stopped because Muninn could not confirm the previous audio sources were disconnected.</value></data>
+  <data name="appaudio.preview" xml:space="preserve"><value>This preview cannot list running apps.</value></data>
+  <data name="appaudio.meter" xml:space="preserve"><value>{0} input level</value></data>
+  <data name="appaudio.unknown" xml:space="preserve"><value>Check device availability with Refresh devices.</value></data>
+  <data name="appaudio.blocked" xml:space="preserve"><value>A selected app or microphone is missing. Choose it again to restore audio.</value></data>
+  <data name="appaudio.hint" xml:space="preserve"><value>Requires Windows build 20348 or newer to record. Saving settings does not start capture.</value></data>
+  <data name="appaudio.mic.hint" xml:space="preserve"><value>Only the selected microphone is recorded. No default input is substituted.</value></data>
+  <data name="borderlab.ask" xml:space="preserve"><value>Ask Windows for permission</value></data>
+  <data name="borderlab.title" xml:space="preserve"><value>Windows border permission</value></data>
+  <data name="borderlab.description" xml:space="preserve"><value>Allow Window only capture without the Windows outline. This does not start recording.</value></data>
+  <data name="borderlab.allowed" xml:space="preserve"><value>Permission granted. WGC is available under Game capture.</value></data>
+  <data name="borderlab.off" xml:space="preserve"><value>Window only is unavailable until Windows grants permission.</value></data>
+  <data name="borderlab.unavailable.choice" xml:space="preserve"><value>WGC (permission required)</value></data>
+  <data name="borderlab.denied" xml:space="preserve"><value>Windows denied access. Window only stays off. Review screenshot border permissions in Windows Settings.</value></data>
+  <data name="borderlab.unavailable" xml:space="preserve"><value>Windows did not grant permission. Check package support and Windows privacy settings.</value></data>
+  <data name="borderlab.window" xml:space="preserve"><value>WGC</value></data>
+  <data name="encoder.recheck" xml:space="preserve"><value>Recheck hardware</value></data>
+  <data name="borderlab.hint" xml:space="preserve"><value>Window only</value></data>
+  <data name="fit.new" xml:space="preserve"><value>Crop black bars on new clips</value></data>
+  <data name="fit.new.hint" xml:space="preserve"><value>Adds an editable crop. The original stays intact.</value></data>
+  <data name="fit.player" xml:space="preserve"><value>Auto-fit in Player</value></data>
+  <data name="fit.player.hint" xml:space="preserve"><value>Zoom past black bars while watching. To export the zoom, choose Auto-fit in Edit.</value></data>
+  <data name="fit.hud" xml:space="preserve"><value>Keep overlays visible</value></data>
+  <data name="fit.hud.hint" xml:space="preserve"><value>Keep chat, HUD and other details inside black bars. This may limit the crop.</value></data>
+  <data name="fit.export" xml:space="preserve"><value>Auto-fit for export</value></data>
+  <data name="fit.export.hint" xml:space="preserve"><value>Remove black bars from this Part. Preview before exporting.</value></data>
+  <data name="fit.clear" xml:space="preserve"><value>Clear the current crop first</value></data>
+  <data name="fit.manual" xml:space="preserve"><value>Turn off Manual Zoom first</value></data>
+  <data name="lab.rec" xml:space="preserve"><value>Record displays</value></data>
+  <data name="lab.load" xml:space="preserve"><value>Show allowed displays</value></data>
+  <data name="lab.displays" xml:space="preserve"><value>Displays</value></data>
+  <data name="lab.pick" xml:space="preserve"><value>Select one or two displays. Allow them first in Capture &amp; displays.</value></data>
+  <data name="lab.cursor" xml:space="preserve"><value>Display under the pointer at Start</value></data>
+  <data name="lab.mode" xml:space="preserve"><value>Pointer mode picks one checked display after 3 seconds and stays there.</value></data>
+  <data name="lab.start" xml:space="preserve"><value>Start recording</value></data>
+  <data name="lab.stop" xml:space="preserve"><value>Stop recording</value></data>
+  <data name="lab.video" xml:space="preserve"><value>Video only · 30 fps</value></data>
+  <data name="lab.limit" xml:space="preserve"><value>Records everything visible. Leaving this page stops recording. Landscape SDR only. CPU use can be high.</value></data>
+  <data name="lab.ready" xml:space="preserve"><value>Saves MKV video under Clips / Recordings.</value></data>
+  <data name="lab.none" xml:space="preserve"><value>No approved displays found. Check display permissions.</value></data>
+  <data name="lab.stopping" xml:space="preserve"><value>Finishing recording…</value></data>
+  <data name="lab.choose" xml:space="preserve"><value>Enable recording and desktop capture. Check one or two allowed displays and try a supported layout.</value></data>
+  <data name="lab.move" xml:space="preserve"><value>At Start, move the pointer to a checked display within 3 seconds.</value></data>
+  <data name="lab.starting" xml:space="preserve"><value>Opening displays…</value></data>
+  <data name="lab.active" xml:space="preserve"><value>Recording selected displays</value></data>
+  <data name="lab.saved" xml:space="preserve"><value>Saved {0}</value></data>
+  <data name="lab.failed" xml:space="preserve"><value>Recording interrupted. Check display access, encoder speed and disk space. Check Recordings for partial files.</value></data>
+  <data name="discord.preview.engine.unavailable" xml:space="preserve"><value>Preview unavailable. Run Muninn Setup again to repair the capture engine.</value></data>
+  <data name="border.title" xml:space="preserve"><value>Borderless window capture</value></data>
+  <data name="border.app" xml:space="preserve"><value>Hrimthur</value></data>
+  <data name="border.scope" xml:space="preserve"><value>Adds a Windows permission request for Window only capture. Automatic stays unchanged.</value></data>
+  <data name="border.active" xml:space="preserve"><value>Installed and active. See Windows border permission below.</value></data>
+  <data name="border.registered" xml:space="preserve"><value>Installed but inactive. Restart Muninn to activate Hrimthur.</value></data>
+  <data name="border.idle" xml:space="preserve"><value>Optional offline test. Requires administrator approval to trust a self-signed certificate on this PC.</value></data>
+  <data name="border.cleanup" xml:space="preserve"><value>Hrimthur setup was interrupted or belongs to another account. Use the original account to remove its certificate.</value></data>
+  <data name="border.install" xml:space="preserve"><value>Install Hrimthur</value></data>
+  <data name="border.remove" xml:space="preserve"><value>Uninstall Hrimthur</value></data>
+  <data name="border.windows11" xml:space="preserve"><value>Hrimthur requires Windows 11. Automatic capture still works without it.</value></data>
+  <data name="border.installed.only" xml:space="preserve"><value>Open the installed copy of Muninn to manage Hrimthur.</value></data>
+  <data name="border.not.bundled" xml:space="preserve"><value>This build does not include Hrimthur.</value></data>
+  <data name="border.unavailable" xml:space="preserve"><value>Hrimthur is missing or Windows rejected its launcher. Run Muninn Setup to check compatibility.</value></data>
+  <data name="border.read.only" xml:space="preserve"><value>Hrimthur cannot be changed in this read-only session.</value></data>
+  <data name="border.prompt" xml:space="preserve"><value>Trust the self-signed Muninn Hrimthur certificate on this PC? Administrator approval adds it to Trusted People for all users. Windows can trust other code signed with that key. Only continue if you trust this build. Hrimthur registers for your account. A sign-in check requests removal if Muninn is deleted. Muninn restarts if open. Windows asks separately about hiding the border.</value></data>
+  <data name="border.remove.prompt" xml:space="preserve"><value>Remove Hrimthur and its sign-in check from your account and its certificate from Trusted People for all users? Administrator approval is required. Muninn restarts if Hrimthur is active. Your clips and settings stay in Muninn.</value></data>
+  <data name="border.busy" xml:space="preserve"><value>Installing Hrimthur…</value></data>
+  <data name="border.removing" xml:space="preserve"><value>Removing Hrimthur…</value></data>
+  <data name="border.restarting" xml:space="preserve"><value>Finishing saves and restarting Muninn…</value></data>
+  <data name="border.restart.failed" xml:space="preserve"><value>Automatic restart failed. Open Muninn and check Hrimthur in Capture &amp; displays.</value></data>
+  <data name="border.check.failed" xml:space="preserve"><value>Hrimthur changed, but the sign-in cleanup check could not be updated. Run Muninn setup again to repair it.</value></data>
+  <data name="border.failed" xml:space="preserve"><value>Windows could not confirm the change. If Uninstall Hrimthur is available, use the original account to retry cleanup. Muninn still works without Hrimthur.</value></data>
+  <data name="border.error.existing" xml:space="preserve"><value>Hrimthur is already registered on this PC. Remove it from the original account before reinstalling.</value></data>
+  <data name="border.error.payload" xml:space="preserve"><value>Muninn could not copy or verify the Hrimthur package. Run Muninn Setup again.</value></data>
+  <data name="border.error.account" xml:space="preserve"><value>Windows could not check installed packages. Approve the request with the same Windows account that opened Muninn.</value></data>
+  <data name="border.error.signer" xml:space="preserve"><value>Hrimthur’s signing certificate is invalid or expired. Check the system clock and installer version.</value></data>
+  <data name="border.error.trusted" xml:space="preserve"><value>This certificate is already trusted. Muninn will not claim or remove existing trust.</value></data>
+  <data name="border.error.receipt" xml:space="preserve"><value>Windows could not save the Hrimthur installation record. No certificate was added.</value></data>
+  <data name="border.error.trust" xml:space="preserve"><value>Windows could not add the Hrimthur certificate to Trusted People.</value></data>
+  <data name="border.error.deploy" xml:space="preserve"><value>Windows rejected the Hrimthur package. Check AppXDeployment-Server in Event Viewer for details.</value></data>
+  <data name="border.error.verify" xml:space="preserve"><value>Windows finished setup but did not report the expected Hrimthur identity.</value></data>
+  <data name="border.error.cleanup" xml:space="preserve"><value>Setup stopped before cleanup finished. Use Uninstall Hrimthur from the original Windows account.</value></data>
+  <data name="border.error.staging" xml:space="preserve"><value>Hrimthur registered, but Windows could not remove the temporary installer files. Quit and reopen Muninn.</value></data>
+  <data name="border.installed" xml:space="preserve"><value>Hrimthur installed. Ask Windows for permission in Capture &amp; displays when Muninn opens.</value></data>
+  <data name="border.removed" xml:space="preserve"><value>Hrimthur removed.</value></data>
+  <data name="capture.quiet" xml:space="preserve"><value>Paused, no new frames</value></data>
+  <data name="capture.quiet.save" xml:space="preserve"><value>Save up to {0} of earlier video. The clip ends at the last frame received.</value></data>
+  <data name="capture.quiet.reason" xml:space="preserve"><value>No new frames from this window. It may be still or not changing in the background. Try again when the picture updates.</value></data>
+  <data name="capture.quiet.retained" xml:space="preserve"><value>{0} of earlier replay is still in memory. Save clip returns when the window sends new frames.</value></data>
+  <data name="capture.quiet.empty" xml:space="preserve"><value>Waiting for new frames from this window. Save clip returns when the replay is ready.</value></data>
+  <data name="border.cancel" xml:space="preserve"><value>Cancelled.</value></data>
+  <data name="appaudio.scope" xml:space="preserve"><value>New audio sessions join within a few seconds. Rules match executable names, including after updates. Windows includes child processes. For sensitive audio, use selected apps only.</value></data>
+  <data name="appaudio.grouped" xml:space="preserve"><value>App mixer · Tracks: {0} · Microphone off</value></data>
+  <data name="appaudio.grouped.mic" xml:space="preserve"><value>App mixer · Tracks: {0} · Microphone included</value></data>
+  <data name="appaudio.os" xml:space="preserve"><value>App capture needs Windows build 20348 or newer. On this PC, use Simple or Exact endpoints before starting capture.</value></data>
 </root>

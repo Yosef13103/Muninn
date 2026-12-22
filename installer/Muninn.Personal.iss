@@ -40,15 +40,31 @@ MinVersion=10.0.19045
 CloseApplications=yes
 RestartApplications=no
 SetupMutex=Local\Muninn.Setup
+#ifdef HrimthurTest
+; Never carry an earlier certificate choice into another interactive setup.
+UsePreviousTasks=no
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
+#ifdef HrimthurTest
+Name: "hrimthur"; Description: "Hrimthur - trust a self-signed certificate on this PC for borderless capture (administrator approval)"; GroupDescription: "Optional Windows 11 add-on"; Flags: unchecked; Check: OfferHrimthur
+#endif
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked; Check: ShouldOfferDesktopShortcut
 
 [Files]
+#ifdef HrimthurTest
+Source: "{#HrimthurHost}"; Flags: dontcopy
+Source: "{#HrimthurHost}"; DestDir: "{app}"; DestName: "Muninn.exe"; Flags: ignoreversion; Check: CanUseHrimthur
+Source: "{#SourceDir}\Muninn.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: not CanUseHrimthur
+Source: "{#SourceDir}\Hrimthur\*"; DestDir: "{app}\Hrimthur"; Flags: ignoreversion; Check: CanUseHrimthur
+Source: "{#SourceDir}\Hrimthur\Muninn.Hrimthur.Cleanup.exe"; DestDir: "{localappdata}"; Flags: ignoreversion; Check: CanUseHrimthur
+Source: "{#SourceDir}\*"; Excludes: "\Muninn.exe,\Hrimthur\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#else
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 
 [Icons]
 Name: "{autoprograms}\Muninn"; Filename: "{app}\Muninn.exe"
@@ -58,8 +74,10 @@ Name: "{userdesktop}\Muninn"; Filename: "{app}\Muninn.exe"; Tasks: desktopicon; 
 [Run]
 Filename: "{app}\Muninn.exe"; Description: "Open Muninn"; Flags: nowait postinstall skipifsilent
 
+#ifndef HrimthurTest
 [UninstallRun]
 Filename: "{app}\Muninn.exe"; Parameters: "--quit"; Flags: runhidden waituntilterminated; RunOnceId: "QuitMuninn"
+#endif
 
 [Code]
 const
@@ -72,9 +90,74 @@ const
 
 var
   ExistingInstall: Boolean;
+#ifdef HrimthurTest
+  CompatibleHost: Boolean;
+  HostError: Integer;
+
+{ Ask Windows to parse the optional launcher's manifest without running it.
+  Windows 10 rejects the unsigned test publisher before managed code starts.
+  Windows 11 can also reject the manifest before package registration. }
+type
+  TActivationContext = record
+    Size, Flags: Cardinal;
+    Source: String;
+    Architecture, Language: Word;
+    AssemblyDirectory, ResourceName, ApplicationName, Module: Cardinal;
+  end;
+
+function CreateContext(var Context: TActivationContext): Integer;
+  external 'CreateActCtxW@kernel32.dll stdcall setuponly';
+procedure ReleaseContext(Handle: Integer);
+  external 'ReleaseActCtx@kernel32.dll stdcall setuponly';
+
+function ProbeHrimthurHost(): Boolean;
+var
+  Context: TActivationContext;
+  Handle: Integer;
+begin
+  Result := False;
+  if GetWindowsVersion < $0A0055F0 then exit;
+  ExtractTemporaryFile('HrimthurHost.exe');
+  Context.Size := SizeOf(Context);
+  Context.Flags := 8; { ACTCTX_FLAG_RESOURCE_NAME_VALID }
+  Context.Source := ExpandConstant('{tmp}\HrimthurHost.exe');
+  Context.ResourceName := 1;
+  Handle := CreateContext(Context);
+  if Handle = -1 then
+  begin
+    HostError := DLLGetLastError;
+    Log(Format('Optional activation context rejected (%d).', [HostError]));
+    exit;
+  end;
+  ReleaseContext(Handle);
+  Result := True;
+end;
+
+function HrimthurUnavailableNote(): String;
+begin
+  if HostError = 14001 then
+    Result := 'Windows could not load the Hrimthur launcher manifest (14001).'
+  else if HostError <> 0 then
+    Result := Format('Windows could not load the Hrimthur launcher (error %d).', [HostError])
+  else if GetWindowsVersion < $0A0055F0 then
+    Result := 'Hrimthur requires Windows 11.'
+  else
+    Result := 'Windows could not load the Hrimthur launcher.';
+  Result := Result + ' Setup will install standard Muninn without Hrimthur. No border permission was requested.';
+end;
+
+function CanUseHrimthur(): Boolean;
+begin
+  Result := CompatibleHost;
+end;
+#endif
 
 function InitializeSetup(): Boolean;
 begin
+#ifdef HrimthurTest
+  CompatibleHost := ProbeHrimthurHost();
+  if not CompatibleHost then Log(HrimthurUnavailableNote());
+#endif
   { Read before Setup can create or update its own registration. Both current
     and legacy registered installs keep their desktop choices on upgrade. }
   ExistingInstall := (ExpandConstant('{param:QCUPDATE|}') <> '') or
@@ -82,6 +165,30 @@ begin
     RegKeyExists(HKCU, UninstallKey);
   Result := True;
 end;
+
+#ifdef HrimthurTest
+function OfferHrimthur(): Boolean;
+begin
+  Result := CompatibleHost and not WizardSilent and
+    not RegValueExists(HKLM64, 'SOFTWARE\Muninn\Hrimthur', 'OwnerAndHash') and
+    (ExpandConstant('{param:QCUPDATE|}') = '');
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+var
+  Note: String;
+begin
+  if (CurPageID <> wpReady) or WizardSilent then exit;
+  if not CompatibleHost then
+    Note := HrimthurUnavailableNote()
+  else if OfferHrimthur() and WizardIsTaskSelected('hrimthur') then
+    Note := 'Hrimthur will ask before adding its self-signed certificate to Trusted People for all users. Windows asks separately about the capture border.'
+  else
+    Note := 'Manage Hrimthur later in Settings > Capture & displays.';
+  WizardForm.ReadyMemo.Lines.Add('');
+  WizardForm.ReadyMemo.Lines.Add(Note);
+end;
+#endif
 
 function ShouldOfferDesktopShortcut(): Boolean;
 begin
@@ -208,12 +315,20 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   OldExe, NewExe, OldCommand, NewCommand: String;
+#ifdef HrimthurTest
+  AddOnResult: Integer;
+#endif
 begin
   if CurStep <> ssPostInstall then exit;
   NewExe := ExpandConstant('{app}\Muninn.exe');
   if not RegQueryStringValue(HKCU, InstallKey, 'Executable', OldExe) then OldExe := '';
   if not RegWriteStringValue(HKCU, InstallKey, 'Executable', NewExe) then
     RaiseException('Could not register the Muninn installation.');
+#ifdef HrimthurTest
+  if OfferHrimthur() and WizardIsTaskSelected('hrimthur') then
+    if not Exec(NewExe, '--install-hrimthur', ExpandConstant('{app}'), SW_SHOWNORMAL, ewWaitUntilTerminated, AddOnResult) then
+      MsgBox('Muninn is installed. To retry Hrimthur, open Capture & displays in Settings.', mbInformation, MB_OK);
+#endif
 
   if (OldExe <> '') and (CompareText(OldExe, NewExe) <> 0) and
      RegQueryStringValue(HKCU, RunKey, RunValue, OldCommand) and
@@ -230,18 +345,77 @@ begin
   end;
 end;
 
+#ifdef HrimthurTest
+{ Setup evaluates [UninstallRun] checks while saving the uninstall log.
+  Only the running uninstaller knows its silent mode. Keep registration
+  until the installed app has checked whether Hrimthur is present. }
+function RemoveOwnedHrimthur(Exe: String): Boolean;
+var
+  Receipt, Owner, OwnerExe, Helper: String;
+  ExitCode, Separator: Integer;
+  Locked: TFileStream;
+begin
+  Result := True;
+  if not RegValueExists(HKLM64, 'SOFTWARE\Muninn\Hrimthur', 'OwnerAndHash') then exit;
+  Result := False;
+  if not RegQueryStringValue(HKLM64, 'SOFTWARE\Muninn\Hrimthur', 'OwnerAndHash', Receipt) then exit;
+  Separator := Pos('/', Receipt);
+  if (Separator < 5) or (Length(Receipt) <> Separator + 64) then exit;
+  Owner := Copy(Receipt, 1, Separator - 1);
+  { An installation in another Windows account must keep its package and trust. }
+  if not RegQueryStringValue(HKU64, Owner + '\' + InstallKey, 'Executable', OwnerExe) or
+     (CompareText(OwnerExe, Exe) <> 0) then
+  begin
+    Result := True;
+    exit;
+  end;
+  Helper := ExpandConstant('{app}\Hrimthur\Muninn.Hrimthur.exe');
+  if not FileExists(Helper) then exit;
+  try
+    Locked := TFileStream.Create(Helper, fmOpenRead or fmShareDenyWrite);
+    try
+      if CompareText(GetSHA256OfFile(Helper), '{#GetSHA256OfFile(SourceDir + "\Hrimthur\Muninn.Hrimthur.exe")}') <> 0 then exit;
+      if not ShellExec('runas', Helper, '--remove ' + Owner + ' 0', ExpandConstant('{sys}'),
+                       SW_SHOWNORMAL, ewWaitUntilTerminated, ExitCode) then exit;
+      Result := (ExitCode = 0) and not RegValueExists(HKLM64, 'SOFTWARE\Muninn\Hrimthur', 'OwnerAndHash');
+    finally
+      Locked.Free;
+    end;
+  except
+    Log('Hrimthur cleanup failed: ' + GetExceptionMessage());
+  end;
+end;
+#endif
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Exe, InstalledExe, Command: String;
+#ifdef HrimthurTest
+  ExitCode: Integer;
+#endif
 begin
   if CurUninstallStep <> usUninstall then exit;
   Exe := ExpandConstant('{app}\Muninn.exe');
-  if RegQueryStringValue(HKCU, RunKey, RunValue, Command) and
-     (CompareText(Command, StartupCommand(Exe)) = 0) then
-    RegDeleteValue(HKCU, RunKey, RunValue);
   if RegQueryStringValue(HKCU, InstallKey, 'Executable', InstalledExe) and (CompareText(InstalledExe, Exe) = 0) then
   begin
+#ifdef HrimthurTest
+    if FileExists(Exe) then
+      Exec(Exe, '--quit', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ExitCode);
+    if not RemoveOwnedHrimthur(Exe) then
+    begin
+      Log('Uninstall stopped. Hrimthur cleanup was not confirmed.');
+      if not UninstallSilent then
+        MsgBox('Muninn was kept because Hrimthur removal could not be confirmed. Retry with administrator approval from the original Windows account. If files are missing, reinstall Muninn first.', mbError, MB_OK);
+      Abort;
+    end;
+    if RegQueryStringValue(HKCU, RunKey, 'Muninn Hrimthur Cleanup', Command) and
+       (CompareText(Command, ExpandConstant('"{localappdata}\Muninn.Hrimthur.Cleanup.exe" --check')) = 0) then
+      RegDeleteValue(HKCU, RunKey, 'Muninn Hrimthur Cleanup');
+#endif
     RegDeleteValue(HKCU, InstallKey, 'Executable');
     RegDeleteKeyIfEmpty(HKCU, InstallKey);
   end;
+  if RegQueryStringValue(HKCU, RunKey, RunValue, Command) and
+     (CompareText(Command, StartupCommand(Exe)) = 0) then
+    RegDeleteValue(HKCU, RunKey, RunValue);
 end;

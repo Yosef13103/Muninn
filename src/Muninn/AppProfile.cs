@@ -39,7 +39,8 @@ internal static class AppProfile
     private static string DirectoryFor(Environment.SpecialFolder folder, string portableName, string name) =>
         DataRoot is string root ? Path.Combine(root, portableName) : Path.Combine(Environment.GetFolderPath(folder), name);
 
-    private static string? ReadPortableRoot() => !IsPersonal ? null : ResolvePortableRoot(
+    private static string? ReadPortableRoot() => !IsPersonal ? null :
+        ResolvePortableRoot(
         Environment.GetEnvironmentVariable(PersonalDataVariable),
         Environment.GetEnvironmentVariable(LegacyPersonalDataVariable));
 

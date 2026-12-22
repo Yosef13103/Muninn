@@ -1,5 +1,6 @@
 using Muninn.NativeUi;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -13,6 +14,29 @@ namespace Muninn.Tests;
 [Collection("WPF controls")]
 public sealed class NativeShellChromeTests
 {
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern nint SendWindowMessage(nint hwnd, int message, nint wParam, [In, Out] int[] bounds);
+
+    [OptInFact("MUNINN_TEST_FRONTEND_WINDOWS")]
+    public Task Maximize_constrains_the_real_shell_handle_without_changing_tracking_limits() => Sta(() =>
+    {
+        var window = new NativeWindow { ShowInTaskbar = false, ShowActivated = false };
+        try
+        {
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+            int[] bounds = [0, 0, 0, 0, -1, -1, 350, 300, 8192, 8192];
+            SendWindowMessage(hwnd, 0x0024, 0, bounds);
+            Assert.True(bounds[2] > 0 && bounds[3] > 0, string.Join(",", bounds));
+            Assert.True(bounds[4] >= 0 && bounds[5] >= 0, string.Join(",", bounds));
+            Assert.Equal(new[] { 350, 300, 8192, 8192 }, bounds[6..]);
+        }
+        finally
+        {
+            typeof(NativeWindow).GetMethod("DisposeWindow", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null);
+            window.Close();
+        }
+    });
+
     [Theory]
     [InlineData(1440,316,150,true,320)]
     [InlineData(1100,100,150,true,320)]
@@ -122,7 +146,8 @@ public sealed class NativeShellChromeTests
             var state=Assert.Single(actions.Children.OfType<NativeCaptureStatus>());
             var labels=((StackPanel)state.Child).Children.OfType<TextBlock>().ToArray();
             var resources=Assert.Single(labels,label=>AutomationProperties.GetAutomationId(label)=="LiveResources");
-            var status=Assert.Single(labels,label=>!ReferenceEquals(label,resources));
+            var status=Assert.Single(labels,label=>AutomationProperties.GetAutomationId(label)=="ReplayStatusLabel");
+            var manual=Assert.Single(labels,label=>AutomationProperties.GetAutomationId(label)=="ManualRecordingLabel");
             var measure=new[]{1440d,1235,1265,1429,1431,1110,1099,950,949,900,901,1101,1450,1920};
             foreach(var scale in new[]{1d,1.15,1.3})
             foreach(var logical in measure.Concat(measure.Reverse()))
@@ -145,6 +170,7 @@ public sealed class NativeShellChromeTests
                     Assert.InRange(s.Width,89,461);
                 }
                 Assert.Equal(available>1100,status.Visibility==Visibility.Visible);
+                Assert.Equal(Visibility.Collapsed,manual.Visibility);
                 Assert.Equal(Visibility.Collapsed,resources.Visibility);
                 Assert.Equal(labels,((StackPanel)state.Child).Children.OfType<TextBlock>().ToArray());
                 Assert.Equal(available>1100,((StackPanel)save.Content).Children.OfType<TextBlock>().Single().Visibility==Visibility.Visible);

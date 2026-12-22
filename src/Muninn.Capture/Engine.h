@@ -4,10 +4,12 @@
 #include <array>
 
 #include "Audio.h"
+#include "AppAudio.h"
 #include "ObsContentSnapshot.h"
 #include "QcGameWindow.h"
 #include "DiscordSource.h"
 #include "VoiceTap.h"
+#include "RecordingSink.h"
 #include <deque>
 #include <map>
 #include <memory>
@@ -70,6 +72,15 @@ struct QcReplayPosition
     {
         int64_t session, eventUs, frameUs, sequence, firstSequence, source;
     };
+
+    // Fixed-window Graphics Capture only. quietUs: time since its last real frame while the worker keeps
+    // verifying the window, -1 when that cannot be vouched for. retainedUs: decodable video of this
+    // source still in memory, -1 for none. Status only: never a permission to save or mark.
+    struct QcWindowCaptureStatus
+    {
+        int64_t session, source, frames, quietUs, retainedUs;
+    };
+    static_assert(sizeof(QcWindowCaptureStatus) == 40, "QcWindowCaptureStatus layout is part of the managed ABI.");
 
     struct QcReplaySpan
     {
@@ -149,7 +160,7 @@ namespace qc
         ~PacketRing() { Clear(); }
 
         void Push(AVPacket* packet, int stream, int64_t timeUs, bool key, int64_t source = 0,
-            std::shared_ptr<const DiscordFrameLayout> discordLayout = {});
+            std::shared_ptr<const DiscordFrameLayout> discordLayout = {}, bool keepWindowAudio = false);
         /// New packet references, aligned to a keyframe. Bounded requests round the start forward.
         std::vector<Entry> Snapshot(int64_t fromUs, int64_t toUs, int64_t& startUs,
             QcReplaySpan* span = nullptr, QcReplayAnchor* anchors = nullptr, int count = 0,
@@ -173,6 +184,7 @@ namespace qc
         int64_t sourceFirstKeyUs_ = -1;
         bool sourceFirstKeyStartsSession_ = false;
         int64_t newestAudioUs_ = -1;
+        int64_t nextWindowTrimUs_ = 0;
         int64_t sequence_ = 0; // keep increasing even when incompatible video clears the ring
     };
 
@@ -191,7 +203,16 @@ namespace qc
         Engine(const QcConfig& config, bool endpointMode, const QcEndpointTrack* endpoints, int endpointCount,
             QcVideoOptions video, const wchar_t* displayIdentity, const QcGameWindow* game,
             const QcGameWindow* companion = nullptr, int companionCount = 0, HWND companionMain = nullptr,
-            const QcDiscordConfig* discord = nullptr, std::shared_ptr<ObsTransportLease> obsLease = nullptr);
+            const QcDiscordConfig* discord = nullptr, std::shared_ptr<ObsTransportLease> obsLease = nullptr,
+            AppAudioPlan apps = {});
+        static bool CheckAppAudio(const AppAudioPlan& apps);
+        bool AppAudioCurrent() const;
+        bool UpdateMixer(int64_t id, const MixerSource* sources, int count);
+        int64_t AudioSession() const;
+        // 0 rejects a stale graph, 1 applies, 2 lacks a requested track, 3 mutes all.
+        int ReplaceAudio(int64_t session, int mode, const QcEndpointTrack* endpoints, int count,
+            const QcAppAudioV1* roots, int rootCount);
+        static bool TestAudioReplace(std::shared_ptr<RecordingSink> recording = {});
         ~Engine();
         static int DisplayAdapterIndex(const wchar_t* device);
         bool Start(std::string& error, bool& windowUnavailable);
@@ -222,7 +243,13 @@ namespace qc
             bool* shortenedAtSessionStart = nullptr, int64_t requiredSource = 0, bool roundStartForward = false,
             const wchar_t* packetProof = nullptr, ProofOwnership* proofOwnership = nullptr,
             MetadataProfile metadata = MetadataProfile::Legacy);
-        void GetReplayPosition(QcReplayPosition& position, int64_t* sourceStartUs = nullptr, int64_t* retainedStartUs = nullptr, int64_t requestClockUs = -1);
+        /// Starts an explicit recording of the CURRENT authorized capture epoch (session and source must still match).
+        /// The returned sink only receives packets of that epoch; it never starts capture or widens it.
+        std::shared_ptr<RecordingSink> StartRecording(RecordingSink::Options options, std::string& error);
+        /// Waits (bounded, like Save) until every audio track has encoded up to now, so a stop keeps the audio tail.
+        void AwaitAudioTail();
+        void GetReplayPosition(QcReplayPosition& position, int64_t* sourceStartUs = nullptr, int64_t* retainedStartUs = nullptr,
+            int64_t requestClockUs = -1, bool forSave = false);
         bool IsDiscordReplayEpochCurrent(int64_t session, int64_t source) const;
         bool IsDesktopPublicationEpochCurrent(int64_t session, int64_t source) const;
         void GetStats(QcStats& stats);
@@ -238,6 +265,9 @@ namespace qc
         bool HasVideoOutput() const;
         static bool TestAuthorizedVideoInvalidation(int backend, bool stall);
         static int TestStillRepeat();
+        bool GetWindowCaptureStatus(QcWindowCaptureStatus& status) const;
+        bool MayProbeQuietWindow(const QcGameWindow& owner, int64_t session, int64_t source) const;
+        static int TestQuietWindowCapture();
         static bool TestStoppedReplayOwnership();
         static bool TestDiscordReplayLayout(const std::wstring& inputPath, const std::wstring& outputPath,
             const wchar_t* secondOutput = nullptr, const wchar_t* firstProof = nullptr, const wchar_t* secondProof = nullptr,
@@ -294,6 +324,7 @@ namespace qc
             std::string title;
         };
         std::vector<Endpoint> mics_, endpoints_;
+        std::vector<int> EndpointSlots(const QcEndpointTrack* endpoints, int count) const;
 
         // Audio tracks are Desktop, then Chat and Music when enabled, then one Mic track or one per microphone.
         struct Track
@@ -307,7 +338,7 @@ namespace qc
         AudioEncoder playbackMixEncoder_;
         bool hybridAudio_ = false;
         int chatTrack_ = -1, musicTrack_ = -1;
-        int voiceTrack_ = -1;
+        std::atomic<int> voiceTrack_{ -1 };
         VoiceTap voiceTap_;
 
         // App capture streams by what they record. When the apps change, only the streams that differ are
@@ -320,12 +351,16 @@ namespace qc
             bool subtract;              // also goes to Desktop's subtraction (everything, or an app taken out of it)
             auto operator<=>(const SourceKey&) const = default;
         };
-        std::mutex sourcesLock_;
+        mutable std::mutex sourcesLock_;
+        bool audioMuted_ = false;
+        size_t expectedAppSources_ = 0;
         // Taking apps out of Desktop works at the output's own rate, where their sound is identical in every capture.
         int nativeRate_ = SampleRate;
         std::unique_ptr<Canceller> canceller_;
         std::map<SourceKey, std::unique_ptr<AudioSource>> sources_;
         std::vector<std::unique_ptr<AudioSource>> endpointSources_;
+        const AppAudioPlan apps_;
+        std::map<MixerSource,std::unique_ptr<AudioSource>> mixerSources_;
 
         // Generated fixture stems taken from ArmFixtureAudio at construction (tests only).
         struct FixtureStem

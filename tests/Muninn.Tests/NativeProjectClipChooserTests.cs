@@ -380,6 +380,8 @@ public sealed class NativeProjectClipChooserTests
             string suffix=Guid.NewGuid().ToString("N")[..8],first="Multiplayer "+suffix,second="Singleplayer "+suffix;
             async Task CreateAndAssign(string label)
             {
+                if(Find<Button>(rootView,"NewFolderDraft").IsEnabled) Click(rootView,"NewFolderDraft");
+                Assert.Equal(Visibility.Visible,Find<Button>(rootView,"CreateScopedFolder").Visibility);
                 name.Text=label;
                 Click(rootView,"CreateScopedFolder");
                 await WaitFor(()=>list.IsEnabled&&name.Text==label);
@@ -517,11 +519,11 @@ public sealed class NativeProjectClipChooserTests
             await WaitFor(()=>{Arrange();return Children<TextBox>(rootView).Any(x=>AutomationProperties.GetAutomationId(x)=="GalleryTagSearch");});
             Find<TextBox>(rootView,"GalleryTagSearch").Text=suffix;Arrange();
             Check("GalleryTagChoice:"+ta.Id,true);Check("GalleryTagChoice:"+tb.Id,true);
-            Assert.Equal("2 tag(s) selected",Find<TextBlock>(rootView,"GalleryTagSelectedCount").Text);
+            Assert.Equal(OrganizeText.Plural("filter.count",2),Find<TextBlock>(rootView,"GalleryTagSelectedCount").Text);
             var tagSearch=Find<TextBox>(rootView,"GalleryTagSearch");
             tagSearch.Text="no-label-in-this-fixture";Arrange();
             Assert.Empty(Children<CheckBox>(rootView).Where(x=>AutomationProperties.GetAutomationId(x).StartsWith("GalleryTagChoice:")));
-            Assert.Equal("2 tag(s) selected",Find<TextBlock>(rootView,"GalleryTagSelectedCount").Text);
+            Assert.Equal(OrganizeText.Plural("filter.count",2),Find<TextBlock>(rootView,"GalleryTagSelectedCount").Text);
             tagSearch.Text=suffix;Arrange();
             Assert.True(Find<CheckBox>(rootView,"GalleryTagChoice:"+ta.Id).IsChecked);
             Assert.True(Find<CheckBox>(rootView,"GalleryTagChoice:"+tb.Id).IsChecked);

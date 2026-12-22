@@ -59,6 +59,7 @@ public partial class NativeWindow
 
     private async Task ReturnToLibraryAsync()
     {
+        if(!DismissJobsPage())return;
         var launchCard=page is "Player" or "Editor"?galleryLaunchCard:null;
         galleryLaunchCard=null;
         DetachTrashWorkspace();
@@ -483,7 +484,7 @@ public partial class NativeWindow
             fraction, working);
     }
 
-    private static int JobDisplayPriority(MediaJobView job) => job.State switch
+    internal static int JobDisplayPriority(MediaJobView job) => job.State switch
     {
         MediaJobState.Failed => 0,
         MediaJobState.Completed when !string.IsNullOrWhiteSpace(job.Message) => 0,
@@ -577,7 +578,7 @@ public partial class NativeWindow
     private static void StyleJobsTabs(TabControl tabs)
     {
         var panel=new FrameworkElementFactory(typeof(DockPanel));
-        var headers=new FrameworkElementFactory(typeof(System.Windows.Controls.Primitives.TabPanel));
+        var headers=new FrameworkElementFactory(typeof(WrapPanel));
         headers.SetValue(Panel.IsItemsHostProperty,true);
         headers.SetValue(DockPanel.DockProperty,Dock.Top);
         headers.SetValue(MarginProperty,new Thickness(0,0,0,12));
@@ -587,39 +588,34 @@ public partial class NativeWindow
         panel.AppendChild(content);
         tabs.Template=new ControlTemplate(typeof(TabControl)){VisualTree=panel};
 
-        var style=new Style(typeof(TabItem));
-        style.Setters.Add(new Setter(ForegroundProperty,new DynamicResourceExtension("Fg2")));
-        style.Setters.Add(new Setter(FocusVisualStyleProperty,new DynamicResourceExtension("FocusRing")));
-        style.Setters.Add(new Setter(MarginProperty,new Thickness(0,0,4,0)));
-        var surface=new FrameworkElementFactory(typeof(Border),"TabSurface");
-        surface.SetValue(Border.CornerRadiusProperty,new CornerRadius(7));
-        surface.SetValue(Border.PaddingProperty,new Thickness(12,0,12,0));
-        surface.SetValue(MinHeightProperty,28d);
-        surface.SetValue(Border.BackgroundProperty,Brushes.Transparent);
-        var title=new FrameworkElementFactory(typeof(ContentPresenter));
-        title.SetValue(ContentPresenter.ContentSourceProperty,"Header");
-        title.SetValue(VerticalAlignmentProperty,VerticalAlignment.Center);
-        surface.AppendChild(title);
-        var template=new ControlTemplate(typeof(TabItem)){VisualTree=surface};
-        var selected=new Trigger{Property=TabItem.IsSelectedProperty,Value=true};
-        selected.Setters.Add(new Setter(Border.BackgroundProperty,new DynamicResourceExtension("Raised2"),"TabSurface"));
-        selected.Setters.Add(new Setter(ForegroundProperty,new DynamicResourceExtension("Fg1")));
-        template.Triggers.Add(selected);
-        style.Setters.Add(new Setter(TemplateProperty,template));
-        tabs.ItemContainerStyle=style;
+        tabs.SetResourceReference(ItemsControl.ItemContainerStyleProperty, "JobsTab");
     }
 
-    private FrameworkElement BuildJobsWorkspace(NativeOverlaySession overlay)
+    // pageBack: when the workspace is hosted by the in-window Jobs page, the page owns the heading and its Back button
+    // takes the place of the dialog's close button (same dismissal, same focus fallback); the dialog keeps its own header.
+    private FrameworkElement BuildJobsWorkspace(NativeOverlaySession overlay,Button? pageBack=null)
     {
         var root=new DockPanel{LastChildFill=true,MinHeight=280};
         Auto(root,"JobsWorkspace","Media jobs and recovery");
-        var top=new DockPanel{LastChildFill=true,Margin=new Thickness(0,0,0,6)};DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
-        var close=IconBtn("x",()=>overlay.RequestDismiss(false),"Close media jobs",32,32);Auto(close,"CloseJobs","Close media jobs");DockPanel.SetDock(close,Dock.Right);top.Children.Add(close);
-        var heading=new StackPanel();heading.Children.Add(T("Media jobs",18,"Fg1",true));var intro=T("Jobs continue when this panel closes.",13,"Fg2");intro.TextWrapping=TextWrapping.Wrap;heading.Children.Add(intro);top.Children.Add(heading);overlay.InitialFocus=close;
+        var top=new DockPanel{LastChildFill=true,Margin=new Thickness(0,0,0,6)};DockPanel.SetDock(top,Dock.Top);
+        var close=pageBack??IconBtn("x",()=>overlay.RequestDismiss(false),"Close media jobs",32,32);
+        if(pageBack==null)
+        {
+            root.Children.Add(top);Auto(close,"CloseJobs","Close media jobs");DockPanel.SetDock(close,Dock.Right);top.Children.Add(close);
+            var heading=new StackPanel();heading.Children.Add(T("Media jobs",18,"Fg1",true));var intro=T("Jobs continue when this panel closes.",13,"Fg2");intro.TextWrapping=TextWrapping.Wrap;heading.Children.Add(intro);top.Children.Add(heading);overlay.InitialFocus=close;
+        }
         var feedback=T("",12,"Fg2");Auto(feedback,"JobsStatus","Job operation status");System.Windows.Automation.AutomationProperties.SetLiveSetting(feedback,System.Windows.Automation.AutomationLiveSetting.Polite);feedback.TextWrapping=TextWrapping.Wrap;feedback.Margin=new Thickness(0,0,0,8);DockPanel.SetDock(feedback,Dock.Top);root.Children.Add(feedback);
         var footer=new WrapPanel{Margin=new Thickness(0,8,0,0),HorizontalAlignment=HorizontalAlignment.Right};DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
         var tabs=new TabControl{MinHeight=180,FontSize=13};StyleJobsTabs(tabs);Auto(tabs,"JobsTabs","Job and recovery tabs");root.Children.Add(tabs);
-        var jobRows=new SemanticStack();Auto(jobRows,"JobsList","Media jobs");var jobTab=new TabItem{Header="Jobs",Content=new ScrollViewer{Content=jobRows,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};Auto(jobTab,"JobsActiveTab","Jobs");tabs.Items.Add(jobTab);
+        var jobRows=new SemanticStack();Auto(jobRows,"JobsList","Media jobs");var jobChips=new WrapPanel{Margin=new Thickness(0,2,0,8)};Auto(jobChips,"JobsFilters",RecordingText.Get("jobs.filter.group"));DockPanel.SetDock(jobChips,Dock.Top);
+        var jobsFilter=JobsFilter.All;var jobFilterChips=new Dictionary<JobsFilter,Button>();Action? refreshJobs=null;
+        foreach(var choice in Enum.GetValues<JobsFilter>())
+        {
+            var chip=Btn("",()=>{if(jobsFilter==choice)return;jobsFilter=choice;refreshJobs?.Invoke();},null,"JobsFilterButton",32,"JobsFilter"+choice);
+            chip.Margin=new Thickness(0,0,6,6);
+            jobFilterChips.Add(choice,chip);jobChips.Children.Add(chip);
+        }
+        var jobTab=new TabItem{Header="Jobs"};jobTab.Content=new DockPanel{LastChildFill=true,Children={jobChips,new ScrollViewer{Content=jobRows,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}}};Auto(jobTab,"JobsActiveTab","Jobs");tabs.Items.Add(jobTab);
         var retainedRows=new SemanticStack();Auto(retainedRows,"RetainedList","Retained originals");var retainedTab=new TabItem{Header="Retained originals"};Auto(retainedTab,"JobsRetainedTab","Retained originals");tabs.Items.Add(retainedTab);
         var viewLife=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);var viewToken=viewLife.Token;
         bool ended=false,inventoryBusy=false,inventoryDirty=true;
@@ -669,12 +665,24 @@ public partial class NativeWindow
         void UpdateJobs()
         {
             if(ended)return;
-            var jobs=MediaJobs.Current.Snapshot();
-            string states=string.Join("|",jobs.Select(j=>$"{j.Id}:{j.State}"));
+            var every=MediaJobs.Current.Snapshot();
+            string states=string.Join("|",every.Select(j=>$"{j.Id}:{j.State}"));
             if(lastJobStates!=states){lastJobStates=states;inventoryDirty=true;}
-            var jobsHeader=$"Jobs  {jobs.Length}";
+            var jobsHeader=$"Jobs  {every.Length}";
             if(!Equals(jobTab.Header,jobsHeader))jobTab.Header=jobsHeader;
-            if(clear!=null)clear.IsEnabled=!overlay.Busy&&jobs.Any(j=>j.State==MediaJobState.Completed&&string.IsNullOrWhiteSpace(j.Message));
+            if(clear!=null)clear.IsEnabled=!overlay.Busy&&every.Any(j=>j.State==MediaJobState.Completed&&string.IsNullOrWhiteSpace(j.Message));
+            // The filter only chooses which rows are shown; cancel, retry and clear keep acting on the real jobs.
+            foreach(var (choice,chip) in jobFilterChips)
+            {
+                bool selected=choice==jobsFilter;
+                string label=JobsFilterRules.Label(choice,every.Count(j=>JobsFilterRules.Matches(choice,j)));
+                if(!Equals(chip.Content,label))chip.Content=label;
+                chip.Tag=selected ? "Selected" : null;
+                System.Windows.Automation.AutomationProperties.SetName(chip,label);
+                System.Windows.Automation.AutomationProperties.SetItemStatus(chip,RecordingText.Get(selected?"jobs.filter.selected":"jobs.filter.unselected"));
+            }
+            var jobs=every.Where(j=>JobsFilterRules.Matches(jobsFilter,j)).ToArray();
+            noJobs.Text=JobsFilterRules.Empty(jobsFilter);
             var ids=jobs.Select(j=>j.Id).ToHashSet();
             foreach(var id in renderedJobs.Keys.Where(id=>!ids.Contains(id)).ToArray()){jobRows.Children.Remove(renderedJobs[id].Card);renderedJobs.Remove(id);}
             if(jobs.Length==0){if(!jobRows.Children.Contains(noJobs))jobRows.Children.Add(noJobs);}else jobRows.Children.Remove(noJobs);
@@ -934,7 +942,7 @@ public partial class NativeWindow
             catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Native recovery inventory unavailable",ex);feedback.Text="Recovery inventory unavailable; files retained.";}
             finally{inventoryBusy=false;if(recover)SetBusy(false);UpdateRecoveryAvailability();}
         }
-        turnReplacementPage=TurnReplacementPage;
+        turnReplacementPage=TurnReplacementPage;refreshJobs=UpdateJobs;
         clear=Btn("Clear completed",()=>
         {
             if(ended||overlay.Busy)return;

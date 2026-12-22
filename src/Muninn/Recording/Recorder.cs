@@ -19,6 +19,11 @@ public sealed record RecorderState(bool Running, string? Error, string Summary, 
     public RecordingMode Mode { get; init; }
     internal long? ReadyEpoch { get; init; }
     internal bool DisplayDenied { get; init; }
+    /// <summary>The window is quiet. Only an earlier, verified replay may be available.</summary>
+    internal bool AwaitingFrames { get; init; }
+    internal long? RetainedWindowEpoch { get; init; }
+    internal long? SaveEpoch => ReadyEpoch ?? (Running && AwaitingFrames && Mode == RecordingMode.GameTriggered &&
+        !DisplayDenied && Error == null ? RetainedWindowEpoch : null);
 }
 
 internal sealed record ReadyCapture(long Epoch, RecordingMode Mode, string Device, string Summary, long StartedAt, string[] Microphones,
@@ -62,6 +67,9 @@ internal sealed partial class Recorder
             return sample != null && Feedback?.Epoch == sample.ReadyEpoch ? sample : null;
         }
     }
+    private readonly QuietWindowWatch _quietWindow = new();
+    private QuietReplay? _quietReplay;
+    internal QuietReplay? QuietReplay => IsRunning ? Volatile.Read(ref _quietReplay) : null;
     internal int ReplayBufferTargetSeconds => IsRunning ? Volatile.Read(ref _replayBufferSeconds) : 0;
     private Voice.VoiceClipping? _voiceClipping;
     private Obs.ObsTrialSession? _obsTrial;
@@ -71,6 +79,7 @@ internal sealed partial class Recorder
     private readonly ReplayMarkers _replayMarkers = new();
     private Guid _replaySession;
     private long _replayGeneration;
+    private long _audioGeneration;
     // Guarded by _gate: ordered, cheap enqueue only; admission runs on the queue worker.
     private readonly ReplayAdmissionOrder _admission = new(ReplayAutoConsolidation.Current);
     // Exact completed native snapshots only; never a license to capture new media.
@@ -79,6 +88,12 @@ internal sealed partial class Recorder
     private int _replayBufferSeconds;
     private RecordingVideoOptions? _activeVideoOptions;
     private ImmutableArray<EndpointTrack> _runningEndpointPlan = [];
+    private AppAudioSelection? _runningApps;
+    private const string AppAudioUnavailable = "A selected audio source is unavailable. Check the running apps and microphone in Audio settings.";
+
+    private bool AudioRouteCurrent(AppSettings settings) =>
+        _runningApps == null ? !settings.AppAudio.Enabled :
+        _runningApps == settings.AppAudio && (_outputAudio?.Apps is not { Empty: false } || CaptureEngine.AppAudioCurrent());
     private readonly GameDetector _games = new();
     private readonly ForegroundGameHandoff _gameHandoff = new();
     private Timer? _poll;
@@ -160,7 +175,8 @@ internal sealed partial class Recorder
         try
         {
             var lanes = ReadRunningEndpointAudio();
-            return new(lanes.Length == 0 || !IsRunning ? null : _replayGeneration, lanes);
+            return new(lanes.Length == 0 || !IsRunning ? null : _audioGeneration, lanes)
+                { AppAudio = IsRunning ? _runningApps : null };
         }
         finally { Monitor.Exit(_gate); }
     }
@@ -181,7 +197,7 @@ internal sealed partial class Recorder
             RecordingMode.GameTriggered when !string.IsNullOrWhiteSpace(game) =>
                 $"Game: {game} · Entire display {DisplayLabel(display)} · Desktop Duplication",
             RecordingMode.Companion => "Discord: authorized windows only",
-            RecordingMode.Utility => $"Application: {game} - window only (Windows Graphics Capture)",
+            RecordingMode.Utility => $"Application: {game} - window only",
             RecordingMode.ManualDesktop => $"Desktop recording · {DisplayLabel(display)}",
             _ => fallback,
         };
@@ -206,7 +222,8 @@ internal sealed partial class Recorder
             ? "Display " + display[prefix.Length..] : display;
     }
 
-    public RecorderState State => new(IsRunning, Error,
+    public RecorderState State => ReadState(QuietReplay);
+    private RecorderState ReadState(QuietReplay? quiet) => new(IsRunning, Error,
         IsRunning
             ? AppProfile.IsPersonal
                 ? _obsTrial is not null ? $"Game: {_sessionGame} - Game window only - OBS hook" +
@@ -222,6 +239,8 @@ internal sealed partial class Recorder
             IsRunning ? RecordingMode.ManualDesktop : RecordingMode.Off,
         ReadyEpoch = Feedback?.Epoch,
         DisplayDenied = AppProfile.IsPersonal && _lifecycle.DisplayDenied,
+        AwaitingFrames = quiet != null,
+        RetainedWindowEpoch = quiet?.SaveEpoch,
     };
 
     internal ReadyCapture? Feedback => IsRunning && AppSettings.Current.RecordingEnabled ? Volatile.Read(ref _readyCapture) : null;
@@ -659,6 +678,14 @@ internal sealed partial class Recorder
             ReconcileOwnedFixture(s, fixture);
             return;
         }
+        if (IsRunning && !AudioRouteCurrent(s))
+        {
+            if (_utilityActive is { } failedUtility) { MarkUtilityFailed(failedUtility); StopGraph(); }
+            else if (_discordActive) { ScheduleDiscordRetry(); StopGraph(); }
+            else _lifecycle.FailActive(AppAudioUnavailable);
+            Error = AppAudioUnavailable;
+            return;
+        }
         if (!MayContinueAppliedObsFallback(s)) _lifecycle.InvalidateGraph();
         IReadOnlyList<MonitorInfo>? displays = null;
         IReadOnlyList<MonitorInfo> Displays() => displays ??= Monitors.List();
@@ -757,6 +784,11 @@ internal sealed partial class Recorder
             Log.Essential(DiagnosticCategory.Capture, $"Active capture source was lost ({loss})");
             if (_discordActive) { ScheduleDiscordRetry(); StopGraph(); }
             else if (_utilityActive is { } lostUtility) { MarkUtilityFailed(lostUtility); StopGraph(); }
+            else if (_gameWindowSource && _obsTrial == null && _lifecycle.RetireHiddenWindow(loss))
+            {
+                // Target visibility is not an encoder failure. Never reuse the old buffer.
+                _gameWindowLoss = null;
+            }
             else
             {
                 if (_obsTrial is { } failedObs)
@@ -792,6 +824,13 @@ internal sealed partial class Recorder
         }
         else if (IsRunning && RetireStaleObsContent(s))
             _lifecycle.InvalidateGraph(); // The frozen replay was reset; reconciliation tries the next permitted capture method.
+        else if (IsRunning && WindowCaptureDied(s))
+        {
+            const string message = "Windows Graphics Capture stopped delivering game-window video.";
+            Log.Essential(DiagnosticCategory.Capture, "Window capture received nothing while its window kept changing; restarting it");
+            if (_utilityActive is { } deadUtility) { MarkUtilityFailed(deadUtility); StopGraph(); }
+            else _lifecycle.FailActive(_gameWindowLoss = message);
+        }
         else if (IsRunning && Environment.TickCount64 - _captureStartedAt >= 15_000 && CaptureEngine.HasVideoOutput())
             _lifecycle.MarkHealthy();
         _lifecycle.Reconcile(s.RecordingEnabled, _manualDisplay, _observedGame,
@@ -839,13 +878,22 @@ internal sealed partial class Recorder
         else if (_readyCapture?.Epoch != epoch && _captureDevice is { } device)
             Volatile.Write(ref _readyCapture, new(epoch.Value,
                 _discordActive ? RecordingMode.Companion : _utilityActive != null ? RecordingMode.Utility : _lifecycle.Mode, device, State.Summary,
-                _captureStartedAt, _captureMicrophones, _obsTrial is not null ? "Game window - OBS hook" : _utilityActive != null ? "Application window - WGC" :
+                _captureStartedAt, _captureMicrophones, _obsTrial is not null ? "Game window - OBS hook" : _utilityActive != null ? "Application window" :
                     _appliedObsFallback == AutomaticObsFallback.GameWindow ? "Game window (WGC) · OBS unavailable" :
                     _appliedObsFallback == AutomaticObsFallback.WholeDisplay ? "Entire display (DDA) · OBS unavailable" :
                     _gameWindowSource ? "Game window · WGC" :
                     _gameFallbackReason != null ? "Display (DDA) · WGC unavailable" :
                     _lifecycle.Mode == RecordingMode.GameTriggered ? "Display · DDA" : null));
         Volatile.Write(ref _bufferStatus, RecordingBufferStatus.Create(epoch, position, retainedStart, _replayBufferSeconds));
+        QuietReplay? quiet = null;
+        if (admitted && !epoch.HasValue && _gameWindowSource && _obsTrial == null && !_discordActive)
+        {
+            var status = CaptureEngine.ReadWindowCaptureStatus();
+            if (status.HasValue)
+                quiet = _utilityActive != null ? Muninn.Recording.QuietReplay.From(false, status)
+                    : _readiness.ObserveQuietWindow(MaySaveActiveDisplay(s), status);
+        }
+        Volatile.Write(ref _quietReplay, quiet);
         // The graph UUID is renewed at native start. Only a Discord graph supplies this
         // watermark. Hold the save admission gate so a pinned old snapshot cannot pass it.
         if (epoch.HasValue && _discordActive &&
@@ -907,7 +955,7 @@ internal sealed partial class Recorder
                 return new("This capture source requires individual permission for the game's physical display.");
             if (backend == CaptureEngine.MonitorBackend.GameWindowGraphics &&
                 !CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable)
-                return new("Game-window WGC is unavailable on this Windows build.");
+                return new("Window capture needs Windows permission. Review Capture & displays.");
             return StartCore(activation.Display.Device, backend, activation.Display.Identity, activation.GameOwner, activation.GameId);
         }
         var source = CaptureSourcePolicy.EffectiveGameSource(s.AutomaticGameCaptureSource, Obs.ObsTrialSession.Requested);
@@ -1041,7 +1089,7 @@ internal sealed partial class Recorder
     // retired once per game session; static content, a missing or unauthorized window route, or a refused probe keeps OBS.
     private bool RetireStaleObsContent(AppSettings s)
     {
-        if (_gameRoutes.Active != CaptureEngine.MonitorBackend.ObsGame || !s.RecordingEnabled || !MaySaveActiveDisplay(s) ||
+        if (!CaptureSourcePolicy.GameWindowOptionsAvailable || _gameRoutes.Active != CaptureEngine.MonitorBackend.ObsGame || !s.RecordingEnabled || !MaySaveActiveDisplay(s) ||
             _sessionCollectionOwner is not { } owner || _captureDisplayIdentity is not { } display)
             return false;
         bool drawable = GameDetector.IsObservableOwner(owner) && !GameDetector.IsMinimizedOwner(owner);
@@ -1052,6 +1100,18 @@ internal sealed partial class Recorder
         Volatile.Write(ref _captureNotice, "OBS game capture stopped updating the game picture. Trying the next permitted capture method.");
         Log.Essential(DiagnosticCategory.Capture, "OBS game capture retired after confirmed stale content; trying the next permitted method");
         return true;
+    }
+
+    // An unchanged window and a dead capture session are equally silent. Only motion seen in the same authorized window
+    // retires the graph; it then restarts on the same route, never a wider one.
+    private bool WindowCaptureDied(AppSettings s)
+    {
+        if (!_gameWindowSource || _obsTrial != null || (_utilityActive?.Owner ?? _sessionCollectionOwner) is not { } owner ||
+            _captureDisplayIdentity is not { } display || CaptureEngine.ReadWindowCaptureStatus() is not { } status) return false;
+        bool permitted = status.QuietUs >= QuietWindowWatch.ProbeAfterQuietUs && s.RecordingEnabled &&
+            GameDetector.IsObservableOwner(owner) && MaySaveActiveDisplay(s);
+        return _quietWindow.Observe(Environment.TickCount64, status, permitted, owner, display,
+            target => CaptureEngine.ProbeWindowMotion(target, GameCaptureSessions.ContentProbeDurationMs, quietWindow: true));
     }
 
     // An explicit OBS request is never reinterpreted as desktop capture.
@@ -1097,10 +1157,10 @@ internal sealed partial class Recorder
             }
 
             var available = VideoEncoders.GetAvailableAsync().GetAwaiter().GetResult();
-            string? encoder = fixture != null && !CaptureSourcePolicy.GameWindowOptionsAvailable
+            string? encoder = fixture != null && !CaptureSourcePolicy.UtilityWindowAvailable
                 ? OwnedUtilityFixtureScope.SelectWin10Encoder(videoOptions, available)
                 : videoOptions.SelectEncoder(available, policy?.EncoderId is { Length: > 0 });
-            if (fixture != null && !CaptureSourcePolicy.GameWindowOptionsAvailable && encoder == null)
+            if (fixture != null && !CaptureSourcePolicy.UtilityWindowAvailable && encoder == null)
                 return new("The qualified Win10 owned-window route requires the available HEVC NVENC encoder.");
             if (encoder == null)
             {
@@ -1145,6 +1205,7 @@ internal sealed partial class Recorder
             var audioPlan = fixture == null ? AudioSourcePlan.Create(s, CaptureEngine.EnumMicrophones)
                 : new AudioSourcePlan([], [], false, false, false, 0);
             var (endpoints, mics, separateMics, splitChat, splitMusic, audioTracks) = audioPlan;
+            if (audioPlan.Apps is { } apps && !apps.IsCurrent()) return new(Error = AppAudioUnavailable);
             AudioTracks = audioTracks;
 
             if (companion != null && (!_discordEvidence.IsCurrent(_discordEvidence.VerifiedAt) ||
@@ -1204,7 +1265,7 @@ internal sealed partial class Recorder
                     Preset = videoOptions.NvencPreset, Diagnostics = diagnostics ? 1 : 0 },
                 displayIdentity, gameOwner, companion, discordComposition,
                 companion == null ? 0 : _discordEvidence.GrantUntil, _discordDisplays.Monitor, pendingObs,
-                obsDisplays: obsDisplays, showDiscordBorder: s.DiscordShowCaptureBorder);
+                obsDisplays: obsDisplays, showDiscordBorder: s.DiscordShowCaptureBorder, appAudio: audioPlan.Apps);
             Error = result.Error;
             if (Error != null)
             {
@@ -1213,7 +1274,23 @@ internal sealed partial class Recorder
             }
             // Adopt the successful native graph before any subsequent work can throw.
             _obsTrial=pendingObs; pendingObs=null;
+            ++_audioGeneration;
+            _outputAudio = audioPlan;
+            _runningApps = audioPlan.Apps;
+            _mixerOutputs = audioPlan.Apps?.Mixer is { Enabled: true } mix ? mix.Layout() : null;
+            _refreshLiveMixer = _mixerOutputs != null;
+            AudioLayoutPending = AudioInputsMuted = false;
             IsRunning = true;
+            if (_runningApps?.Mixer is { Enabled:true } mixer && fixture == null)
+            {
+                try { CaptureEngine.RefreshMixer(mixer); }
+                catch { StopGraph(); return new(Error = AppAudioUnavailable); }
+            }
+            if (!AudioRouteCurrent(s))
+            {
+                StopGraph();
+                return new(Error = AppAudioUnavailable);
+            }
             if (fixture != null && !FixtureCurrent(fixture, s))
             {
                 StopGraph();
@@ -1222,7 +1299,7 @@ internal sealed partial class Recorder
             if (mics.Count > 0 || endpoints?.Count > 0)
                 Log.Event(DiagnosticCategory.Audio, "Capture audio tracks configured");
 
-            _runningEndpointPlan = endpoints?.ToImmutableArray() ?? [];
+            _runningEndpointPlan = audioPlan.Lanes?.ToImmutableArray() ?? [];
             _replaySession = Guid.NewGuid();
             Interlocked.Increment(ref _replayGeneration);
             _replayBufferSeconds = videoOptions.ReplaySeconds;
@@ -1248,7 +1325,7 @@ internal sealed partial class Recorder
             _captureMicrophones = fixture == null ? Muninn.Shell.MicrophoneIndicatorSignal.SelectedMicrophones(s) : [];
             _actualMonitorName = companion != null ? "Discord" :
                 string.IsNullOrWhiteSpace(monitor!.FriendlyName) ? monitor.DeviceName : monitor.FriendlyName;
-            _monitorTarget = obsGame ? "Game window · OBS Game Capture" : gameWindow ? "Game window · Windows Graphics Capture" :
+            _monitorTarget = obsGame ? "Game window · OBS Game Capture" : gameWindow ? "Application window" :
                 cloakedMirror ? "Discord - authorized windows (window mirror)" :
                 companion != null ? "Discord - authorized windows" : _desktopSource?.Backend switch
             {
@@ -1260,7 +1337,8 @@ internal sealed partial class Recorder
             if (endpoints != null) (_chatApps, _musicApps) = ([], []);
             lock (_audioProcesses) _audioProcesses.Clear();
             _summary = $"{h}p{captureFps}{(cropped ? $" {aspect}" : "")} · {family.ToUpperInvariant()} · {RecordingPresets.Label(videoOptions.Quality)}" +
-                       (endpoints == null ? "" : endpoints.Count == 0 ? " · video only" : $" · {endpoints.Count} endpoint audio tracks");
+                       (_runningApps != null ? $" · App audio ({audioTracks})" :
+                        endpoints == null ? "" : endpoints.Count == 0 ? " · video only" : $" · {endpoints.Count} endpoint audio tracks");
             Log.Event(DiagnosticCategory.Capture, "Recorder started");
             TraceRecordingTransition("started");
             Volatile.Read(ref _voiceClipping)?.Connect();
@@ -1337,6 +1415,7 @@ internal sealed partial class Recorder
         _readiness.Reset();
         Volatile.Write(ref _readyCapture, null);
         Volatile.Write(ref _bufferStatus, null);
+        Volatile.Write(ref _quietReplay, null);
         Guid endingSession;
         // Same gate as the save boundary: once the generation moves, no save of this
         // session can enqueue, so End/Abort below is the session's last queue item.
@@ -1413,6 +1492,11 @@ internal sealed partial class Recorder
     private void ClearGraphState()
     {
         _runningEndpointPlan = [];
+        _runningApps = null;
+        _outputAudio = null;
+        _mixerOutputs = null;
+        _refreshLiveMixer = false;
+        AudioLayoutPending = AudioInputsMuted = false;
         _replaySession = Guid.Empty;
         _activeVideoOptions = null;
         _activeEncoderId = null;
@@ -1449,7 +1533,9 @@ internal sealed partial class Recorder
                 _games.Poll();
                 if (s.PreferGameWindow) UpdateCaptureWindow(s);
             }
-            if (_ownedFixture != null || s.UseAudioEndpoints) return;
+            if (_ownedFixture == null && _refreshLiveMixer && _runningApps?.Mixer is { Enabled:true } mixer && _runningApps == s.AppAudio)
+                CaptureEngine.RefreshMixer(mixer, _mixerOutputs);
+            if (_ownedFixture != null || _runningApps != null || s.AppAudio.Enabled || s.UseAudioEndpoints) return;
 
             var processes = ProcessScan.Snapshot();
             var chat = ChatApps.Find(processes);
@@ -1608,13 +1694,14 @@ internal sealed partial class Recorder
             Log.Structured(DiagnosticCategory.Capture, "save", new
             {
                 stage = "request-rejected", graph = generation, reason = "capture-not-ready",
-                mode = state.Mode.ToString(), state.Running, readyEpoch = state.ReadyEpoch
+                mode = state.Mode.ToString(), state.Running, readyEpoch = state.ReadyEpoch,
+                state.AwaitingFrames, state.RetainedWindowEpoch, state.DisplayDenied
             });
             SaveFailed?.Invoke(failure);
             return null;
         }
 
-        long? readyEpoch = requireReady ? state.ReadyEpoch : null;
+        long? readyEpoch = requireReady ? state.SaveEpoch : null;
         int seconds = requestedSeconds ?? Volatile.Read(ref _replayBufferSeconds);
         var capturedBoundary = _admission.Capture(Guid.Empty, generation, settings, personal) with
         {
@@ -1654,6 +1741,11 @@ internal sealed partial class Recorder
                 if ((personal ? CaptureEngine.GetReplayEpochPositionAt(requestClockUs, out sourceStart) : legacyPosition) is not { } position)
                     throw new IOException("The requested replay interval is no longer available.");
                 long positionTick = Stopwatch.GetTimestamp();
+                // Explicit-duration calls historically bypass live readiness. They must
+                // never gain access to an older WGC endpoint without its observed epoch.
+                if (personal && _gameWindowSource && _obsTrial == null && !discord &&
+                    position.EventUs - position.FrameUs > Muninn.Recording.QuietReplay.MinimumQuietUs)
+                    readyEpoch = state.SaveEpoch ?? throw new IOException(NativeUi.UiText.Get("capture.quiet.reason"));
                 if (personal) _readiness.RequireSavePosition(readyEpoch, position, sourceStart);
                 Guid session = _replaySession;
                 var boundary = capturedBoundary with
@@ -1776,7 +1868,7 @@ internal sealed partial class Recorder
                         _sessionCollectionOwner, _observedGame)
                     : new();
                 savedEndpointPlan = _runningEndpointPlan.ToArray();
-                savedEndpointPreferences = s.EndpointTracks.ToArray();
+                savedEndpointPreferences = _runningApps == null ? s.EndpointTracks.ToArray() : [];
             }
             var initialAudioMix = AppProfile.IsPersonal
                 ? RecordingAudioMix.Capture(savedEndpointPlan, savedEndpointPreferences) : null;
@@ -1832,7 +1924,10 @@ internal sealed partial class Recorder
                     // A completed native desktop save has already verified its requested
                     // interval. A slow flush or quiet desktop must not require a second
                     // frame. Still check live session/source, target, permission and loss.
-                    bool sameEpoch = stagedComplete && desktopSource != null && !discordCapture
+                    bool sameEpoch = gameWindowSource && !obsGameWindowSource && !discordCapture
+                        ? CaptureEngine.ReadWindowCaptureStatus() is { QuietUs: >= 0 } window &&
+                          window.Session == position.Session && window.Source == position.Source
+                        : stagedComplete && desktopSource != null && !discordCapture
                         ? CaptureEngine.IsDesktopPublicationEpochCurrent(position)
                         : DesktopReplayEpochAdmissible(afterPublication, admission?.Desktop == true,
                         () => discordCapture && afterPublication
@@ -2337,6 +2432,7 @@ internal sealed partial class Recorder
 
     private bool MaySaveActiveDisplay(AppSettings settings)
     {
+        if (!AudioRouteCurrent(settings)) return false;
         if (_ownedFixture is { } fixture &&
             (!FixtureCurrent(fixture, settings) || !OwnedUtilityFixtureScope.ExactTarget(fixture.Target, _utilityActive) ||
                 !_runningEndpointPlan.IsEmpty)) return false;

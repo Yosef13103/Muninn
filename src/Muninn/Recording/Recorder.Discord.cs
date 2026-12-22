@@ -342,7 +342,7 @@ internal sealed partial class Recorder
     {
         bool Permits(string identity) => CaptureSourcePolicy.AllowsRecordingDisplay(settings, identity);
         var topology = _discordTopology;
-        return settings.RecordingEnabled && settings.DiscordCaptureEnabled && _discordActive &&
+        return settings.RecordingEnabled && settings.DiscordCaptureEnabled && _discordActive && AudioRouteCurrent(settings) &&
             settings.DiscordCaptureMode == _discordMode && settings.DiscordEdition == _discordEdition &&
             ActivityProbe.IsSupportedEdition(_discordEdition) &&
             (_discordMode != DiscordCaptureMode.Manual || _discordManualRequested) &&

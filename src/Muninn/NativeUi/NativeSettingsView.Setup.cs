@@ -568,7 +568,7 @@ internal sealed partial class NativeSettingsView
             ("Picture", PictureLabel(settings)),
             ("Frame rate", settings.RecordFps + " fps"),
             ("Detail", RecordingPresets.Label(settings.RecordQuality)),
-            (GuideText.Get("tour.setup.audio.label"), EndpointAudio.Plan(settings) switch
+            (GuideText.Get("tour.setup.audio.label"), settings.AppAudio.Enabled ? DescribeAppAudio(settings.AppAudio) : EndpointAudio.Plan(settings) switch
             {
                 { Count: 0 } => GuideText.Get("tour.setup.audio.none"),
                 { } tracks => GuideText.Format("tour.setup.audio.tracks", tracks.Count),

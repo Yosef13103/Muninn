@@ -1260,6 +1260,9 @@ public sealed class WebEditorExportTests(MediaFixture media)
                     // No real file picker or physical input: deliver the generated, verified
                     // import result through the actual editor request event.
                     view.ChooseSoundRequested+=()=>Assert.True(view.SetSound(imported));
+                    var addAudio=Find<System.Windows.Controls.Button>("AddExternalSound");
+                    Assert.Equal("Add audio…",System.Windows.Automation.AutomationProperties.GetName(addAudio));
+                    Assert.True(addAudio.IsEnabled);
                     Click("AddExternalSound");
                     inspector.UpdateLayout();
                     Assert.Equal(imported,view.Selection.Sound);

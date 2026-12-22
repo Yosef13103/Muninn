@@ -78,6 +78,20 @@ public sealed class ReplayRuntimeTests
         Assert.Equal(0, stale.Sequence);
     }
 
+    [Theory]
+    [InlineData(4_190_000, 1128, 0, 1)]
+    [InlineData(2_980_000, 1169, 13, 1)]
+    [InlineData(65_536, 500, 0, 1)]
+    [InlineData(1024, 1024, 0, 0)]
+    [InlineData(4096, 2000, 3, 0)]
+    [InlineData(131_072, 120_000, 0, 0)]
+    public void Packet_transfer_bounds_retained_capacity_without_changing_video(int capacity, int size, int offset, int compact)
+    {
+        Assert.True(CaptureEngine.IsAvailable);
+        CaptureEngine.Initialize();
+        Assert.Equal(1, qc_test_encoded_packet_capacity(capacity, size, offset, compact));
+    }
+
     [Fact]
     public void Encoder_transfer_and_concurrent_snapshots_preserve_packet_ownership_through_eviction_and_clear()
     {
@@ -493,6 +507,9 @@ public sealed class ReplayRuntimeTests
 
     [DllImport("MuninnCapture.dll")]
     private static extern int qc_test_replay_packet_ownership();
+
+    [DllImport("MuninnCapture.dll")]
+    private static extern int qc_test_encoded_packet_capacity(int capacity, int size, int offset, int compact);
 
     [DllImport("MuninnCapture.dll")]
     private static extern int qc_test_stopped_replay_ownership();

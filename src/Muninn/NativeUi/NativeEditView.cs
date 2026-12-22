@@ -561,8 +561,8 @@ internal sealed partial class NativeEditView : IDisposable
         var automatic=new MenuItem{Header=cropSampling?"Cancel analysis":"Auto Frame",Icon=Icon("crop",16,"Fg2")};
         AutomationProperties.SetAutomationId(automatic,"QuickAutoFrame");
         if(cropSampling)automatic.Click+=(_,_)=>AutoFrameRequested?.Invoke(false);
-        else AddFrameChoices(automatic.Items);
-        menu.Items.Insert(1,automatic);
+        else AddFrameChoices(automatic.Items,menu.Items);
+        menu.Items.Insert(cropSampling ? 1 : 2,automatic);
         if(Parts.Parts.Length>1)menu.Items.Add(BuildCopyCropMenu());
         return menu;
     }
@@ -968,15 +968,17 @@ internal sealed partial class NativeEditView : IDisposable
                 mute.IsChecked=!on;gain.Value=g2*100;gain.IsEnabled=on;solo.IsChecked=soloTracks.Contains(index);});
             var group=Stack(8,head,level);if(i>0)group.Margin=new Thickness(0,12,0,0);list.Children.Add(group);
         }
-        if(source.Tracks.Length==0)list.Children.Add(Label("This clip has no editable audio stems.",12,"Fg3"));
-        return Stack(12,list,Callout("Original stems are never changed. Exports and shares mix the enabled stems into one compatible audio track; solo only affects preview."),SoundControls());
+        var choose=Action("folder",UiText.Get("editor.audio.import"),()=>ChooseSoundRequested?.Invoke(),"AddExternalSound","EdSmallButton");
+        var import=Stack(6,choose,Callout(UiText.Get("editor.audio.import.help")));
+        var controls=SoundControls(choose);
+        if(source.Tracks.Length==0)return Stack(12,import,controls);
+        return Stack(12,import,list,Callout("Original stems are never changed. Exports and shares mix the enabled stems into one compatible audio track; solo only affects preview."),controls);
     }
-    private FrameworkElement SoundControls()
+    private FrameworkElement SoundControls(Button choose)
     {
         var name=new TextBlock{TextWrapping=TextWrapping.Wrap,FontSize=12};name.SetResourceReference(TextBlock.ForegroundProperty,"Fg1");
         AutomationProperties.SetAutomationId(name,"AddedSoundName");
         soundStatus.SetResourceReference(TextBlock.ForegroundProperty,"Fg3");AutomationProperties.SetAutomationId(soundStatus,"AddedSoundStatus");
-        var choose=Action("folder","Add sounds…",()=>ChooseSoundRequested?.Invoke(),"AddExternalSound","EdSmallButton");
         var picker=new ComboBox{MinHeight=26};soundPicker=picker;AutomationProperties.SetAutomationId(picker,"ExternalSoundTrack");AutomationProperties.SetName(picker,"External sound track");
         int selectedSound=0;bool updatingSound=false;
         EditorSound? CurrentSound()=>selectedSound>=0&&selectedSound<selection.ExternalSounds.Count?selection.ExternalSounds[selectedSound]:null;
@@ -1032,7 +1034,7 @@ internal sealed partial class NativeEditView : IDisposable
         solo.Checked+=(_,_)=>{if(!updatingSound)ToggleSoundSolo(selectedSound,true);};
         solo.Unchecked+=(_,_)=>{if(!updatingSound)ToggleSoundSolo(selectedSound,false);};
         syncControls.Add(SyncSound);
-        return Stack(8,GroupTitle("Added sounds"),choose,picker,name,fields,soundStatus,
+        return Stack(8,GroupTitle("Added sounds"),picker,name,fields,soundStatus,
             Callout("Sounds are placed on source time. Export separate parts or one combined clip; overlaps repeat their sound. Share prepares a combined copy. Replace is unavailable while sounds are attached. Original files are not modified."));
     }
     internal void SetSoundPreviewStatus(string text)=>soundStatus.Text=text;

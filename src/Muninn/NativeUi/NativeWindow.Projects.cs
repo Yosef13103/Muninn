@@ -8,6 +8,10 @@ namespace Muninn.NativeUi;
 
 public partial class NativeWindow
 {
+    // Montage projects read as steps: choose or create a project, add clips,
+    // arrange order and music, export. Each command saves immediately; only the
+    // name field is a draft. Actions are enabled only when they can act, and the
+    // header always names the next useful step.
     private async Task ManageProjectsAsync(string? singleId=null)
     {
         if(!IsGallery||!libraryReady||libraryMutation||session.MutationActive||closed||transition||modalDepth!=0)return;
@@ -20,52 +24,83 @@ public partial class NativeWindow
             await DrainGalleryHoverAsync();
             string[] ids=singleId!=null?[singleId]:clips.Where(c=>selection.Contains(c.Id)).Select(c=>c.Id).ToArray();
             var roots=LibraryPageService.EligibleRoots(AppSettings.Current)??[];
-            if(roots.Length==0){Notify("No library root is available.");return;}
-            await ShowInWindowOverlayAsync("Montage projects",800,overlay=>{
+            if(roots.Length==0){Notify(OrganizeText.Get("projects.noroot"));return;}
+            string title=OrganizeText.Get("projects.title");
+            await ShowInWindowOverlayAsync(title,800,overlay=>{
                 var layout=new LibraryDialogLayout("Montage");
                 var body=layout.Body;
-                layout.Header.Children.Add(T("Montage projects",18,"Fg1",true));
-                var intro=T("Reopen your saved projects. Clips play in the listed order; music is a separate soundtrack. Export publishes a new indexed clip; original recordings stay unchanged.",13,"Fg2");
-                intro.TextWrapping=TextWrapping.Wrap;body.Children.Add(intro);
-                var saves=T("Project actions save immediately. Create or Rename saves the name; Done closes the saved project.",12,"Fg2");
-                saves.TextWrapping=TextWrapping.Wrap;body.Children.Add(saves);
-                var rootChoice=new ComboBox{ItemsSource=roots,SelectedIndex=0,Margin=new Thickness(0,8,0,4)};
-                Auto(rootChoice,"ProjectRoot","Project library root");body.Children.Add(rootChoice);
-                var projects=new ListBox{DisplayMemberPath="Name",MaxHeight=130,MinHeight=72,Margin=new Thickness(0,6,0,6)};
-                Auto(projects,"ProjectList","Saved projects");body.Children.Add(projects);
-                var name=new TextBox{MaxLength=80,Margin=new Thickness(0,4,0,6)};
-                Auto(name,"ProjectName","Project name");body.Children.Add(name);
-                var actions=new WrapPanel();body.Children.Add(actions);
-                var members=new ListBox{MaxHeight=240,MinHeight=80,Margin=new Thickness(0,8,0,6)};
-                Auto(members,"ProjectClipOrder","Project clips in play order");body.Children.Add(members);
-                var editActions=new WrapPanel{Margin=new Thickness(0,0,0,8)};body.Children.Add(editActions);
-                var music=T("No soundtrack",13,"Fg2");music.TextWrapping=TextWrapping.Wrap;body.Children.Add(music);
+                var heading=H();Append(heading,Glyph("layers",22,"AccentFg"));Append(heading,T(title,20,"Fg1",true),10);
+                layout.Header.Children.Add(heading);
+                var intro=OrganizationHint(OrganizeText.Get("projects.intro"),13);intro.Margin=new Thickness(0,6,0,0);
+                layout.Header.Children.Add(intro);
+                var nextStep=OrganizationStatus("ProjectNextStep");
+                nextStep.FontWeight=FontWeights.SemiBold;Res(nextStep,TextBlock.ForegroundProperty,"Fg1");
+                nextStep.Margin=new Thickness(0,6,0,0);layout.Header.Children.Add(nextStep);
+                var status=OrganizationStatus("ProjectStatus");layout.Finish(status);
+                var lockable=new List<UIElement>();
+
+                // 1 · Project
+                var projectCard=FolderSection(body,OrganizeText.Get("projects.step.project"),OrganizeText.Get("projects.step.project.hint"),"ProjectStepCard");
+                var rootChoice=new ComboBox{ItemsSource=roots,SelectedIndex=0,MinHeight=34};
+                Auto(rootChoice,"ProjectRoot",OrganizeText.Get("projects.root"));
+                var rootRow=new StackPanel{Visibility=roots.Length>1?Visibility.Visible:Visibility.Collapsed};
+                FolderField(rootRow,OrganizeText.Get("projects.root"),rootChoice);projectCard.Children.Add(rootRow);
+                var projects=new ListBox{DisplayMemberPath="Name",MaxHeight=150,MinHeight=72};
+                Auto(projects,"ProjectList",OrganizeText.Get("projects.saved"));
+                FolderField(projectCard,OrganizeText.Get("projects.saved"),projects);
+                var noProjects=OrganizationHint(OrganizeText.Get("projects.saved.empty"));noProjects.Margin=new Thickness(0,4,0,0);
+                projectCard.Children.Add(noProjects);
+                var name=new TextBox{MaxLength=80,MinHeight=34};
+                Auto(name,"ProjectName",OrganizeText.Get("projects.name"));FolderField(projectCard,OrganizeText.Get("projects.name"),name);
+                var actions=new WrapPanel{Margin=new Thickness(0,8,0,0)};projectCard.Children.Add(actions);
+
+                // 2 · Add clips
+                var addCard=FolderSection(body,OrganizeText.Get("projects.step.add"),OrganizeText.Get("projects.step.add.hint"),"ProjectAddCard");
+                var addActions=new WrapPanel();addCard.Children.Add(addActions);
+
+                // 3 · Order, music and preview
+                var orderCard=FolderSection(body,OrganizeText.Get("projects.step.order"),OrganizeText.Get("projects.step.order.hint"),"ProjectOrderCard");
+                var members=new ListBox{MaxHeight=240,MinHeight=80,Margin=new Thickness(0,0,0,6)};
+                Auto(members,"ProjectClipOrder",OrganizeText.Get("projects.order"));orderCard.Children.Add(members);
+                var noMembers=OrganizationHint(OrganizeText.Get("projects.order.empty"));noMembers.Margin=new Thickness(0,0,0,6);
+                orderCard.Children.Add(noMembers);
+                var editActions=new WrapPanel{Margin=new Thickness(0,0,0,8)};orderCard.Children.Add(editActions);
+                var confirm=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,0,0,8)};orderCard.Children.Add(confirm);
+                var warning=OrganizationHint("",13);confirm.Children.Add(warning);
+                var confirmActions=new WrapPanel{Margin=new Thickness(0,6,0,0)};confirm.Children.Add(confirmActions);
+                var music=OrganizationHint(OrganizeText.Get("projects.music.none"),13,"Fg1");music.Margin=new Thickness(0,4,0,4);
+                System.Windows.Automation.AutomationProperties.SetAutomationId(music,"ProjectSoundtrack");orderCard.Children.Add(music);
+                var musicActions=new WrapPanel{Margin=new Thickness(0,0,0,10)};orderCard.Children.Add(musicActions);
                 var preview=montagePreview=new NativeMontagePreview();
-                body.Children.Add(preview);
-                body.Children.Add(T("Retained project members",13,"Fg1",true));
-                var removedMembers=new ListBox{MaxHeight=100,MinHeight=40,Margin=new Thickness(0,4,0,6)};
-                Auto(removedMembers,"ProjectRemovedMembers","Recoverable removed project members");body.Children.Add(removedMembers);
-                var recoveryActions=new WrapPanel();body.Children.Add(recoveryActions);
-                var software=new CheckBox{Content="Software H.264 encoding",Margin=new Thickness(0,6,0,6),IsChecked=true};
-                Auto(software,"ProjectSoftware","Software encoding");body.Children.Add(software);
-                var footer=layout.Actions;
-                var status=T("",13,"Fg2");status.TextWrapping=TextWrapping.Wrap;layout.Finish(status);
-                var confirm=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,0,0,8)};body.Children.Insert(body.Children.IndexOf(editActions)+1,confirm);
-                var warning=T("",13,"Fg2");warning.TextWrapping=TextWrapping.Wrap;confirm.Children.Add(warning);
-                var confirmActions=new WrapPanel();confirm.Children.Add(confirmActions);
+                orderCard.Children.Add(preview);
+
+                // Removed clips stay recoverable; the card appears only when there is something to restore.
+                var removedCard=FolderSection(body,OrganizeText.Get("projects.removed"),OrganizeText.Get("projects.removed.hint"),"ProjectRemovedCard");
+                var removedMembers=new ListBox{MaxHeight=100,MinHeight=40,Margin=new Thickness(0,0,0,6)};
+                Auto(removedMembers,"ProjectRemovedMembers",OrganizeText.Get("projects.removed"));removedCard.Children.Add(removedMembers);
+                var recoveryActions=new WrapPanel();removedCard.Children.Add(recoveryActions);
+                ShowOrganizationCard(removedCard,false);
+
+                // 4 · Export
+                var exportCard=FolderSection(body,OrganizeText.Get("projects.step.export"),OrganizeText.Get("projects.step.export.hint"),"ProjectExportCard");
+                var software=new CheckBox{IsChecked=true,MinHeight=32};
+                var softwareLabel=OrganizationHint(OrganizeText.Get("projects.software"),13,"Fg1");software.Content=softwareLabel;
+                Auto(software,"ProjectSoftware",OrganizeText.Get("projects.software"));exportCard.Children.Add(software);
+
+                lockable.AddRange([actions,addActions,editActions,musicActions,recoveryActions,removedMembers,projects,members,rootChoice,name,confirm,software]);
                 Project? project=null;ProjectWorkspace? workspace=null;
                 CancellationTokenSource? operation=null;int armed=-1;
                 NativeProjectClipChooser? chooser=null;
                 bool presentingMembers=false,loadingProjects=false,changingRoot=false,reordering=false;
-                Action updateDismiss=()=>{},updateFooter=()=>{};
+                Action updateDismiss=()=>{},updateActions=()=>{};
                 bool Dirty()=>name.Text!=(project?.Name??"");
                 bool CanNavigate()
                 {
                     if(!Dirty())return true;
-                    status.Text="Create, rename or discard the unapplied name before changing projects.";return false;
+                    status.Text=OrganizeText.Get("projects.status.unsavedname");return false;
                 }
-                void ResetDraft(){name.Text=project?.Name??"";Disarm();updateDismiss();}
-                name.TextChanged+=(_,_)=>updateDismiss();
+                void ResetDraft(){name.Text=project?.Name??"";Disarm();updateDismiss();updateActions();}
+                name.TextChanged+=(_,_)=>{updateDismiss();updateActions();};
                 preview.CurrentChanged+=index=>{
                     if(reordering)return;
                     presentingMembers=true;
@@ -78,14 +113,15 @@ public partial class NativeWindow
                     presentingMembers=true;
                     try
                     {
-                        members.ItemsSource=project?.Clips.Select((p,i)=>$"{i+1}. {Path.GetFileName(p)}").ToArray()??[];
+                        members.ItemsSource=project?.Clips.Select((p,i)=>OrganizeText.Format("projects.order.item",i+1,Path.GetFileName(p))).ToArray()??[];
                         if(selected>=0&&selected<members.Items.Count)members.SelectedIndex=selected;
                     }
                     finally{presentingMembers=false;}
-                    music.Text=project?.Music is {} track?"Soundtrack: "+Path.GetFileName(track):"No soundtrack";
-                    removedMembers.ItemsSource=project!=null&&workspace!=null?workspace.RemovedMembers(project):[];
+                    music.Text=project?.Music is {} track?OrganizeText.Format("projects.music.track",Path.GetFileName(track)):OrganizeText.Get("projects.music.none");
+                    var removed=project!=null&&workspace!=null?workspace.RemovedMembers(project):[];
+                    removedMembers.ItemsSource=removed;ShowOrganizationCard(removedCard,removed.Length>0);
                     Disarm();
-                    if(!overlay.Busy)preview.Bind(workspace,project);updateFooter();
+                    if(!overlay.Busy)preview.Bind(workspace,project);updateActions();
                 }
                 void ClearProject()
                 {
@@ -96,8 +132,10 @@ public partial class NativeWindow
                     loadingProjects=true;
                     try
                     {
-                        projects.ItemsSource=workspace?.List()??[];
-                        projects.SelectedItem=(projects.ItemsSource as ProjectSummary[])?.FirstOrDefault(p=>p.Folder==folder);
+                        var saved=workspace?.List()??[];
+                        projects.ItemsSource=saved;
+                        projects.SelectedItem=saved.FirstOrDefault(p=>p.Folder==folder);
+                        noProjects.Visibility=saved.Length==0?Visibility.Visible:Visibility.Collapsed;
                     }
                     finally{loadingProjects=false;}
                 }
@@ -111,23 +149,28 @@ public partial class NativeWindow
                 void OpenSelected()
                 {
                     if(projects.SelectedItem is not ProjectSummary selected||workspace==null)
-                    {ClearProject();status.Text="Select a project.";return;}
+                    {ClearProject();status.Text=OrganizeText.Get("projects.status.select");return;}
                     try
                     {
                         project=workspace.Open(selected.Folder);name.Text=project.Name;Present();
-                        status.Text=project.RecoveredMemberOperation?"Interrupted member operation reconciled. Project order and soundtrack verified.":"Project reopened.";
+                        status.Text=OrganizeText.Get(project.RecoveredMemberOperation?"projects.status.recovered":"projects.status.opened");
                     }
                     catch
                     {
                         ClearProject();throw;
                     }
                 }
+                void Lock(bool busy)
+                {
+                    foreach(var item in lockable)item.IsEnabled=!busy;
+                    if(chooser!=null)chooser.IsEnabled=!busy;
+                    updateDismiss();updateActions();
+                }
                 async Task Perform(Func<CancellationToken,Task> work)
                 {
                     if(overlay.Busy)return;
                     using var cancel=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-                    operation=cancel;overlay.Busy=true;actions.IsEnabled=editActions.IsEnabled=recoveryActions.IsEnabled=removedMembers.IsEnabled=projects.IsEnabled=members.IsEnabled=rootChoice.IsEnabled=name.IsEnabled=confirm.IsEnabled=false;
-                    if(chooser!=null)chooser.IsEnabled=false;updateDismiss();updateFooter();
+                    operation=cancel;overlay.Busy=true;Lock(true);
                     var priorProject=project;
                     Muninn.Mpv.MpvMontagePreview.Cursor? cursor=null;
                     try
@@ -135,12 +178,11 @@ public partial class NativeWindow
                         cursor=await preview.SuspendAsync();
                         await work(cancel.Token);
                     }
-                    catch(OperationCanceledException){status.Text="Cancelled. Completed project changes are retained; reopen to verify.";}
-                    catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Project operation rejected",ex);status.Text=ex is ExportException or ArgumentException or IOException?ex.Message:"Project operation could not be completed.";}
+                    catch(OperationCanceledException){status.Text=OrganizeText.Get("projects.status.cancelled");}
+                    catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Project operation rejected",ex);status.Text=ex is ExportException or ArgumentException or IOException?ex.Message:OrganizeText.Get("projects.status.failed");}
                     finally
                     {
-                        operation=null;overlay.Busy=false;actions.IsEnabled=editActions.IsEnabled=recoveryActions.IsEnabled=removedMembers.IsEnabled=projects.IsEnabled=members.IsEnabled=rootChoice.IsEnabled=name.IsEnabled=confirm.IsEnabled=true;
-                        if(chooser!=null)chooser.IsEnabled=true;updateDismiss();updateFooter();
+                        operation=null;overlay.Busy=false;Lock(false);
                         if(project==null||priorProject?.DirectoryIdentity!=project.DirectoryIdentity)cursor=null;
                         else if(cursor!=null)
                         {
@@ -182,17 +224,19 @@ public partial class NativeWindow
                 members.SelectionChanged+=(_,_)=>{
                     Disarm();
                     if(!reordering&&!presentingMembers&&!overlay.Busy)preview.Select(members.SelectedIndex);
+                    updateActions();
                 };
-                Append(actions,Btn("Create project",async()=>await Perform(ct=>{
+                removedMembers.SelectionChanged+=(_,_)=>updateActions();
+
+                var create=Btn(OrganizeText.Get("projects.create"),async()=>await Perform(ct=>{
                     if(workspace==null)return Task.CompletedTask;
-                    project=workspace.Create(name.Text);LoadList(project.Folder);name.Text=project.Name;Present();status.Text="Project saved.";return Task.CompletedTask;
-                }),null,"PrimaryButton",32,"CreateProject"));
-                Append(actions,Btn("Open / refresh",async()=>{if(!CanNavigate())return;await Perform(ct=>{OpenSelected();if(project==null)status.Text="Select a project.";return Task.CompletedTask;});},null,"GhostButton",32,"OpenProject"),6);
-                Append(actions,Btn("Rename",async()=>await Perform(ct=>{
+                    project=workspace.Create(name.Text);LoadList(project.Folder);name.Text=project.Name;Present();status.Text=OrganizeText.Get("projects.status.created");return Task.CompletedTask;
+                }),"plus","PrimaryButton",32,"CreateProject");Append(actions,create);
+                var rename=Btn(OrganizeText.Get("projects.rename"),async()=>await Perform(ct=>{
                     if(project==null||workspace==null)return Task.CompletedTask;
                     try
                     {
-                        project=workspace.Rename(project,name.Text);LoadList(project.Folder);name.Text=project.Name;Present();status.Text="Renamed.";
+                        project=workspace.Rename(project,name.Text);LoadList(project.Folder);name.Text=project.Name;Present();status.Text=OrganizeText.Get("projects.status.renamed");
                     }
                     catch
                     {
@@ -203,16 +247,19 @@ public partial class NativeWindow
                         throw;
                     }
                     return Task.CompletedTask;
-                }),null,"GhostButton",32,"RenameProject"),6);
+                }),null,"GhostButton",32,"RenameProject");Append(actions,rename,6);
+                var reload=Btn(OrganizeText.Get("projects.reload"),async()=>{if(!CanNavigate())return;await Perform(ct=>{OpenSelected();if(project==null)status.Text=OrganizeText.Get("projects.status.select");return Task.CompletedTask;});},null,"GhostButton",32,"OpenProject");
+                reload.ToolTip=OrganizeText.Get("projects.reload.tip");Append(actions,reload,6);
+
                 async Task<int> AddClips(string[] chosen,CancellationToken ct)
                 {
-                    if(project==null||workspace==null||chosen.Length==0)throw new ArgumentException("Open or create a project, then choose library clips.");
+                    if(project==null||workspace==null||chosen.Length==0)throw new ArgumentException(OrganizeText.Get("projects.add.needproject"));
                     var sources=new List<MediaSource>();
                     foreach(var id in chosen)sources.Add((await session.Library.ResolveEditAsync(id,ct)).Source);
                     try
                     {
                         int added=await workspace.AddAsync(project,sources,ct);
-                        LoadList(project.Folder);Present();status.Text=$"{added} clips added.";
+                        LoadList(project.Folder);Present();status.Text=OrganizeText.Plural("projects.status.added",added);
                         return added;
                     }
                     catch
@@ -223,25 +270,25 @@ public partial class NativeWindow
                         catch(Exception reopen)
                         {
                             ClearProject();
-                            throw new IOException("Add incomplete; the project could not be reopened safely. Completed media was retained. "+reopen.Message,reopen);
+                            throw new IOException(OrganizeText.Format("projects.add.incomplete",reopen.Message),reopen);
                         }
                         throw;
                     }
                 }
-                var addPreselected=Btn($"Add {ids.Length} selected clips",async()=>await Perform(async ct=>{
+                var addPreselected=Btn(OrganizeText.Plural("projects.add.selected",ids.Length),async()=>await Perform(async ct=>{
                     await AddClips(ids,ct);
-                }),null,"GhostButton",32,"AddProjectClips");
-                addPreselected.IsEnabled=ids.Length>0;Append(actions,addPreselected,6);
+                }),"plus","StandardButton",32,"AddProjectClips");
+                addPreselected.Visibility=ids.Length>0?Visibility.Visible:Visibility.Collapsed;Append(addActions,addPreselected);
+                if(ids.Length==0)addCard.Children.Insert(addCard.Children.IndexOf(addActions),OrganizationHint(OrganizeText.Get("projects.add.tip")));
                 chooser=new NativeProjectClipChooser(
                     (query,ct)=>session.PageAsync(query.Offset,query.Query,query.Newest,query.Favorite,query.Filter,query.FilterValue,ct),
                     AddClips,Perform);
-                body.Children.Insert(body.Children.IndexOf(members),chooser);
-                var orderHeading=T("Clips in play order",13,"Fg1",true);orderHeading.Margin=new Thickness(0,8,0,0);
-                body.Children.Insert(body.Children.IndexOf(members),orderHeading);
+                addCard.Children.Add(chooser);
+
                 async Task Move(int delta)=>await Perform(ct=>{
                     if(project==null||workspace==null||members.SelectedIndex<0)return Task.CompletedTask;
                     var from=members.SelectedIndex;var to=from+delta;
-                    if(to>=0&&to<project.Clips.Count){workspace.Move(project,from,to);Present(to);status.Text="Order saved.";}
+                    if(to>=0&&to<project.Clips.Count){workspace.Move(project,from,to);Present(to);status.Text=OrganizeText.Get("projects.status.ordersaved");}
                     return Task.CompletedTask;
                 });
                 Project? dragProject = null;
@@ -259,67 +306,90 @@ public partial class NativeWindow
                         ct.ThrowIfCancellationRequested();
                         workspace.Move(project, from, to);
                         Present(to);
-                        status.Text = "Order saved.";
+                        status.Text = OrganizeText.Get("projects.status.ordersaved");
                         return Task.CompletedTask;
                     });
                 }, _ => reordering = false, () => project != null && workspace != null && !overlay.Busy && !Dirty());
                 NativeLiveReorder.KeyboardMove(members, async delta => await Move(delta));
-                Append(editActions, NativeLiveReorder.IconAction(
-                    Btn("Move up",async()=>await Move(-1),null,"GhostButton",32,"ProjectMoveUp"), "↑", "Move selected clip up"));
-                Append(editActions, NativeLiveReorder.IconAction(
-                    Btn("Move down",async()=>await Move(1),null,"GhostButton",32,"ProjectMoveDown"), "↓", "Move selected clip down"), 6);
-                Append(editActions, NativeLiveReorder.IconAction(Btn("Remove clip…",()=>{
+                var moveUp=Btn(OrganizeText.Get("projects.moveup"),async()=>await Move(-1),null,"GhostButton",32,"ProjectMoveUp");
+                Append(editActions,NativeLiveReorder.IconAction(moveUp,"↑",OrganizeText.Get("projects.moveup")));
+                var moveDown=Btn(OrganizeText.Get("projects.movedown"),async()=>await Move(1),null,"GhostButton",32,"ProjectMoveDown");
+                Append(editActions,NativeLiveReorder.IconAction(moveDown,"↓",OrganizeText.Get("projects.movedown")),6);
+                var removeClip=Btn(OrganizeText.Get("projects.remove"),()=>{
                     if(project==null||members.SelectedIndex<0)return;
-                    armed=members.SelectedIndex;warning.Text="Remove this member from the project order? Its file is retained in the project folder, and the original library clip is unchanged.";
-                    confirm.Visibility=Visibility.Visible;
-                },null,"GhostButton",32,"ProjectRemoveClip"), "✕", "Remove selected project clip…", true), 6);
-                Append(confirmActions,Btn("Keep clip",Disarm));
-                Append(confirmActions,Btn("Confirm removal",async()=>await Perform(ct=>{
+                    armed=members.SelectedIndex;
+                    warning.Text=OrganizeText.Format("projects.remove.confirm",Path.GetFileName(project.Clips[armed]));
+                    ShowOrganizationConfirmation(confirm,confirmActions.Children[0]);
+                },null,"GhostButton",32,"ProjectRemoveClip");
+                Append(editActions,NativeLiveReorder.IconAction(removeClip,"✕",OrganizeText.Get("projects.remove"),true),6);
+                var orderHint=OrganizationHint(OrganizeText.Get("projects.order.keys"));orderHint.Margin=new Thickness(10,0,0,0);
+                Append(editActions,orderHint);
+                Append(confirmActions,Btn(OrganizeText.Get("projects.remove.keep"),Disarm,null,"GhostButton",32,"Keep clip"));
+                Append(confirmActions,Btn(OrganizeText.Get("projects.remove.yes"),async()=>await Perform(ct=>{
                     if(project==null||workspace==null||armed<0||armed!=members.SelectedIndex)return Task.CompletedTask;
-                    workspace.Remove(project,armed);LoadList(project.Folder);Present();status.Text="Member removed; media retained.";return Task.CompletedTask;
+                    workspace.Remove(project,armed);LoadList(project.Folder);Present();status.Text=OrganizeText.Get("projects.status.removed");return Task.CompletedTask;
                 }),null,"PrimaryButton",32,"ProjectConfirmRemove"),6);
-                Append(recoveryActions,Btn("Restore selected member",async()=>await Perform(ct=>{
+                var restore=Btn(OrganizeText.Get("projects.restore"),async()=>await Perform(ct=>{
                     if(project==null||workspace==null||removedMembers.SelectedItem is not ProjectWorkspace.RemovedMember removed)
-                    {status.Text="Select a retained member to restore.";return Task.CompletedTask;}
+                    {status.Text=OrganizeText.Get("projects.status.selectremoved");return Task.CompletedTask;}
                     ct.ThrowIfCancellationRequested();workspace.RestoreRemoved(project,removed.Id);
-                    LoadList(project.Folder);Present(Math.Min(removed.Position,project.Clips.Count-1));status.Text="Project member restored.";
+                    LoadList(project.Folder);Present(Math.Min(removed.Position,project.Clips.Count-1));status.Text=OrganizeText.Get("projects.status.restored");
                     return Task.CompletedTask;
-                }),null,"GhostButton",32,"ProjectRestoreMember"));
-                Append(editActions,Btn("Choose music…",async()=>await Perform(async ct=>{
+                }),null,"GhostButton",32,"ProjectRestoreMember");Append(recoveryActions,restore);
+                var chooseMusic=Btn(OrganizeText.Get("projects.music.choose"),async()=>await Perform(async ct=>{
                     if(project==null||workspace==null)return;
-                    var picker=new Microsoft.Win32.OpenFileDialog{Title="Choose project soundtrack",Filter="Audio files|*.mp3;*.m4a;*.aac;*.wav;*.flac;*.ogg;*.opus;*.wma",CheckFileExists=true};
+                    var picker=new Microsoft.Win32.OpenFileDialog{Title=OrganizeText.Get("projects.music.picker"),
+                        Filter=OrganizeText.Get("projects.music.filter")+"|*.mp3;*.m4a;*.aac;*.wav;*.flac;*.ogg;*.opus;*.wma",CheckFileExists=true};
                     if(picker.ShowDialog(this)!=true)return;
-                    await workspace.SetMusicAsync(project,MediaSource.Capture(picker.FileName),ct);Present();status.Text="Soundtrack saved.";
-                }),null,"GhostButton",32,"ProjectMusic"),6);
-                Append(editActions,Btn("Clear music",async()=>await Perform(async ct=>{
+                    await workspace.SetMusicAsync(project,MediaSource.Capture(picker.FileName),ct);Present();status.Text=OrganizeText.Get("projects.status.musicsaved");
+                }),"music","GhostButton",32,"ProjectMusic");Append(musicActions,chooseMusic);
+                var clearMusic=Btn(OrganizeText.Get("projects.music.clear"),async()=>await Perform(async ct=>{
                     if(project==null||workspace==null)return;
-                    await workspace.SetMusicAsync(project,null,ct);Present();status.Text="Soundtrack cleared; previous file retained.";
-                }),null,"GhostButton",32,"ProjectClearMusic"),6);
-                var export=Btn("Export MP4",async()=>await Perform(ct=>{
-                    if(project==null||workspace==null){status.Text="Open a project first.";return Task.CompletedTask;}
+                    await workspace.SetMusicAsync(project,null,ct);Present();status.Text=OrganizeText.Get("projects.status.musiccleared");
+                }),null,"GhostButton",32,"ProjectClearMusic");Append(musicActions,clearMusic,6);
+
+                var export=Btn(OrganizeText.Get("projects.export"),async()=>await Perform(ct=>{
+                    if(project==null||workspace==null){status.Text=OrganizeText.Get("projects.status.select");return Task.CompletedTask;}
                     var afterExport=AppSettings.Current.NativeAfterExport;
                     var job=session.ExportProject(workspace,project,software.IsChecked==true,ct);
                     if(afterExport!=AppSettings.ExportNothing)_=CompleteExportActionAsync([job],afterExport);
-                    status.Text="Project export queued. Follow progress and cancel in Jobs.";
+                    status.Text=OrganizeText.Get("projects.status.exportqueued");
                     return Task.CompletedTask;
-                }),null,"PrimaryButton",32,"ProjectExport");Append(footer,export);
-                var cancelOperation=Btn("Cancel operation",()=>{
+                }),null,"PrimaryButton",32,"ProjectExport");Append(layout.Actions,export);
+                var cancelOperation=Btn(OrganizeText.Get("projects.stop"),()=>{
                     if(operation is not {} current||current.IsCancellationRequested)return;
-                    current.Cancel();updateFooter();
-                    status.Text="Cancellation requested. Completed project changes are retained.";
-                },null,"GhostButton",32,"ProjectCancel");Append(footer,cancelOperation,6);
-                updateFooter=()=>{
-                    export.IsEnabled=!overlay.Busy&&project?.Clips.Count>0;
+                    current.Cancel();updateActions();
+                    status.Text=OrganizeText.Get("projects.status.stopping");
+                },null,"GhostButton",32,"ProjectCancel");Append(layout.Actions,cancelOperation,6);
+                updateActions=()=>{
+                    bool ready=!overlay.Busy,open=project!=null&&workspace!=null,named=name.Text.Trim().Length>0;
+                    int index=members.SelectedIndex,count=members.Items.Count;
+                    create.IsEnabled=ready&&workspace!=null&&named;
+                    rename.IsEnabled=ready&&open&&named&&Dirty();
+                    reload.IsEnabled=ready&&projects.SelectedItem!=null;
+                    addPreselected.IsEnabled=ready&&open&&ids.Length>0;
+                    moveUp.IsEnabled=ready&&open&&index>0;
+                    moveDown.IsEnabled=ready&&open&&index>=0&&index<count-1;
+                    removeClip.IsEnabled=ready&&open&&index>=0;
+                    chooseMusic.IsEnabled=ready&&open;
+                    clearMusic.IsEnabled=ready&&open&&project?.Music!=null;
+                    restore.IsEnabled=ready&&open&&removedMembers.SelectedItem!=null;
+                    export.IsEnabled=ready&&project?.Clips.Count>0;
                     cancelOperation.IsEnabled=overlay.Busy&&operation is {IsCancellationRequested:false};
+                    cancelOperation.Visibility=overlay.Busy?Visibility.Visible:Visibility.Collapsed;
+                    noMembers.Visibility=count==0?Visibility.Visible:Visibility.Collapsed;
+                    nextStep.Text=project==null?OrganizeText.Get("projects.next.open")
+                        :project.Clips.Count==0?OrganizeText.Get("projects.next.add")
+                        :OrganizeText.Plural("projects.next.export",project.Clips.Count);
                 };
                 updateDismiss=BindLibraryDialogDismiss(overlay,layout,Dirty,ResetDraft,"ProjectClose",()=>armed>=0);
                 overlay.InitialFocus=projects;
                 try{ChangeRoot();}catch(Exception ex){workspace=null;ClearProject();status.Text=ex.Message;}
-                updateFooter();updateDismiss();return layout.Root;
+                updateActions();updateDismiss();return layout.Root;
             },contentOwnsScroll:true);
         }
         catch(OperationCanceledException){}
-        catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Projects unavailable",ex);Notify("Projects unavailable. Check the library root.");}
+        catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Projects unavailable",ex);Notify(OrganizeText.Get("projects.unavailable"));}
         finally
         {
             StateChanged-=PauseHidden;

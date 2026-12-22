@@ -207,6 +207,7 @@ internal sealed partial class NativeSettingsView
         { State: null } or null => "Unsupported or unavailable",
         { MasterEnabled: false } => "Off",
         { State: { Running: true, ReadyEpoch: not null } } => "Ready",
+        { State: { Running: true, AwaitingFrames: true } } => UiText.Get("capture.quiet"),
         { State: { Running: true } } => "Filling",
         { State.Mode: RecordingMode.Recovering } => "Recovering",
         { State.Mode: RecordingMode.Armed } => "Armed",

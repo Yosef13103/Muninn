@@ -19,6 +19,7 @@ internal static class AudioRouting
     // Matches the existing native API's minimum build check, not a runtime
     // activation result. Explore must not call the native loopback probe.
     internal const int ProcessLoopbackMinimumBuild = 19041;
+    internal const int AppAudioMinimumBuild = 20348;
     internal static bool CanProbeProcessLoopback(int windowsBuild) => windowsBuild >= ProcessLoopbackMinimumBuild;
     internal static string ProcessCaptureExplanation(int windowsBuild) =>
         !CanProbeProcessLoopback(windowsBuild)

@@ -9,6 +9,49 @@ Optional Discord window capture is off unless you turn it on. Microphone and pla
 
 When you enable Discord capture, Muninn normally records hidden copies of your selected Discord windows and combines the main window and selected pop-outs into one clip. This usually keeps the Windows capture outline off the original Discord windows. Turn off **Mirror Discord windows** in **Discord clips** to capture the original windows directly.
 
+## Group app audio
+
+On Windows build 20348 or later, open **Settings → Audio → App audio** and turn on **Record app audio by group**. This includes new apps and background apps unless you exclude them. Use the individual picker with grouping off if you only want specific apps. Microphone capture is a separate choice.
+
+1. New apps start in **Game**. Drag Chrome and Spotify to **Media** and Discord to **Chat**, or open each app's menu. Use **Aux** for another group. Empty optional groups add no tracks.
+2. Choose **Own track** to edit an app separately later. Up to three apps can have their own tracks. Choose **Don't record** to exclude an app. Search or show background apps to find hidden helpers.
+3. Set app and group levels. A 75% app in an 80% group records at 60%. Levels apply to new audio on existing tracks. They do not change Windows playback. Once apps share a track, the editor can adjust only their combined sound.
+4. Changes save automatically. Replay and recording keep their current tracks. Removing an input silences it going forward. A yellow notice means some tracks cannot start until the next capture. Switching audio modes can silence all inputs. Switch back to a compatible route to restore audio without restarting, or start a new capture to use the new layout.
+
+The board lists running apps when opened or refreshed. The recorder checks for new playback sessions separately every one to two seconds, so it can miss the start of a new sound. Rules follow the executable name across updates, including unrelated apps with the same executable name. A renamed executable starts in Game.
+
+Windows captures process trees. Muninn skips conflicting parent sessions when it detects a separately routed child. A newly launched child may still be audible through its parent before detection. Some protected sessions and Windows system sounds may be missing. Do not rely on Off to keep sensitive audio private.
+
+## Export without black bars
+
+Open **Quick Edit**, select a Part, open its crop menu and choose **Auto-fit for export**. Muninn checks the selected range before cropping. Preview the result, then export a copy. Use Undo to remove the crop. In Advanced, the same action lives under **Auto Frame**.
+
+Player Auto-fit adjusts the view while you watch. To include that framing in an export, apply the editor action to each Part you want to crop. **Keep overlays visible** protects details such as chat in the bars and can limit how far Muninn zooms.
+
+## Organize a library
+
+- **Game folders** give selected clips a destination. Use **New folder** to create another folder. Choose **Where new clips go** separately to change future saves.
+- **Tags** let a clip appear in several searches. Select clips, choose a tag and check the count on the Add or Remove button. A tag never grants recording permission.
+- **Montage projects** let you assemble clips in a chosen order. Create or open a project, add clips, arrange them and preview any music before exporting.
+
+## Try display recording in Labs
+
+Enable recording and desktop capture, then approve the displays in **Capture & displays**. Open **Settings → Labs**, choose **Show allowed displays** and check one or two screens. Everything visible on the selected screens can appear in the recording.
+
+Choose a single canvas or separate files. Pointer mode gives you three seconds to move to a checked display. It locks onto that display for the recording. Click **Start recording**, keep Labs open and click **Stop recording** when finished.
+
+This experimental recorder targets 30 fps, video only, on unrotated SDR displays. It can use significant CPU and memory. Look in **Recordings** under your clips folder for MKV files. A display or permission change can interrupt recording. Files ending in `.part` are unfinished.
+
+### Optional Hrimthur add-on for Windows 11
+
+Hrimthur lets the installed copy of Muninn ask Windows to hide the capture border for Window only (WGC). Leave it unchecked to use Automatic capture with OBS and Desktop Duplication. The portable edition cannot install Hrimthur.
+
+1. Download Setup from [Muninn releases](https://github.com/Yosef13103/Muninn/releases) and verify its SHA-256. Choose **Hrimthur** during setup or **Install Hrimthur** in **Settings > Capture & displays**.
+2. Review the trust prompt. Administrator approval adds a self-signed certificate to **Trusted People** for every user on this PC. Windows can trust other code signed with that key. The add-on registers for your account and sets up a sign-in check for removal if you delete Muninn. Decline if you are unsure.
+3. After Muninn restarts, open **Capture & displays** and request Windows permission separately. Installing the add-on alone does not hide the border.
+
+To undo this, use **Uninstall Hrimthur** from the same Windows account. Approve removal of its certificate and registration. Uninstalling Muninn also requests cleanup. If you delete Muninn manually, the sign-in check requests cleanup at your next sign-in.
+
 ## Troubleshooting
 
 ### The save shortcut did nothing

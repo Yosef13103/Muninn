@@ -703,6 +703,37 @@ public sealed class RecordingLifecycleTests
     }
 
     [Fact]
+    public void Hidden_target_retires_replay_and_requires_a_new_authorized_graph_without_failure_backoff()
+    {
+        foreach (var loss in new[] { CaptureEngine.VideoLoss.WindowHidden, CaptureEngine.VideoLoss.WindowMinimized })
+        {
+            var backend = new Backend();
+            var lifecycle = new RecordingLifecycle(backend.Start, backend.Stop);
+            void Poll(bool visible, bool permitted) => lifecycle.Reconcile(true, null, visible ? Game(1) : null,
+                [Display1], _ => Display1.DeviceName, _ => permitted);
+            Poll(true, true);
+            backend.Frames = 600;
+            Assert.False(lifecycle.RetireHiddenWindow(CaptureEngine.VideoLoss.FrameTimeout));
+            Assert.False(lifecycle.RetireHiddenWindow(CaptureEngine.VideoLoss.DisplayChanged));
+            Assert.Equal(600, backend.Frames);
+            Assert.True(lifecycle.RetireHiddenWindow(loss));
+            Poll(true, true); // already restored before the next observation
+            Assert.Equal(2, backend.Starts.Count);
+            Assert.Equal(0, backend.Frames);
+            Assert.True(lifecycle.RetireHiddenWindow(loss));
+            Poll(false, true);
+            Assert.Equal(RecordingMode.Armed, lifecycle.Mode);
+            Assert.Null(lifecycle.Error);
+            Poll(true, false);
+            Assert.True(lifecycle.DisplayDenied);
+            Assert.Equal(2, backend.Starts.Count);
+            Poll(true, true);
+            Assert.Equal(3, backend.Starts.Count);
+            Assert.Equal(Game(1).Owner, backend.Active?.GameOwner);
+        }
+    }
+
+    [Fact]
     public void Native_invalidation_restarts_even_if_game_returns_to_same_display_between_ticks()
     {
         var backend = new Backend();

@@ -16,14 +16,16 @@ public sealed class RecordingStatusIconTests
     {
         var state = new RecorderState(running, null, "", [], []) { Mode = mode };
         Assert.Equal((RecordingBadge)expected, RecordingStatusIcon.From(enabled, state));
+        Assert.Equal(RecordingBadge.Manual, RecordingStatusIcon.From(enabled, state, FullRecordingPhase.Recording));
+        Assert.Equal((RecordingBadge)expected, RecordingStatusIcon.From(enabled, state, FullRecordingPhase.Saved));
     }
     [Fact]
     public Task Personal_window_and_tray_icons_fill_the_canvas_at_every_shell_size()=>NativeOverlayTests.Sta(()=>{
         if(!AppProfile.IsPersonal)return Task.CompletedTask;
         foreach(var badge in Enum.GetValues<RecordingBadge>())
         {
-            if(badge==RecordingBadge.Off) Assert.Null(RecordingStatusIcon.Overlay(badge));
-            else Assert.Same(RecordingStatusIcon.BrandIcon(badge,true), RecordingStatusIcon.Overlay(badge));
+            if (badge == RecordingBadge.Off) Assert.Null(RecordingStatusIcon.Overlay(badge));
+            else Assert.NotNull(RecordingStatusIcon.Overlay(badge));
             var window=Assert.IsAssignableFrom<System.Windows.Media.Imaging.BitmapSource>(RecordingStatusIcon.StatusIcon(badge));
             Assert.Equal(256,window.PixelWidth);Assert.Equal(256,window.PixelHeight);
             Assert.True(window.IsFrozen);
@@ -47,6 +49,7 @@ public sealed class RecordingStatusIconTests
         var hashes = new HashSet<string>();
         foreach(var badge in Enum.GetValues<RecordingBadge>())
         {
+            if (badge == RecordingBadge.Manual) continue; // Generated vector, no embedded ICO.
             foreach(bool overlay in new[]{false,true})
             {
                 var icon=Assert.IsAssignableFrom<System.Windows.Media.Imaging.BitmapSource>(RecordingStatusIcon.BrandIcon(badge,overlay));

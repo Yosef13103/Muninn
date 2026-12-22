@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Offline Windows 11 qualification only. No bundled executable, alias or second Start entry. -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+ xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+ xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+ xmlns:uap11="http://schemas.microsoft.com/appx/manifest/uap/windows10/11"
+ xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+ IgnorableNamespaces="uap uap10 uap11 rescap">
+  <Identity Name="Muninn.Hrimthur" Publisher="CN=Muninn Hrimthur" Version="0.4.0.1" ProcessorArchitecture="x64"/>
+  <Properties>
+    <DisplayName>Muninn Hrimthur</DisplayName>
+    <PublisherDisplayName>Muninn</PublisherDisplayName>
+    <Logo>Hrimthur\app-64.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0"/>
+  </Dependencies>
+  <Resources><Resource Language="en-us"/></Resources>
+  <Applications>
+    <Application Id="Muninn" Executable="Muninn.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements AppListEntry="none" DisplayName="Muninn" Description="Optional borderless game capture"
+        BackgroundColor="transparent" Square150x150Logo="Hrimthur\app-64.png" Square44x44Logo="Hrimthur\app-48.png"/>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <uap11:Capability Name="graphicsCaptureWithoutBorder"/>
+    <rescap:Capability Name="runFullTrust"/>
+    <rescap:Capability Name="unvirtualizedResources"/>
+  </Capabilities>
+</Package>

@@ -188,19 +188,20 @@ public sealed class ExploreIndependentQualificationTests(ITestOutputHelper outpu
             calls.Add((baseline.Copy(),candidate.Copy()));return gate.Task;
         },preview:true);
         var mode=Find<ComboBox>(panel,"AudioRoutingMode");mode.SelectedIndex=1;
-        var apply=Find<Button>(panel,"AudioApplyRouting");
+        var retry=Find<Button>(panel,"AudioRetryRouting");
         var discard=Find<Button>(panel,"AudioDiscardRouting");
-        Assert.True(apply.IsEnabled&&discard.IsEnabled);
+        Assert.Single(calls);
         void Click(Button b)=>b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         for (int attempt = 0; attempt < 2; attempt++)
         {
-            int n=calls.Count;Click(apply);Assert.Equal(n+1,calls.Count);
-            Assert.False(apply.IsEnabled);Assert.False(discard.IsEnabled);
-            Click(apply);Assert.Equal(n+1,calls.Count);
+            if (attempt > 0) Click(retry);
+            Assert.Equal(attempt+1,calls.Count);
+            Assert.False(retry.IsEnabled);Assert.False(discard.IsEnabled);
+            Click(retry);Assert.Equal(attempt+1,calls.Count);
             Assert.True(original.Equivalent(AudioRoutingPreferences.Read(settings)));
             gate.SetResult(AudioRoutingApplyResult.Rejected);
             await Drain();
-            Assert.True(apply.IsEnabled&&discard.IsEnabled);
+            Assert.True(retry.IsEnabled&&discard.IsEnabled);
             Assert.True(original.Equivalent(AudioRoutingPreferences.Read(settings)));
             Assert.Equal(1,mode.SelectedIndex);
             output.WriteLine($"Rejected attempt {attempt + 1} preserved the draft and restored controls");
@@ -208,7 +209,7 @@ public sealed class ExploreIndependentQualificationTests(ITestOutputHelper outpu
         }
         Assert.True(calls[0].Baseline.Equivalent(calls[1].Baseline));
         Assert.True(calls[0].Candidate.Equivalent(calls[1].Candidate));
-        Click(discard);Assert.Equal(0,mode.SelectedIndex);Assert.False(apply.IsEnabled);
+        Click(discard);Assert.Equal(0,mode.SelectedIndex);Assert.False(retry.IsEnabled);
     });
 
     [Fact]

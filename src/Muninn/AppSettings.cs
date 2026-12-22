@@ -241,6 +241,8 @@ internal sealed class AppSettings
     public List<string> MicDeviceIds { get; set; } = [""];      // empty id = Windows default
     public bool SeparateMicTracks { get; set; }                 // a track per microphone instead of one shared Mic track
     public bool UseAudioEndpoints { get; set; }
+    // An explicit null in a damaged profile must not select Desktop by omission.
+    public AppAudioSelection AppAudio { get; set => field = value ?? new(Enabled: true); } = new();
     public List<EndpointTrack> EndpointTracks { get; set; } = [];
     public CameraOptions Camera { get; set; } = new();
 
@@ -254,6 +256,8 @@ internal sealed class AppSettings
     public Shell.Hotkey DesktopHotkey { get; set; }
     public Shell.Hotkey SwitchMonitorHotkey { get; set; }
     public Shell.Hotkey CameraVisibilityHotkey { get; set; }
+    /// <summary>Start or stop an explicit recording. Unbound by default so it can never collide with an existing shortcut.</summary>
+    public Shell.Hotkey RecordHotkey { get; set; }
     public bool ClipSound { get; set; } = true;
     public int ClipSoundVolume { get; set; } = 100;
     public string? ClipSoundOutputId { get; set; }
@@ -449,6 +453,16 @@ internal sealed class AppSettings
                 if (!root.TryGetProperty(nameof(AllowRecordingIconsInCapture), out _))
                     settings.AllowRecordingIconsInCapture = false;
                 if (!root.TryGetProperty(nameof(BasicSettings), out _)) settings.BasicSettings = false;
+                // Window-only choices never grant permission to record a whole display.
+                if (!CaptureSourcePolicy.GameWindowOptionsAvailable)
+                {
+                    if (!Hrimthur.Active && settings.AutomaticGameCaptureSource == AutomaticGameCaptureSource.GameWindowOnly)
+                        settings.AutomaticGameCaptureSource = AutomaticGameCaptureSource.ObsGameHook;
+                    else if (settings.AutomaticGameCaptureSource == AutomaticGameCaptureSource.AllowDisplayFallback)
+                        settings.AutomaticGameCaptureSource = AutomaticGameCaptureSource.Automatic;
+                    if (settings.AutomaticObsFallback == Recording.AutomaticObsFallback.GameWindow)
+                        settings.AutomaticObsFallback = Recording.AutomaticObsFallback.None;
+                }
                 if (!root.TryGetProperty(nameof(DiscordShowCaptureBorder), out _))
                     settings.DiscordShowCaptureBorder =
                         !root.TryGetProperty(nameof(DiscordCloakedMirror), out _) || !settings.DiscordCloakedMirror;

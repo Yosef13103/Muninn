@@ -1,109 +1,173 @@
+using System.Collections.Immutable;
+using Muninn.Shell;
+
 namespace Muninn.Recording;
 
 internal enum AudioRoutingApplyResult
 {
-    Unchanged,
-    Saved,
-    Rejected,
-    StaleDraft,
-    Restored,
-    RestoredRecorderUnavailable,
-    RestoreSaveFailed,
-    UnknownFailure,
-    SavedDeferred,
-    SavedWithoutRestart,
-    WaitingForSource
+    Unchanged, Saved, Rejected, StaleDraft, UnknownFailure, SavedDeferred,
+    SavedWithoutRestart, SavedPendingLayout, AppUnavailable
 }
+
+// qc_replace_audio_v1 ABI
+internal enum AudioInputMode { Mute, Exact, Desktop, Selected, Mixer }
+internal enum AudioReplacement { Stale, Applied, Partial, Muted }
 
 internal sealed partial class Recorder
 {
+    // The muxer owns a fixed set of streams until the next natural capture.
+    // Keep their identities separate from the user's latest source selections.
+    private AudioSourcePlan? _outputAudio;
+    private (string Key, string Title)[]? _mixerOutputs;
+    private bool _refreshLiveMixer;
+    internal bool AudioInputsMuted { get; private set; }
+    internal bool AudioLayoutPending { get; private set; }
+
     internal Task<AudioRoutingApplyResult> ApplyAudioRoutingAsync(AudioRoutingPreferences baseline,
-        AudioRoutingPreferences requested) => Task.Run(async () =>
+        AudioRoutingPreferences requested) => Task.Run(() =>
     {
         AudioRoutingApplyResult result;
-        while (true)
+        lock (_gate)
         {
-            Task saves;
-            lock (_gate)
-            {
-                var settings = AppSettings.Current;
-                if (!AppProfile.IsPersonal || AppSettings.SaveDisabled)
-                    return AudioRoutingApplyResult.Rejected;
-                if (!AudioRoutingPreferences.Read(settings).Equivalent(baseline))
-                    return AudioRoutingApplyResult.StaleDraft;
+            var settings = AppSettings.Current;
+            if (!AppProfile.IsPersonal || AppSettings.SaveDisabled || _ownedFixture != null)
+                return AudioRoutingApplyResult.Rejected;
+            if (!AudioRoutingPreferences.Read(settings).Equivalent(baseline))
+                return AudioRoutingApplyResult.StaleDraft;
 
-                // Never retire a graph while an accepted save is still using it. Wait
-                // outside the recorder lock, then check both the draft and graph again.
-                saves = IsRunning && !baseline.GraphEquivalent(requested)
-                    ? _saveGate.WhenIdleAsync() : Task.CompletedTask;
-                if (saves.IsCompleted)
+            // No graph retirement. A concurrent save keeps its original ring,
+            // stream order and authorization while future audio changes.
+            result = ApplyAudioRouting(settings, requested, candidate => settings.TrySave(audioRouting: candidate),
+                IsRunning, () => ReplaceInputs(settings), () =>
                 {
-                    result = CommitAudioRouting(settings, requested);
-                    break;
-                }
-            }
-            await saves.ConfigureAwait(false);
+                    // Only an engine that cannot confirm revocation requires shutdown.
+                    StopCore(forgetGame: false);
+                    Error = AppAudioUnavailable;
+                });
         }
         try { StateChanged?.Invoke(State); }
         catch (Exception ex) { Log.Failure(DiagnosticCategory.Audio, "Audio routing state notification failed", ex); }
         return result;
     });
 
-    private AudioRoutingApplyResult CommitAudioRouting(AppSettings settings, AudioRoutingPreferences requested)
-    {
-        bool companion = _discordActive, manualDiscord = _discordManualRequested;
-        return ApplyAudioRouting(settings, requested,
-            candidate => settings.TrySave(audioRouting: candidate), IsRunning, companion,
-            restart: () =>
-            {
-                StopCore(forgetGame: false);
-                _discordManualRequested = manualDiscord && CanRequestManualDiscord(settings);
-                Error = null;
-                if (!settings.RecordingEnabled) return false;
-                ReconcilePersonal();
-                StartPolling();
-                // Discord must earn a fresh asynchronous capture grant. Polling is
-                // armed, but the new source is not yet confirmed to be recording.
-                return Error == null && (IsRunning || companion);
-            },
-            failClosed: () =>
-            {
-                StopCore(forgetGame: false);
-                Error = "Could not restore audio routing settings. Recording stopped. Review audio settings before enabling recording again.";
-            });
-    }
-
-    // All arguments execute under the recorder gate in production. Kept separate
-    // from the native engine so failure/rollback paths can be exercised deterministically.
     internal static AudioRoutingApplyResult ApplyAudioRouting(AppSettings settings,
         AudioRoutingPreferences requested, Func<AudioRoutingPreferences, bool> save,
-        bool active, bool companion, Func<bool> restart, Action failClosed)
+        bool active, Func<AudioRoutingApplyResult> replace, Action failClosed)
     {
         var before = AudioRoutingPreferences.Read(settings).Copy();
         var candidate = requested.Copy();
         if (!AudioRoutingPreferences.Valid(candidate)) return AudioRoutingApplyResult.Rejected;
         if (before.Equivalent(candidate)) return AudioRoutingApplyResult.Unchanged;
-        bool needsRestart = active && !before.GraphEquivalent(candidate);
         if (!save(candidate)) return AudioRoutingApplyResult.Rejected;
         if (!active) return AudioRoutingApplyResult.SavedDeferred;
-        if (!needsRestart) return AudioRoutingApplyResult.SavedWithoutRestart;
-        if (TryRestart()) return companion ? AudioRoutingApplyResult.WaitingForSource : AudioRoutingApplyResult.Saved;
+        if (before.GraphEquivalent(candidate)) return AudioRoutingApplyResult.SavedWithoutRestart;
 
-        if (!save(before))
+        try { return replace(); }
+        catch (Exception ex)
         {
+            Log.Failure(DiagnosticCategory.Audio, "Could not confirm removal of previous audio sources", ex);
             failClosed();
-            return AudioRoutingApplyResult.RestoreSaveFailed;
+            return AudioRoutingApplyResult.AppUnavailable;
         }
-        return TryRestart() ? AudioRoutingApplyResult.Restored : AudioRoutingApplyResult.RestoredRecorderUnavailable;
+    }
 
-        bool TryRestart()
+    private AudioRoutingApplyResult ReplaceInputs(AppSettings settings)
+    {
+        long session = CaptureEngine.qc_audio_session_v1();
+        if (session <= 0 || _outputAudio == null) throw new InvalidOperationException("No active audio session.");
+        var previous = _runningApps;
+        _runningApps = settings.AppAudio.Enabled ? settings.AppAudio : null;
+        _refreshLiveMixer = false;
+        var output = _outputAudio;
+        bool mixerOnly = previous?.Mixer is { Enabled: true } && _runningApps?.Mixer is { Enabled: true } &&
+            previous.MicrophoneId == _runningApps.MicrophoneId && !AudioLayoutPending;
+        var voice = mixerOnly ? null : Volatile.Read(ref _voiceClipping);
+        voice?.Disconnect();
+        try
         {
-            try { return restart(); }
-            catch (Exception ex)
+            var plan = AudioSourcePlan.Create(settings, CaptureEngine.EnumMicrophones);
+            var mode = plan.Apps switch
             {
-                Log.Failure(DiagnosticCategory.Audio, "Audio routing graph restart failed", ex);
-                return false;
+                { Mixer.Enabled: true } => AudioInputMode.Mixer,
+                { Empty: false } => AudioInputMode.Selected,
+                { Empty: true } when output.Apps is { Empty: false } =>
+                    output.Apps.Mixer is { Enabled:true } ? AudioInputMode.Mixer : AudioInputMode.Selected,
+                _ => plan.Endpoints == null ? AudioInputMode.Desktop : AudioInputMode.Exact
+            };
+            var result = CaptureEngine.ReplaceAudio(session, mode, plan);
+            if (result == AudioReplacement.Stale) throw new InvalidOperationException("Stale audio session.");
+            bool pending = result != AudioReplacement.Applied || (plan.Mics.Count > 1 && plan.SeparateMics != output.SeparateMics);
+            if (result != AudioReplacement.Muted && mode == AudioInputMode.Mixer && _mixerOutputs != null)
+            {
+                if (_runningApps?.Mixer is { Enabled: true } mixer)
+                {
+                    CaptureEngine.RefreshMixer(mixer, _mixerOutputs);
+                    _refreshLiveMixer = true;
+                    pending |= mixer.Layout().Except(_mixerOutputs).Any();
+                }
+                else CaptureEngine.ClearMixer();
+            }
+            if (result != AudioReplacement.Muted)
+            {
+                _runningEndpointPlan = MapLiveLanes(output, plan);
+                if (voice != null) voice.Connect();
+            }
+            PublishAudioChange(settings, pending, result == AudioReplacement.Muted);
+        }
+        catch (Exception ex)
+        {
+            Log.Failure(DiagnosticCategory.Audio, "Audio replacement failed, silencing current inputs", ex);
+            if (CaptureEngine.ReplaceAudio(session, AudioInputMode.Mute, null) != AudioReplacement.Muted) throw;
+            _refreshLiveMixer = false;
+            PublishAudioChange(settings, true, true);
+        }
+        return AudioLayoutPending ? AudioRoutingApplyResult.SavedPendingLayout : AudioRoutingApplyResult.SavedWithoutRestart;
+    }
+
+    private void PublishAudioChange(AppSettings settings, bool pending, bool muted)
+    {
+        ++_audioGeneration;
+        AudioInputsMuted = muted;
+        AudioLayoutPending = pending;
+        if (muted) _runningEndpointPlan = [];
+        var selected = MicrophoneIndicatorSignal.SelectedMicrophones(settings);
+        _captureMicrophones = muted ? [] : _outputAudio?.Lanes != null
+            ? [.. selected.Where(id => _runningEndpointPlan.Any(track => track.Enabled &&
+                EndpointAudio.SameDevice(track.Flow, track.DeviceId, EndpointFlow.Microphone, id)))]
+            : pending && _outputAudio?.Mics.Count == 0 ? [] : selected;
+        if (_readyCapture is { } ready)
+            Volatile.Write(ref _readyCapture, ready with { Microphones = _captureMicrophones });
+    }
+
+    // The native engine keeps the original encoder index. Bind meter readings
+    // by identity first, then by named slot, never by the new UI list order.
+    internal static ImmutableArray<EndpointTrack> MapLiveLanes(AudioSourcePlan output, AudioSourcePlan plan)
+    {
+        if (output.Lanes == null || plan.Lanes == null) return [];
+        var lanes = output.Lanes.ToArray();
+        var taken = new bool[lanes.Length];
+        var remaining = plan.Lanes.ToList();
+        foreach (bool byId in new[] { true, false })
+        {
+            foreach (var next in remaining.ToArray())
+            {
+                // App outputs are keyed by role or executable. Two solo apps can share a display name.
+                if (!byId && output.Apps != null && next.Flow == EndpointFlow.Playback) continue;
+                for (int i = 0; i < lanes.Length; i++)
+                {
+                    var old = lanes[i];
+                    if (taken[i] || old.Flow != next.Flow) continue;
+                    if (byId ? !EndpointAudio.SameDevice(old.Flow, old.DeviceId, next.Flow, next.DeviceId)
+                             : old.Label != next.Label) continue;
+                    taken[i] = true;
+                    lanes[i] = next with { Label = old.Label };
+                    remaining.Remove(next);
+                    break;
+                }
             }
         }
+        for (int i = 0; i < lanes.Length; i++)
+            if (!taken[i]) lanes[i] = lanes[i] with { Enabled = false };
+        return [.. lanes];
     }
 }

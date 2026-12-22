@@ -5,6 +5,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using Muninn.Discovery;
+using Muninn.NativeUi;
 using Muninn.Recording;
 using Muninn.Updates;
 using Muninn.Views;
@@ -15,7 +16,7 @@ namespace Muninn.Shell;
 /// The part of Muninn that lives while no window is open: a hidden window that owns the tray icon and
 /// the global "save clip" hotkey, and drives the recorder.
 /// </summary>
-internal sealed class AppHost : IDisposable
+internal sealed partial class AppHost : IDisposable
 {
     private const int WM_HOTKEY = 0x0312;
     private const int TrayCallback = 0x8000 + 1; // WM_APP + 1
@@ -87,6 +88,8 @@ internal sealed class AppHost : IDisposable
         ExtractIconEx(Environment.ProcessPath ?? "", 0, IntPtr.Zero, out _icon, 1);
         AddTrayIcon();
         if (!_readOnlyPreview) RegisterHotkey();
+        if (AppProfile.IsPersonal && !_readOnlyPreview)
+            _dispatcher.BeginInvoke(RecoverFullRecordings, DispatcherPriority.Background);
 
         var recorder = Recorder.Instance;
         _replayEnabled = AppSettings.Current.RecordingEnabled;
@@ -105,6 +108,7 @@ internal sealed class AppHost : IDisposable
             _nativeReconfigureTask = ApplyNativeSettingsAfterAsync(Task.CompletedTask);
             if (AppProfile.IsPersonal)
             {
+                if (!AppSettings.SaveDisabled && CaptureEngine.IsAvailable) _ = WarmRecordingEncodersAsync();
                 recorder.StartReplayArchive((message, jobs) => _dispatcher.BeginInvoke(() =>
                 {
                     var id = Application.Current is App { NativeProduction: true }
@@ -790,7 +794,8 @@ internal sealed class AppHost : IDisposable
         data.uFlags = NIF_TIP | NIF_SHOWTIP;
         if (AppProfile.IsPersonal)
         {
-            var badge = RecordingStatusIcon.From(AppSettings.Current.RecordingEnabled, r.State);
+            var badge = RecordingStatusIcon.From(AppSettings.Current.RecordingEnabled, r.State, FullRecordingStatusNow.Phase);
+            if (badge == RecordingBadge.Manual) state = NativeUi.RecordingText.Get("recording.taskbar.active");
             if (!_statusIcons.ContainsKey(badge))
                 _statusIcons[badge] = RecordingStatusIcon.MakeTrayIcon(_icon, badge);
             var icon = _statusIcons.GetValueOrDefault(badge);
@@ -923,6 +928,12 @@ internal sealed class AppHost : IDisposable
         }
         menu.Items.Add(Item(ActiveSaveShortcut is { } shortcut ? $"Save clip ({shortcut})" : "Save clip",
             () => RunRecordingCommand(RecordingCommand.SaveClip), enabled: recorder.IsRunning));
+        if (AppProfile.IsPersonal && FullRecording is { } fullRecording)
+        {
+            bool recording = fullRecording.Status.Active;
+            menu.Items.Add(Item(RecordingText.Get(recording ? "recording.tray.stop" : "recording.tray.start"),
+                ToggleFullRecording, enabled: recording || fullRecording.Admission.Allowed));
+        }
         menu.Items.Add(new Separator());
         menu.Items.Add(Item(s.RecordingEnabled ? "Turn recording off" : "Turn recording on",
             () => RunRecordingCommand(RecordingCommand.ToggleMaster)));
@@ -972,6 +983,9 @@ internal sealed class AppHost : IDisposable
             case RecordingCommand.SwitchMonitor when AppProfile.IsPersonal:
                 _ = SwitchMonitorAsync(recorder);
                 break;
+            case RecordingCommand.ToggleRecording when AppProfile.IsPersonal:
+                ToggleFullRecording();
+                break;
             case RecordingCommand.ToggleCameraVisibility when AppProfile.IsPersonal && settings.Camera.ToggleAllowed:
                 if (recorder.SaveCamera(settings.Camera with { Visible = !settings.Camera.Visible }))
                     RefreshRecordingIndicator();
@@ -997,6 +1011,7 @@ internal sealed class AppHost : IDisposable
         _recorderCommandsClosing = true;
         _captureHotkey = null;
         _nativeReconfigureTimer?.Stop();
+        await FinishFullRecordingForShutdownAsync();
         StopAutomaticRemux();
         _autoRemuxStop.Cancel();
         await _nativeReconfigureTask;
@@ -1157,12 +1172,18 @@ internal sealed class AppHost : IDisposable
         return result ?? RecordingPreferenceResult.Rejected("Startup preference change was not admitted.");
     }
 
-    internal async Task<RecordingEncoderCapabilities> ReadRecordingEncoderCapabilitiesAsync()
+    private static async Task WarmRecordingEncodersAsync()
+    {
+        try { await Media.VideoEncoders.GetAvailableAsync().ConfigureAwait(false); }
+        catch (Exception ex) { Log.Failure(DiagnosticCategory.Capture, "Startup encoder check failed", ex); }
+    }
+
+    internal async Task<RecordingEncoderCapabilities> ReadRecordingEncoderCapabilitiesAsync(bool refresh = false)
     {
         RecordingEncoderCapabilities? result = null;
         bool admitted = await QueueRecorderSetting(async () =>
         {
-            result = await Recorder.Instance.ReadEncoderCapabilitiesAsync();
+            result = await Recorder.Instance.ReadEncoderCapabilitiesAsync(refresh);
             return RecorderCommandsAllowed;
         });
         return admitted && result != null ? result :
@@ -1617,6 +1638,7 @@ internal sealed class AppHost : IDisposable
         _updateTimer?.Stop();
         _shareCleanupTimer?.Stop();
         _captureAlertTimer?.Stop();
+        _fullRecordingTimer?.Stop();
         Recorder.Instance.ReplaySaved -= OnReplaySaved;
         Recorder.Instance.ReplayPublished -= OnReplayPublished;
         Recorder.Instance.SaveAccepted -= OnSaveAccepted;

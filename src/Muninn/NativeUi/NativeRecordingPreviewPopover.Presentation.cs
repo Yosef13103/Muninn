@@ -53,6 +53,13 @@ public partial class NativeWindow
                 Action=ReplayPopoverAction.RetrySave,ActionLabel="Try again",ActionEnabled=chrome.CanSave,SettingsCategory="storage",SettingsLabel="Storage settings"};
         if(live&&facts.SaveSucceeded==true)
             return view with{Title="Clip saved",Description="Saved to Clips. Recording continues."};
+        if(live&&state.AwaitingFrames&&!state.ReadyEpoch.HasValue&&!facts.SaveCancelled)
+            return view with{Title=UiText.Get("capture.quiet"),Description=chrome.CanSave && facts.RetainedSeconds is >0
+                ? UiText.Format("capture.quiet.save", Length(facts.TargetSeconds is >0
+                    ? Math.Min(facts.TargetSeconds.Value, facts.RetainedSeconds.Value) : facts.RetainedSeconds.Value))
+                : facts.RetainedSeconds is >0
+                ? UiText.Format("capture.quiet.retained", Length(facts.RetainedSeconds.Value))
+                : UiText.Get("capture.quiet.empty")};
         if(live&&chrome.Mark==ReplayMark.Filling)
             return view with{Title="Starting — filling the replay",Description=target!=null&&facts.AvailableSeconds.HasValue?
                 $"{duration} of {target} available. "+(chrome.CanSave?"Save clip already works and saves what is available.":"Save clip will be available once the buffer is ready."):
@@ -63,7 +70,7 @@ public partial class NativeWindow
         return view;
     }
 
-    private static string Length(double seconds)=>seconds>=60&&seconds%60==0?
+    private static string Length(double seconds)=>seconds is >0 and <.05 ? $"{seconds:0.###} s" : seconds>=60&&seconds%60==0?
         $"{seconds/60:0} min":$"{seconds:0.#} s";
 
     private async Task<bool> PerformReplayPopoverActionAsync(ReplayPopoverAction action)

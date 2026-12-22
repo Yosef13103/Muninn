@@ -119,8 +119,9 @@ internal static class RecordingPresets
         return ((int)Math.Round(areaWidth * s / 8) * 8, (int)Math.Round(areaHeight * s / 2) * 2);
     }
 
-    /// <summary>Desktop, plus Chat, Music and the microphones' tracks when they're on.</summary>
+    /// <summary>Selected stems. The encoded full mix is accounted for separately.</summary>
     public static int AudioTrackCount(AppSettings s) =>
+        s.AppAudio.Enabled ? AudioSourcePlan.ForApps(s.AppAudio).AudioTracks :
         EndpointAudio.Plan(s)?.Count ?? (1 + (SplitChat(s) ? 1 : 0) + (SplitMusic(s) ? 1 : 0) + Microphones.TrackCount(s));
 
     public static bool SplitChat(AppSettings s) => AudioRouting.SeparateTracks && s.SplitChatAudio;

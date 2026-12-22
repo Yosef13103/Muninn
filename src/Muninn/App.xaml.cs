@@ -27,6 +27,12 @@ public partial class App : Application
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
         var args = e.Args;
+        if (args.Length == 1 && args[0] is "--install-hrimthur" or "--remove-hrimthur")
+        {
+            // Setup invokes the installed executable before the UI, tray or recorder starts.
+            Shutdown(Hrimthur.Setup(args[0] == "--remove-hrimthur"));
+            return;
+        }
         if (args.Length == 3 && args[0] == "--benchmark-video" && AppProfile.IsPersonal)
         {
             _ = BenchmarkAndQuitAsync(args[1], args[2]);
@@ -168,6 +174,7 @@ public partial class App : Application
         // The separate replay-on-Windows-startup option applies only to an actual
         // Windows autostart invocation, not every manual application launch.
         if (!AppSettings.SaveDisabled) AppSettings.Current.ApplyReplayStartupPreference(windowsStartup);
+        if (!Hrimthur.SyncCleanup()) Log.Essential(DiagnosticCategory.General, "Hrimthur sign-in cleanup unavailable");
         _ = Task.Run(Media.MediaStaging.Recover);
         Host = new AppHost();
         Host.OpenRequested += () => ShowMain();

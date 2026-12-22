@@ -1,7 +1,7 @@
 # Hardcoded color literals per native-UI file, excluding lines marked "theme-exempt". A file may only go down.
 # Token definitions (Design.xaml, the theme table in NativeWindow.xaml.cs, NativeTheme*.cs) are expected to hold literals.
-Design.xaml=38
-EditorControls.xaml=10
+Design.xaml=43
+EditorControls.xaml=6
 EditorLayout.cs=3
 NativeBannerSample.cs=1
 NativeCropEditor.cs=4

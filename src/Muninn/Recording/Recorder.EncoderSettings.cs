@@ -51,11 +51,12 @@ internal sealed partial class Recorder
 {
     private string? _activeEncoderId;
 
-    internal async Task<RecordingEncoderCapabilities> ReadEncoderCapabilitiesAsync()
+    internal async Task<RecordingEncoderCapabilities> ReadEncoderCapabilitiesAsync(bool refresh = false)
     {
         if (!AppProfile.IsPersonal || AppSettings.SaveDisabled)
             return RecordingEncoderCapabilities.Create(RecordingEncoderPreferences.Read(AppSettings.Current), null, null);
-        var available = CaptureEngine.IsAvailable ? await VideoEncoders.GetAvailableAsync().ConfigureAwait(false) : null;
+        var available = CaptureEngine.IsAvailable
+            ? await (refresh ? VideoEncoders.RefreshAsync() : VideoEncoders.GetAvailableAsync()).ConfigureAwait(false) : null;
         lock (_gate)
             return RecordingEncoderCapabilities.Create(RecordingEncoderPreferences.Read(AppSettings.Current),
                 available, IsRunning ? _activeEncoderId : null);

@@ -29,8 +29,12 @@ public partial class SettingsView : UserControl
 
     public SettingsView() : this(CaptureEngine.ListCameras) { }
 
-    internal SettingsView(Func<IReadOnlyList<CaptureEngine.CameraDevice>?> listCameras)
+    private readonly Func<Action<AppSettings>, Task<bool>>? _applyDisplayPermission;
+
+    internal SettingsView(Func<IReadOnlyList<CaptureEngine.CameraDevice>?> listCameras,
+        Func<Action<AppSettings>, Task<bool>>? applyDisplayPermission = null)
     {
+        _applyDisplayPermission = applyDisplayPermission;
         _listCameras = listCameras;
         InitializeComponent();
         InitializeCamera();
@@ -46,7 +50,7 @@ public partial class SettingsView : UserControl
         if (AppProfile.IsPersonal)
         {
             SettingsContent.MaxWidth = 920;
-            PersonalProfileHint.Text = $"{AppProfile.Name} {AppVersion.Current.Display} · Stable releases only; Explorer integration is disabled.";
+            PersonalProfileHint.Text = $"{AppProfile.Name} {AppVersion.InstalledDisplay} · Stable releases only; Explorer integration is disabled.";
             PersonalProfileHint.Visibility = Visibility.Visible;
             ShellCheck.Visibility = Visibility.Collapsed;
             InstallUpdateLabel.Text = PersonalInstaller.CanApply ? "Download update" : "Download verified update";
@@ -184,7 +188,7 @@ public partial class SettingsView : UserControl
     private void ShowUpdateState()
     {
         if (!Updater.IsEnabled) return;
-        VersionText.Text = $"You have {AppProfile.Name} {AppVersion.Current.Display}" + (AppVersion.Current.IsPrerelease ? " (a nightly build)" : "") +
+        VersionText.Text = $"You have {AppProfile.Name} {AppVersion.InstalledDisplay}" + (AppVersion.Current.IsPrerelease ? " (a nightly build)" : "") +
                            (Updater.LastChecked is DateTime t ? $" · last checked {t:t}" : "");
         CheckUpdatesButton.IsEnabled = !Updater.IsChecking && !_installing;
         var release = Updater.Available;
@@ -312,7 +316,7 @@ public partial class SettingsView : UserControl
 
             _encoders = await VideoEncoders.GetAvailableAsync();
             RefreshEncoderChoices(s.RecordEncoder);
-            BackendCombo.ItemsSource = new Choice[] { new("Automatic", CaptureEngine.MonitorBackend.Automatic), new("Capture the visible monitor (DXGI Desktop Duplication)", CaptureEngine.MonitorBackend.DesktopDuplication), new("Capture through Windows (WGC)", CaptureEngine.MonitorBackend.GraphicsCapture) };
+            BackendCombo.ItemsSource = new Choice[] { new("Automatic", CaptureEngine.MonitorBackend.Automatic), new("Capture the visible monitor (DXGI Desktop Duplication)", CaptureEngine.MonitorBackend.DesktopDuplication) };
             Select(BackendCombo, s.CaptureBackend);
             NvencPresetCombo.ItemsSource = new Choice[]
             {
@@ -331,8 +335,8 @@ public partial class SettingsView : UserControl
                 GameCaptureSourceCombo.ItemsSource = new Choice[]
                 {
                     new("Automatic", AutomaticGameCaptureSource.Automatic),
-                    new("Game window only", AutomaticGameCaptureSource.GameWindowOnly),
-                    new("Game window · Allow display fallback", AutomaticGameCaptureSource.AllowDisplayFallback),
+                    new("OBS", AutomaticGameCaptureSource.ObsGameHook),
+                    new("Desktop Duplication", AutomaticGameCaptureSource.DisplayDuplication),
                 };
                 Select(GameCaptureSourceCombo, s.AutomaticGameCaptureSource);
             }
@@ -450,7 +454,7 @@ public partial class SettingsView : UserControl
             bool gameWgcAvailable = CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable;
             bool needsDisplayChoice = !gameWgcAvailable && settings.AutomaticGameCaptureSource is
                 (AutomaticGameCaptureSource.GameWindowOnly or AutomaticGameCaptureSource.AllowDisplayFallback);
-            GameCaptureSourcePanel.Visibility = !_guideActive && gameWindowOptions ? Visibility.Visible : Visibility.Collapsed;
+            GameCaptureSourcePanel.Visibility = !_guideActive ? Visibility.Visible : Visibility.Collapsed;
             Windows10GameDisplayButton.Visibility = !_guideActive && !gameWindowOptions && needsDisplayChoice
                 ? Visibility.Visible : Visibility.Collapsed;
             Windows10GameDisplayButton.Content = "Use Automatic";
@@ -463,8 +467,8 @@ public partial class SettingsView : UserControl
                     AutomaticGameCaptureSource.Automatic => CaptureSourcePolicy.AutomaticSourceNote(CaptureSourcePolicy.GameWindowOptionsAvailable),
                     AutomaticGameCaptureSource.ObsGameHook => "Uses bundled OBS Game Capture only. The game's display must be individually allowed.",
                     AutomaticGameCaptureSource.DisplayDuplication => "Uses Desktop Duplication on the game's individually allowed display, including other visible content.",
-                    AutomaticGameCaptureSource.GameWindowOnly => "Windows Graphics Capture records the game window on an allowed display and shows the Windows capture border. Capture stops if the window is covered, minimized, hidden, or unavailable.",
-                    AutomaticGameCaptureSource.AllowDisplayFallback => "Tries the game window with the Windows capture border. If Windows Graphics Capture cannot open an otherwise visible game window, Desktop Duplication records everything visible on its already allowed display, including messages and notifications.",
+                    AutomaticGameCaptureSource.GameWindowOnly => "Only the verified game window on an allowed display can be recorded. No display fallback.",
+                    AutomaticGameCaptureSource.AllowDisplayFallback => "Choose Automatic to try OBS first, then Desktop Duplication on an individually allowed display.",
                     _ => "Choose an automatic game capture source to resume game capture.",
                 };
             var recorder = Recorder.Instance;
@@ -645,7 +649,7 @@ public partial class SettingsView : UserControl
         string? error = null;
         try
         {
-            if (!await UpdateDisplayPermissionsAsync(update, Recorder.Instance.UpdateDisplayPermissionsAsync))
+            if (!await UpdateDisplayPermissionsAsync(update, _applyDisplayPermission ?? Recorder.Instance.UpdateDisplayPermissionsAsync))
                 error = "Could not save display permissions.";
         }
         catch (Exception ex)
@@ -954,7 +958,7 @@ public partial class SettingsView : UserControl
         if (AppProfile.IsPersonal && state.Running && GameIndicatorStatus != null)
             GameIndicatorStatus.Text = App.Host?.RecordingIndicatorStatus ?? "Recording icons are unavailable.";
         RecorderStatus.Text = state.Running
-            ? $"{(AppProfile.IsPersonal && state.ReadyEpoch == null ? "Starting" : "Recording")} · {state.Summary}"
+            ? $"{(!AppProfile.IsPersonal || state.ReadyEpoch != null ? "Recording" : state.AwaitingFrames ? NativeUi.UiText.Get("capture.quiet") : "Starting")} · {state.Summary}"
             : state.Mode == RecordingMode.Recovering ? "Recovering capture. " + state.Error
             : state.Mode == RecordingMode.Armed ? state.Error == null ? "Waiting for a game · no capture running."
                 : state.Error + " Waiting for an eligible game."

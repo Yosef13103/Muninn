@@ -55,7 +55,7 @@ internal sealed partial class NativeSettingsView
         AutomationProperties.SetAutomationId(condition,"UtilityCondition");
         AutomationProperties.SetName(condition,"Application capture condition");
         var executable = Note("");
-        var status = Note(CaptureSourcePolicy.GameWindowOptionsAvailable
+        var status = Note(CaptureSourcePolicy.UtilityWindowAvailable
             ? "Window-only capture. Audio follows the current recording settings, not per-app isolation."
             : "Ordinary utility window capture is unavailable on this Windows version.");
         var add = ActionButton("+ Add app","AddUtility");

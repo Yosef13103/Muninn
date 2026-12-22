@@ -12,6 +12,12 @@ internal readonly record struct StockModuleEnvironment(bool HookDirectoryPresent
 /// </summary>
 internal static class ObsStockModuleGate
 {
+    internal const string RevokePrefix = @"Local\MuninnObsRevoke-";
+    internal static bool ValidRevokeEvent(string? name) =>
+        name != null && name.Length == RevokePrefix.Length + 32 &&
+        name.StartsWith(RevokePrefix, StringComparison.Ordinal) &&
+        Guid.TryParseExact(name.AsSpan(RevokePrefix.Length), "N", out _);
+
     internal const string WinCapture = "win-capture";
 
     internal const string BundledVersion = "33.0.3";

@@ -82,7 +82,7 @@ public sealed class BeginnerSetupTests : IDisposable
             Assert.False(settings.DiscordCaptureEnabled);
             Assert.False(settings.RecordMic);
             Assert.Empty(EndpointAudio.Plan(settings)!);
-            Assert.Equal(AutomaticGameCaptureSource.GameWindowOnly, settings.AutomaticGameCaptureSource);
+            Assert.Equal(AutomaticGameCaptureSource.Automatic, settings.AutomaticGameCaptureSource);
             Assert.Equal(directory, settings.ClipsFolder);
             Assert.Equal(quality, RecordingQualityPreferences.Read(settings));
             Assert.False(settings.TrySave(beginnerSetup: preferences with { Folder = Path.GetTempPath() }));

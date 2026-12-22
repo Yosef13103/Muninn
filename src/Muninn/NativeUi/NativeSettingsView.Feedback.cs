@@ -1081,7 +1081,7 @@ internal sealed partial class NativeSettingsView
             BuildAuditions(group, body);
         }
 
-        private bool SoundIsRecorded() => settings.ClipSoundOutputId is { Length: > 0 } id && settings.UseAudioEndpoints &&
+        private bool SoundIsRecorded() => !settings.AppAudio.Enabled && settings.ClipSoundOutputId is { Length: > 0 } id && settings.UseAudioEndpoints &&
             (settings.EndpointTracks ?? []).Any(track => track.Enabled && track.Flow == EndpointFlow.Playback &&
                 string.Equals(track.DeviceId, id, StringComparison.OrdinalIgnoreCase));
 

@@ -72,11 +72,12 @@ public partial class NativeWindow
         if(target is "Jobs" or "Keys")
         {
             if(!CanNavigateWorkspace(target))return;
+            if(target=="Jobs"&&JobsPageOpen){FocusJobsPage();return;}
             await ShowInWindowOverlayAsync(target=="Jobs"?"Media jobs and recovery":UiText.Get("settings.shortcuts.title"),target=="Jobs"?820:900,
                 overlay=>target=="Jobs"?BuildJobsWorkspace(overlay):BuildKeysWorkspace(overlay),contentOwnsScroll:true);
             return;
         }
-        if(transition||((page is "Player" or "Editor")&&!await LeaveMediaAsync(rememberEditor:true)))return;
+        if(transition||!DismissJobsPage()||((page is "Player" or "Editor")&&!await LeaveMediaAsync(rememberEditor:true)))return;
         DetachTrashWorkspace();LeaveSettingsWorkspace();
         StopDiscoveryView();queryGeneration++;queryLifetime?.Cancel();
         PauseGalleryChanges();

@@ -52,6 +52,7 @@ internal static partial class CaptureEngine
             TimestampFallbacks = lane.TimestampFallbacks,
             Discontinuities = lane.Discontinuities,
             LastPacketRms = lane.LastRms >= 0 ? lane.LastRms : null,
+            RecentPeak = lane.RecentPeak >= 0 && float.IsFinite(lane.RecentPeak) ? lane.RecentPeak : null,
             MaxPacketPeak = lane.MaxPeak,
             MaxPacketRms = lane.MaxRms,
         };

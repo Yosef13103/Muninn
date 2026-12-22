@@ -12,11 +12,11 @@ internal sealed partial class NativeSettingsView
     private event Action? DisplaySelectionChanged;
     private event Action? ManualDefaultChanged;
 
-    private void BuildDisplayPermissions(GroupUi group, AppSettings settings, bool recordingPage = false)
+    private void BuildDisplayPermissions(GroupUi group, AppSettings settings)
     {
         if (!NativeWindow.LiveRecorderAllowed)
         {
-            Unavailable(group, recordingPage ? "Manual display selector" : "Allowed displays", "Muninn only records displays you allow.",
+            Unavailable(group, "Allowed displays", "Muninn only records displays you allow.",
                 "Display identities and permissions are not shown or changed here.");
             return;
         }
@@ -30,8 +30,7 @@ internal sealed partial class NativeSettingsView
             TextBlock PermissionStatus, TextBlock Warning)>();
         var panel = new StackPanel();
         var status = Note("Loading connected displays. Listing displays does not start recording.");
-        string Prefix(string id) => recordingPage ? "Recording" + id : id;
-        var refresh = ActionButton("Refresh displays", recordingPage ? "RecordingManualRefresh" : "RefreshRecordingDisplays");
+        var refresh = ActionButton("Refresh displays", "RefreshRecordingDisplays");
         var cards = new StackPanel();
         var defaultStatus = Note("");
         AutomationProperties.SetLiveSetting(defaultStatus, AutomationLiveSetting.Polite);
@@ -198,7 +197,7 @@ internal sealed partial class NativeSettingsView
             if (legacy)
             {
                 cards.Children.Add(Note("Legacy automatic display permission is enabled. Retire it to require individual grants; existing exact grants are retained."));
-                var explicitOnly = ActionButton("Require explicit approval", Prefix("RequireExplicitDisplayApproval"));
+                var explicitOnly = ActionButton("Require explicit approval", "RequireExplicitDisplayApproval");
                 explicitOnly.Click += async (_, _) => await RunAsync(
                     () => App.Host!.RequestExplicitDisplayPermissionsAsync(),
                     "Explicit approval enabled. Only existing individual grants retained.");
@@ -243,12 +242,12 @@ internal sealed partial class NativeSettingsView
                     if (e.WidthChanged && e.NewSize.Width > 0)
                         illustration.Height = DisplayIllustrationHeight(e.NewSize.Width);
                 };
-                AutomationProperties.SetAutomationId(illustration, Prefix("ManualDisplayIllustration:") + i);
+                AutomationProperties.SetAutomationId(illustration, "ManualDisplayIllustration:" + i);
                 AutomationProperties.SetName(illustration, "Set display " + number + " as manual default");
                 illustration.Click += async (_, _) => { if (identity != null) await SaveDefaultAsync(identity); };
                 content.Children.Add(illustration);
                 var permission = SwitchControl(legacy ? "Explicitly allow here" : "Allow recording here",
-                    Prefix("DisplayPermission:") + i, allowed, out var toggle);
+                    "DisplayPermission:" + i, allowed, out var toggle);
                 AutomationProperties.SetName(toggle, $"Allow recording on display {number}");
                 toggle.IsEnabled = verified;
                 toggle.Click += async (_, _) =>
@@ -274,7 +273,7 @@ internal sealed partial class NativeSettingsView
                     GroupName = targetGroup,
                     Margin = new Thickness(0, 7, 0, 0),
                     ToolTip = "Choose the display to record when desktop recording is on." };
-                AutomationProperties.SetAutomationId(target, Prefix("ManualDisplayTarget:") + i);
+                AutomationProperties.SetAutomationId(target, "ManualDisplayTarget:" + i);
                 AutomationProperties.SetName(target, $"Default for manual capture, display {number}");
                 target.Click += async (_, _) => { if (identity != null) await SaveDefaultAsync(identity); };
                 content.Children.Add(target);

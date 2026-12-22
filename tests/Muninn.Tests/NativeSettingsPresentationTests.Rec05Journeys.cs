@@ -77,6 +77,9 @@ public sealed partial class NativeSettingsPresentationTests
             settings.CheckForUpdates = true;
             var view = View();
             view.AttachUpdateSettings(false);
+            string installed = Muninn.Updates.AppVersion.InstalledDisplay;
+            Assert.Equal(installed, Find<TextBlock>(view, "SettingsVersion").Text);
+            Assert.Contains(installed, Find<TextBlock>(view, "UpdateInstalledVersion").Text);
             Assert.Empty(Walk(view).Where(e => System.Windows.Automation.AutomationProperties.GetAutomationId(e) == "SettingsUnavailable:Updates"));
             var blocked = Find<TextBlock>(view, "UpdateAvailabilityStatus");
             Assert.Contains("Protected preview", blocked.Text);

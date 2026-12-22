@@ -5,6 +5,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <cstdint>
+#include <cstring>
 #include <string>
 
 extern "C" {
@@ -26,7 +27,25 @@ namespace qc
     inline AVPacket* MoveEncodedPacket(AVPacket* packet)
     {
         AVPacket* owned = av_packet_alloc();
-        if (owned) av_packet_move_ref(owned, packet);
+        if (!owned) return nullptr;
+        av_packet_move_ref(owned, packet);
+
+        // Some encoders return a maximum-sized allocation even for tiny frames.
+        // Replay, snapshots and the recording queue all share this buffer. Compact
+        // it once before publication, keeping packet properties and side data intact.
+        if (!owned->buf || !owned->data || owned->size <= 0) return owned;
+        const size_t needed = size_t(owned->size) + AV_INPUT_BUFFER_PADDING_SIZE;
+        if (owned->buf->size < needed + 16 * 1024 || owned->buf->size < 2 * needed) return owned;
+
+        // Allocation failure must not drop an encoded reference frame.
+        if (auto* tight = av_buffer_alloc(needed))
+        {
+            std::memcpy(tight->data, owned->data, owned->size);
+            std::memset(tight->data + owned->size, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+            av_buffer_unref(&owned->buf);
+            owned->buf = tight;
+            owned->data = tight->data;
+        }
         return owned;
     }
 
