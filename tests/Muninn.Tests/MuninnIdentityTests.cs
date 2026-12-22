@@ -207,6 +207,7 @@ public class MuninnIdentityTests
         // The release version is declared once (the project's <Version>); the assembly and informational versions
         // must agree with it, so a release bump cannot leave this test behind (it did for 0.1.2).
         var running = AppVersion.Current;
+        Assert.Equal(running.ToString(), AppVersion.InstalledDisplay);
         Assert.False(running.IsPrerelease);
         Assert.NotEqual(new AppVersion(0, 0, 0, null), running);
         Assert.Equal(new Version(running.Major, running.Minor, running.Patch, 0), assembly.GetName().Version);

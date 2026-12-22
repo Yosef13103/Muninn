@@ -62,7 +62,12 @@ public sealed class HrimthurTests
         Assert.DoesNotContain("OID.", Hrimthur.Publisher);
         Assert.NotNull(package.GetEntry("AppxSignature.p7x"));
         Assert.DoesNotContain(package.Entries, e => e.FullName.EndsWith(".pfx", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal(identity.Attribute("Version")!.Value, Muninn.Updates.AppVersion.InstalledDisplay);
+        // Setup upgrades Muninn independently. The registered package must still match
+        // the identity used by the native capture check and the removal helper.
+        string name = identity.Attribute("Name")!.Value;
+        string version = identity.Attribute("Version")!.Value;
+        string architecture = identity.Attribute("ProcessorArchitecture")!.Value;
+        Assert.Equal($"{name}_{version}_{architecture}__{Hrimthur.Family.Split('_')[1]}", Hrimthur.FullName);
         var app = Assert.Single(xml.Descendants(), x => x.Name.LocalName == "Application");
         Assert.Equal("Muninn.exe", app.Attribute("Executable")!.Value);
         Assert.Equal("none", app.Elements().Single().Attribute("AppListEntry")!.Value);

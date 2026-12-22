@@ -17,7 +17,7 @@ public sealed record AppVersion(int Major, int Minor, int Patch, string? Prerele
     public static string InstalledDisplay { get; } =
         !Current.IsPrerelease && Version.TryParse(
             typeof(AppVersion).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version, out var file)
-            && file.Revision > 0 ? file.ToString() : Current.Display;
+            && file.Revision > 0 ? file.ToString() : Current.ToString();
 
     /// <summary>Parses "1.2.3", "v0.3-beta", "0.3.0-beta.2+abc123".</summary>
     public static bool TryParse(string? text, out AppVersion version)
