@@ -612,6 +612,43 @@ public sealed class ObsGameTargetTests
     }
 
     [Fact]
+    public void Held_game_survives_startup_deadlines_until_a_correlated_revocation()
+    {
+        long now = 0;
+        var owner = new ObsTargetOwner(() => now, replyTimeoutMs: 18_000, expectGameSource: true);
+        Assert.NotNull(owner.Request(Target, new FakeProbe(), Host, out _));
+        now = 9_000;
+        Assert.True(owner.OnReply("target-held seq=1 " + ObsTargetControl.CaptureHeldDetail));
+        foreach (long elapsed in new long[] { 10_000, 12_000, 18_000, 30_000, 120_000 })
+        {
+            now = elapsed;
+            Assert.False(owner.Expire());
+            Assert.Equal(OwnerTargetState.Held, owner.WaitSettled(TimeSpan.Zero));
+            Assert.True(owner.HostHolds(out var held));
+            Assert.Equal(Target, held);
+        }
+        Assert.True(owner.OnReply("target-revoked seq=1 source-invalid"));
+        Assert.False(owner.HostHolds(out _));
+        Assert.Equal("source-invalid", owner.Reason);
+        Assert.Null(owner.Request(Target, new FakeProbe(), Host, out string reason));
+        Assert.Equal("discarded", reason);
+    }
+
+    [Fact]
+    public void Lease_diagnostics_accept_only_fixed_codes_and_preserve_the_first_failure()
+    {
+        const string prefix = ObsHostProcess.Prefix + "game-lease-lost ";
+        foreach (var failure in Enum.GetValues<ObsLeaseFailure>())
+            Assert.Equal(failure, ObsTrialSession.ReadLeaseFailure([prefix + failure]));
+        string[] invalid = ["game-lease-lost Revoked", "stderr " + prefix + "Admission",
+            prefix + "1", prefix + "99", prefix + "Revoked,Admission", prefix + " HookProof",
+            prefix + "SelectorTitle private.exe", prefix + "selectorcollision"];
+        Assert.Equal(ObsLeaseFailure.None, ObsTrialSession.ReadLeaseFailure(invalid));
+        Assert.Equal(ObsLeaseFailure.SelectorCollision, ObsTrialSession.ReadLeaseFailure(
+            [.. invalid, prefix + "SelectorCollision", prefix + "Revoked"]));
+    }
+
+    [Fact]
     public void Owner_fails_closed_on_timeout_exit_and_stop()
     {
         var probe = new FakeProbe();

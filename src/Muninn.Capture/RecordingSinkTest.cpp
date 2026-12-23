@@ -437,6 +437,21 @@ namespace qc
 
         switch (scenario)
         {
+        case 15: // Both encoders deliver delayed packets while Stop drains audio.
+        {
+            OfferVideo(*sink, 800, 1'000'000, true);
+            sink->LimitToStop(1'040'000);
+            sink->LimitToStop(1'200'000); // concurrent retry must not extend the file
+            OfferVideo(*sink, 800, 1'016'667, false);
+            OfferVideo(*sink, 800, 1'033'333, false);
+            OfferVideo(*sink, 800, 1'050'000, false);
+            FeedAudio(*sink, 1'000'000, 1'040'000);
+            OfferAudio(*sink, 1, 1'040'000);
+            if (sink->AudioDrained()) return 0; // second track still pending
+            OfferAudio(*sink, 2, 1'040'000);
+            if (!sink->AudioDrained()) return 0;
+            break;
+        }
         case 1: // normal: leading non-key video and early audio are not recorded; both tracks line up
         {
             FeedDelta(*sink, 1'000'000, 5, 800);                                   // five delta frames, no key frame yet

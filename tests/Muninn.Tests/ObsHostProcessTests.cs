@@ -11,6 +11,15 @@ namespace Muninn.Tests;
 public sealed class ObsHostProcessTests(ITestOutputHelper output)
 {
     [Fact]
+    public void Diagnostic_stream_closure_is_not_a_target_protocol_message()
+    {
+        var lines = new ObsHostProcess.DiagnosticLines();
+        string message = ObsHostProcess.Prefix + "target-revoked seq=1 source-invalid";
+        lines.AddStandardError(message);
+        lines.AddStandardError(null);
+        Assert.Equal("stderr " + message, Assert.Single(lines.Snapshot()));
+    }
+    [Fact]
     public void RevokeEventMatchesTheBundledHostScope()
     {
         var id = Guid.NewGuid().ToString("N");

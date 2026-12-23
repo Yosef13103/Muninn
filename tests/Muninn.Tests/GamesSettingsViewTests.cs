@@ -147,6 +147,11 @@ public sealed class GamesSettingsViewTests
             window.UpdateLayout();
             var scroll = Descendants<ScrollViewer>(page.Games).First();
             Assert.True(scroll.ScrollableHeight > 0);
+            int realized = Enumerable.Range(0, page.Games.Items.Count)
+                .Count(i => page.Games.ItemContainerGenerator.ContainerFromIndex(i) != null);
+            Assert.True(realized < 50 && scroll.VerticalOffset < scroll.ScrollableHeight / 2,
+                $"Expected the beginning of the virtualized catalog. Realized={realized}, " +
+                $"offset={scroll.VerticalOffset}, viewport={scroll.ViewportHeight}, extent={scroll.ExtentHeight}");
             Assert.Null(page.Games.ItemContainerGenerator.ContainerFromIndex(200));
             page.Games.ScrollIntoView(page.Games.Items[200]);
             window.UpdateLayout();

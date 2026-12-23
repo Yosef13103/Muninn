@@ -9,7 +9,7 @@ internal static partial class CaptureEngine
 {
     internal enum MonitorBackend { Automatic, DesktopDuplication, GraphicsCapture, MonitorOnlyDuplication, MonitorOnlyGraphics, DiscordDwmMirror, GameWindowGraphics, GameDisplayFallback, ObsGame }
     internal enum VideoLoss { None, Interrupted, WindowChanged, WindowMinimized, WindowOccluded, WindowHidden,
-        DisplayChanged, FrameTimeout, FrameReadFailed }
+        DisplayChanged, FrameTimeout, FrameReadFailed, WindowPaused }
     internal readonly record struct StartResult(string? Error, bool WindowUnavailable = false,
         bool MonitorUnavailable = false, bool ObsUnavailable = false)
     {
@@ -458,6 +458,11 @@ internal static partial class CaptureEngine
 
     internal static bool VideoSourceLost() => qc_video_source_lost() != 0;
     internal static VideoLoss VideoSourceLoss() => (VideoLoss)qc_video_source_lost();
+    internal static void SetGameWindowGrace(int seconds)
+    {
+        try { qc_set_game_window_grace(seconds); }
+        catch (EntryPointNotFoundException) { } // Older engines still retire on minimize.
+    }
     internal static bool HasVideoOutput() => qc_has_video_output() != 0;
     internal static bool TestAuthorizedVideoInvalidation(bool stall) => qc_test_authorized_video_invalidation(stall ? 1 : 0) != 0;
     internal static bool TestWindowItemRefusal(int hr) => qc_test_window_item_refusal(hr) != 0;
@@ -809,6 +814,7 @@ internal static partial class CaptureEngine
         uint texture, SafeHandle host, ulong hostCreated, SafeHandle revoked, IntPtr displays, int displayCount,
         [Out] char[] error, int errorLength);
     [DllImport(Dll)] private static extern int qc_video_source_lost();
+    [DllImport(Dll)] private static extern void qc_set_game_window_grace(int seconds);
     [DllImport(Dll)] private static extern int qc_has_video_output();
     [DllImport(Dll)] private static extern int qc_test_authorized_video_invalidation(int stall);
     [DllImport(Dll)] private static extern int qc_test_window_item_refusal(int hr);

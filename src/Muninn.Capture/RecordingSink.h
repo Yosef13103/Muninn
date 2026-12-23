@@ -92,6 +92,9 @@ namespace qc
 
         /// Non-blocking: ask the writer to finalize with this reason (first reason wins).
         void Abort(Reason reason);
+        /// Pin the exclusive engine-clock boundary for a manual stop. First request wins.
+        void LimitToStop(int64_t stopUs);
+        bool AudioDrained() const;
         /// Blocking: finalize and join the writer. Idempotent.
         void Finish(Reason reason);
         bool Done() const { return done_.load(std::memory_order_acquire); }
@@ -116,12 +119,14 @@ namespace qc
         AVFormatContext* out_ = nullptr;
         std::vector<AVRational> sourceBase_;
         int audioStreams_ = 0;
+        std::vector<bool> drained_; // one flag per stream, updated under mutex_
 
         mutable std::mutex mutex_;
         std::condition_variable wake_;
         std::deque<Item> queue_;
         int64_t queuedBytes_ = 0, peakQueuedBytes_ = 0;
         bool closing_ = false;
+        int64_t stopUs_ = INT64_MAX; // mutex_
         Reason closeReason_ = Reason::None;
         int64_t startUs_ = INT64_MIN;           // time of the first retained key frame (engine clock)
         int64_t firstAudioUs_ = INT64_MIN;

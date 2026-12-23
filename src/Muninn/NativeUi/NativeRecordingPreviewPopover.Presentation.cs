@@ -54,7 +54,7 @@ public partial class NativeWindow
         if(live&&facts.SaveSucceeded==true)
             return view with{Title="Clip saved",Description="Saved to Clips. Recording continues."};
         if(live&&state.AwaitingFrames&&!state.ReadyEpoch.HasValue&&!facts.SaveCancelled)
-            return view with{Title=UiText.Get("capture.quiet"),Description=chrome.CanSave && facts.RetainedSeconds is >0
+            return view with{Title=chrome.Label,Description=chrome.CanSave && facts.RetainedSeconds is >0
                 ? UiText.Format("capture.quiet.save", Length(facts.TargetSeconds is >0
                     ? Math.Min(facts.TargetSeconds.Value, facts.RetainedSeconds.Value) : facts.RetainedSeconds.Value))
                 : facts.RetainedSeconds is >0

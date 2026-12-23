@@ -7,6 +7,24 @@ namespace Muninn.Tests;
 public sealed class RecordingLifecycleTests
 {
     [Fact]
+    public void Parked_obs_restore_requires_the_same_live_verified_game_and_no_loss()
+    {
+        var game = Game(1);
+        var owner = game.Owner;
+        bool Defer(WindowOwner? active, GameCaptureObservation? observed, TargetVerdict verdict = TargetVerdict.Admitted,
+            CaptureEngine.VideoLoss loss = CaptureEngine.VideoLoss.None) =>
+            Recorder.CanDeferObsRestore(owner, active, observed, verdict, loss);
+        Assert.True(Defer(owner, game));
+        Assert.False(Defer(null, game));
+        Assert.False(Defer(Game(2).Owner, game));
+        Assert.False(Defer(owner, Game(2)));
+        Assert.False(Defer(owner, game with { Target = null }));
+        Assert.False(Defer(owner, null));
+        Assert.False(Defer(owner, game, TargetVerdict.WindowReused));
+        Assert.False(Defer(owner, game, loss: CaptureEngine.VideoLoss.WindowChanged));
+    }
+
+    [Fact]
     public void Minimized_game_timeout_tracks_replay_by_default_and_allows_custom_duration()
     {
         var settings=new AppSettings{BufferSeconds=90};
@@ -65,6 +83,38 @@ public sealed class RecordingLifecycleTests
         Assert.True(timer.Observe(replacement, true, true, 7001, 1));
         Assert.False(timer.Observe(replacement, true, false, 7002, 1));
         Assert.Null(timer.Owner);
+    }
+
+    [Fact]
+    public void Minimized_capture_retains_only_the_bound_owner_catalog_and_permitted_display()
+    {
+        var settings = new AppSettings { RecordingEnabled = true };
+        var timer = new MinimizedGameSuspension();
+        var game = Game(1);
+        var backend = new Backend();
+        var life = new RecordingLifecycle(backend.Start, backend.Stop);
+        Assert.Null(timer.RetainOwner(settings, null, life.ActiveGame));
+        life.Reconcile(true, null, game, [Display1], _ => "DISPLAY1", _ => true);
+        var retained = timer.RetainOwner(settings, null, life.ActiveGame);
+        Assert.Equal(game.Owner, retained);
+        Assert.Null(timer.RetainOwner(settings, "A", life.ActiveGame));
+        Assert.False(timer.Observe(retained, true, true, 0, 60));
+        Assert.True(life.CanKeepPaused(game, [Display1], _ => "DISPLAY1", _ => true));
+        Assert.False(life.CanKeepPaused(game, [Display1], _ => "DISPLAY1", _ => false));
+        Assert.False(life.CanKeepPaused(game, [Display1 with { CaptureIdentity = "B" }], _ => "DISPLAY1", _ => true));
+        Assert.False(life.CanKeepPaused(game, [], _ => null, _ => true));
+        Assert.False(life.CanKeepPaused(game with { Match = Game(2).Match }, [Display1], _ => "DISPLAY1", _ => true));
+        var replacement = game.Owner with { Started = game.Owner.Started + 1 };
+        Assert.False(life.CanKeepPaused(game with { Owner = replacement, Target = game.Target! with { Owner = replacement } },
+            [Display1], _ => "DISPLAY1", _ => true));
+        Assert.False(timer.Observe(retained, true, true, 5000, 60));
+        Assert.True(timer.Observe(retained, true, true, 65000, 60));
+        life.Reconcile(true, null, null, [], _ => null, _ => true);
+        Assert.Equal(game.Owner, timer.RetainOwner(settings, null, life.ActiveGame));
+        Assert.False(life.CanKeepPaused(game, [Display1], _ => "DISPLAY1", _ => true));
+        Assert.Single(backend.Starts);
+        settings.SuspendMinimizedGames = false;
+        Assert.Null(timer.RetainOwner(settings, null, life.ActiveGame));
     }
 
     [Fact]

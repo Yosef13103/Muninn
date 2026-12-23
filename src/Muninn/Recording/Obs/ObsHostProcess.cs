@@ -74,6 +74,12 @@ internal sealed class ObsHostProcess : IDisposable, IObsHostMemorySource
         private readonly object _gate = new();
 
         // Keep the startup context and the recent failure within the original storage budget.
+        // Only stdout carries the target protocol. Closing the diagnostic
+        // stream while the producer is still alive must not retire its owner.
+        internal void AddStandardError(string? line)
+        {
+            if (line is not null) Add(Bound("stderr " + line));
+        }
         internal void Add(string line)
         {
             lock (_gate)
@@ -194,7 +200,7 @@ internal sealed class ObsHostProcess : IDisposable, IObsHostMemorySource
         };
         process.Exited += (_, _) => host._owner?.Close("exit");
         process.OutputDataReceived += (_, e) => host.OnLine(e.Data);
-        process.ErrorDataReceived += (_, e) => host.OnLine(e.Data is null ? null : "stderr " + e.Data);
+        process.ErrorDataReceived += (_, e) => host._lines.AddStandardError(e.Data);
         try
         {
             if (hostPins != null)

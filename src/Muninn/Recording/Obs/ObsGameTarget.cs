@@ -53,6 +53,14 @@ internal readonly record struct ObsGameTarget(long Hwnd, uint Pid, long ProcessC
 
 internal enum TargetVerdict { Admitted, Ambiguous, Forbidden, ProcessGone, ProcessReused, NoWindow, WindowMoved, WindowReused }
 
+// A diagnostic receipt is separate from the correlated target protocol. It
+// cannot grant or extend capture and must never carry target text or handles.
+internal enum ObsLeaseFailure
+{
+    None, Publication, Revoked, Admission, SelectorLifetime, SelectorTitle,
+    SelectorClass, SelectorCollision, SelectorEnumeration, HookProof
+}
+
 /// <summary>Live facts about windows and processes. Mocked in tests; <see cref="Win32TargetProbe"/> otherwise.</summary>
 internal interface IWindowTargetProbe
 {

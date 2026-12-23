@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Reflection;
 
 namespace Muninn.Tests;
@@ -43,4 +44,45 @@ public sealed class ObsExactSelectorTests
         Assert.Null(Encode("title",invalid,"game.exe"));
         Assert.Null(Encode("title","class",invalid));
     }
+
+    // Simulate the caption becoming longer between WM_GETTEXTLENGTH and
+    // WM_GETTEXT. The full title has never been the game's exact selector.
+    [Theory]
+    [InlineData(18, 18, true)]
+    [InlineData(18, 30, true)]
+    [InlineData(2048, 2048, true)]
+    [InlineData(2048, 2049, false)]
+    [InlineData(2048, 3200, false)]
+    public void Title_read_never_invents_a_match_from_a_stale_length(int reported, int actual, bool eligible)
+    {
+        string caption = new('g', actual);
+        var hwnd = CreateWindowExW(0, "STATIC", caption, 0, 0, 0, 16, 16, 0, 0, 0, 0);
+        Assert.NotEqual(0, hwnd);
+        nint previous = 0;
+        WindowProc proc = (h, message, w, l) => message == 0x000E
+            ? reported : CallWindowProcW(previous, h, message, w, l);
+        try
+        {
+            previous = SetWindowLongPtrW(hwnd, -4, Marshal.GetFunctionPointerForDelegate(proc));
+            Assert.NotEqual(0, previous);
+            var read = Assembly.Load("Muninn.ObsHost").GetType("Muninn.ObsHost.ObsExactSelector", true)!
+                .GetMethod("Title", BindingFlags.NonPublic | BindingFlags.Static)!;
+            Assert.Equal(eligible ? caption : "", (string?)read.Invoke(null, [hwnd]));
+        }
+        finally
+        {
+            if (previous != 0) SetWindowLongPtrW(hwnd, -4, previous);
+            DestroyWindow(hwnd);
+            GC.KeepAlive(proc);
+        }
+    }
+
+    private delegate nint WindowProc(nint hwnd, uint message, nint w, nint l);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint CreateWindowExW(int exStyle, string cls, string text, int style,
+        int x, int y, int width, int height, nint parent, nint menu, nint instance, nint param);
+    [DllImport("user32.dll")] private static extern bool DestroyWindow(nint hwnd);
+    [DllImport("user32.dll")] private static extern nint SetWindowLongPtrW(nint hwnd, int index, nint value);
+    [DllImport("user32.dll")] private static extern nint CallWindowProcW(nint proc, nint hwnd, uint msg, nint w, nint l);
+
 }

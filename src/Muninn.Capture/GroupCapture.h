@@ -11,8 +11,6 @@ extern "C" {
 #include <functional>
 
 namespace qc {
-// Implemented in C++/WinRT's dedicated /await compilation unit.
-void ClearWinrtFactoryCache() noexcept;
 int DiscordBorderAccess(bool request) noexcept;
 bool HasHrimthurIdentity() noexcept;
 bool BorderlessAccessGranted() noexcept;

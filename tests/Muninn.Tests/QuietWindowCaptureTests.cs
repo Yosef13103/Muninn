@@ -91,9 +91,10 @@ public sealed class QuietWindowCaptureTests
         var facts = new NativeWindow.ReplayFacts(NativeWindow.ReplaySource.Game, TargetSeconds: 60,
             RetainedSeconds: quiet.Retained.TotalSeconds);
         var view = NativeWindow.PresentReplay(true, true, state, false, facts);
-        Assert.Equal(NativeWindow.ReplayMark.Paused, view.Mark);
+        Assert.Equal(NativeWindow.ReplayMark.Ready, view.Mark);
         Assert.True(view.CanSave);
-        Assert.Contains("last frame received", NativeWindow.PresentReplayPopover(true, true, state, view, facts, null, 60).Description);
+        Assert.Equal("Replay active · window still", view.Label);
+        Assert.Contains("includes available audio", NativeWindow.PresentReplayPopover(true, true, state, view, facts, null, 60).Description);
         Assert.Contains("30 s", NativeWindow.PresentReplayPopover(true, true, state, view,
             facts with { TargetSeconds = 30 }, null, 60).Description);
         Assert.DoesNotContain("up to 0 s", NativeWindow.PresentReplayPopover(true, true, state, view,

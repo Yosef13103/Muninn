@@ -38,6 +38,42 @@ using winrt::check_hresult;
 
 namespace qc {
 namespace {
+// A capability probe may own the process's last apartment. C++/WinRT static
+// calls and get_activation_factory<Class, Interface>() cache agile factories
+// across that apartment's shutdown. Releasing one from a later video worker
+// can then call into an unloaded DLL. The named overload returns a local
+// reference without publishing anything to the module-wide factory cache.
+template<typename Class, typename Interface>
+auto LocalFactory()
+{
+    return winrt::get_activation_factory<Interface>(winrt::name_of<Class>());
+}
+
+bool CaptureSupported()
+{
+    return LocalFactory<wc::GraphicsCaptureSession, wc::IGraphicsCaptureSessionStatics>().IsSupported();
+}
+
+constexpr int SourcePoolBuffers = 2;
+wc::Direct3D11CaptureFramePool CreateFramePool(const wd::IDirect3DDevice& device, wg::SizeInt32 size)
+{
+    return LocalFactory<wc::Direct3D11CaptureFramePool, wc::IDirect3D11CaptureFramePoolStatics2>()
+        .CreateFreeThreaded(device, wg::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized, SourcePoolBuffers, size);
+}
+
+class ProbeApartment {
+    HRESULT hr_ = RoInitialize(RO_INIT_MULTITHREADED);
+public:
+    ProbeApartment() noexcept
+    {
+        if (hr_ == RPC_E_CHANGED_MODE) hr_ = RoInitialize(RO_INIT_SINGLETHREADED);
+    }
+    ProbeApartment(const ProbeApartment&) = delete;
+    ProbeApartment& operator=(const ProbeApartment&) = delete;
+    bool Ready() const noexcept { return SUCCEEDED(hr_); }
+    ~ProbeApartment() { if (Ready()) RoUninitialize(); }
+};
+
 // Windows SDK 19041 does not project these documented interfaces.
 struct __declspec(uuid("f2cdd966-22ae-5ea1-9596-3a289344c3be")) CaptureSessionBorder : IInspectable
 {
@@ -55,14 +91,16 @@ namespace capabilities = winrt::Windows::Security::Authorization::AppCapabilityA
 
 BorderAccess BorderPermission(bool request)
 {
-    using winrt::Windows::Foundation::Metadata::ApiInformation;
-    if (!ApiInformation::IsPropertyPresent(L"Windows.Graphics.Capture.GraphicsCaptureSession", L"IsBorderRequired") ||
-        !ApiInformation::IsTypePresent(L"Windows.Graphics.Capture.GraphicsCaptureAccess"))
+    namespace metadata = winrt::Windows::Foundation::Metadata;
+    auto api = LocalFactory<metadata::ApiInformation, metadata::IApiInformationStatics>();
+    if (!api.IsPropertyPresent(L"Windows.Graphics.Capture.GraphicsCaptureSession", L"IsBorderRequired") ||
+        !api.IsTypePresent(L"Windows.Graphics.Capture.GraphicsCaptureAccess"))
         return Unsupported;
     UINT32 size = 0;
     if (GetCurrentPackageFullName(&size, nullptr) != ERROR_INSUFFICIENT_BUFFER) return PackageRequired;
 
-    auto status = capabilities::AppCapability::Create(L"graphicsCaptureWithoutBorder").CheckAccess();
+    auto status = LocalFactory<capabilities::AppCapability, capabilities::IAppCapabilityStatics>()
+        .Create(L"graphicsCaptureWithoutBorder").CheckAccess();
     using Status = capabilities::AppCapabilityAccessStatus;
     if (request && (status == Status::UserPromptRequired || status == Status::DeniedByUser)) {
         const winrt::hstring name{L"Windows.Graphics.Capture.GraphicsCaptureAccess"};
@@ -93,7 +131,6 @@ void ApplyDiscordBorderPreference(const wc::GraphicsCaptureSession& session) noe
 }
 
 constexpr int MaxOutputSurfaces = 16;
-constexpr int SourcePoolBuffers = 2;
 constexpr int64_t CaptureRetryDelay = 10000000; // 1 second.
 using Flags = std::shared_ptr<std::atomic_bool>;
 
@@ -236,7 +273,7 @@ struct GroupCapture::Impl {
     {
         Verify(hwDevice && w >= 64 && h >= 64 && w <= DiscordMaxDimension && h <= DiscordMaxDimension &&
             w * h <= DiscordCanvasPixelBudget && !(w & 7) && !(h & 1), "Invalid fixed companion canvas");
-        Verify(wc::GraphicsCaptureSession::IsSupported(), "Windows Graphics Capture unsupported");
+        Verify(CaptureSupported(), "Windows Graphics Capture unsupported");
         auto* data = reinterpret_cast<AVHWDeviceContext*>(hwDevice->data);
         auto* d3d = reinterpret_cast<AVD3D11VADeviceContext*>(data->hwctx);
         device = d3d->device; context = d3d->device_context;
@@ -248,7 +285,7 @@ struct GroupCapture::Impl {
         winrt::com_ptr<IInspectable> inspect;
         check_hresult(CreateDirect3D11DeviceFromDXGIDevice(dxgi.Get(), inspect.put()));
         winrtDevice = inspect.as<wd::IDirect3DDevice>();
-        interop = winrt::get_activation_factory<wc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
+        interop = LocalFactory<wc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
         width=w; height=h;
         allowWide = options.allowWide;
         mainWidth = options.mainWidth;
@@ -400,8 +437,7 @@ float4 PS(V v):SV_Target { return float4(img.Sample(linearSampler,v.uv).rgb,1); 
         s.closed = std::make_shared<std::atomic_bool>(false);
         s.closedToken = s.item.Closed([closed = s.closed](auto const&, auto const&) { closed->store(true); });
         s.subscribed = true;
-        s.pool = wc::Direct3D11CaptureFramePool::CreateFreeThreaded(winrtDevice,
-            wg::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized, SourcePoolBuffers, s.size);
+        s.pool = CreateFramePool(winrtDevice, s.size);
         s.session = s.pool.CreateCaptureSession(s.item);
         s.session.IsCursorCaptureEnabled(false);
         if (hideCaptureBorder) ApplyDiscordBorderPreference(s.session);
@@ -618,12 +654,10 @@ float4 PS(V v):SV_Target { return float4(img.Sample(linearSampler,v.uv).rgb,1); 
 
 };
 
-void ClearWinrtFactoryCache() noexcept { winrt::clear_factory_cache(); }
-
 bool ProbeWindowItemRefusal(HWND window) noexcept
 {
     try {
-        auto interop = winrt::get_activation_factory<wc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
+        auto interop = LocalFactory<wc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
         wc::GraphicsCaptureItem item{nullptr};
         const HRESULT hr = interop->CreateForWindow(window, winrt::guid_of<wc::GraphicsCaptureItem>(), winrt::put_abi(item));
         return WindowItemRefusal(hr);
@@ -636,8 +670,8 @@ bool ProbeWindowItemRefusal(HWND window) noexcept
 bool ProbeMonitorItemRefusal(HMONITOR monitor) noexcept
 {
     try {
-        if (!wc::GraphicsCaptureSession::IsSupported()) return true;
-        auto interop = winrt::get_activation_factory<wc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
+        if (!CaptureSupported()) return true;
+        auto interop = LocalFactory<wc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
         wc::GraphicsCaptureItem item{nullptr};
         const HRESULT hr = interop->CreateForMonitor(monitor, winrt::guid_of<wc::GraphicsCaptureItem>(), winrt::put_abi(item));
         // Access denied and ambiguous COM failures remain terminal.
@@ -665,8 +699,8 @@ bool ProbeWindowMotion(HWND window, DWORD processId, DWORD threadId, uint64_t pr
 {
     result = {};
     if (!window || !processId || !threadId || !processCreated || durationMs < 1000 || durationMs > 5000) return false;
-    const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    struct Apartment { HRESULT hr; ~Apartment() { if (SUCCEEDED(hr)) CoUninitialize(); } } scope{apartment};
+    ProbeApartment apartment;
+    if (!apartment.Ready()) return false;
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, processId);
     if (!process) return false;
     struct Handle { HANDLE h; ~Handle() { CloseHandle(h); } } processScope{process};
@@ -674,27 +708,26 @@ bool ProbeWindowMotion(HWND window, DWORD processId, DWORD threadId, uint64_t pr
         return (!currentEpoch || currentEpoch()) &&
             MotionTargetCurrent(window, processId, threadId, processCreated, process);
     };
-    wc::GraphicsCaptureSession session{nullptr};
-    wc::Direct3D11CaptureFramePool pool{nullptr};
-    struct Close {
-        wc::GraphicsCaptureSession& s; wc::Direct3D11CaptureFramePool& p;
-        ~Close() { try { if (s) s.Close(); } catch (...) {} try { if (p) p.Close(); } catch (...) {} }
-    } closeScope{session, pool};
     try {
-        if (!current() || !wc::GraphicsCaptureSession::IsSupported()) return false;
+        if (!current() || !CaptureSupported()) return false;
         ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context; ComPtr<IDXGIDevice> dxgi;
         check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
             D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context));
         check_hresult(device.As(&dxgi));
         winrt::com_ptr<IInspectable> inspectable;
         check_hresult(CreateDirect3D11DeviceFromDXGIDevice(dxgi.Get(), inspectable.put()));
-        auto interop = winrt::get_activation_factory<wc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
+        auto interop = LocalFactory<wc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
         wc::GraphicsCaptureItem item{nullptr};
         check_hresult(interop->CreateForWindow(window, winrt::guid_of<wc::GraphicsCaptureItem>(), winrt::put_abi(item)));
         const auto extent = item.Size();
         if (extent.Width < 8 || extent.Height < 8) return false;
-        pool = wc::Direct3D11CaptureFramePool::CreateFreeThreaded(inspectable.as<wd::IDirect3DDevice>(),
-            wg::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, extent);
+        // Close the session and pool while the item, device and apartment are alive.
+        auto pool = CreateFramePool(inspectable.as<wd::IDirect3DDevice>(), extent);
+        wc::GraphicsCaptureSession session{nullptr};
+        struct Close {
+            wc::GraphicsCaptureSession& s; wc::Direct3D11CaptureFramePool& p;
+            ~Close() { try { if (s) s.Close(); } catch (...) {} try { p.Close(); } catch (...) {} }
+        } closeScope{session, pool};
         session = pool.CreateCaptureSession(item);
         session.IsCursorCaptureEnabled(false);
         if (currentEpoch && HasHrimthurIdentity()) {
@@ -756,9 +789,8 @@ bool BorderlessAccessGranted() noexcept { return DiscordBorderAccess(false) == G
 
 int DiscordBorderAccess(bool request) noexcept
 {
-    const HRESULT apartment = RoInitialize(RO_INIT_MULTITHREADED);
-    if (FAILED(apartment) && apartment != RPC_E_CHANGED_MODE) return Unsupported;
-    struct Apartment { bool initialized; ~Apartment() { if (initialized) RoUninitialize(); } } cleanup{SUCCEEDED(apartment)};
+    ProbeApartment apartment;
+    if (!apartment.Ready()) return Unsupported;
     try { return BorderPermission(request); }
     catch (...) { return SystemDenied; }
 }

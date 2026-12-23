@@ -895,6 +895,12 @@ public partial class GamesSettingsView : UserControl
     {
         string? selected = (Games.SelectedItem as GameRow)?.Entry.Id;
         var entries = GameCatalogRuntime.Rows(state);
+        // With no results the search marker is the last item. On a short
+        // viewport WPF tracks the end of the list when the first batch
+        // arrives, which would jump past the new results to the last game.
+        bool restoreSearch = _rows.Count == 0 && entries.Length > 0 && SearchDock.IsVisible &&
+            _catalogScroller is { VerticalOffset: > 0 } scroll &&
+            scroll.ScrollableHeight - scroll.VerticalOffset < 1;
         var offline = entries.Where(entry => entry.IsUnverified).Select(entry => entry.Id)
             .Concat(state.OfflineIds).ToHashSet(StringComparer.Ordinal);
         var catalog = new GameCatalogIndex(new(entries, [], 0, false, default), CatalogClaims.BlockedExecutables(state));
@@ -944,6 +950,11 @@ public partial class GamesSettingsView : UserControl
         else if (refilter) RefreshIssueViews();
         UpdateIssueHeaders();
         UpdateCount();
+        if (restoreSearch)
+        {
+            Games.UpdateLayout();
+            PositionGameSearch();
+        }
     }
 
     private void RefreshIssueViews()

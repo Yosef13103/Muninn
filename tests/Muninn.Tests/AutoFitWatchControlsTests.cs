@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
 using Muninn.Media;
 using Muninn.NativeUi;
 using Muninn.Web;
@@ -14,7 +15,7 @@ namespace Muninn.Tests;
 /// desktop change), isolated settings (save disabled), generated clip, headless decoder: auto-fit engages from the
 /// setting, the badge says so, the Shift+C action toggles and persists it, preserve-overlays reaches the controller,
 /// and window resizes re-evaluate the benefit. Physical key routing (Keyboard.Modifiers) and true fullscreen (which would
-/// cover the owner's monitor) are deliberately not driven; a monitor-sized off-screen resize stands in for the latter.
+/// cover the owner's monitor) are deliberately not driven. An ultrawide off-screen layout stands in for the latter.
 /// </summary>
 [Collection("media")]
 public sealed class AutoFitWatchControlsTests(MediaFixture media, ITestOutputHelper output)
@@ -83,6 +84,27 @@ public sealed class AutoFitWatchControlsTests(MediaFixture media, ITestOutputHel
                     ShowActivated = false, ShowInTaskbar = false,
                 };
                 window.Show();
+                void Resize(double width, double height)
+                {
+                    window.Width = width;
+                    window.Height = height;
+                    window.UpdateLayout();
+
+                    // Windows can cap the two HWND dimensions independently. Preserve the
+                    // requested layout in DIPs and uniformly fit it inside the actual client.
+                    // The Watch page still measures its own stage and places the native surface.
+                    var root = window.Root;
+                    double scale = Math.Min(1, Math.Min(window.ActualWidth / width, window.ActualHeight / height));
+                    Assert.True(scale > 0);
+                    root.Width = scale < 1 ? width : double.NaN;
+                    root.Height = scale < 1 ? height : double.NaN;
+                    root.LayoutTransform = scale < 1 ? new ScaleTransform(scale, scale) : Transform.Identity;
+                    window.UpdateLayout();
+                    output.WriteLine($"requested {width}x{height}, host {window.RenderSize}, layout {root.RenderSize}, scale {scale:F3}");
+                    Assert.InRange(Math.Abs(root.ActualWidth - width), 0, 1);
+                    Assert.InRange(Math.Abs(root.ActualHeight - height), 0, 1);
+                }
+                Resize(1720, 760);
                 object? Get(string name) => typeof(NativeWindow).GetField(name, Hidden)!.GetValue(window);
                 void Set(string name, object? value) => typeof(NativeWindow).GetField(name, Hidden)!.SetValue(window, value);
                 var session = Assert.IsType<NativeLibrarySession>(Get("session"));
@@ -98,9 +120,8 @@ public sealed class AutoFitWatchControlsTests(MediaFixture media, ITestOutputHel
                     while (DateTime.UtcNow < deadline) { if (condition()) return; await Task.Delay(30); }
                     var surf = typeof(PlaybackController).GetField("_surface", Hidden)!.GetValue(Player())!;
                     string sv = $"visible={surf.GetType().GetProperty("Visible", Hidden | BindingFlags.Public)?.GetValue(surf)} bounds={surf.GetType().GetProperty("Bounds", Hidden | BindingFlags.Public)?.GetValue(surf)}";
-                    Assert.Fail($"{label}: autofit={Player().AutoFit} badge='{Badge()}' confirmed={Player().AutoFitConfirmed} surface {sv} lastRect={Get("lastRect")} slot={watch.VideoSlot.ActualWidth}x{watch.VideoSlot.ActualHeight} playback={Get("playback")}");
+                    Assert.Fail($"{label}: autofit={Player().AutoFit} badge='{Badge()}' confirmed={Player().AutoFitConfirmed} surface {sv} lastRect={Get("lastRect")} fit={watch.Fit.RenderSize} slot={watch.VideoSlot.RenderSize} playback={Get("playback")}");
                 }
-                void Resize(double w, double h) { window.Width = w; window.Height = h; window.UpdateLayout(); }
                 double SlotAspect() => watch.VideoSlot.ActualHeight > 0 ? watch.VideoSlot.ActualWidth / watch.VideoSlot.ActualHeight : 0;
                 bool Shaped(double aspect) => Math.Abs(SlotAspect() - aspect) < .02;
                 const double source = 640d / 360, fitted = 640d / 276;
@@ -131,9 +152,14 @@ public sealed class AutoFitWatchControlsTests(MediaFixture media, ITestOutputHel
                 // Narrow window: the letterboxed frame is already width limited, so nothing is gained: released.
                 Resize(900, 760);
                 await Until(() => !Player().AutoFit.Active && Shaped(source), "narrow window releases");
-                // Monitor-sized (fullscreen-like) and back to wide: engaged again without a new acquisition.
+                // The available stage must actually be wide enough to enlarge the picture.
+                // Resizing reuses the confirmed crop without a new acquisition.
+                var confirmed = Player().AutoFitConfirmed;
+                Assert.NotNull(confirmed);
                 Resize(3440, 1440);
-                await Until(() => Player().AutoFit.Active, "monitor-sized window engages");
+                await Until(() => watch.Fit.ActualHeight > 0 && watch.Fit.ActualWidth > 2 * watch.Fit.ActualHeight &&
+                    Player().AutoFit.Active && Shaped(fitted), "ultrawide Watch layout engages");
+                Assert.Equal(confirmed, Player().AutoFitConfirmed);
                 Resize(1720, 760);
                 await Until(() => Player().AutoFit.Active && Shaped(fitted), "wide window engaged");
 

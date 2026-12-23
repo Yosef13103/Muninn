@@ -211,7 +211,9 @@ public partial class NativeWindow : Window
     {
         Volatile.Write(ref publicationRefreshPosted,0);
         if(closed||!IsGallery)return; // the next gallery entry reads the invalidated catalog
-        if(recoveryCancellation!=null){recoveryPublicationPending=true;return;}
+        // The queued Published event can arrive after the mutation releases
+        // its cancellation source, while recovery still awaits its gallery read.
+        if(recoveryIdle!=null){recoveryPublicationPending=true;return;}
         publicationRefreshDirty=true;
         if(publicationRefreshRunning)return;
         publicationRefreshRunning=true;
@@ -220,7 +222,7 @@ public partial class NativeWindow : Window
             while(publicationRefreshDirty&&!closed&&IsGallery)
             {
                 publicationRefreshDirty=false;
-                if(recoveryCancellation!=null){recoveryPublicationPending=true;return;}
+                if(recoveryIdle!=null){recoveryPublicationPending=true;return;}
                 await RefreshAsync(true,preserveScroll:true,background:libraryReady&&!loading);
             }
         }

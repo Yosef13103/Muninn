@@ -115,6 +115,7 @@ namespace qc
             if (observed_ && nowMs < observedAtMs_) return verdict;
             observed_ = true;
             observedAtMs_ = nowMs;
+            missingMonitor_ = !monitor;
             if (verdict == ObsDisplayVerdict::Verified)
             {
                 verified_ = monitor;
@@ -132,10 +133,12 @@ namespace qc
         // Per-frame check: one MonitorFromWindow, no display enumeration.
         // False means "not proven now" (stale, moved, unverifiable or failed),
         // never a reason by itself to revoke.
-        bool Cached(HWND window, uint64_t nowMs) const
+        bool Cached(HWND window, uint64_t nowMs, bool* monitorReturned = nullptr) const
         {
             const HMONITOR monitor = probe_.MonitorOf(window);
             std::lock_guard guard(lock_);
+            if (monitorReturned) *monitorReturned = monitor && missingMonitor_ && !failed_ &&
+                nowMs >= observedAtMs_ && nowMs >= nextRecoveryMs_;
             return !failed_ && monitor && monitor == verified_ &&
                 nowMs >= verifiedAtMs_ && nowMs - verifiedAtMs_ <= FreshnessMs;
         }
@@ -143,13 +146,24 @@ namespace qc
         // Video worker policy. Steady state (WatchLoop keeps the proof fresh and
         // the window stays on its monitor) performs no display enumeration here.
         // A stale proof, a move to another monitor or a topology change triggers
-        // one self-verification, rate-limited to one per VerifyIntervalMs, still
-        // outside every lock. nextSelfVerifyMs is owned by the calling worker.
+        // one self-verification per interval, plus at most one recovery check
+        // when a missing monitor returns. Enumeration stays outside the lock.
+        // nextSelfVerifyMs is owned by the calling worker.
         ObsFrameGate Gate(HWND window, uint64_t nowMs, uint64_t& nextSelfVerifyMs) const
         {
-            if (Cached(window, nowMs)) return ObsFrameGate::Proceed;
-            if (nowMs >= nextSelfVerifyMs)
+            // During restore Windows can report no monitor for a single poll.
+            // Do not keep a returned monitor behind the missing-monitor cooldown.
+            // Only a new full identity and clone check can reopen the frame gate.
+            bool returned = false;
+            if (Cached(window, nowMs, &returned)) return ObsFrameGate::Proceed;
+            if (returned || nowMs >= nextSelfVerifyMs)
             {
+                {
+                    std::lock_guard guard(lock_);
+                    if (failed_ || (unavailable_ && nowMs >= unavailableSinceMs_ &&
+                        nowMs - unavailableSinceMs_ >= TransientGraceMs)) return ObsFrameGate::End;
+                    if (nowMs < nextSelfVerifyMs) nextRecoveryMs_ = nowMs + VerifyIntervalMs;
+                }
                 nextSelfVerifyMs = nowMs + VerifyIntervalMs;
                 const auto verdict = Verify(window, nowMs);
                 if (verdict == ObsDisplayVerdict::Verified) return ObsFrameGate::Proceed;
@@ -178,5 +192,7 @@ namespace qc
         mutable HMONITOR verified_ = nullptr;
         mutable uint64_t verifiedAtMs_ = 0, observedAtMs_ = 0, unavailableSinceMs_ = 0;
         mutable bool observed_ = false, unavailable_ = false, failed_ = false;
+        mutable bool missingMonitor_ = false;
+        mutable uint64_t nextRecoveryMs_ = 0;
     };
 }

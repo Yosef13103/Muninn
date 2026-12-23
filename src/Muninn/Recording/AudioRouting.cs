@@ -12,7 +12,7 @@ internal static class AudioRouting
 {
     /// <summary>
     /// Voice chat and music on tracks of their own. Off until taking them out of Desktop is ready: Desktop then records
-    /// everything but Muninn's own previews, and there are no Chat or Music tracks.
+    /// the playback mix, excluding Muninn previews only when using process loopback. There are no Chat or Music tracks.
     /// </summary>
     public static readonly bool SeparateTracks = false;
 

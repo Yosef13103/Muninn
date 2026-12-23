@@ -150,6 +150,7 @@ namespace qc
             int64_t sequence;
             int64_t source;
             std::shared_ptr<const DiscordFrameLayout> discordLayout;
+            bool heldWindowFrame = false; // contributes to playback, never a live marker
         };
 
         static constexpr int MaxAudioStreams = 17;
@@ -160,7 +161,9 @@ namespace qc
         ~PacketRing() { Clear(); }
 
         void Push(AVPacket* packet, int stream, int64_t timeUs, bool key, int64_t source = 0,
-            std::shared_ptr<const DiscordFrameLayout> discordLayout = {}, bool keepWindowAudio = false);
+            std::shared_ptr<const DiscordFrameLayout> discordLayout = {}, bool keepWindowAudio = false,
+            bool heldWindowFrame = false);
+        bool VideoThrough(int64_t timeUs);
         /// New packet references, aligned to a keyframe. Bounded requests round the start forward.
         std::vector<Entry> Snapshot(int64_t fromUs, int64_t toUs, int64_t& startUs,
             QcReplaySpan* span = nullptr, QcReplayAnchor* anchors = nullptr, int count = 0,
@@ -247,7 +250,7 @@ namespace qc
         /// The returned sink only receives packets of that epoch; it never starts capture or widens it.
         std::shared_ptr<RecordingSink> StartRecording(RecordingSink::Options options, std::string& error);
         /// Waits (bounded, like Save) until every audio track has encoded up to now, so a stop keeps the audio tail.
-        void AwaitAudioTail();
+        void AwaitAudioTail(RecordingSink& sink);
         void GetReplayPosition(QcReplayPosition& position, int64_t* sourceStartUs = nullptr, int64_t* retainedStartUs = nullptr,
             int64_t requestClockUs = -1, bool forSave = false);
         bool IsDiscordReplayEpochCurrent(int64_t session, int64_t source) const;
@@ -262,6 +265,7 @@ namespace qc
         void RequestRebuild();
         bool VideoSourceLost() const;
         int VideoSourceLoss() const;
+        void SetGameWindowGrace(int seconds);
         bool HasVideoOutput() const;
         static bool TestAuthorizedVideoInvalidation(int backend, bool stall);
         static int TestStillRepeat();
@@ -333,9 +337,11 @@ namespace qc
             std::unique_ptr<TrackMixer> mixer;
             AudioEncoder encoder;
             std::atomic<int64_t> encodedPackets{ 0 };
+            std::atomic<int64_t> lastEncodedUs{ -1 };
         };
         std::vector<std::unique_ptr<Track>> tracks_;
         AudioEncoder playbackMixEncoder_;
+        std::atomic<int64_t> lastMixUs_{ -1 };
         bool hybridAudio_ = false;
         int chatTrack_ = -1, musicTrack_ = -1;
         std::atomic<int> voiceTrack_{ -1 };

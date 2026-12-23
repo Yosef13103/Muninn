@@ -54,7 +54,16 @@ public partial class NativeWindow
                 feedback.Cancel();await busy;
                 recoveryCancellation=null;libraryMutation=false;SetRecoveryBusy(false);
                 changed|=recoveryPublicationPending;recoveryPublicationPending=false;
-                if(changed&&!closed&&IsGallery)await RefreshAsync(true,preserveScroll:true,background:true);
+                // Do not let a delayed publication supersede the read this
+                // command awaits. Coalesce changes during it into one more pass.
+                for(int pass=0;pass<2&&changed&&!closed&&IsGallery;pass++)
+                {
+                    await RefreshAsync(true,preserveScroll:true,background:true);
+                    changed=recoveryPublicationPending;
+                    recoveryPublicationPending=false;
+                }
+                // A continuous stream of new clips must not block command completion.
+                if(changed&&!closed&&IsGallery)OnPublished();
             }
             finally
             {
