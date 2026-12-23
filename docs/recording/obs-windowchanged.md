@@ -36,3 +36,14 @@ SHA-256 of the matching lab binaries on both systems. These are not release pack
 | Muninn.dll | `1B285960CA09DFFAB4799FF0E48DC2806FEB50629710E89BFF5475F72F2E2AB2` |
 | Muninn.ObsHost.dll | `5CE9654D535918645EBEDFBE04A464D09CAE5280B599E0C74EE6CB1AF693873B` |
 | MuninnCapture.dll | `861F292C014DF8B4A4AC92DB5975DDB72F9BE367192E38F0AA9B7E6F841F6BFE` |
+
+## Wider release checks
+
+The 1,618 passes above cover a selection. An unfiltered Windows 11 Personal Release run at `0c805a0` produced 4,354 passes, 87 skips and four failures. These results apply to a lab build, before packaging.
+
+- **Games settings.** The small-window virtualization assertion at 780×480 and 125% failed on all five focused reruns. The larger control passed each time. The same unexpected row at index 200 was realized on a managed build of the unchanged v0.5.0 tag.
+- **Auto Fit.** Both revisions timed out on the same ultrawide resize. The test requested 3440×1440 on a 1536×960 logical desktop. Both players confirmed a 640×276 crop but reported a 1411×794 video surface and inactive Auto Fit. Check the achieved aspect ratio on a sufficiently wide display before attributing this to playback.
+- **Gallery zoom.** The multi-notch wheel test expected a card width of 620. Both the branch and unchanged v0.5.0 reported 612 in focused runs.
+- **Solo sound preview.** The editor's 5 kHz preview assertion failed before export. The aligned WavPack input was correct. All three focused repeats and one v0.5.0 control passed. Excluding WAVE headers, the failed mpv PCM output was byte-for-byte the first 524,288 bytes of a passing preview followed by the entire six-second preview. This repeated 65,536 stereo sample frames at 48 kHz. The tone restarted at 2.366 seconds, so the 1.5–2.0 second probe missed it. Check the interaction between position restoration, the explicit seek to zero and file output accumulating data across seeks. The failure does not establish a defect in a saved replay or audible playback.
+
+The v0.5.0 controls tested the managed UI and player without building a baseline capture DLL. The matched native capture measurements above are separate. Installer, portable distribution and upgrade were not qualified in this run.
