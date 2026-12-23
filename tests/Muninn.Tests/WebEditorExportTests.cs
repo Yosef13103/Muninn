@@ -1494,9 +1494,16 @@ public sealed class WebEditorExportTests(MediaFixture media)
                     await EditorSound.RenderMixAsync(selection.ExternalSounds,info.Duration,aligned,default,compressed:true);
                 }
                 string pcm=Path.Combine(folder,name+".wav");
-                var engine=new MpvPlaybackEngine(new Muninn.Mpv.MpvPlayer(IntPtr.Zero,new Dictionary<string,string>{
+                var player=new Muninn.Mpv.MpvPlayer(IntPtr.Zero,new Dictionary<string,string>{
                     ["vo"]="null",["hwdec"]="no",["force-window"]="no",["ao"]="pcm",["ao-pcm-file"]=pcm,["ao-pcm-waveheader"]="yes",["keep-open"]="yes"
-                }));
+                });
+                int seeks=0,restartedSeek=-1;
+                player.EventReceived+=(evt,_)=>{
+                    if(evt==Muninn.Mpv.MpvEventId.Seek)Interlocked.Increment(ref seeks);
+                    if(evt==Muninn.Mpv.MpvEventId.PlaybackRestart)
+                        Volatile.Write(ref restartedSeek,Volatile.Read(ref seeks));
+                };
+                var engine=new MpvPlaybackEngine(player);
                 var callbacks=new System.Collections.Concurrent.ConcurrentQueue<Action>();
                 using(var controller=new PlaybackController(()=>engine,(_,_)=>Task.FromResult(new PlaybackSource(video,null,null,PlaybackAudioPlan.FromMedia(source))),
                     new NativeSurfaceState(),new FinishSoundGeometry(),callbacks.Enqueue))
@@ -1507,11 +1514,34 @@ public sealed class WebEditorExportTests(MediaFixture media)
                         while(DateTime.UtcNow<deadline){while(callbacks.TryDequeue(out var callback))callback();if(predicate())return;await Task.Delay(15);}
                         Assert.Fail("ED03 playback did not reach expected state: "+engine.Get("time-pos")+" "+engine.Get("lavfi-complex"));
                     }
-                    await controller.OpenAsync(id,default);await Until(()=>controller.State(id).Status==PlaybackStateDto.Ready);
+                    await controller.OpenAsync(id,default);
+                    await Until(()=>controller.State(id).Status==PlaybackStateDto.Ready&&Volatile.Read(ref restartedSeek)>=0);
+                    Assert.Equal("yes",engine.Get("pause"));
+                    Assert.Equal(0d,player.GetDouble("time-pos"));
+                    int beforeEdit=Volatile.Read(ref seeks);
                     if(selection!=null)controller.ApplyEdit(id,selection,constrainRanges:false,preparedSoundPath:aligned);
-                    controller.Command(new(id,PlaybackAction.Seek,0));await Until(()=>engine.Get("seeking")=="no");
+                    // ApplyEdit restores the paused playhead after attaching a sound.
+                    // A second seek can start after Play and append a duplicate prefix
+                    // to mpv's PCM output, even if seeking still reads "no" here.
+                    int settled=Volatile.Read(ref seeks);
+                    if(aligned!=null)
+                    {
+                        Assert.True(settled>beforeEdit,"Attaching the solo sound did not restore the playhead.");
+                        Assert.Equal(0d,player.GetDouble("audio-pts"));
+                    }
+                    Assert.Equal(settled,Volatile.Read(ref restartedSeek));
+                    Assert.Equal("yes",engine.Get("pause"));
+                    Assert.Equal("no",engine.Get("seeking"));
+                    Assert.Equal(0d,player.GetDouble("time-pos"));
+                    Assert.True(!File.Exists(pcm)||new FileInfo(pcm).Length<=68,"PCM written before Play");
                     controller.Command(new(id,PlaybackAction.Play,null));await Until(()=>engine.Get("eof-reached")=="yes");
+                    Assert.Equal(settled,Volatile.Read(ref seeks));
                 }
+                // Validate the complete, untrimmed audition before probing its bands.
+                // The aligned sound is lossless. AAC stems can include a final partial block.
+                double tolerance=aligned!=null?1d/48000:1024d/48000;
+                double duration=(await MediaInfo.ProbeAsync(pcm,localOnly:true)).Duration;
+                Assert.InRange(duration,info.Duration-tolerance,info.Duration+tolerance);
                 return pcm;
             }
             double micBase=await MediaFixture.BandLevel(video,0,MediaFixture.MicHz,1.5,.5);

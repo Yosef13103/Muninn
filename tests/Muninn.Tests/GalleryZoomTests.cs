@@ -167,17 +167,34 @@ public sealed class GalleryZoomTests
         Assert.True(first.Thumbnail!.IsFrozen);
     });
 
-    [Fact]
-    public Task Multiple_notches_update_the_width_before_persisting_the_final_preference() =>
-        WithGallery(async (gallery, _, _, _) =>
+    [Theory]
+    [InlineData(640, 620, false)]
+    [InlineData(612, 612, true)]
+    public Task Multiple_notches_update_the_width_before_persisting_the_final_preference(
+        int columnCapacity, int expectedPreview, bool reflow) =>
+        WithGallery(async (gallery, rows, _, _) =>
     {
+        // The preview keeps both existing columns visible until the wheel
+        // settles. Specify their capacity independently of window chrome,
+        // theme scrollbar width and the current display scale.
+        const int gap = 14;
+        var area = Assert.IsType<Grid>(gallery.FindName("ClipArea"));
+        area.Width = 2 * (columnCapacity + gap) + SystemParameters.VerticalScrollBarWidth;
+        gallery.UpdateLayout();
+        var initialRows = rows.ItemsSource;
+        Assert.Equal(2, rows.Items.OfType<GalleryClipRow>().First().Clips.Count);
         gallery.ZoomGalleryWheel(120);
         gallery.ZoomGalleryWheel(120);
         await Dispatcher.Yield(DispatcherPriority.Render);
 
-        Assert.Equal(620, gallery.CardWidth);
+        Assert.Equal(expectedPreview, gallery.CardWidth);
+        Assert.Same(initialRows, rows.ItemsSource);
+        Assert.True(ZoomPending(gallery));
         Assert.Equal(540, AppSettings.Current.GalleryThumbnailWidth);
         await WaitUntil(() => AppSettings.Current.GalleryThumbnailWidth == 620);
+        Assert.Equal(620, gallery.CardWidth);
+        Assert.Equal(reflow ? 1 : 2, rows.Items.OfType<GalleryClipRow>().First().Clips.Count);
+        Assert.Equal(reflow, !ReferenceEquals(initialRows, rows.ItemsSource));
         Assert.False(ZoomPending(gallery));
     });
 
