@@ -70,17 +70,20 @@ internal sealed class ObsExactSelector
             ? ObsLeaseFailure.None : ObsLeaseFailure.SelectorLifetime;
     }
 
-    private static string Title(IntPtr hwnd)
+    private static unsafe string Title(IntPtr hwnd)
     {
-        int n=GetWindowTextLengthW(hwnd);
-        if(n<=0||n>2048)return "";
-        var s=new StringBuilder(n+1);
-        return GetWindowTextW(hwnd,s,s.Capacity)>0?s.ToString():"";
+        // The caption can change between a length query and the read. A
+        // truncated prefix can look like an exact match and revoke a live game.
+        // Reserve one extra code unit beyond the limit, plus the terminator,
+        // so an overlong caption cannot be accepted as a 2048-unit selector.
+        const int limit = 2048;
+        char* buffer = stackalloc char[limit + 2];
+        int length = GetWindowTextW(hwnd, buffer, limit + 2);
+        return length is > 0 and <= limit ? new string(buffer, 0, length) : "";
     }
     private delegate bool EnumProc(IntPtr hwnd,IntPtr data);
     [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)]
     private static extern bool EnumWindows(EnumProc proc,IntPtr data);
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowTextLengthW(IntPtr hwnd);
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetWindowTextW(IntPtr hwnd,StringBuilder text,int max);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern unsafe int GetWindowTextW(IntPtr hwnd, char* text, int max);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassNameW(IntPtr hwnd,StringBuilder text,int max);
 }

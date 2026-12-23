@@ -49,3 +49,5 @@ The [earlier player test](audio-and-game-probes.md) included the player and audi
 Two independent process-loopback listeners on the same generated source differed by 23.820 ms on nine shared pulses. On the final uninstrumented build the median end-to-end offset was +37.729 ms over seven pulses. Rechecking two earlier Windows 10 recordings gave −5 and +5 ms. There was no fresh desktop-audio capture on that machine during these tests.
 
 The recorder preserved its input to within 0.35 ms in the traced runs. The measurements do not separate device buffers, renderer scheduling and Windows loopback timing, or measure physical sound and light. A global video timestamp correction would change every recording based on one playback path. No such correction was applied.
+
+See the [follow-up on terminal OBS target loss](obs-windowchanged.md) for a reproduced caption race and duplicate-title controls on both systems.
