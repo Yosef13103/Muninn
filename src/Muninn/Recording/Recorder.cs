@@ -697,6 +697,20 @@ internal sealed partial class Recorder
                 !StringComparer.OrdinalIgnoreCase.Equals(identity, _captureDisplayIdentity) ||
                 CaptureSourcePolicy.HasExplicitDisplayPermission(s, identity));
         var obsOwner = _obsTrial?.Owner;
+        // A previously minimized OBS game can be non-iconic but still parked
+        // while Windows restores its coordinates. Defer only this observation.
+        // The native display gate still blocks all reads until fully verified.
+        if (_obsGameMinimized && IsRunning && _gameWindowSource && s.RecordingEnabled &&
+            _manualDisplay == null && _obsTrial is { Current: true } restoring &&
+            !GameDetector.IsMinimizedOwner(restoring.Owner) && GameDetector.IsParkedForRestore(restoring.Owner) &&
+            CanDeferObsRestore(restoring.Owner, _lifecycle.ActiveGame, _observedGame,
+                Win32ObsVerdict(restoring), CaptureEngine.VideoSourceLoss()) &&
+            _captureDisplayIdentity is { } previousDisplay && AllowsGameDisplay(previousDisplay) &&
+            Monitors.FindPhysicalDisplay(Displays(), previousDisplay) != null)
+        {
+            _obsGameMinimized = false;
+            return;
+        }
         // Keep the same verified minimized HWND while suspended, without
         // authorizing another window or automatically starting a new graph.
         var retainMinimized = obsOwner ?? _minimizedGame.RetainOwner(s, _manualDisplay, _lifecycle.ActiveGame);
@@ -810,6 +824,8 @@ internal sealed partial class Recorder
         else if (loss != CaptureEngine.VideoLoss.None)
         {
             Log.Essential(DiagnosticCategory.Capture, $"Active capture source was lost ({loss})");
+            if (_obsTrial is { } lostTrial)
+                Log.Essential(DiagnosticCategory.Capture, $"OBS source status {lostTrial.LeaseDiagnostics}");
             if (_discordActive) { ScheduleDiscordRetry(); StopGraph(); }
             else if (_utilityActive is { } lostUtility) { MarkUtilityFailed(lostUtility); StopGraph(); }
             else if (_gameWindowSource && _obsTrial == null && _lifecycle.RetireHiddenWindow(loss))
@@ -930,6 +946,12 @@ internal sealed partial class Recorder
                 _admission.AdvanceDiscord(new(_replaySession, discordPosition.Source, retainedStart)));
         UpdatePollCadence();
     }
+
+    internal static bool CanDeferObsRestore(WindowOwner owner, WindowOwner? active, GameCaptureObservation? observed,
+        Obs.TargetVerdict verdict, CaptureEngine.VideoLoss loss) =>
+        owner == active && observed?.VerifiedTarget?.Owner == owner &&
+        MinimizedGameSuspension.AppliesTo(observed) && verdict == Obs.TargetVerdict.Admitted &&
+        loss == CaptureEngine.VideoLoss.None;
 
     private static Obs.TargetVerdict Win32ObsVerdict(Obs.ObsTrialSession trial) =>
         Obs.ObsTargetAdmission.Evaluate(trial.Target, Obs.Win32TargetProbe.Instance, 0);

@@ -190,8 +190,59 @@ namespace
         }
     }
 
+    void RestoreRechecksPhysicalIdentity()
+    {
+        for (int variant = 0; variant < 5; ++variant)
+        {
+            Authority authority(Grants());
+            auto& probe = authority.TestProbe();
+            Topology(probe);
+            Check(authority.Verify(Game, 0) == qc::ObsDisplayVerdict::Verified, "admit original display");
+            uint64_t nextSelf = 0;
+            probe.monitor = nullptr;
+            Check(authority.Gate(Game, 100, nextSelf) == qc::ObsFrameGate::Wait, "parked during restore");
+            Check(nextSelf == 100 + Authority::VerifyIntervalMs, "normal retry scheduled");
+            probe.monitor = A;
+            if (variant == 1) probe.physical[probe.devices[A]] = L"other";
+            if (variant == 2) probe.cloned[probe.devices[A]] = true;
+            if (variant == 3) probe.physical.erase(probe.devices[A]);
+            if (variant == 4) probe.devices[A] = L"unknown";
+            const auto before = probe.identityCalls;
+            const auto gate = authority.Gate(Game, 105, nextSelf);
+            if (!variant)
+            {
+                Check(gate == qc::ObsFrameGate::Proceed, "first restored slot re-verified inside cooldown");
+                Check(probe.identityCalls == before + 2, "fresh identity and clone checks required");
+                probe.monitor = nullptr;
+                authority.Verify(Game, 107);
+                probe.monitor = A;
+                Check(authority.Gate(Game, 108, nextSelf) == qc::ObsFrameGate::Wait &&
+                    probe.identityCalls == before + 2, "monitor flapping cannot force unbounded enumeration");
+            }
+            else if (variant == 3)
+            {
+                Check(gate == qc::ObsFrameGate::Wait, "detached monitor cannot resume");
+                const auto count = probe.identityCalls;
+                Check(authority.Gate(Game, 106, nextSelf) == qc::ObsFrameGate::Wait &&
+                    count == probe.identityCalls, "persistent detach still rate-limited");
+            }
+            else Check(gate == qc::ObsFrameGate::End && authority.Failed(), "restore refuses changed display");
+        }
+    }
+
     void TransientUnavailabilityIsBounded()
     {
+        {
+            Authority authority(Grants());
+            auto& probe = authority.TestProbe();
+            Topology(probe);
+            probe.monitor = nullptr;
+            uint64_t nextSelf = 0;
+            Check(authority.Gate(Game, 1, nextSelf) == qc::ObsFrameGate::Wait, "no monitor");
+            probe.monitor = A;
+            Check(authority.Gate(Game, 1 + Authority::TransientGraceMs, nextSelf) == qc::ObsFrameGate::End,
+                "a late return cannot revive expired grace");
+        }
         {
             Authority authority(Grants());
             auto& probe = authority.TestProbe();
@@ -258,6 +309,7 @@ int main()
     StaleProofSelfVerifiesOnceAndIsBounded();
     MoveAmongGrantedDisplays();
     DefiniteMismatchesLatch();
+    RestoreRechecksPhysicalIdentity();
     TransientUnavailabilityIsBounded();
     OrderingAndCase();
     if (failures)

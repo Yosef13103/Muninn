@@ -112,7 +112,7 @@ internal sealed class ObsPrivateGameTrial : IDisposable
                 return null;
             }
             if (!Current() || !texture.IsValid) return null;
-            var lease = new Lease(scene, texture, _revoked, hook);
+            var lease = new Lease(scene, texture, _revoked, hook, selector, emit);
             if (emitHandle is not null)
                 emit?.Invoke("game-hook-interval-ns " + (texture.ObservedHookFrameIntervalNs?.ToString(
                     System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable"));
@@ -132,18 +132,42 @@ internal sealed class ObsPrivateGameTrial : IDisposable
         }
     }
 
-    private sealed class Lease(ObsGameScene scene, ObsSharedFrame texture, EventWaitHandle revoked, ObsHookTarget hook) : IObsTargetCapture
+    private sealed class Lease(ObsGameScene scene, ObsSharedFrame texture, EventWaitHandle revoked, ObsHookTarget hook,
+        ObsExactSelector selector, Action<string>? emit) : IObsTargetCapture
     {
         private bool _disposed;
+        private ObsLeaseFailure _failure;
         // Control thread, 250 ms: exact selector/collision/lifetime (scene.IsValid),
         // then any pending re-hook proof, which relies on that selector result.
-        public bool IsValid => !_disposed && texture.IsValid && scene.IsValid && !revoked.WaitOne(0) && texture.HookCurrent();
+        public bool IsValid
+        {
+            get
+            {
+                if (_disposed || _failure != ObsLeaseFailure.None) return false;
+                if (!texture.IsValid) _failure = ObsLeaseFailure.Publication;
+                else if (!scene.IsValid)
+                    _failure = revoked.WaitOne(0) ? ObsLeaseFailure.Revoked :
+                        selector.Failure == ObsLeaseFailure.None ? ObsLeaseFailure.Admission : selector.Failure;
+                else if (revoked.WaitOne(0)) _failure = ObsLeaseFailure.Revoked;
+                else if (!texture.HookCurrent()) _failure = ObsLeaseFailure.HookProof;
+                else return true;
+                // Stop the native consumer at the failed check, before the
+                // controller discards this target and tears down the scene.
+                revoked.Set();
+                return false;
+            }
+        }
         public void Dispose()
         {
             if (_disposed) return;
             _disposed=true;
             // Signal native consumer before detaching or freeing any GPU resource.
             revoked.Set();
+            if (_failure != ObsLeaseFailure.None)
+            {
+                try { emit?.Invoke("game-lease-lost " + _failure); }
+                catch { /* Optional diagnostics cannot prevent teardown. */ }
+            }
             try { texture.Dispose(); }
             finally
             {

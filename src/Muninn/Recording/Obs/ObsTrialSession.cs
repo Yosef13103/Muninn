@@ -16,6 +16,31 @@ internal sealed class ObsTrialSession : IDisposable
     private readonly EventWaitHandle _revoked;
     private readonly LocalRefusingProxy? _proxy;
     internal bool Current => !_revoked.WaitOne(0) && _host is { TargetState: OwnerTargetState.Held, HasExited: false };
+    // Sample on the owner thread before Revoke/Dispose. Neither a diagnostic
+    // line nor the absence of one participates in authorization.
+    internal string LeaseDiagnostics
+    {
+        get
+        {
+            if (_disposed || _host is not { } host) return "unavailable";
+            var exit = host.ExitCode is int code ? $"0x{code:X8}" : "running";
+            return $"owner={host.TargetState} reason={host.TargetReason} revoked={_revoked.WaitOne(0)} " +
+                $"host={exit} failure={ReadLeaseFailure(host.Lines)}";
+        }
+    }
+
+    internal static ObsLeaseFailure ReadLeaseFailure(IEnumerable<string> lines)
+    {
+        const string prefix = ObsHostProcess.Prefix + "game-lease-lost ";
+        foreach (string line in lines)
+        {
+            if (!line.StartsWith(prefix, StringComparison.Ordinal)) continue;
+            var value = line.AsSpan(prefix.Length);
+            if (Enum.TryParse<ObsLeaseFailure>(value, out var failure) && failure != ObsLeaseFailure.None &&
+                Enum.IsDefined(failure) && value.SequenceEqual(failure.ToString())) return failure;
+        }
+        return ObsLeaseFailure.None;
+    }
     private readonly List<FileStream> _sharedLocks = [];
     private ObsHostProcess? _host;
     private IDisposable? _memory;

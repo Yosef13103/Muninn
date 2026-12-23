@@ -40,13 +40,23 @@ internal sealed class ObsExactSelector
         return result.IsCurrent() ? result : null;
     }
 
+    internal ObsLeaseFailure Failure { get; private set; }
+
     internal bool IsCurrent()
     {
-        if (ObsTargetAdmission.Evaluate(_target,Win32TargetProbe.Instance,(uint)Environment.ProcessId) != TargetVerdict.Admitted) return false;
-        if (!string.Equals(Title((IntPtr)_target.Hwnd),_title,StringComparison.OrdinalIgnoreCase)) return false;
+        Failure = Check();
+        return Failure == ObsLeaseFailure.None;
+    }
+
+    private ObsLeaseFailure Check()
+    {
+        if (ObsTargetAdmission.Evaluate(_target,Win32TargetProbe.Instance,(uint)Environment.ProcessId) != TargetVerdict.Admitted)
+            return ObsLeaseFailure.SelectorLifetime;
+        if (!string.Equals(Title((IntPtr)_target.Hwnd),_title,StringComparison.OrdinalIgnoreCase))
+            return ObsLeaseFailure.SelectorTitle;
         var cls = new StringBuilder(256);
         if (GetClassNameW((IntPtr)_target.Hwnd,cls,cls.Capacity)<=0 ||
-            !string.Equals(cls.ToString(),_class,StringComparison.OrdinalIgnoreCase)) return false;
+            !string.Equals(cls.ToString(),_class,StringComparison.OrdinalIgnoreCase)) return ObsLeaseFailure.SelectorClass;
         bool collision=false, found=false;
         bool enumerated=EnumWindows((hwnd, _) =>
         {
@@ -54,8 +64,10 @@ internal sealed class ObsExactSelector
             else if (string.Equals(Title(hwnd),_title,StringComparison.OrdinalIgnoreCase)) collision=true;
             return !collision;
         },IntPtr.Zero);
-        return enumerated && found && !collision &&
-            ObsTargetAdmission.Evaluate(_target,Win32TargetProbe.Instance,(uint)Environment.ProcessId)==TargetVerdict.Admitted;
+        if (collision) return ObsLeaseFailure.SelectorCollision;
+        if (!enumerated || !found) return ObsLeaseFailure.SelectorEnumeration;
+        return ObsTargetAdmission.Evaluate(_target,Win32TargetProbe.Instance,(uint)Environment.ProcessId)==TargetVerdict.Admitted
+            ? ObsLeaseFailure.None : ObsLeaseFailure.SelectorLifetime;
     }
 
     private static string Title(IntPtr hwnd)
