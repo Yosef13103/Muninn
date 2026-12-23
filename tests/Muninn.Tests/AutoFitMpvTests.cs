@@ -162,6 +162,28 @@ public sealed class AutoFitMpvTests(MediaFixture media, ITestOutputHelper output
         Assert.Fail($"timeout: {label}: autofit={rig.Player.AutoFit} confirmed={rig.Player.AutoFitConfirmed} cost={rig.Player.AutoFitCost}");
     }
 
+    // libmpv publishes video-zoom before its software renderer presents the
+    // redraw. On this paused 16:9 fixture the old picture is exactly 1280 wide.
+    // Only wait out that stale geometry. Validate the first different picture
+    // with the caller's original pixel, aspect and crop checks.
+    private async Task<(int X0, int Y0, int X1, int Y1)> PresentAutoFit(Rig rig)
+    {
+        var elapsed = Stopwatch.StartNew();
+        var picture = Rig.Lit(rig.Render(1720, 720), 1720, 720);
+        if (picture.X1 - picture.X0 + 1 == 1280)
+        {
+            await Until(rig, () =>
+            {
+                picture = Rig.Lit(rig.Render(1720, 720), 1720, 720);
+                return picture.X1 - picture.X0 + 1 != 1280;
+            }, 1, "software renderer still presents the unzoomed 1280px picture");
+            output.WriteLine($"Observed unzoomed frame before redraw at {elapsed.ElapsedMilliseconds} ms");
+        }
+        Assert.True(rig.Player.AutoFit.Active);
+        Assert.True(rig.Mpv.GetDouble("video-zoom") > 0);
+        return picture;
+    }
+
     [Fact]
     public async Task Real_player_enlarges_letterboxed_clip_only_where_it_fits_larger_and_never_hides_picture()
     {
@@ -176,7 +198,7 @@ public sealed class AutoFitMpvTests(MediaFixture media, ITestOutputHelper output
         var started = Stopwatch.StartNew();
         await Until(rig, () => { rig.Sample(); return rig.Player.AutoFit.Active; }, 12, "autofit engages");
         double acquireMs = started.Elapsed.TotalMilliseconds;
-        var fitted = Rig.Lit(rig.Render(1720, 720), 1720, 720);
+        var fitted = await PresentAutoFit(rig);
         int fw = fitted.X1 - fitted.X0 + 1, fh = fitted.Y1 - fitted.Y0 + 1;
         output.WriteLine($"ultrawide baseline lit width {baseline.X1 - baseline.X0 + 1}, auto-fit lit {fw}x{fh} after {acquireMs:F0} ms; cost {rig.Player.AutoFitCost}");
         // Whole picture visible, filling the viewport height, aspect preserved (no stretch, no clip).
@@ -195,7 +217,9 @@ public sealed class AutoFitMpvTests(MediaFixture media, ITestOutputHelper output
         // Back to ultrawide re-engages without re-detection.
         rig.Viewport(1720, 720); rig.Player.AutoFitReapply(); rig.Pump();
         Assert.True(rig.Player.AutoFit.Active);
-        Assert.InRange(Rig.Lit(rig.Render(1720, 720), 1720, 720).X1 - fitted.X0 + 1, fw - 3, fw + 3);
+        var reapplied = await PresentAutoFit(rig);
+        Assert.InRange(reapplied.X1 - fitted.X0 + 1, fw - 3, fw + 3);
+        Assert.InRange(reapplied.X1 - reapplied.X0 + 1, fw - 3, fw + 3);
     }
 
     [Fact]
@@ -272,7 +296,7 @@ public sealed class AutoFitMpvTests(MediaFixture media, ITestOutputHelper output
         await Until(rig, () => rig.Engine.Get("seeking") == "no", 5, "seek back");
         rig.Render(1720, 720);
         await Until(rig, () => { rig.Sample(); return rig.Player.AutoFit.Active; }, 12, "re-acquire after seek");
-        var again = Rig.Lit(rig.Render(1720, 720), 1720, 720);
+        var again = await PresentAutoFit(rig);
         Assert.True(again.X1 - again.X0 + 1 >= 1650);
         var cost = rig.Player.AutoFitCost;
         output.WriteLine($"samples {cost.Samples}: capture mean {cost.CaptureMs:F1} ms (max {cost.CaptureMaxMs:F1}), analyze mean {cost.AnalyzeMs:F2} ms");
