@@ -38,3 +38,5 @@ The solution build had 121 warnings and zero errors. The test selection did not 
 - **Review.** A delayed publication could cancel a pending refresh after combining three of seven cards. A controlled interleaving reproduced stale results before the fix. Defer and coalesce publication during recovery so the refreshed view shows five cards. The original intermittent incident had no trace establishing the precise ordering.
 
 Two earlier windowed Freedoom demos retained the picture for about 2.42 seconds and resumed. These runs were video-only. Earlier Discord group probes delivered one drawable main tile through WGC and DWM. They provide no evidence about intelligibility, packaged consent, other participants or exclusive fullscreen. Keep recordings, raw logs, machine identifiers and private diagnostics out of this directory.
+
+See the [follow-up audio, game, Discord and OBS measurements](audio-and-game-probes.md) for additional tests and remaining limitations.
