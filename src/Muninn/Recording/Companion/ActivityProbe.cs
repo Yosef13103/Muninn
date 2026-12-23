@@ -193,7 +193,9 @@ internal static class ActivityProbe
                     windows.Add(owner);
                     if (role.MainCandidate) mains.Add(owner);
                     if (role.RetainOnly) retainOnly.Add(owner);
-                    if (cloaked == 0 && IsWindowVisible(hwnd)) visible.Add(owner);
+                    // WS_VISIBLE remains set on minimized windows. Retain an
+                    // already bound tile, but never admit an unseen minimized one.
+                    if (cloaked == 0 && IsWindowVisible(hwnd) && !IsIconic(hwnd)) visible.Add(owner);
                 }
             }
             return true;

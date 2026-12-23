@@ -224,7 +224,8 @@
   <data name="border.installed" xml:space="preserve"><value>Hrimthur installed. Ask Windows for permission in Capture &amp; displays when Muninn opens.</value></data>
   <data name="border.removed" xml:space="preserve"><value>Hrimthur removed.</value></data>
   <data name="capture.quiet" xml:space="preserve"><value>Paused, no new frames</value></data>
-  <data name="capture.quiet.save" xml:space="preserve"><value>Save up to {0} of earlier video. The clip ends at the last frame received.</value></data>
+  <data name="capture.quiet.holding" xml:space="preserve"><value>Replay active · window still</value></data>
+  <data name="capture.quiet.save" xml:space="preserve"><value>Save up to {0}. The replay holds the last picture while the window is still and includes available audio.</value></data>
   <data name="capture.quiet.reason" xml:space="preserve"><value>No new frames from this window. It may be still or not changing in the background. Try again when the picture updates.</value></data>
   <data name="capture.quiet.retained" xml:space="preserve"><value>{0} of earlier replay is still in memory. Save clip returns when the window sends new frames.</value></data>
   <data name="capture.quiet.empty" xml:space="preserve"><value>Waiting for new frames from this window. Save clip returns when the replay is ready.</value></data>

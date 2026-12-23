@@ -32,6 +32,18 @@ public sealed class FullRecordingNativeTests : IDisposable
     }
 
     [Fact]
+    public void Manual_stop_drains_delayed_packets_without_extending_either_track()
+    {
+        var (ran, status, extra, _) = Run(15);
+        Assert.Equal(1, ran);
+        Assert.Equal(Finished, status.Phase);
+        Assert.Equal(UserStop, status.Reason);
+        Assert.Equal(3, extra[0]);
+        Assert.Equal(4, extra[1]); // two packets on each audio stream
+        Assert.InRange(extra[4], 40, 52);
+    }
+
+    [Fact]
     public void Normal_recording_publishes_a_verified_file_and_keeps_audio_and_video_in_sync()
     {
         var (ran, status, extra, path) = Run(1);

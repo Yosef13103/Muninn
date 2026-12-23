@@ -226,11 +226,11 @@ internal sealed partial class Recorder
     private RecorderState ReadState(QuietReplay? quiet) => new(IsRunning, Error,
         IsRunning
             ? AppProfile.IsPersonal
-                ? _obsTrial is not null ? $"Game: {_sessionGame} - Game window only - OBS hook" +
+                ? _minimizedStatus ?? (_obsTrial is not null ? $"Game: {_sessionGame} - Game window only - OBS hook" +
                     (_obsGameMinimized ? " - Game is minimized; recording continues" : "")
                 : CaptureStatusLabel(_discordActive ? RecordingMode.Companion : _utilityActive != null ? RecordingMode.Utility : _lifecycle.Mode,
                     _sessionGame, _sessionDisplay,
-                    $"{_summary} · {_captureTarget?.Game ?? _monitorTarget}", _gameWindowSource, _gameFallbackReason, _appliedObsFallback)
+                    $"{_summary} · {_captureTarget?.Game ?? _monitorTarget}", _gameWindowSource, _gameFallbackReason, _appliedObsFallback))
                 : $"{_summary} · {_captureTarget?.Game ?? _monitorTarget}"
             : _minimizedStatus??_summary, _chatApps, _musicApps)
     {
@@ -699,8 +699,19 @@ internal sealed partial class Recorder
         var obsOwner = _obsTrial?.Owner;
         // Keep the same verified minimized HWND while suspended, without
         // authorizing another window or automatically starting a new graph.
-        var retainMinimized=obsOwner??(s.SuspendMinimizedGames&&_manualDisplay==null?_minimizedGame.Owner:null);
-        string? WindowDisplay(WindowOwner owner) => obsOwner == owner && GameDetector.IsMinimizedOwner(owner)
+        var retainMinimized = obsOwner ?? _minimizedGame.RetainOwner(s, _manualDisplay, _lifecycle.ActiveGame);
+        // Defer this observation only for a graph already paused by native
+        // capture. Its independent deadline and physical-display checks remain
+        // active. Never substitute a guessed monitor for an off-screen window.
+        if (IsRunning && _gameWindowSource && obsOwner == null &&
+            retainMinimized is { } parked && parked == _lifecycle.ActiveGame &&
+            _observedGame?.VerifiedTarget?.Owner == parked &&
+            GameDetector.IsParkedForRestore(parked) &&
+            _captureDisplayIdentity is { } parkedDisplay && AllowsGameDisplay(parkedDisplay) &&
+            Monitors.FindPhysicalDisplay(Displays(), parkedDisplay) != null &&
+            CaptureEngine.VideoSourceLoss() == CaptureEngine.VideoLoss.WindowPaused)
+            return;
+        string? WindowDisplay(WindowOwner owner) => retainMinimized == owner && GameDetector.IsMinimizedOwner(owner)
             ? Monitors.ForWindow(owner, out _, includeHidden: true) : Monitors.ForWindow(owner);
         string? AuthorizedDisplay(GameCaptureObservation game) =>
             CaptureSourcePolicy.ResolveGameDisplay(game, Displays(), WindowDisplay)?.CaptureIdentity is { } identity &&
@@ -746,20 +757,25 @@ internal sealed partial class Recorder
         if (_utilityActive != null && (higherPriority || !s.RecordingEnabled)) StopGraph();
         if (_discordActive && (higherPriority || !s.DiscordCaptureEnabled))
             StopGraph();
-        var minimizedOwner=_observedGame?.Owner;
-        bool trackMinimized=s.RecordingEnabled&&s.SuspendMinimizedGames&&_manualDisplay==null&&
-            MinimizedGameSuspension.AppliesTo(_observedGame)&&
-            minimizedOwner.HasValue&&(minimizedOwner==obsOwner||minimizedOwner==_minimizedGame.Owner);
-        bool suspend=_minimizedGame.Observe(minimizedOwner,trackMinimized&&GameDetector.IsMinimizedOwner(minimizedOwner!.Value),
-            trackMinimized,Environment.TickCount64,MinimizedGameSuspension.TimeoutSeconds(s));
-        _minimizedStatus=suspend?"Game minimized — recording suspended. Restore the game to resume.":null;
-        if(suspend)
+        bool trackMinimized = s.RecordingEnabled && s.SuspendMinimizedGames && _manualDisplay == null &&
+            MinimizedGameSuspension.AppliesTo(_observedGame) && _observedGame?.Owner == retainMinimized;
+        bool minimized = trackMinimized && retainMinimized is { } owner && GameDetector.IsMinimizedOwner(owner);
+        int timeout = MinimizedGameSuspension.TimeoutSeconds(s);
+        bool suspend = _minimizedGame.Observe(_observedGame?.Owner, minimized, trackMinimized,
+            Environment.TickCount64, timeout);
+        _minimizedStatus = null;
+        if (suspend || (minimized && obsOwner == null))
         {
-            // Stop the existing graph through its normal admission/retirement
-            // path. Do not enter failure backoff or start persistent desktop,
-            // Discord or a utility merely because this game was minimized.
-            _lifecycle.Reconcile(true,null,null,[],WindowDisplay,AllowsGameDisplay);
-            _gameWindowLoss=null;Error=null;
+            // Do not start a new graph (including a display fallback) from a
+            // minimized window. Native keeps only a previously admitted WGC epoch.
+            bool paused = !suspend && IsRunning && _gameWindowSource &&
+                _lifecycle.CanKeepPaused(_observedGame!, Displays(), WindowDisplay, AllowsGameDisplay) &&
+                CaptureEngine.VideoSourceLoss() == CaptureEngine.VideoLoss.WindowPaused;
+            if (!paused) _lifecycle.Reconcile(true, null, null, [], WindowDisplay, AllowsGameDisplay);
+            _minimizedStatus = paused ? "Game minimized — holding the last frame with audio. Restore the game to save."
+                : "Game minimized — recording suspended. Restore the game to resume.";
+            _gameWindowLoss = null;
+            Error = null;
             ApplyCamera();
             ObservePersonalReadiness(s);
             return;
@@ -771,7 +787,19 @@ internal sealed partial class Recorder
                 ? null : ObsLossDescription(verdict, false);
         }
         var loss = IsRunning ? CaptureEngine.VideoSourceLoss() : CaptureEngine.VideoLoss.None;
-        if (loss != CaptureEngine.VideoLoss.None && _obsTrial is { } departedObs &&
+        if (loss == CaptureEngine.VideoLoss.WindowPaused)
+        {
+            // Managed admission must succeed before the native worker can resume.
+            // A different owner, manual priority or changed permission retires it.
+            if (!trackMinimized || !_lifecycle.CanKeepPaused(_observedGame!, Displays(), Monitors.ForWindow, AllowsGameDisplay))
+                _lifecycle.InvalidateGraph();
+            else
+            {
+                lock (_cameraConsent) { _appliedCamera = null; _cameraConfigured = false; }
+                CaptureEngine.SetGameWindowGrace(timeout);
+            }
+        }
+        else if (loss != CaptureEngine.VideoLoss.None && _obsTrial is { } departedObs &&
             ObsDepartureNeedsNoRetry(Win32ObsVerdict(departedObs), _observedGame?.Owner == departedObs.Owner))
         {
             // The eligible game ended; no graph remains to recover. Retire the
@@ -1017,6 +1045,9 @@ internal sealed partial class Recorder
         _sessionGameId = activation.GameId;
         _sessionGameExecutable = game?.Executable;
         _sessionCollectionOwner = activation.GameOwner;
+        if (_gameWindowSource && _obsTrial == null && MinimizedGameSuspension.AppliesTo(game) &&
+            currentSettings.SuspendMinimizedGames)
+            CaptureEngine.SetGameWindowGrace(MinimizedGameSuspension.TimeoutSeconds(currentSettings));
         _sessionDisplay = _actualMonitorName ?? activation.Display.Device;
         _captureStartedAt = Environment.TickCount64;
         return null;
@@ -1806,6 +1837,7 @@ internal sealed partial class Recorder
         Log.Structured(DiagnosticCategory.Capture, "save", new { stage = "worker-start", saveId = request.Admission.DiagnosticId,
             session = request.SessionId, graph = generation, readyEpoch, nativeSession = request.Position.Session,
             source = request.Position.Source, sequence = request.Position.Sequence, frameUs = request.Position.FrameUs,
+            requestedUs = request.Position.EventUs, videoAgeUs = request.Position.EventUs - request.Position.FrameUs,
             request.Seconds, request.SaveGateWaitMs, timingAvailable = requestedAtTick.HasValue });
         using var activity = Muninn.Shell.BackgroundActivity.Begin("Saving clip");
         string? staged = null;

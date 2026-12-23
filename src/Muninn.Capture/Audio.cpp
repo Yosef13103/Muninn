@@ -928,7 +928,12 @@ namespace qc
         else
         {
             stage_ = AudioStage::Activate;
-            const bool processAvailable = PerAppCaptureAvailable();
+            // On Windows 10 the virtual process device may activate yet emit
+            // three zero-filled 10 ms blocks when the audio graph changes.
+            // Only Simple Desktop is authorized to use the playback endpoint.
+            const bool desktopEndpoint = kind_ == SourceKind::ProcessExclude &&
+                pid_ == GetCurrentProcessId() && !processLease_ && !SupportsAppAudioBuild(WindowsBuild());
+            const bool processAvailable = !desktopEndpoint && PerAppCaptureAvailable();
             if (!ProcessCurrent()) return HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE);
             hr = processAvailable ? ActivateProcessLoopback(pid_, kind_ == SourceKind::ProcessInclude, client) : E_NOTIMPL;
             if (SUCCEEDED(hr))
@@ -944,7 +949,10 @@ namespace qc
             {
                 if (!endpointFallbackLogged_)
                 {
-                    Log(LogCategory::Audio, "Per-app audio capture unavailable; using system audio", LogSeverity::Warning, hr);
+                    if (desktopEndpoint)
+                        Log(LogCategory::Audio, "Simple Desktop uses the default playback endpoint on this Windows build");
+                    else
+                        Log(LogCategory::Audio, "Per-app audio capture unavailable; using system audio", LogSeverity::Warning, hr);
                     endpointFallbackLogged_ = true;
                 }
                 hr = ActivateEndpoint(eRender, L"", client);

@@ -1312,6 +1312,12 @@ extern "C"
             durationMs, *result, current) ? 1 : 0;
     }
 
+    __declspec(dllexport) void qc_set_game_window_grace(int seconds)
+    {
+        std::shared_lock guard(g_engineLock);
+        if (g_engine) g_engine->SetGameWindowGrace(seconds);
+    }
+
     __declspec(dllexport) int qc_video_source_lost()
     {
         std::shared_lock guard(g_engineLock);
@@ -1662,7 +1668,7 @@ extern "C"
             if (!sink->Done())
             {
                 std::shared_lock guard(g_engineLock, std::try_to_lock);
-                if (guard && g_engine && !g_retiring) g_engine->AwaitAudioTail();
+                if (guard && g_engine && !g_retiring) g_engine->AwaitAudioTail(*sink);
             }
             sink->Finish(qc::RecordingSink::UserStop);
             if (status) *status = sink->Status();

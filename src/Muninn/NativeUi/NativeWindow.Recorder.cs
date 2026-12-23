@@ -66,7 +66,9 @@ public partial class NativeWindow
             return new(saved ? IsKnownSeconds(facts.ActualSeconds) ? $"Saved {facts.ActualSeconds:0.#} s" : "Clip saved" : "Save failed",
                 saved ? "Ok" : "Err", saved ? ReplayMark.Completed : ReplayMark.Warning, state.SaveEpoch.HasValue);
         if (state.AwaitingFrames && !state.ReadyEpoch.HasValue)
-            return new(UiText.Get("capture.quiet"), "Fg2", ReplayMark.Paused, state.SaveEpoch.HasValue);
+            return state.SaveEpoch.HasValue
+                ? new(UiText.Get("capture.quiet.holding"), "Ok", ReplayMark.Ready, true)
+                : new(UiText.Get("capture.quiet"), "Fg2", ReplayMark.Paused, false);
         if (state.ReadyEpoch.HasValue && !(IsKnownSeconds(facts.AvailableSeconds) &&
             facts.TargetSeconds is > 0 && facts.AvailableSeconds < facts.TargetSeconds))
             return new(IsKnownSeconds(facts.AvailableSeconds)

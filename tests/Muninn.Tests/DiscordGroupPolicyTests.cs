@@ -55,6 +55,33 @@ public sealed class DiscordGroupPolicyTests
     }
 
     [Fact]
+    public void Minimize_preserves_existing_Discord_group_but_unseen_windows_wait_for_restore()
+    {
+        var clock = new ProbeClock();
+        var evidence = new DiscordEvidence(clock);
+        var main = Window(1);
+        var popout = Window(2);
+        var sample = Probe(main, popout) with { MainCandidates = [main], Visible = [main] };
+        evidence.Reconcile((sample, clock.GetTimestamp()), DiscordCaptureMode.WhileOpen, false, false, _ => true);
+        Assert.Equal(new[] { main }, evidence.Decision.Targets);
+        var grant = evidence.SaveGrant;
+        for (int i = 0; i < 65; i++)
+        {
+            clock.Advance(1);
+            evidence.Reconcile((sample with { Visible = [] }, clock.GetTimestamp()),
+                DiscordCaptureMode.WhileOpen, false, true, _ => true);
+            Assert.Equal(new[] { main }, evidence.Decision.Targets);
+            Assert.True(evidence.MaySave(grant, _ => true, () => false));
+        }
+        clock.Advance(1);
+        evidence.Reconcile((sample with { Visible = [main, popout] }, clock.GetTimestamp()),
+            DiscordCaptureMode.WhileOpen, false, true, _ => true);
+        Assert.Equal(new[] { main, popout }, evidence.Decision.Targets);
+        Assert.True(evidence.MaySave(grant, _ => true, () => false));
+        Assert.False(evidence.MaySave(grant, _ => true, () => true));
+    }
+
+    [Fact]
     public void Hidden_unseen_or_ambiguously_classified_windows_do_not_choose_a_main()
     {
         var policy = new DiscordGroupPolicy();

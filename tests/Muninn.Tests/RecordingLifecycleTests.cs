@@ -68,6 +68,38 @@ public sealed class RecordingLifecycleTests
     }
 
     [Fact]
+    public void Minimized_capture_retains_only_the_bound_owner_catalog_and_permitted_display()
+    {
+        var settings = new AppSettings { RecordingEnabled = true };
+        var timer = new MinimizedGameSuspension();
+        var game = Game(1);
+        var backend = new Backend();
+        var life = new RecordingLifecycle(backend.Start, backend.Stop);
+        Assert.Null(timer.RetainOwner(settings, null, life.ActiveGame));
+        life.Reconcile(true, null, game, [Display1], _ => "DISPLAY1", _ => true);
+        var retained = timer.RetainOwner(settings, null, life.ActiveGame);
+        Assert.Equal(game.Owner, retained);
+        Assert.Null(timer.RetainOwner(settings, "A", life.ActiveGame));
+        Assert.False(timer.Observe(retained, true, true, 0, 60));
+        Assert.True(life.CanKeepPaused(game, [Display1], _ => "DISPLAY1", _ => true));
+        Assert.False(life.CanKeepPaused(game, [Display1], _ => "DISPLAY1", _ => false));
+        Assert.False(life.CanKeepPaused(game, [Display1 with { CaptureIdentity = "B" }], _ => "DISPLAY1", _ => true));
+        Assert.False(life.CanKeepPaused(game, [], _ => null, _ => true));
+        Assert.False(life.CanKeepPaused(game with { Match = Game(2).Match }, [Display1], _ => "DISPLAY1", _ => true));
+        var replacement = game.Owner with { Started = game.Owner.Started + 1 };
+        Assert.False(life.CanKeepPaused(game with { Owner = replacement, Target = game.Target! with { Owner = replacement } },
+            [Display1], _ => "DISPLAY1", _ => true));
+        Assert.False(timer.Observe(retained, true, true, 5000, 60));
+        Assert.True(timer.Observe(retained, true, true, 65000, 60));
+        life.Reconcile(true, null, null, [], _ => null, _ => true);
+        Assert.Equal(game.Owner, timer.RetainOwner(settings, null, life.ActiveGame));
+        Assert.False(life.CanKeepPaused(game, [Display1], _ => "DISPLAY1", _ => true));
+        Assert.Single(backend.Starts);
+        settings.SuspendMinimizedGames = false;
+        Assert.Null(timer.RetainOwner(settings, null, life.ActiveGame));
+    }
+
+    [Fact]
     public void Minimized_suspension_stops_graph_once_without_failure_and_restore_starts_fresh()
     {
         var game=Game(1);var backend=new Backend();var life=new RecordingLifecycle(backend.Start,backend.Stop);

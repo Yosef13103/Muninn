@@ -439,7 +439,7 @@ internal sealed partial class NativeSettingsView
             {
                 var desktop = new StackPanel();
                 desktop.Children.Add(DeviceLine(IconData("audio"), Words("Desktop (all desktop audio)",
-                    "Mixed system audio. On systems without process loopback, the recorder uses the default Windows playback endpoint. No separate Chat or Media tracks.")));
+                    "Mixed system audio. On Windows builds before 20348 or without process loopback, the default playback device is recorded, including Muninn previews. No separate Chat or Media tracks.")));
                 AddCard(rows, desktop);
                 var micCard = new StackPanel();
                 var micSwitch = SwitchControl("Record microphone", "RecordMicrophone", draft.RecordMic, out var mic);

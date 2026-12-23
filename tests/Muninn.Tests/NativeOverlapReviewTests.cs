@@ -807,6 +807,36 @@ public sealed class NativeOverlapReviewTests
         }
     });
 
+    [Fact]
+    public Task Publication_during_recovery_refresh_cannot_cancel_the_awaited_gallery_read() => Run(async () =>
+    {
+        var window = new NativeWindow();
+        var disk = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            Set(window, "libraryReady", true);
+            Set(window, "diskRefresh", disk.Task);
+            Func<CancellationToken, Task<bool>> changed = _ => Task.FromResult(true);
+            var recovery = (Task)Call(window, "RunGalleryRecoveryAsync", "Combine", changed)!;
+            await Wait(() => (bool)Field(window, "backgroundGalleryRefresh")!, "recovery query entered");
+            var generation = Field(window, "queryGeneration");
+            // A queued Published callback arrives after the mutation completes
+            // but before the refreshed cards can be installed.
+            var publication = (Task)Call(window, "RefreshAfterPublicationAsync")!;
+            bool superseded = !Equals(generation, Field(window, "queryGeneration"));
+            disk.SetResult();
+            await Task.WhenAll(recovery, publication);
+            Assert.False(superseded, "The publication cancelled the gallery read awaited by recovery.");
+            Assert.False((bool)Field(window, "backgroundGalleryRefresh")!);
+            Assert.False((bool)Field(window, "recoveryPublicationPending")!);
+        }
+        finally
+        {
+            disk.TrySetResult();
+            Call(window, "DisposeWindow");
+        }
+    });
+
     // Media generation, native combine and thumbnails exceed the short shared STA helper's limit.
     private static async Task Run(Func<Task> action)
     {

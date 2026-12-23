@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <ctime>
 #include <cstring>
 #include <limits>
@@ -51,10 +52,11 @@ namespace qc
     // ---------------------------------------------------------------------------------------------
 
     void PacketRing::Push(AVPacket* packet, int stream, int64_t timeUs, bool key, int64_t source,
-        std::shared_ptr<const DiscordFrameLayout> discordLayout, bool keepWindowAudio)
+        std::shared_ptr<const DiscordFrameLayout> discordLayout, bool keepWindowAudio, bool heldWindowFrame)
     {
         std::lock_guard guard(lock_);
-        entries_.push_back({ packet, stream, timeUs, key, stream == 0 ? ++sequence_ : 0, source, std::move(discordLayout) });
+        entries_.push_back({ packet, stream, timeUs, key, stream == 0 ? ++sequence_ : 0, source,
+            std::move(discordLayout), heldWindowFrame });
         bytes_ += packet->size;
         if (stream == 0)
         {
@@ -104,6 +106,12 @@ namespace qc
         }
     }
 
+    bool PacketRing::VideoThrough(int64_t timeUs)
+    {
+        std::lock_guard guard(lock_);
+        return newestVideoUs_ >= timeUs;
+    }
+
     void PacketRing::Position(QcReplayPosition& position, int64_t* sourceStartUs, int64_t* retainedStartUs)
     {
         std::lock_guard guard(lock_);
@@ -115,7 +123,8 @@ namespace qc
             if (e.stream == 0 && e.key) { position.firstSequence = e.sequence; break; }
         if (!position.firstSequence) return;
         for (auto it = entries_.rbegin(); it != entries_.rend(); ++it)
-            if (it->stream == 0 && it->timeUs <= position.eventUs && position.eventUs - it->timeUs <= 250'000)
+            if (it->stream == 0 && !it->heldWindowFrame && it->timeUs <= position.eventUs &&
+                position.eventUs - it->timeUs <= 250'000)
             {
                 position.sequence = it->sequence;
                 position.frameUs = it->timeUs;
@@ -219,7 +228,7 @@ namespace qc
             {
                 AVPacket* clone = av_packet_clone(e.packet);
                 if (!clone) { release(); return result; }
-                try { result.push_back({ clone, e.stream, e.timeUs, e.key, e.sequence, e.source, e.discordLayout }); }
+                try { result.push_back({ clone, e.stream, e.timeUs, e.key, e.sequence, e.source, e.discordLayout, e.heldWindowFrame }); }
                 catch (const std::bad_alloc&) { av_packet_free(&clone); release(); return result; }
                 if (!span || e.stream != 0) continue;
                 if (e.timeUs == start && e.key && !span->firstSource) span->firstSource = e.source;
@@ -482,20 +491,40 @@ namespace qc
         }
 
         enum class VideoLoss { None, Interrupted, WindowChanged, WindowMinimized, WindowOccluded, WindowHidden,
-            DisplayChanged, FrameTimeout, FrameReadFailed };
+            DisplayChanged, FrameTimeout, FrameReadFailed, WindowPaused };
 
-        VideoLoss CheckGameWindow(const QcGameWindow& game, HANDLE process, HMONITOR monitor, bool requireUnoccluded)
+        // During restore IsIconic can clear before the window leaves its
+        // minimized coordinates. Never infer a display from a nearby monitor.
+        constexpr bool ParkedDuringRestore(bool paused, HMONITOR actual, LONG x, LONG y)
+        {
+            return paused && !actual && x == -32000 && y == -32000;
+        }
+
+        VideoLoss CheckGameWindow(const QcGameWindow& game, HANDLE process, HMONITOR monitor, bool requireUnoccluded,
+            bool paused = false)
         {
             DWORD pid = 0, cloaked = 0;
             if (!monitor || !process || WaitForSingleObject(process, 0) != WAIT_TIMEOUT ||
                 GetWindowThreadProcessId(game.handle, &pid) != game.thread || pid != game.process)
                 return VideoLoss::WindowChanged;
-            if (IsIconic(game.handle)) return VideoLoss::WindowMinimized;
             if (!IsWindowVisible(game.handle) ||
                 FAILED(DwmGetWindowAttribute(game.handle, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) || cloaked)
                 return VideoLoss::WindowHidden;
-            if (MonitorFromWindow(game.handle, MONITOR_DEFAULTTONULL) != monitor)
+            const auto actual = MonitorFromWindow(game.handle, MONITOR_DEFAULTTONULL);
+            if (actual != monitor)
+            {
+                RECT rect{};
+                if (!requireUnoccluded && paused && !actual && GetWindowRect(game.handle, &rect))
+                {
+                    if (ParkedDuringRestore(paused, actual, rect.left, rect.top))
+                        return VideoLoss::WindowMinimized;
+                    // The restore may have completed between the two reads.
+                    if (MonitorFromWindow(game.handle, MONITOR_DEFAULTTONULL) == monitor)
+                        return VideoLoss::WindowMinimized; // recheck owner and geometry on the next poll
+                }
                 return VideoLoss::WindowChanged;
+            }
+            if (IsIconic(game.handle)) return VideoLoss::WindowMinimized;
 
             RECT bounds{};
             if (!GetClientRect(game.handle, &bounds) || IsRectEmpty(&bounds))
@@ -713,10 +742,47 @@ namespace qc
         HMONITOR gameMonitor = nullptr;
         std::atomic<bool> windowCaptureUnavailable{ false };
         std::atomic<VideoLoss> videoLoss{ VideoLoss::None };
+        // Only the managed game policy can opt an existing exact-HWND WGC graph in.
+        // During grace only the held game picture and configured audio continue. Saves stay gated.
+        std::atomic<int> windowPauseRevision{ 0 };
+        std::atomic<int64_t> windowPausedAt{ 0 };
+        int64_t windowGraceUs = 0, resumeKeyUs = 0; // videoLock
         bool FixedGameWindow() const { return videoOptions.backend == GameWindowGraphicsBackend; }
         bool RequiresVisibleGame() const { return FixedGameWindow() || videoOptions.backend == GameDisplayFallbackBackend; }
         bool AuthorizedVideo() const { return !displayIdentity.empty() && (videoOptions.backend == 3 || videoOptions.backend == 4 || RequiresVisibleGame() || IsObsGame()); }
         bool VideoLost() const { return videoLoss != VideoLoss::None; }
+        bool PauseWindow(int64_t now, bool resume = false)
+        {
+            std::lock_guard guard(videoLock);
+            if (stop || VideoLost()) return false;
+            const int64_t since = windowPausedAt;
+            if (!FixedGameWindow() || !windowGraceUs || !WindowDeliveredLocked() || !hasVideoOutput ||
+                (since && (now < since || now - since >= windowGraceUs)))
+            {
+                InvalidateVideoLocked(VideoLoss::WindowMinimized);
+                return false;
+            }
+            if (!since && !resume)
+            {
+                windowPausedAt = now;
+                ++windowPauseRevision;
+                preview.Revoke();
+                camera.Revoke();
+                // Keep any existing recording on this epoch until timeout or revocation.
+            }
+            else if (since && resume)
+            {
+                // Require a real post-restore random access point. Delayed packets
+                // from the old encoder queue cannot make the graph ready again.
+                resumeKeyUs = now - t0;
+                hasVideoOutput = false;
+                windowFlow = {};
+                lastFrameUs = now;
+                ++windowPauseRevision;
+                windowPausedAt = 0;
+            }
+            return true;
+        }
         void InvalidateVideo(VideoLoss reason = VideoLoss::Interrupted)
         {
             std::lock_guard guard(videoLock);
@@ -748,21 +814,18 @@ namespace qc
             if (auto active = CurrentRecording()) active->Abort(reason);
         }
         // Exact-window Graphics Capture sends a frame only when that window changes: a still page, or a browser
-        // that stops drawing without focus, is silent while its capture is healthy. Nothing is invented for that
-        // time. This records what the worker saw, so silence can be told from a stopped worker, a source that
-        // never delivered, or an encoder that swallows frames.
+        // that stops drawing without focus, is silent while its capture is healthy. Held frames keep the
+        // encoder running but cannot reset the genuine frame clock or suppress the motion probe.
         struct WindowFlow
         {
             int64_t source = 0, frames = 0, pending = 0; // pending: accepted since the last encoded packet
             int64_t acceptedUs = 0, observedUs = 0;      // last real frame; last identity-verified poll
-            int64_t readStartedUs = 0;
-            int readGeneration = -1;
         };
         WindowFlow windowFlow; // videoLock
         static constexpr int64_t WindowObservedUs = 1'000'000;
         void NoteWindowLocked(int capturedGeneration, int64_t source, int64_t now, bool accepted)
         {
-            if (!FixedGameWindow() || !ReplayEpochCurrentLocked(capturedGeneration, source)) return;
+            if (!FixedGameWindow() || windowPausedAt || !ReplayEpochCurrentLocked(capturedGeneration, source)) return;
             if (windowFlow.source != source)
             {
                 windowFlow = {};
@@ -782,7 +845,7 @@ namespace qc
         }
         bool WindowSaveAvailableLocked(int64_t now) const
         {
-            return !companionMode && AuthorizedVideo() && WindowDeliveredLocked() &&
+            return !companionMode && !windowPausedAt && !resumeKeyUs && AuthorizedVideo() && WindowDeliveredLocked() &&
                 now >= windowFlow.observedUs && now - windowFlow.observedUs <= WindowObservedUs &&
                 ReplayEpochCurrentLocked(generation, windowFlow.source);
         }
@@ -803,30 +866,14 @@ namespace qc
             if (position.source == nextSource && retainedStartUs >= 0) status.retainedUs = position.frameUs - retainedStartUs;
             return true;
         }
-        void SetWindowRead(int capturedGeneration, int64_t source, int64_t startedUs)
-        {
-            std::lock_guard guard(videoLock);
-            if (windowFlow.source != source || !ReplayEpochCurrentLocked(capturedGeneration, source)) return;
-            windowFlow.readStartedUs = startedUs;
-            windowFlow.readGeneration = capturedGeneration;
-        }
-        void CheckAuthorizedVideoStall(int64_t now, bool verifiedTarget = false)
+        void CheckAuthorizedVideoStall(int64_t now)
         {
             std::unique_lock guard(videoLock);
-            if (stop || VideoLost()) return;
+            if (stop || VideoLost() || windowPausedAt) return;
             int64_t last = lastFrameUs;
             if (!last) return;
-            // gfxcapture can wait inside av_buffersink_get_frame on a still window.
-            // Only the watchdog's own HWND, process and physical display verification
-            // can cover such a wait. Never advance the encoded endpoint or live clock.
-            if (verifiedTarget && !companionMode && WindowDeliveredLocked() &&
-                windowFlow.readStartedUs > 0 && windowFlow.readStartedUs <= now &&
-                ReplayEpochCurrentLocked(windowFlow.readGeneration, windowFlow.source))
-                windowFlow.observedUs = std::max(windowFlow.observedUs, now);
-            // A stationary authorized display still produces frames (StillRepeat),
-            // so no output for this long means the worker or its source stopped.
-            // A window that has delivered is judged by its verified polling instead.
-            if (WindowDeliveredLocked()) last = std::max(last, windowFlow.observedUs);
+            // A verified stationary window should also be producing packets. A read
+            // in progress or a successful HWND check alone cannot excuse encoder stalls.
             if (now - last < 10'000'000) return;
             const char* detail = nullptr;
             if (FixedGameWindow() && !companionMode)
@@ -844,6 +891,10 @@ namespace qc
         // before the keyed copy; Save re-verifies the display outside videoLock.
         bool SnapshotStillAuthorizedLocked(int capturedGeneration, int64_t source) const
         {
+            return !windowPausedAt && EncoderEpochLocked(capturedGeneration, source);
+        }
+        bool EncoderEpochLocked(int capturedGeneration, int64_t source) const
+        {
             return !VideoLost() && source > 0 && source == nextSource &&
                 capturedGeneration == generation && (!IsObsGame() || ObsLeaseLive());
         }
@@ -860,17 +911,29 @@ namespace qc
                 session > 0 && replaySession == session && ReplayEpochCurrentLocked(generation, source);
         }
         bool PushVideoLocked(AVPacket* packet, int64_t timeUs, bool key, int generationAtEncode, int64_t source, int64_t now,
-            std::shared_ptr<const DiscordFrameLayout> frameLayout = {})
+            std::shared_ptr<const DiscordFrameLayout> frameLayout = {}, bool heldWindowFrame = false,
+            int submittedRevision = -1)
         {
-            if (!ReplayEpochCurrentLocked(generationAtEncode, source))
+            // Repeats keep the timeline continuous but never authorize a save or
+            // reopen the source. Drain encoder latency before the first restored key.
+            const int64_t pause = windowPausedAt;
+            // A delayed pre-minimize packet can be a reference for the frozen
+            // picture. Dropping it would break decoding until the next keyframe.
+            // Source timestamps can run ahead of wall time. Compare the
+            // worker revision at admission instead of comparing rounded PTS.
+            const bool buffered = submittedRevision >= 0 && submittedRevision < windowPauseRevision;
+            const bool frozen = (pause || resumeKeyUs) && (heldWindowFrame || buffered) && FixedGameWindow();
+            if (stop || !EncoderEpochLocked(generationAtEncode, source) ||
+                (!frozen && (windowPausedAt || (resumeKeyUs && (!key || timeUs < resumeKeyUs)))))
             {
                 if (IsObsGame() && !ObsLeaseLive()) InvalidateVideoLocked(VideoLoss::WindowChanged);
                 av_packet_free(&packet);
                 return false;
             }
+            if (!frozen) resumeKeyUs = 0;
             if (auto active = CurrentRecording()) active->OfferVideo(packet, timeUs, key, source);
-            ring.Push(packet, 0, timeUs, key, source, std::move(frameLayout));
-            if (AuthorizedVideo())
+            ring.Push(packet, 0, timeUs, key, source, std::move(frameLayout), false, heldWindowFrame);
+            if (!frozen && AuthorizedVideo())
             {
                 lastFrameUs = now;
                 hasVideoOutput = true;
@@ -961,8 +1024,98 @@ namespace qc
 
     namespace
     {
+        // gfxcapture can block inside one read until the HWND changes. Keep exactly one
+        // request outstanding so the video worker can still verify the target and pace
+        // the encoder. Only the reader touches the filter graph during that request.
+        class WindowReader
+        {
+            struct Slot
+            {
+                std::mutex lock;
+                std::condition_variable changed;
+                AVFrame* frame = av_frame_alloc();
+                AVFilterGraph* retiring = nullptr;
+                bool requested = false, ready = false;
+                int result = 0, revision = 0;
+                ~Slot() { av_frame_free(&frame); }
+            };
+            std::shared_ptr<Slot> slot;
+            std::thread worker;
+        public:
+            int Poll(AVFilterContext* sink, AVFrame* frame, int revision)
+            {
+                if (!slot)
+                {
+                    try
+                    {
+                        slot = std::make_shared<Slot>();
+                        if (!slot->frame) return AVERROR(ENOMEM);
+                        worker = std::thread([state = slot, sink] {
+                            const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+                            std::unique_lock guard(state->lock);
+                            for (;;)
+                            {
+                                state->changed.wait(guard, [&] { return state->requested || state->retiring; });
+                                if (state->retiring) break;
+                                guard.unlock();
+                                const int ret = FAILED(apartment) ? AVERROR_EXTERNAL :
+                                    av_buffersink_get_frame(sink, state->frame);
+                                guard.lock();
+                                state->result = ret;
+                                state->requested = false;
+                                state->ready = true;
+                                state->changed.notify_one();
+                            }
+                            guard.unlock();
+                            av_frame_free(&state->frame);
+                            avfilter_graph_free(&state->retiring);
+                            if (SUCCEEDED(apartment)) CoUninitialize();
+                            --authorizedVideoWorkers;
+                        });
+                    }
+                    catch (const std::exception&) { return AVERROR(ENOMEM); }
+                }
+                std::unique_lock guard(slot->lock);
+                if (!slot->requested && !slot->ready)
+                {
+                    slot->revision = revision;
+                    slot->requested = true;
+                    slot->changed.notify_one();
+                }
+                if (!slot->changed.wait_for(guard, std::chrono::milliseconds(8), [&] { return slot->ready; }))
+                    return AVERROR(EAGAIN);
+                slot->ready = false;
+                if (slot->result < 0) return slot->result;
+                if (slot->revision != revision)
+                {
+                    av_frame_unref(slot->frame);
+                    return AVERROR(EAGAIN);
+                }
+                av_frame_move_ref(frame, slot->frame);
+                return 0;
+            }
+
+            void Close(AVFilterGraph*& graph)
+            {
+                if (!worker.joinable()) return;
+                // Transfer the graph and keep the authorized-worker limit in force even
+                // if the source never returns. No pointer to Engine or VideoPipe escapes.
+                {
+                    std::lock_guard guard(slot->lock);
+                    ++authorizedVideoWorkers;
+                    slot->retiring = graph;
+                    graph = nullptr;
+                    slot->changed.notify_one();
+                }
+                if (WaitForSingleObject(worker.native_handle(), 100) == WAIT_OBJECT_0) worker.join();
+                else worker.detach();
+                slot.reset();
+            }
+        };
+
         struct VideoPipe
         {
+            WindowReader windowReader;
             AVFilterGraph* graph = nullptr;
             AVFilterContext* sink = nullptr;
             AVCodecContext* encoder = nullptr;
@@ -982,6 +1135,7 @@ namespace qc
                 useQuickSync = false;
                 cameraOverlay.Close();
                 scaler.Close();
+                windowReader.Close(graph);
                 avfilter_graph_free(&graph);
                 sink = nullptr;
             }
@@ -1187,7 +1341,7 @@ namespace qc
         void GroupVideoLoop(std::shared_ptr<Engine::Shared> s, int generation)
         {
             s->runningVideoThreads++;
-            CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
             timeBeginPeriod(1);
             AVBufferRef* device = nullptr;
             AVFrame* frame = av_frame_alloc();
@@ -1393,13 +1547,10 @@ namespace qc
             av_frame_free(&frame);
             av_packet_free(&packet);
             pipe.Close();
-            group.Close(); // Release WGC objects before clearing cached WinRT factories.
-            // C++/WinRT caches activation factories across sessions. COM may unload
-            // their implementation at CoUninitialize; keep no stale vtable pointers.
-            ClearWinrtFactoryCache();
+            group.Close();
             av_buffer_unref(&device);
             timeEndPeriod(1);
-            CoUninitialize();
+            if (SUCCEEDED(apartment)) CoUninitialize();
             s->runningVideoThreads--;
         }
 
@@ -1410,7 +1561,7 @@ namespace qc
         {
             PhysicalDpi dpi;
             s->runningVideoThreads++;
-            CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
             timeBeginPeriod(1);
             AVBufferRef* device = nullptr;
             AVBufferRef* frames = nullptr;
@@ -1701,7 +1852,7 @@ namespace qc
             keyed.Reset(); texture.Reset();
             av_buffer_unref(&device);
             timeEndPeriod(1);
-            CoUninitialize();
+            if (SUCCEEDED(apartment)) CoUninitialize();
             s->runningVideoThreads--;
         }
 
@@ -1711,7 +1862,7 @@ namespace qc
             if (s->companionMode) { GroupVideoLoop(s,generation); return; }
             if (s->IsObsGame()) { ObsVideoLoop(s,generation); return; }
             s->runningVideoThreads++;
-            CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
             // The capture source paces frames with short sleeps; at the default 15.6 ms timer granularity
             // a 60 fps frame interval often turns into two.
             timeBeginPeriod(1);
@@ -1729,6 +1880,16 @@ namespace qc
             int64_t sourceOffsetUs = INT64_MIN; // maps the capture source's timestamps onto the engine clock
             int64_t lastWindowPts = AV_NOPTS_VALUE;
             const bool fixedGameWindow = s->FixedGameWindow();
+            int windowRevision = s->windowPauseRevision;
+            int64_t resumeFloorUs = 0;
+            bool forceRestoreKey = false;
+            // Encoders may emit an older frame on a later submit. Match the packet
+            // to its original slot instead of classifying it by the current input.
+            struct WindowSlot { int64_t index; int revision; };
+            std::deque<WindowSlot> realWindowSlots;
+            auto windowInterrupted = [&] {
+                return fixedGameWindow && (s->windowPausedAt || windowRevision != s->windowPauseRevision);
+            };
             const bool diagnostics = s->videoOptions.diagnostics != 0;
             int64_t paceStartUs = 0, paceWaitUs = 0, paceEncodeUs = 0, paceFrames = 0, paceSkipped = 0, paceCaptured = 0;
             int64_t source = 0;
@@ -1748,11 +1909,14 @@ namespace qc
             bool repeatStatic = false, lastRepeated = false;
             auto current = [&] { return !s->stop && !s->VideoLost() && s->generation == generation; };
             auto verifySource = [&](bool checkDisplay) {
-                auto loss = s->RequiresVisibleGame() ? CheckGameWindow(s->game, s->gameProcess, boundMonitor, !s->FixedGameWindow()) :
+                auto loss = s->RequiresVisibleGame() ? CheckGameWindow(s->game, s->gameProcess, boundMonitor, !s->FixedGameWindow(), s->windowPausedAt != 0) :
                     GameOnMonitor(s->game, s->gameProcess, boundMonitor) ? VideoLoss::None : VideoLoss::Interrupted;
                 if (loss == VideoLoss::None && checkDisplay && !MatchesDisplayIdentity(s->monitorDevice, s->displayIdentity))
                     loss = s->RequiresVisibleGame() ? VideoLoss::WindowChanged : VideoLoss::DisplayChanged;
                 if (loss == VideoLoss::None) return true;
+                if (current() && loss == VideoLoss::WindowMinimized && fixedGameWindow &&
+                    MatchesDisplayIdentity(s->monitorDevice, s->displayIdentity))
+                    return s->PauseWindow(NowUs());
                 if (current()) s->InvalidateVideo(loss);
                 return false;
             };
@@ -1760,6 +1924,7 @@ namespace qc
                 if (s->generation == generation) s->preview.Revoke();
                 av_frame_unref(held);
                 still.Reset();
+                realWindowSlots.clear();
                 lastRepeated = false;
                 pipe.Close();
                 av_buffer_unref(&device);
@@ -1788,7 +1953,9 @@ namespace qc
                     if (ret >= 0 && camera.pixels)
                         s->camera.ReportComposition(cameraComposed, f->width, f->height);
                 }
-                if (ret >= 0 && current()) s->preview.Sample(f,{generation,source,0});
+                if (ret >= 0 && fixedGameWindow && !lastRepeated)
+                    realWindowSlots.push_back({index, windowRevision});
+                if (ret >= 0 && current() && !windowInterrupted()) s->preview.Sample(f,{generation,source,0});
                 av_frame_unref(f);
                 return ret;
             };
@@ -1801,12 +1968,17 @@ namespace qc
                     int flatBelow = s->testFlatBelow > 0 ? s->testFlatBelow.load() : std::max(4096, pipe.encoder->width * pipe.encoder->height / 1000);
                     if (!s->AuthorizedVideo() && key && flat.Keyframe(packet->size, flatBelow, now)) flatPicture = true;
                     int64_t timeUs = packet->pts * 1000000 / s->fps;
+                    while (!realWindowSlots.empty() && realWindowSlots.front().index < packet->pts)
+                        realWindowSlots.pop_front();
+                    const bool heldWindowFrame = fixedGameWindow &&
+                        (realWindowSlots.empty() || realWindowSlots.front().index != packet->pts);
                     const int64_t ringStartUs = diagnostics ? NowUs() : 0;
                     {
                         std::lock_guard guard(s->videoLock);
                         if (current())
                             if (auto* owned = MoveEncodedPacket(packet))
-                                s->PushVideoLocked(owned, timeUs, key, generation, source, NowUs());
+                                s->PushVideoLocked(owned, timeUs, key, generation, source, NowUs(), {}, heldWindowFrame,
+                                    fixedGameWindow && !heldWindowFrame ? realWindowSlots.front().revision : -1);
                     }
                     if (diagnostics)
                     {
@@ -1823,17 +1995,24 @@ namespace qc
                 while (!s->frameTimes.empty() && s->frameTimes.front() < now - 1000000) s->frameTimes.pop_front();
             };
             // Repeats the held frame into the slots it truthfully covers before `before`. False: video was invalidated.
-            auto repeatHeld = [&](int64_t elapsedUs, int64_t before) {
+            auto repeatHeld = [&](int64_t elapsedUs, int64_t before, int64_t pause = 0) {
                 for (int64_t next; held->buf[0] && (next = still.Next(elapsedUs, lastIndex, before)) >= 0;)
                 {
                     if (!current()) return false;
+                    if (pause ? s->windowPausedAt != pause : windowInterrupted()) return true;
                     if (av_frame_ref(repeat, held) < 0) { s->InvalidateVideo(); return false; }
                     const int64_t now = NowUs();
                     lastIndex = next;
                     lastRepeated = true;
                     if (submit(repeat, next, next * 1000000 / s->fps, now, false) < 0) { s->InvalidateVideo(); return false; }
+                    if (fixedGameWindow)
+                    {
+                        std::lock_guard guard(s->videoLock);
+                        if (!windowInterrupted() && s->ReplayEpochCurrentLocked(generation, source))
+                            ++s->windowFlow.pending;
+                    }
                     drain(now);
-                    countFrame(now);
+                    if (!fixedGameWindow) countFrame(now);
                     if (diagnostics) ++timing.repeated;
                 }
                 return true;
@@ -1841,6 +2020,37 @@ namespace qc
 
             while (current())
             {
+                if (const int64_t pause = s->windowPausedAt)
+                {
+                    // Never read WGC or fall back to the desktop during grace.
+                    // The watchdog checks owner/display and expires the grace period.
+                    const int64_t now = NowUs();
+                    const bool checkDisplay = now >= nextDisplayCheck;
+                    if (checkDisplay)
+                    {
+                        if (!verifySource(true)) break;
+                        nextDisplayCheck = now + 250'000;
+                    }
+                    const int64_t elapsed = now - s->t0;
+                    if (!held->buf[0]) { s->InvalidateVideo(); break; }
+                    still.Polled(elapsed, s->fps, checkDisplay);
+                    if (!repeatHeld(elapsed, elapsed * s->fps / 1'000'000 + 1, pause)) break;
+                    Sleep(10);
+                    continue;
+                }
+                if (fixedGameWindow && windowRevision != s->windowPauseRevision)
+                {
+                    {
+                        std::lock_guard guard(s->videoLock);
+                        if (s->windowPausedAt) continue;
+                        windowRevision = s->windowPauseRevision;
+                        resumeFloorUs = s->resumeKeyUs;
+                        forceRestoreKey = true;
+                    }
+                    // Keep the held picture through stale WGC reads. The first
+                    // accepted real frame must be a key even if repeats intervened.
+                    nextDisplayCheck = 0;
+                }
                 if (!pipe.graph)
                 {
                     std::string error;
@@ -1996,8 +2206,8 @@ namespace qc
                         timing = {};
                     }
                     lastKeyIndex = -1;
-                    repeatStatic = s->videoOptions.backend == 4 && !window && !pipe.duplication &&
-                        s->AuthorizedVideo() && !s->displayIdentity.empty();
+                    repeatStatic = !pipe.duplication && s->AuthorizedVideo() &&
+                        ((s->videoOptions.backend == 4 && !window) || (fixedGameWindow && window == s->game.handle));
                     if (pipe.fallback) retryDuplicationUs = NowUs() + retryDuplicationWait;
                     else retryDuplicationWait = 5'000'000;
                     s->lastFrameUs = NowUs(); // the watchdog counts from here until the first frame
@@ -2019,9 +2229,8 @@ namespace qc
                 if (int freeze = s->testFreezeMs.exchange(0); freeze > 0) Sleep(freeze);
 
                 int64_t waitStartUs = diagnostics ? NowUs() : 0;
-                if (fixedGameWindow) s->SetWindowRead(generation, source, NowUs());
-                int ret = av_buffersink_get_frame(pipe.sink, frame);
-                if (fixedGameWindow) s->SetWindowRead(generation, source, 0);
+                int ret = fixedGameWindow ? pipe.windowReader.Poll(pipe.sink, frame, windowRevision)
+                    : av_buffersink_get_frame(pipe.sink, frame);
                 int64_t gotFrameUs = diagnostics || !s->displayIdentity.empty() ? NowUs() : 0;
                 // Tests: polls see no new frame, the way they do while the display shows no change.
                 if (int64_t quiet = s->testQuietUntilUs.load(std::memory_order_relaxed); quiet && ret >= 0 && NowUs() < quiet)
@@ -2041,6 +2250,7 @@ namespace qc
                     av_frame_unref(frame);
                     break;
                 }
+                if (windowInterrupted()) { av_frame_unref(frame); continue; }
                 if (checkDisplay) nextDisplayCheck = gotFrameUs + 250'000;
                 if (fixedGameWindow && checkDisplay)
                 {
@@ -2115,11 +2325,28 @@ namespace qc
                 if (frame->pts != AV_NOPTS_VALUE)
                 {
                     int64_t sourceUs = av_rescale_q(frame->pts, sourceBase, AVRational{ 1, 1000000 });
-                    if (sourceOffsetUs == INT64_MIN || std::llabs(sourceUs + sourceOffsetUs - captureUs) > 200000)
+                    // A second compositor buffer may already be queued behind the
+                    // read discarded on restore. Never re-anchor that old image.
+                    if (resumeFloorUs && (sourceOffsetUs == INT64_MIN || sourceUs + sourceOffsetUs < resumeFloorUs))
+                    {
+                        av_frame_unref(frame);
+                        continue;
+                    }
+                    // The first WGC read can wait in the compositor queue. If
+                    // later reads arrive faster, that initial delay must not put
+                    // their PTS in the future: Stop cannot retract written frames.
+                    if (sourceOffsetUs == INT64_MIN || std::llabs(sourceUs + sourceOffsetUs - captureUs) > 200000 ||
+                        (fixedGameWindow && sourceUs + sourceOffsetUs > captureUs))
                         sourceOffsetUs = captureUs - sourceUs;
                     captureUs = sourceUs + sourceOffsetUs;
                 }
                 int64_t index = FrameSlot(static_cast<double>(captureUs) * s->fps / 1e6, lastIndex, lastRepeated);
+                if (resumeFloorUs && index >= 0)
+                {
+                    // Rounding down could leave the restored keyframe before authorization.
+                    index = std::max<int64_t>(index, (resumeFloorUs * s->fps + 999'999) / 1'000'000);
+                    resumeFloorUs = 0;
+                }
                 if (index < 0)
                 {
                     if (diagnostics) ++timing.rejected;
@@ -2132,11 +2359,13 @@ namespace qc
                     av_frame_unref(frame);
                     break;
                 }
+                if (windowInterrupted()) { av_frame_unref(frame); continue; }
                 if (lastIndex >= 0 && index > lastIndex + 1 && pipe.duplication) s->dropped += index - lastIndex - 1;
                 if (diagnostics && lastIndex >= 0 && index > lastIndex + 1) paceSkipped += index - lastIndex - 1;
                 lastIndex = index;
                 lastRepeated = false;
                 const int64_t submitStartUs = diagnostics ? NowUs() : 0;
+                if (forceRestoreKey) { lastKeyIndex = -1; forceRestoreKey = false; }
                 ret = submit(frame, index, captureUs, now, repeatStatic);
                 const int64_t submitEndUs = diagnostics ? NowUs() : 0;
                 if (ret < 0)
@@ -2155,7 +2384,7 @@ namespace qc
                 if (fixedGameWindow)
                 {
                     std::lock_guard guard(s->videoLock);
-                    s->NoteWindowLocked(generation, source, now, true);
+                    if (!windowInterrupted()) s->NoteWindowLocked(generation, source, now, true);
                 }
                 const bool flatPicture = drain(now);
                 if (!s->AuthorizedVideo()) s->lastFrameUs = now;
@@ -2206,10 +2435,8 @@ namespace qc
             av_frame_free(&frame);
             av_frame_free(&repeat);
             av_frame_free(&held);
-            // Same COM/WinRT factory-cache lifetime rule as companion capture.
-            ClearWinrtFactoryCache();
             timeEndPeriod(1);
-            CoUninitialize();
+            if (SUCCEEDED(apartment)) CoUninitialize();
             s->runningVideoThreads--;
         }
     }
@@ -2832,6 +3059,22 @@ namespace qc
         return VideoSourceLoss() != 0;
     }
 
+    void Engine::SetGameWindowGrace(int seconds)
+    {
+        if (!shared_->FixedGameWindow() || seconds < 0 || seconds > 3600) return;
+        {
+            std::lock_guard guard(shared_->videoLock);
+            shared_->windowGraceUs = seconds * 1'000'000LL;
+            if (!shared_->windowPausedAt) return;
+        }
+        // Called after managed admission rechecks the catalog and physical display.
+        // Do the native owner/display checks again before reopening the worker.
+        PhysicalDpi dpi;
+        if (CheckGameWindow(shared_->game, shared_->gameProcess, shared_->gameMonitor, false) == VideoLoss::None &&
+            MatchesDisplayIdentity(shared_->monitorDevice, shared_->displayIdentity))
+            shared_->PauseWindow(NowUs(), true);
+    }
+
     int Engine::VideoSourceLoss() const
     {
         // OBS: full physical identity/clone watchdog (WatchLoop every 250 ms,
@@ -2849,10 +3092,15 @@ namespace qc
         if (shared_->RequiresVisibleGame() && !shared_->VideoLost())
         {
             PhysicalDpi dpi;
-            auto loss = CheckGameWindow(shared_->game, shared_->gameProcess, shared_->gameMonitor, !shared_->FixedGameWindow());
-            if (loss == VideoLoss::None && !MatchesDisplayIdentity(shared_->monitorDevice, shared_->displayIdentity))
+            auto loss = CheckGameWindow(shared_->game, shared_->gameProcess, shared_->gameMonitor, !shared_->FixedGameWindow(), shared_->windowPausedAt != 0);
+            if ((loss == VideoLoss::None || loss == VideoLoss::WindowMinimized) &&
+                !MatchesDisplayIdentity(shared_->monitorDevice, shared_->displayIdentity))
                 loss = VideoLoss::WindowChanged;
-            if (loss != VideoLoss::None) shared_->InvalidateVideo(loss);
+            if (loss == VideoLoss::WindowMinimized || (loss == VideoLoss::None && shared_->windowPausedAt))
+            {
+                if (shared_->PauseWindow(NowUs())) return static_cast<int>(VideoLoss::WindowPaused);
+            }
+            else if (loss != VideoLoss::None) shared_->InvalidateVideo(loss);
         }
         return static_cast<int>(shared_->videoLoss.load());
     }
@@ -2979,7 +3227,7 @@ namespace qc
             {
                 // A minimized/paused hooked game may stop presenting. Keep the
                 // already authorized replay instead of clearing it for lack of focus.
-                if (!VideoSourceLost() && !shared_->IsObsGame()) shared_->CheckAuthorizedVideoStall(now, true);
+                if (!VideoSourceLost() && !shared_->IsObsGame()) shared_->CheckAuthorizedVideoStall(now);
                 continue;
             }
             if (quiet < 1'000'000) retryUs = 3'000'000;
@@ -3006,7 +3254,8 @@ namespace qc
         std::unique_lock guard(shared_->videoLock, std::try_to_lock);
         if (!guard) return CameraConfiguration::Busy;
         // videoLock is held: lifetime/revocation only (no display enumeration).
-        if (shared_->stop || shared_->VideoLost() || (shared_->IsObsGame() && !shared_->ObsLeaseLive()))
+        if (shared_->stop || shared_->VideoLost() || shared_->windowPausedAt ||
+            (shared_->IsObsGame() && !shared_->ObsLeaseLive()))
             return CameraConfiguration::Unsupported;
         return shared_->camera.Configure(std::move(device), enabled, visible, layout);
     }
@@ -3023,7 +3272,7 @@ namespace qc
         if (shared_->encoder.ends_with("_mf")) return RecordingPreviewTap::Unsupported;
         std::unique_lock lock(shared_->videoLock, std::try_to_lock);
         if (!lock) return RecordingPreviewTap::Busy;
-        if (shared_->stop || shared_->VideoLost() || shared_->rebuildRequested) return RecordingPreviewTap::Ended;
+        if (shared_->stop || shared_->VideoLost() || shared_->windowPausedAt || shared_->rebuildRequested) return RecordingPreviewTap::Ended;
         return shared_->preview.Open(token,{shared_->generation,shared_->nextSource,shared_->companionRevision});
     }
 
@@ -3171,14 +3420,18 @@ namespace qc
                 tracks_[i]->encoder.Encode(samples, [&](AVPacket* p) {
                     if (endpointMode_ && shared_->videoOptions.diagnostics)
                         tracks_[i]->encodedPackets.fetch_add(1, std::memory_order_relaxed);
-                    shared_->PushAudio(p, stream, p->pts * 1000000 / SampleRate);
+                    const int64_t ptsUs = p->pts * 1000000 / SampleRate;
+                    shared_->PushAudio(p, stream, ptsUs);
+                    tracks_[i]->lastEncodedUs = ptsUs;
                 });
             }
             if (hybridAudio_ && !playbackMix.empty())
             {
                 for (auto& sample : playbackMix) sample = SoftLimitPlaybackSample(sample);
                 playbackMixEncoder_.Encode(playbackMix, [&](AVPacket* p) {
-                    shared_->PushAudio(p, 1, p->pts * 1000000 / SampleRate);
+                    const int64_t ptsUs = p->pts * 1000000 / SampleRate;
+                    shared_->PushAudio(p, 1, ptsUs);
+                    lastMixUs_ = ptsUs;
                 });
             }
         }
@@ -3209,13 +3462,30 @@ namespace qc
         position = {};
         position.session = shared_->replaySession;
         position.eventUs = (requestClockUs >= 0 ? requestClockUs : NowUs()) - shared_->t0;
+        if (shared_->windowPausedAt || (shared_->windowPauseRevision && !shared_->hasVideoOutput))
+        {
+            if (sourceStartUs) *sourceStartUs = -1;
+            if (retainedStartUs) *retainedStartUs = -1;
+            return;
+        }
         // The Personal save and source-authorization path asks for an epoch.
         // For the hook backend allow saving already encoded frames even when
         // GPU load or focus changes delay the next packet. Markers keep the
-        // strict 250ms freshness rule. Only timestamped saves may read an earlier
-        // WGC endpoint. Status, markers and manual recording still require fresh frames.
-        if (sourceStartUs && (shared_->IsObsGame() ||
-            (forSave && shared_->WindowSaveAvailableLocked(NowUs()))))
+        // strict 250ms freshness rule. Only explicit WGC saves may use a held picture.
+        if (sourceStartUs && forSave && shared_->FixedGameWindow())
+        {
+            *sourceStartUs = -1;
+            if (retainedStartUs) *retainedStartUs = -1;
+            if (!shared_->WindowSaveAvailableLocked(NowUs())) return;
+            shared_->ring.RetainedPosition(position, sourceStartUs, retainedStartUs);
+            if (position.eventUs - position.frameUs > 250'000)
+            {
+                position = { position.session, position.eventUs };
+                *sourceStartUs = -1;
+                if (retainedStartUs) *retainedStartUs = -1;
+            }
+        }
+        else if (sourceStartUs && shared_->IsObsGame())
             shared_->ring.RetainedPosition(position, sourceStartUs, retainedStartUs);
         else shared_->ring.Position(position, sourceStartUs, retainedStartUs);
         if ((sourceStartUs || retainedStartUs) && position.source != shared_->nextSource)
@@ -3236,7 +3506,7 @@ namespace qc
         std::lock_guard guard(shared_->videoLock);
         const auto& s = *shared_;
         auto now = NowUs();
-        return !s.stop && !s.VideoLost() && s.WindowDeliveredLocked() &&
+        return !s.stop && !s.VideoLost() && !s.windowPausedAt && !s.resumeKeyUs && s.WindowDeliveredLocked() &&
             s.replaySession == session && s.nextSource == source &&
             s.game.handle == owner.handle && s.game.thread == owner.thread &&
             s.game.process == owner.process && s.game.started == owner.started &&
@@ -3513,6 +3783,9 @@ namespace qc
     int Engine::TestQuietWindowCapture()
     {
         // Synthetic clock and packets only. Returns 0 on success, else the number of the failed check.
+        static_assert(ParkedDuringRestore(true, nullptr, -32000, -32000));
+        static_assert(!ParkedDuringRestore(false, nullptr, -32000, -32000));
+        static_assert(!ParkedDuringRestore(true, nullptr, -1920, 0));
         constexpr int64_t second = 1'000'000;
         const auto prepare = [](Shared& state, int backend) {
             state.displayIdentity = L"fixture";
@@ -3527,6 +3800,42 @@ namespace qc
             if (!packet || av_new_packet(packet, 1) < 0) { av_packet_free(&packet); return false; }
             return state.PushVideoLocked(packet, now, true, 0, 1, now);
         };
+        // A five-second pause retains the same epoch. A late encoder packet,
+        // a non-key packet, and audio received during the pause cannot reopen it.
+        {
+            Shared state(60 * second);
+            prepare(state, GameWindowGraphicsBackend);
+            state.windowGraceUs = 60 * second;
+            if (!frame(state, second, true) || !state.PauseWindow(2 * second)) return 61;
+            auto* queued = av_packet_alloc();
+            if (!queued || av_new_packet(queued, 1) < 0 ||
+                !state.PushVideoLocked(queued, 2 * second + 1000, false, 0, 1, 3 * second, {}, false, 0)) return 108;
+            if (state.WindowSaveAvailableLocked(2 * second) || frame(state, 3 * second, true)) return 62;
+            auto* audio = av_packet_alloc();
+            if (!audio || av_new_packet(audio, 1) < 0) { av_packet_free(&audio); return 63; }
+            state.PushAudio(audio, 1, 3 * second);
+            auto* held = av_packet_alloc();
+            if (!held || av_new_packet(held, 1) < 0 ||
+                !state.PushVideoLocked(held, 3 * second, false, 0, 1, 3 * second, {}, true) ||
+                state.WindowSaveAvailableLocked(3 * second)) return 107;
+            if (!state.PauseWindow(7 * second, true) || frame(state, 6 * second, true)) return 64;
+            auto* delta = av_packet_alloc();
+            if (!delta || av_new_packet(delta, 1) < 0) { av_packet_free(&delta); return 65; }
+            if (state.PushVideoLocked(delta, 8 * second, false, 0, 1, 8 * second)) return 66;
+            auto* staleKey = av_packet_alloc();
+            if (!staleKey || av_new_packet(staleKey, 1) < 0 ||
+                !state.PushVideoLocked(staleKey, 8 * second, true, 0, 1, 8 * second, {}, true) ||
+                !state.resumeKeyUs || state.hasVideoOutput) return 106;
+            if (!frame(state, 9 * second, true) || state.nextSource != 1 || state.windowPauseRevision != 2) return 67;
+            auto* delayed = av_packet_alloc();
+            if (!delayed || av_new_packet(delayed, 1) < 0) { av_packet_free(&delayed); return 70; }
+            state.PushAudio(delayed, 1, 6 * second);
+            QcReplayMemoryStats memory{};
+            if (!state.ring.TryMemoryStats(memory) || memory.videoPackets != 5 || memory.audioPackets != 2) return 68;
+            if (!state.PauseWindow(10 * second) || state.PauseWindow(75 * second, true) ||
+                state.videoLoss != VideoLoss::WindowMinimized || !state.ring.TryMemoryStats(memory) ||
+                memory.videoPackets != 0 || memory.audioPackets != 0) return 69;
+        }
         // Verified polling without a new frame, with the watchdog, through `until`.
         const auto quiet = [](Shared& state, int64_t from, int64_t until) {
             for (int64_t now = from; now <= until; now += second / 4)
@@ -3539,18 +3848,12 @@ namespace qc
         const auto timedOut = [](Shared& state) { return state.videoLoss == VideoLoss::FrameTimeout; };
         QcWindowCaptureStatus status{};
         {
-            // The worker stays inside one read while the watchdog checks the same
-            // target. Only previously delivered video can be saved during the wait.
+            // Verified identity alone must not keep a stalled encoder alive.
             Shared state(60 * second);
             prepare(state, GameWindowGraphicsBackend);
             if (!frame(state, second, true) || !frame(state, 2 * second, true)) return 35;
-            state.SetWindowRead(0, 1, 2 * second);
-            for (int64_t now = 2 * second; now <= 50 * second; now += second / 4)
-                state.CheckAuthorizedVideoStall(now, true);
-            if (!state.WindowStatusLocked(status, 50 * second) || status.quietUs != 48 * second ||
-                status.retainedUs != second || status.frames != 2 || state.lastFrameUs != 2 * second) return 36;
-            state.SetWindowRead(0, 1, 0);
-            state.CheckAuthorizedVideoStall(60 * second, true);
+            if (!quiet(state, 2 * second, 11 * second)) return 36;
+            state.CheckAuthorizedVideoStall(12 * second);
             if (!timedOut(state)) return 37;
         }
         for (int scenario = 0; scenario < 4; ++scenario)
@@ -3558,11 +3861,10 @@ namespace qc
             Shared state(60 * second);
             prepare(state, GameWindowGraphicsBackend);
             if (!frame(state, second, true)) return 38;
-            state.SetWindowRead(0, 1, second);
             if (scenario == 1) ++state.generation;
             if (scenario == 2) ++state.nextSource;
             if (scenario == 3) state.InvalidateVideo(VideoLoss::WindowMinimized);
-            state.CheckAuthorizedVideoStall(11 * second, scenario != 0);
+            state.CheckAuthorizedVideoStall(11 * second);
             if (!state.VideoLost() || state.WindowSaveAvailableLocked(11 * second)) return 39;
         }
         {
@@ -3581,11 +3883,15 @@ namespace qc
             engine.GetReplayPosition(endpoint, &start);
             if (start >= 0 || endpoint.sequence) return 30;
             engine.GetReplayPosition(endpoint, &start, nullptr, now, true);
-            if (start != second || endpoint.frameUs != 2 * second || endpoint.source != 1) return 31;
+            if (start >= 0 || endpoint.sequence) return 31; // cannot silently serve 48s-old video
             engine.GetReplayPosition(endpoint, &start, nullptr, state.t0 + second, true);
             if (start >= 0 || endpoint.sequence) return 32; // second packet is after the request
-            engine.GetReplayPosition(endpoint, &start, nullptr, -1, true);
-            if (start != second || endpoint.frameUs != 2 * second) return 33;
+            auto* held = av_packet_alloc();
+            if (!held || !state.PushVideoLocked(held, 50 * second, true, 0, 1, now, {}, true)) return 33;
+            engine.GetReplayPosition(endpoint, &start, nullptr, now, true);
+            if (start != second || endpoint.frameUs != 50 * second || endpoint.source != 1) return 101;
+            engine.GetReplayPosition(endpoint, &start, nullptr, now);
+            if (start >= 0 || endpoint.sequence) return 102;
             state.InvalidateVideo(VideoLoss::WindowHidden);
             engine.GetReplayPosition(endpoint, &start, nullptr, now, true);
             if (start >= 0 || endpoint.sequence) return 34;
@@ -3618,15 +3924,39 @@ namespace qc
             if (bytes != 0 || state.WindowSaveAvailableLocked(60 * second)) return 28;
         }
         {
-            // Quiet after real frames: the replay and its epoch stay, with nothing added to them.
+            // A minute of held pictures and two advancing stems. Keep a rolling
+            // replay while the motion probe still sees only the two genuine frames.
             Shared state(30 * second);
             prepare(state, GameWindowGraphicsBackend);
             if (!frame(state, second, true) || !frame(state, 2 * second, true)) return 1;
-            if (!quiet(state, 2 * second, 60 * second)) return 2;
+            for (int i = 3; i <= 60; ++i)
+            {
+                const int64_t now = i * second;
+                if (!quiet(state, now - second, now)) return 2;
+                auto* held = av_packet_alloc();
+                if (!held || !state.PushVideoLocked(held, now, true, 0, 1, now, {}, true)) return 103;
+                for (int stream : { 1, 2 })
+                {
+                    auto* audio = av_packet_alloc();
+                    if (!audio) return 104;
+                    state.PushAudio(audio, stream, now);
+                }
+                if (i == 15 || i == 35 || i == 60)
+                {
+                    QcReplaySpan span{};
+                    int64_t first = -1;
+                    auto saved = state.ring.Snapshot(now - 10 * second, now, first, &span,
+                        nullptr, 0, second / state.fps, nullptr, 1);
+                    const bool complete = first == now - 10 * second && span.lastUs == now &&
+                        saved.size() == 33 && saved.back().timeUs == now && saved.back().stream == 2;
+                    for (auto& entry : saved) av_packet_free(&entry.packet);
+                    if (!complete) return 105;
+                }
+            }
             if (!state.WindowStatusLocked(status, 60 * second) || status.session != 1 || status.source != 1 ||
-                status.frames != 2 || status.quietUs != 58 * second || status.retainedUs != second) return 3;
+                status.frames != 2 || status.quietUs != 58 * second || status.retainedUs != 32 * second) return 3;
             QcReplayMemoryStats memory{};
-            if (!state.ring.TryMemoryStats(memory) || memory.videoPackets != 2) return 4;
+            if (!state.ring.TryMemoryStats(memory) || memory.videoPackets != 33 || memory.audioPackets != 66) return 4;
             // Live readiness and markers still need a fresh frame.
             QcReplayPosition position{};
             position.eventUs = 60 * second;
@@ -3635,7 +3965,7 @@ namespace qc
             if (position.sequence != 0 || sourceStartUs != -1) return 5;
             if (!state.WindowSaveAvailableLocked(60 * second)) return 21;
             state.ring.RetainedPosition(position, &sourceStartUs);
-            if (position.frameUs != 2 * second || sourceStartUs != second || position.source != 1) return 22;
+            if (position.frameUs != 60 * second || sourceStartUs != second || position.source != 1) return 22;
             if (state.WindowSaveAvailableLocked(62 * second)) return 23;
             state.nextSource = 2;
             if (state.WindowSaveAvailableLocked(60 * second)) return 24;
@@ -3652,9 +3982,9 @@ namespace qc
             // A still page may leave its only frame inside the encoder: capture works, but there is no replay yet.
             Shared state(30 * second);
             prepare(state, GameWindowGraphicsBackend);
-            if (!frame(state, second, false) || !quiet(state, second, 60 * second)) return 9;
-            if (!state.WindowStatusLocked(status, 60 * second) || status.frames != 1 ||
-                status.quietUs != 59 * second || status.retainedUs != -1) return 10;
+            if (!frame(state, second, false) || !quiet(state, second, 2 * second)) return 9;
+            if (!state.WindowStatusLocked(status, 2 * second) || status.frames != 1 ||
+                status.quietUs != second || status.retainedUs != -1) return 10;
         }
         {
             // A source that never delivered still times out, however well it is polled.
@@ -3826,15 +4156,14 @@ namespace qc
     extern "C" int qc_replay_union_proof_discard(const wchar_t* path, uint64_t volumeSerial, uint64_t fileIdLow,
         uint64_t fileIdHigh, int64_t bytes) noexcept;
 
-    void Engine::AwaitAudioTail()
+    void Engine::AwaitAudioTail(RecordingSink& sink)
     {
-        const int64_t endSample = (NowUs() - shared_->t0) * SampleRate / 1000000;
-        for (int i = 0; i < 50 && !shared_->stop; i++)
-        {
-            bool ready = std::all_of(tracks_.begin(), tracks_.end(), [&](const auto& t) { return t->mixer->Position() >= endSample + 2048; });
-            if (ready) break;
+        // Freeze the file's endpoint before waiting. The replay ring keeps
+        // running, and each encoder may still deliver older packets.
+        if (shared_->CurrentRecording().get() != &sink) return;
+        sink.LimitToStop(NowUs() - shared_->t0);
+        for (int i = 0; i < 50 && !shared_->stop && !sink.AudioDrained(); i++)
             Sleep(20);
-        }
     }
 
     std::shared_ptr<RecordingSink> Engine::StartRecording(RecordingSink::Options options, std::string& error)
@@ -3881,6 +4210,10 @@ namespace qc
             RecordingStream stream;
             stream.params = avcodec_parameters_alloc();
             if (!stream.params || !context || avcodec_parameters_from_context(stream.params, context) < 0) return false;
+            // This sink joins an already-running encoder. Its negative-PTS
+            // priming packet belongs to engine startup, not to each new file.
+            // Otherwise Matroska tells decoders to skip another 1024 samples.
+            if (stream.params->codec_id == AV_CODEC_ID_AAC) stream.params->initial_padding = 0;
             stream.sourceBase = AVRational{ 1, SampleRate };
             stream.title = title;
             stream.isDefault = isDefault;
@@ -3948,11 +4281,15 @@ namespace qc
             error = "Invalid source segment time bounds.";
             return false;
         }
-        int64_t endSample = endUs * SampleRate / 1000000;
+        // Wait for ordered AAC output through the pinned end, not mixer
+        // progress. The virtual playback mix has its own encoder delay.
         for (int i = 0; i < 50 && !shared_->stop; i++)
         {
-            bool ready = std::all_of(tracks_.begin(), tracks_.end(), [&](const auto& t) { return t->mixer->Position() >= endSample + 2048; });
-            if (ready) break;
+            const bool ready = (!hybridAudio_ || lastMixUs_ >= endUs) &&
+                std::all_of(tracks_.begin(), tracks_.end(), [&](const auto& t) { return t->lastEncodedUs >= endUs; });
+            // Event-time callers may arrive while WGC still has several pictures
+            // queued. Wait within the same budget and keep the original end pinned.
+            if (ready && (!shared_->FixedGameWindow() || shared_->ring.VideoThrough(endUs))) break;
             Sleep(20);
         }
         int64_t startUs = 0;
@@ -3973,7 +4310,13 @@ namespace qc
             video = shared_->video;
             capturedGeneration = shared_->generation;
             capturedSource = shared_->nextSource;
-            if (video && !shared_->stop && !shared_->VideoLost() && (!requiredSource || requiredSource == capturedSource) &&
+            if (shared_->FixedGameWindow() && !shared_->WindowSaveAvailableLocked(NowUs()))
+            {
+                error = "The capture window could no longer be verified.";
+                return false;
+            }
+            if (video && !shared_->stop && !shared_->VideoLost() && !shared_->windowPausedAt && !shared_->resumeKeyUs &&
+                (!requiredSource || requiredSource == capturedSource) &&
                 (!(requiredSource || shared_->IsObsGame()) || shared_->ReplayEpochCurrentLocked(capturedGeneration, capturedSource)))
                 entries = shared_->ring.Snapshot(
                     requestedFromUs >= 0 ? requestedFromUs : endUs - static_cast<int64_t>(seconds) * 1000000,
@@ -3992,6 +4335,14 @@ namespace qc
         std::stable_sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.timeUs < b.timeUs; });
 
         auto freeEntries = [&] { for (auto& e : entries) av_packet_free(&e.packet); };
+        if (shared_->FixedGameWindow() && std::none_of(entries.begin(), entries.end(), [&](const auto& entry) {
+            return entry.stream == 0 && entry.source == capturedSource && endUs - entry.timeUs <= 250'000;
+        }))
+        {
+            freeEntries();
+            error = "Window video did not reach the requested replay endpoint.";
+            return false;
+        }
         std::string utf8 = Narrow(path);
         // Personal's original source segments use Matroska, preserving the same
         // compressed H.264/HEVC/AV1 packets and independently named AAC stems.
@@ -4027,6 +4378,9 @@ namespace qc
             if (!mix) return failStream();
             ret = avcodec_parameters_from_context(mix->codecpar, playbackMixEncoder_.Context());
             if (ret < 0) { error = "Couldn't create the clip: " + AvError(ret); avformat_free_context(out); freeEntries(); return false; }
+            // Snapshot starts on a video key and excludes the encoder's
+            // negative-PTS priming packet. Do not skip real AAC a second time.
+            if (mix->codecpar->codec_id == AV_CODEC_ID_AAC) mix->codecpar->initial_padding = 0;
             mix->codecpar->codec_tag = 0;
             mix->time_base = AVRational{ 1, SampleRate };
             mix->disposition = AV_DISPOSITION_DEFAULT;
@@ -4040,6 +4394,7 @@ namespace qc
             if (!as) return failStream();
             ret = avcodec_parameters_from_context(as->codecpar, track->encoder.Context());
             if (ret < 0) { error = "Couldn't create the clip: " + AvError(ret); avformat_free_context(out); freeEntries(); return false; }
+            if (as->codecpar->codec_id == AV_CODEC_ID_AAC) as->codecpar->initial_padding = 0;
             as->codecpar->codec_tag = 0;
             as->time_base = AVRational{ 1, SampleRate };
             if (hybridAudio_) as->disposition = 0;

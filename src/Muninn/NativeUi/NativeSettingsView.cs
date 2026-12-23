@@ -428,7 +428,7 @@ internal sealed partial class NativeSettingsView : UserControl
             Report("Minimized timeout",NativeSettingCommit.Change(()=>settings.MinimizedGameTimeoutSeconds,v=>settings.MinimizedGameTimeoutSeconds=v,seconds,valid:MinimizedGameSuspension.ValidCustomSeconds));
             custom.Text=settings.MinimizedGameTimeoutSeconds.ToString(CultureInfo.InvariantCulture);Sync();
         };
-        Row(group,"Suspend minimized games","Stop an active game-hook recording after the timeout. Unsaved replay is discarded; restoring the game starts a fresh buffer. Applications and Discord are excluded. Other capture methods may stop sooner for safety.",enabled);
+        Row(group,"Suspend minimized games","Window capture holds the last game frame and continues configured audio until timeout. At timeout, game capture stops and unsaved replay is discarded. Applications and Discord are excluded.",enabled);
         Row(group,"Match replay duration","Use the configured replay length as the minimized timeout.",linked);
         Row(group,"Custom minimized timeout","1 second to 60 minutes. Applies without restarting an active game.",controls);
         group.Rows[^1] = group.Rows[^1] with { Available = () => !settings.LinkMinimizedTimeoutToReplay };

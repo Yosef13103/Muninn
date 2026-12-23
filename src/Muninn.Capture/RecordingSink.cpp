@@ -96,6 +96,7 @@ namespace qc
                 av_dict_set(&out->metadata, "handler_name", stream.title.c_str(), 0);
             }
             sink->sourceBase_.push_back(stream.sourceBase);
+            sink->drained_.push_back(out->codecpar->codec_type == AVMEDIA_TYPE_VIDEO);
         }
         if (!options.title.empty()) av_dict_set(&sink->out_->metadata, "title", options.title.c_str(), 0);
         av_dict_set(&sink->out_->metadata, "comment", "Recorded with Muninn", 0);
@@ -154,6 +155,20 @@ namespace qc
         if (writer_.joinable() && writer_.get_id() != std::this_thread::get_id()) writer_.join();
     }
 
+    void RecordingSink::LimitToStop(int64_t stopUs)
+    {
+        std::lock_guard guard(mutex_);
+        if (stopUs_ == INT64_MAX) stopUs_ = stopUs;
+    }
+
+    bool RecordingSink::AudioDrained() const
+    {
+        std::lock_guard guard(mutex_);
+        if (closing_) return true;
+        for (bool drained : drained_) if (!drained) return false;
+        return true;
+    }
+
     void RecordingSink::OfferVideo(const AVPacket* packet, int64_t timeUs, bool key, int64_t source)
     {
         if (!packet || done_.load(std::memory_order_acquire)) return;
@@ -168,6 +183,7 @@ namespace qc
             wake_.notify_all();
             return;
         }
+        if (timeUs >= stopUs_) return;
         if (phase_.load() == Arming)
         {
             if (!key) return; // never start on a frame that cannot be decoded
@@ -181,9 +197,12 @@ namespace qc
     {
         if (!packet || done_.load(std::memory_order_acquire)) return;
         std::lock_guard guard(mutex_);
-        if (closing_ || phase_.load() != Recording) return;
-        if (stream < 1 || stream >= static_cast<int>(sourceBase_.size())) return;
-        if (timeUs < startUs_ - AudioSlackUs) return; // before the first video frame
+        if (closing_ || stream < 1 || stream >= static_cast<int>(sourceBase_.size())) return;
+        // Audio arrives in order per stream. A mixer position alone does not
+        // account for the encoder queue or the optional playback mix.
+        if (timeUs >= stopUs_) { drained_[stream] = true; return; }
+        if (phase_.load() != Recording) return;
+        if (timeUs < 0 || timeUs < startUs_ - AudioSlackUs) return; // before the first video frame
         EnqueueLocked(packet, stream, timeUs);
     }
 

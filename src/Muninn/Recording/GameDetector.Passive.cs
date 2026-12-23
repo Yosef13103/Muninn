@@ -65,6 +65,12 @@ internal sealed partial class GameDetector
 
     internal static bool IsMinimizedOwner(WindowOwner owner) => IsIconic(owner.Handle) && IsCurrent(owner);
 
+    // On restore IsIconic may already be false while the minimized
+    // coordinates have not yet been replaced. This is never display consent.
+    internal static bool IsParkedForRestore(WindowOwner owner) =>
+        GetWindowRect(owner.Handle, out var rect) && rect.Left == -32000 && rect.Top == -32000 &&
+        MonitorFromWindow(owner.Handle, 0) == IntPtr.Zero && IsCurrent(owner);
+
     internal static bool IsObservableOwner(WindowOwner owner) =>
         VisibleClientArea(owner.Handle) > 0 && IsCurrent(owner);
 

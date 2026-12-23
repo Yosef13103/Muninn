@@ -16,6 +16,9 @@ internal sealed class MinimizedGameSuspension
         :Math.Clamp(s.MinimizedGameTimeoutSeconds,1,MaxCustomSeconds);
 
     internal WindowOwner? Owner { get; private set; }
+    internal WindowOwner? RetainOwner(AppSettings settings, string? manualDisplay, WindowOwner? activeGame) =>
+        settings.RecordingEnabled && settings.SuspendMinimizedGames && manualDisplay == null
+            ? activeGame ?? Owner : null;
     private long since;
     private bool suspended;
     internal bool Observe(WindowOwner? owner,bool minimized,bool enabled,long now,int seconds)
@@ -52,6 +55,14 @@ internal sealed class RecordingLifecycle(Func<CaptureActivation, string?> start,
     public RecordingMode Mode { get; private set; }
     public string? Error { get; private set; }
     internal bool DisplayDenied { get; private set; }
+    internal WindowOwner? ActiveGame => _active?.GameOwner;
+
+    // A retired graph cannot be recreated from a minimized observation. A retained
+    // graph must match every original binding, including the physical display.
+    internal bool CanKeepPaused(GameCaptureObservation game, IReadOnlyList<MonitorInfo> displays,
+        Func<WindowOwner, string?> windowDisplay, Func<string, bool> permits) =>
+        _active is { GameOwner: not null } active && permits(active.Display.Identity) &&
+        CaptureSourcePolicy.MatchesGameActivation(active, game, displays, windowDisplay);
 
     public void Reconcile(bool enabled, string? manualIdentity, GameCaptureObservation? game,
         IReadOnlyList<MonitorInfo> displays, Func<WindowOwner, string?> windowDisplay, Func<string, bool> allowsGameDisplay, bool retainGameAcrossDisplays = false)
