@@ -1,0 +1,16 @@
+{
+  "commit": "541752f737f1c4bfdec3ab72b486f9191ecdd685",
+  "version": "0.5.2",
+  "setup": "65C5307D9E8B216D6CE00FAEB88CC5C59AAEEB561F49249F00D09391D181D3BC",
+  "portable": "032321998A044E353E027B02EEBCB63A227295915AC225879D6AAFE704A02E0C",
+  "addonExpiryUtc": "2027-03-24 13:09:51Z",
+  "addonCertificateSha256": "54DB91DB2C7FFAF2F1629FADADA424541A107F68D25270F5C57B7543DA12D967",
+  "installedOptionalHost": true,
+  "checks": [
+    "portable inventory",
+    "worker fixture",
+    "0.5.1 to 0.5.2",
+    "uninstall",
+    "clean setup"
+  ]
+}

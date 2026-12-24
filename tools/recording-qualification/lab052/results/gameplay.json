@@ -1,0 +1,148 @@
+{
+  "action1": {
+    "files": 5,
+    "saves": 5,
+    "frames": 6404,
+    "duration": [
+      7.733,
+      14.217,
+      23.717,
+      30.233,
+      30.75
+    ],
+    "maxStep": 17,
+    "black": 0,
+    "mono": true,
+    "motion": [
+      0.199,
+      0.0,
+      0.324,
+      0.0,
+      1.903
+    ],
+    "drops": 0,
+    "idle": 34,
+    "total": 34,
+    "game": 34,
+    "connected": 0
+  },
+  "doom1": {
+    "files": 5,
+    "saves": 5,
+    "frames": 6095,
+    "duration": [
+      5.9,
+      12.383,
+      21.9,
+      30.4,
+      30.917
+    ],
+    "maxStep": 17,
+    "black": 0,
+    "mono": true,
+    "motion": [
+      58.957,
+      0.0,
+      25.933,
+      0.0,
+      53.575
+    ],
+    "drops": 0,
+    "idle": 34,
+    "total": 34,
+    "game": 34,
+    "connected": 0
+  },
+  "paceold": {
+    "files": 1,
+    "saves": 1,
+    "frames": 986,
+    "duration": [
+      16.667
+    ],
+    "maxStep": 50,
+    "black": 0,
+    "mono": true,
+    "motion": [
+      10.643
+    ],
+    "drops": 20,
+    "idle": 34,
+    "total": 34,
+    "game": 24,
+    "connected": 0
+  },
+  "pacenew": {
+    "files": 1,
+    "saves": 1,
+    "frames": 1005,
+    "duration": [
+      16.733
+    ],
+    "maxStep": 17,
+    "black": 0,
+    "mono": true,
+    "motion": [
+      5.926
+    ],
+    "drops": 20,
+    "idle": 34,
+    "total": 34,
+    "game": 24,
+    "connected": 0
+  },
+  "actionfinal": {
+    "files": 5,
+    "saves": 5,
+    "frames": 6357,
+    "duration": [
+      7.583,
+      14.067,
+      23.567,
+      30.067,
+      30.583
+    ],
+    "maxStep": 17,
+    "black": 0,
+    "mono": true,
+    "motion": [
+      13.501,
+      0.001,
+      6.096,
+      0.001,
+      4.606
+    ],
+    "drops": 0,
+    "idle": 34,
+    "total": 34,
+    "game": 34,
+    "connected": 0
+  },
+  "doomfinal": {
+    "files": 5,
+    "saves": 5,
+    "frames": 6032,
+    "duration": [
+      5.683,
+      12.183,
+      21.683,
+      30.183,
+      30.717
+    ],
+    "maxStep": 17,
+    "black": 0,
+    "mono": true,
+    "motion": [
+      57.464,
+      0.0,
+      25.47,
+      0.0,
+      47.713
+    ],
+    "drops": 0,
+    "idle": 34,
+    "total": 34,
+    "game": 34,
+    "connected": 0
+  }
+}

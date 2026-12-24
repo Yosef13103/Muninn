@@ -1,0 +1,81 @@
+{
+  "wbefore": {
+    "files": 2,
+    "frames": 2490,
+    "sessions": [
+      1,
+      1
+    ],
+    "refusals": 1,
+    "paintMs": [
+      7,
+      2,
+      2
+    ],
+    "recordedPaintMs": [
+      1458,
+      892,
+      1348
+    ]
+  },
+  "wafter": {
+    "files": 3,
+    "frames": 3818,
+    "sessions": [
+      1,
+      1,
+      1
+    ],
+    "refusals": 0,
+    "paintMs": [
+      5,
+      2,
+      2
+    ],
+    "recordedPaintMs": [
+      43,
+      37,
+      71
+    ]
+  },
+  "wfinal": {
+    "files": 3,
+    "frames": 4109,
+    "sessions": [
+      1,
+      1,
+      1
+    ],
+    "refusals": 0,
+    "paintMs": [
+      6,
+      2,
+      1
+    ],
+    "recordedPaintMs": [
+      49,
+      33,
+      43
+    ]
+  },
+  "avfinal": {
+    "files": 3,
+    "frames": 3877,
+    "sessions": [
+      1,
+      1,
+      1
+    ],
+    "refusals": 0
+  },
+  "timefinal": {
+    "files": 3,
+    "frames": 2627,
+    "sessions": [
+      1,
+      1,
+      2
+    ],
+    "refusals": 1
+  }
+}
