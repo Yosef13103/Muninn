@@ -95,6 +95,9 @@ internal sealed record RecorderDiagnosticsSnapshot(bool Busy, bool SamplingReque
     internal CaptureEngine.ReplayMemoryStats? ReplayMemory { get; init; }
     internal long? GraphGeneration { get; init; }
     internal Guid? RecordingSession { get; init; }
+    internal CaptureEngine.ObsContentHealth? ObsContent { get; init; }
+    internal AudioCaptureHealth? AudioPlan { get; init; }
+    internal int? LastDiscordGate { get; init; }
     internal string? BackendDescription { get; init; }
     internal IReadOnlyList<EndpointStatus>? Audio { get; init; }
 }
@@ -140,6 +143,8 @@ internal sealed partial class Recorder
         CaptureEngine.ReplayMemoryStats? memory = null;
         string? backend = null;
         IReadOnlyList<EndpointStatus>? audio = null;
+        CaptureEngine.ObsContentHealth? obsContent = null;
+        AudioCaptureHealth? audioPlan = null;
         if (IsRunning)
         {
             try
@@ -155,6 +160,14 @@ internal sealed partial class Recorder
                     backend = string.IsNullOrWhiteSpace(description) ? null : description;
                     position = CaptureEngine.GetReplayPosition();
                     if (CaptureEngine.TryGetReplayMemoryStats(out var retained)) memory = retained;
+                    if (_obsTrial != null) obsContent = CaptureEngine.ReadObsContentHealth();
+                    if (_outputAudio is { } output)
+                    {
+                        string[] roles = new string[_runningEndpointPlan.Length];
+                        for (int i = 0; i < roles.Length; ++i) roles[i] = CaptureHealth.Role(_runningEndpointPlan[i]);
+                        audioPlan = new(_audioGeneration, output.AudioTracks, output.SplitChat, AudioInputsMuted,
+                            AudioLayoutPending, roles);
+                    }
                     audio = CaptureEngine.ReadEndpointStatus();
                 }
             }
@@ -168,7 +181,10 @@ internal sealed partial class Recorder
             IsRunning && _activeDiagnostics, settings.RecordingEnabled, state, IsRunning ? _activeEncoderId : null,
             stats, timing, LastSaveTiming, message) { ActiveVideo = IsRunning ? _activeVideoOptions : null,
                 Position = position, ReplayMemory = memory, GraphGeneration = IsRunning ? _replayGeneration : null,
-                RecordingSession = IsRunning ? _replaySession : null, BackendDescription = backend, Audio = audio };
+                RecordingSession = IsRunning ? _replaySession : null, BackendDescription = backend, Audio = audio,
+                ObsContent = obsContent, AudioPlan = audioPlan,
+                LastDiscordGate = includeHistory && settings.RecordingEnabled && settings.DiscordCaptureEnabled
+                    ? _discordGate : null };
     }
 
     private void TraceRecordingTransition(string stage)

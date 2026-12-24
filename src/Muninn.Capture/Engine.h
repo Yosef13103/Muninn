@@ -264,6 +264,7 @@ namespace qc
         /// Starts capture again on the next frame (the display changed; the old capture may be stale).
         void RequestRebuild();
         bool VideoSourceLost() const;
+        bool ReplaySourceLost() const;
         int VideoSourceLoss() const;
         void SetGameWindowGrace(int seconds);
         bool HasVideoOutput() const;

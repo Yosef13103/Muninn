@@ -1,0 +1,103 @@
+name: Verify Windows 0.5.2 packages
+on:
+  push:
+    branches: [release/v0.5.2]
+    paths:
+      - .github/workflows/verify-052.yml
+      - scripts/verify-052.ps1
+      - src/**
+      - installer/**
+permissions:
+  contents: read
+jobs:
+  packages:
+    outputs:
+      artifact: ${{ steps.candidate.outputs.artifact-id }}
+      digest: ${{ steps.candidate.outputs.artifact-digest }}
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: Muninn-Lab
+    env:
+      DOTNET_ADD_GLOBAL_TOOLS_TO_PATH: 'false'
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: Muninn-Lab
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build and verify the packages on disposable Windows
+        run: ./scripts/verify-052.ps1
+      - id: candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-packages
+          path: |
+            Muninn-Lab/publish-personal/Muninn-0.5.2-setup.exe
+            Muninn-Lab/publish-personal/Muninn-0.5.2-win-x64.zip
+            Muninn-Lab/publish-personal/verification.json
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+      - name: Build isolated native regression fixture
+        run: ./scripts/build-capture.ps1 -ReplayStopFixture
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-regression
+          path: |
+            Muninn-Lab/tests/Muninn.Tests/obj/ReplayStopFixture/ReplayStopFixture.dll
+            Muninn-Lab/src/Muninn.Capture/bin/MuninnCapture.dll
+          if-no-files-found: error
+          retention-days: 3
+  runtime:
+    needs: packages
+    runs-on: windows-2025
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Verify the archived candidate on a fresh machine
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ needs.packages.outputs.artifact }}
+          PIN: ${{ needs.packages.outputs.digest }}
+        run: |
+          New-Item -Type Directory Muninn-Lab | Out-Null
+          Set-Location Muninn-Lab
+          gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ASSET/zip" > pinned.zip
+          if ($LASTEXITCODE -or (Get-FileHash pinned.zip).Hash -ne $env:PIN) { throw 'Archive mismatch' }
+          tar -xf pinned.zip
+          if ($LASTEXITCODE) { throw 'Extraction failed' }
+          $receipt = Get-Content verification.json -Raw | ConvertFrom-Json
+          if ($receipt.commit -ne $env:GITHUB_SHA -or $receipt.version -ne '0.5.2' -or
+              (Get-FileHash Muninn-0.5.2-setup.exe).Hash -ne $receipt.setup -or
+              (Get-FileHash Muninn-0.5.2-win-x64.zip).Hash -ne $receipt.portable) { throw 'Release asset mismatch' }
+      - name: Test both packaged runtimes without installing optional trust
+        shell: pwsh
+        working-directory: Muninn-Lab
+        run: |
+          $env:TMP=$env:TEMP=$pwd.Path
+          tar -xf Muninn-0.5.2-win-x64.zip
+          if ($LASTEXITCODE -or !(Test-Path Muninn/Launch-Muninn-Portable.cmd)) { throw 'Portable packaging' }
+          $place="$pwd\Installed"
+          $p=Start-Process .\Muninn-0.5.2-setup.exe -ArgumentList "/SP- /NORESTART /SUPPRESSMSGBOXES /VERYSILENT /DIR=`"$place`"" -Wait -PassThru
+          if ($p.ExitCode) { throw "Setup code $($p.ExitCode)" }
+          foreach ($folder in 'Muninn','Installed') {
+            $env:MUNINN_DATA_DIR="$pwd\$folder\Data"
+            $exe="$pwd\$folder\Muninn.exe"
+            if ((Get-Item $exe).VersionInfo.FileVersion -ne '0.5.2.0') { throw 'Version mismatch' }
+            $p=Start-Process $exe -ArgumentList '--check-personal-runtime' -PassThru -Wait
+            if ($p.ExitCode) { throw "$folder runtime failed $($p.ExitCode)" }
+            & "$pwd\$folder\obs-trial\host\Muninn.ObsHost.exe" --bundled-obs-preflight
+            if ($LASTEXITCODE) { throw "$folder OBS failed" }
+            Write-Host "PASS $folder native runtime, libmpv and OBS"
+          }

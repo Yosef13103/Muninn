@@ -446,6 +446,11 @@ public sealed class AutoFitMpvTests(MediaFixture media, ITestOutputHelper output
         rig.Player.SetAutoFit(true, preserveOverlays: false);
         await Until(rig, () => { rig.Sample(); return rig.Player.AutoFit.Active; }, 12, "default engages despite overlay");
         var off = rig.Render(960, 540);
+        // As in PresentAutoFit, the renderer can still return the pre-zoom image.
+        // Inspect the first change in geometry, regardless of the overlay color.
+        if (Rig.Lit(off, 960, 540) == b)
+            await Until(rig, () => Rig.Lit(off = rig.Render(960, 540), 960, 540) != b,
+                1, "renderer still presents the original overlay geometry");
         var lo = Rig.Lit(off, 960, 540);
         Assert.Equal(0, Magenta(off)); // ignored overlay is outside the enlarged view (owner-accepted)
         Assert.True(lo.Y1 - lo.Y0 + 1 >= 530 && lo.X1 - lo.X0 + 1 >= 950, $"game fills the viewport: {lo}");

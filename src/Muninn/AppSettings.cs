@@ -138,6 +138,8 @@ internal sealed class AppSettings
     public CaptureEngine.NvencSpeed NvencPreset { get; set; } = AppProfile.IsPersonal
         ? CaptureEngine.NvencSpeed.FastestP2 : CaptureEngine.NvencSpeed.BalancedP4;
     public bool RecordingDiagnostics { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AutoStartDiagnosticHistory { get; set; }
     public int BufferSeconds { get; set; } = 60;
     public bool SuspendMinimizedGames { get; set; } = true;
     public bool LinkMinimizedTimeoutToReplay { get; set; } = true;
@@ -571,7 +573,7 @@ internal sealed class AppSettings
 
     public void Save() => TrySave();
 
-    internal bool TrySave(bool? recordingEnabled = null, CameraOptions? camera = null, AudioRoutingPreferences? audioRouting = null, RecordingEncoderPreferences? encoder = null, bool? recordingDiagnostics = null, Shell.RecordingStartupPreferences? startup = null, bool? desktopCaptureEnabled = null, RecordingQualityPreferences? recommendedQuality = null, AutomaticObsFallback? automaticObsFallback = null, string? persistentDesktopDisplay = null, BeginnerSetupPreferences? beginnerSetup = null)
+    internal bool TrySave(bool? recordingEnabled = null, CameraOptions? camera = null, AudioRoutingPreferences? audioRouting = null, RecordingEncoderPreferences? encoder = null, bool? recordingDiagnostics = null, Shell.RecordingStartupPreferences? startup = null, bool? desktopCaptureEnabled = null, RecordingQualityPreferences? recommendedQuality = null, AutomaticObsFallback? automaticObsFallback = null, string? persistentDesktopDisplay = null, BeginnerSetupPreferences? beginnerSetup = null, bool? autoStartDiagnosticHistory = null)
     {
         if (LoadFailed || beginnerSetup != null && (SaveDisabled || !FirstClipGuideState.CanArm(this) || string.IsNullOrWhiteSpace(beginnerSetup.Display))) return false;
         if (SaveDisabled)
@@ -583,6 +585,7 @@ internal sealed class AppSettings
             audioRouting?.Write(this);
             encoder?.Write(this);
             if (recordingDiagnostics is { } diagnostics) RecordingDiagnostics = diagnostics;
+            if (autoStartDiagnosticHistory is { } history) AutoStartDiagnosticHistory = history;
             startup?.Write(this);
             recommendedQuality?.Write(this);
             if (automaticObsFallback is { } fallback) AutomaticObsFallback = fallback;
@@ -596,7 +599,7 @@ internal sealed class AppSettings
             lock (JsonOptions)
             {
                 staged = filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                var snapshot = recordingEnabled.HasValue || camera != null || audioRouting != null || encoder != null || recordingDiagnostics.HasValue || startup != null || desktopCaptureEnabled.HasValue || recommendedQuality != null || automaticObsFallback.HasValue || persistentDesktopDisplay != null || beginnerSetup != null ? (AppSettings)MemberwiseClone() : this;
+                var snapshot = autoStartDiagnosticHistory.HasValue || recordingEnabled.HasValue || camera != null || audioRouting != null || encoder != null || recordingDiagnostics.HasValue || startup != null || desktopCaptureEnabled.HasValue || recommendedQuality != null || automaticObsFallback.HasValue || persistentDesktopDisplay != null || beginnerSetup != null ? (AppSettings)MemberwiseClone() : this;
                 if (recordingEnabled is { } enabled) snapshot.RecordingEnabled = enabled;
                 if (desktopCaptureEnabled is { } desktop) snapshot.DesktopCaptureEnabled = desktop;
                 if (persistentDesktopDisplay != null) snapshot.PersistentDesktopDisplay = persistentDesktopDisplay;
@@ -604,6 +607,7 @@ internal sealed class AppSettings
                 audioRouting?.Write(snapshot);
                 encoder?.Write(snapshot);
                 if (recordingDiagnostics is { } diagnostics) snapshot.RecordingDiagnostics = diagnostics;
+                if (autoStartDiagnosticHistory is { } history) snapshot.AutoStartDiagnosticHistory = history;
                 startup?.Write(snapshot);
                 recommendedQuality?.Write(snapshot);
                 if (automaticObsFallback is { } fallback) snapshot.AutomaticObsFallback = fallback;
@@ -621,6 +625,7 @@ internal sealed class AppSettings
                 audioRouting?.Write(this);
                 encoder?.Write(this);
                 if (recordingDiagnostics is { } committedDiagnostics) RecordingDiagnostics = committedDiagnostics;
+                if (autoStartDiagnosticHistory is { } committedHistory) AutoStartDiagnosticHistory = committedHistory;
                 startup?.Write(this);
                 recommendedQuality?.Write(this);
                 if (automaticObsFallback is { } committedFallback) AutomaticObsFallback = committedFallback;

@@ -6,6 +6,31 @@ namespace Muninn.Recording.Obs;
 /// a shared-texture surface presented by the authorized window (or its same-process child).</summary>
 internal readonly record struct ObsHookSurface(uint Map, uint Width, uint Height);
 
+// Render-thread only. A restored swap chain can briefly present its clear color
+// even after hook admission succeeds. Extend an already published minimized card
+// from the first eligible surface, without sampling pixels or delaying startup.
+internal struct ObsRestoreGuard
+{
+    private long? _start;
+    internal bool Pending { get; private set; }
+
+    internal void MinimizedPublished()
+    {
+        Pending = true;
+        _start = null;
+    }
+
+    internal bool KeepCard(long now)
+    {
+        if (!Pending) return false;
+        _start ??= now;
+        if (System.Diagnostics.Stopwatch.GetElapsedTime(_start.Value, now) < TimeSpan.FromMilliseconds(100))
+            return true;
+        Pending = false;
+        return false;
+    }
+}
+
 internal enum ObsHookProof { Current, Waiting, Proven, Refused }
 
 /// <summary>

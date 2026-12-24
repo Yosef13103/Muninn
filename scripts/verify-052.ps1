@@ -11,24 +11,24 @@ $lab = (New-Item -ItemType Directory "$root\verification").FullName
 $env:RUNNER_TEMP = $env:TMP = $env:TEMP = $lab
 $env:DOTNET_CLI_HOME = "$lab\cli"
 $env:NUGET_PACKAGES = "$lab\nuget"
-$previous = 'https://github.com/Yosef13103/Muninn/releases/download/v0.5.0'
+$previous = 'https://github.com/Yosef13103/Muninn/releases/download/v0.5.1'
 function Get-PreviousAsset([string]$File, [string]$Hash) {
     Invoke-WebRequest "$previous/$File" -OutFile "$lab\$File" -MaximumRetryCount 2
-    if ((Get-FileHash "$lab\$File").Hash -ne $Hash) { throw "Invalid pinned 0.5.0 asset $File" }
+    if ((Get-FileHash "$lab\$File").Hash -ne $Hash) { throw "Invalid pinned 0.5.1 asset $File" }
 }
-Get-PreviousAsset Muninn-0.5.0-setup.exe 6496d7a9630cec060d9d421794b0c5d82c26415c1c62e8e9ecec95380d01fb40
-Get-PreviousAsset Muninn-0.5.0-win-x64.zip 4e7b8cc5389e0cab71ee57ea0f71e7dca5de4c140576dad6446bcfa2e144c918
+Get-PreviousAsset Muninn-0.5.1-setup.exe 83cd3e22983bdf35f04441c6356a1a242e99a0e321fbbb644bb705a61065adc8
+Get-PreviousAsset Muninn-0.5.1-win-x64.zip 1e36cc97ae5064338a3f076d76ca3fa006bf1e7bad93a5d6b8d63daf3cbd80de
 # Reuse only the previous OBS runtime. stage-obs-runtime.ps1 verifies every file independently.
-tar -xf "$lab\Muninn-0.5.0-win-x64.zip" -C $lab Muninn/obs-trial/runtime
+tar -xf "$lab\Muninn-0.5.1-win-x64.zip" -C $lab Muninn/obs-trial/runtime
 if ($LASTEXITCODE) { throw 'Could not extract pinned OBS files' }
 & "$PSScriptRoot\get-deps.ps1"
 & "$PSScriptRoot\test-personal-upgrade.ps1" -AcceptedInstallerAppId '{6E0B7C3A-52D8-4B1F-9A64-C3F18D2E75B9}'
 & "$PSScriptRoot\package.ps1" -Personal -PortableOnly -ObsRuntimeSource "$lab\Muninn\obs-trial\runtime"
 
 $out = "$root\publish-personal"
-$zip = "$out\Muninn-0.5.1-win-x64.zip"
-$installer = "$out\Muninn-0.5.1-setup.exe"
-if (!(Test-Path $zip) -or (Get-Item "$out\Muninn\Muninn.exe").VersionInfo.FileVersion -ne '0.5.1.0') {
+$zip = "$out\Muninn-0.5.2-win-x64.zip"
+$installer = "$out\Muninn-0.5.2-setup.exe"
+if (!(Test-Path $zip) -or (Get-Item "$out\Muninn\Muninn.exe").VersionInfo.FileVersion -ne '0.5.2.0') {
     throw 'Wrong portable version'
 }
 $kit = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Directory |
@@ -67,12 +67,12 @@ function Install-Checked([string]$File, [string]$Version, [string]$Update) {
         throw "Wrong installation or registration after $Version"
     }
 }
-Install-Checked "$lab\Muninn-0.5.0-setup.exe" '0.5.0' ''
+Install-Checked "$lab\Muninn-0.5.1-setup.exe" '0.5.1' ''
 $before = (Get-Acl $place).Sddl
 $sentinel = "$place\preserve-this.txt"
 Set-Content $sentinel 'untouched user file'
 $hash = (Get-FileHash $sentinel).Hash
-Install-Checked $installer '0.5.1' '/QCUPDATE=0.5.0'
+Install-Checked $installer '0.5.2' '/QCUPDATE=0.5.1'
 if ((Get-FileHash $sentinel).Hash -ne $hash -or (Get-Acl $place).Sddl -ne $before) {
     throw 'In-place update changed the user file or folder ACL'
 }
@@ -84,19 +84,19 @@ foreach ($pin in $pins) {
     $digest = if ($hasAddon -and $pin.path -eq 'Muninn.exe') { (Get-FileHash "$out\HrimthurHost.exe").Hash } else { $pin.sha256 }
     if ((Get-FileHash -LiteralPath (Join-Path $place $pin.path)).Hash -ne $digest) { throw "Installed payload mismatch $($pin.path)" }
 }
-Write-Host "PASS upgraded 0.5.0 to 0.5.1, registration, ACL, user file, inventory and payload hashes. Optional host supported = $hasAddon"
+Write-Host "PASS upgraded 0.5.1 to 0.5.2, registration, ACL, user file, inventory and payload hashes. Optional host supported = $hasAddon"
 $remove = Start-Process "$place\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES' -PassThru -Wait
 if ($remove.ExitCode -or (Test-Path "$place\Muninn.exe") -or (Get-FileHash $sentinel).Hash -ne $hash) { throw 'Uninstall failed' }
 & "$PSScriptRoot\test-personal-installer.ps1"
 $receipt = [ordered]@{
     commit = $env:GITHUB_SHA
-    version = '0.5.1'
+    version = '0.5.2'
     setup = (Get-FileHash $installer).Hash
     portable = (Get-FileHash $zip).Hash
     addonExpiryUtc = $leaf.NotAfter.ToUniversalTime().ToString('u')
     addonCertificateSha256 = $leaf.GetCertHashString('SHA256')
     installedOptionalHost = $hasAddon
-    checks = @('portable inventory','worker fixture','0.5.0 to 0.5.1','uninstall','clean setup')
+    checks = @('portable inventory','worker fixture','0.5.1 to 0.5.2','uninstall','clean setup')
 }
 $receipt | ConvertTo-Json | Set-Content "$out\verification.json"
 Get-Content "$out\verification.json"
