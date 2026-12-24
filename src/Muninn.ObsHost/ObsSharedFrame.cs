@@ -28,6 +28,7 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
     private readonly delegate* unmanaged[Cdecl]<IntPtr, IntPtr> _textureObject;
     private ObsGamePlaceholder? _placeholder;
     private volatile bool _hadGameFrame;
+    private ObsRestoreGuard _restore;
     private readonly uint _width, _height;
     private IntPtr _texture, _render, _callbackParam;
     private GCHandle _self;
@@ -215,6 +216,10 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
             }
             else if (surface is null) { _pacing?.SurfaceRefused(); return; }
         }
+        // Only after the ordinary admission checks. Keep the map/revocation checks
+        // below even while publishing the card during the restore transition.
+        if (!placeholder && _restore.Pending && _restore.KeepCard(Stopwatch.GetTimestamp()))
+            placeholder = true;
         // Creation holds key zero. Later publications are strictly non-blocking.
         if (_nt is null && !_first && _acquire(_texture,0,0) != 0) { _pacing?.SlotUnavailable(); return; }
         long holdStart = _pacing is null ? 0 : Stopwatch.GetTimestamp();
@@ -236,7 +241,7 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
                         _clear(1,&clear,0,0);
                         _ortho(0,_width,0,_height,-100,100);
                         _pushBlend();
-                        try { _blend(1,0); if(placeholder)_placeholder!.Draw(minimized,_width,_height); else _draw(); }
+                        try { _blend(1,0); if(placeholder)_placeholder!.Draw(true,_width,_height); else _draw(); }
                         finally { _popBlend(); }
                     }
                     finally { _endRender(_render); }
@@ -273,6 +278,7 @@ internal sealed unsafe class ObsSharedFrame : IDisposable
             else if (outcome == Publication.Skipped) _pacing?.SurfaceRefused();
             else
             {
+                if (minimized) _restore.MinimizedPublished();
                 _pacing?.Published(placeholder);
                 if (!placeholder && !_hadGameFrame)
                 {

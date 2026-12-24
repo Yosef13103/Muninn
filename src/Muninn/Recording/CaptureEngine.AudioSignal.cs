@@ -48,6 +48,8 @@ internal static partial class CaptureEngine
         {
             MixFormat = DescribeMixFormat(lane),
             CaptureChannels = lane.CaptureChannels,
+            NonzeroPackets = lane.NonzeroPackets,
+            NonzeroMixerBlocks = lane.NonzeroMixerBlocks,
             SilentPackets = lane.SilentPackets,
             TimestampFallbacks = lane.TimestampFallbacks,
             Discontinuities = lane.Discontinuities,

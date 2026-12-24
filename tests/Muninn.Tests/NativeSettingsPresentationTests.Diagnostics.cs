@@ -54,24 +54,49 @@ public sealed partial class NativeSettingsPresentationTests
     {
         using var buffer = new DiagnosticBuffer();
         bool active = false, retained = false, current = true, admitted = true, replaceOnPick = false;
+        bool automatic = false, writable = true;
         Guid session = Guid.Empty; int starts = 0, stops = 0, exports = 0, picks = 0;
         var history = new NativeDiagnosticHistoryAccess(() => active, () => retained, () => session,
-            budget => { Assert.Equal(128, budget); starts++; active = retained = true; session = Guid.NewGuid(); },
+            (budget, resources) => { Assert.True(resources); Assert.Equal(128, budget); starts++; active = retained = true; session = Guid.NewGuid(); },
             () => { stops++; active = false; return Task.CompletedTask; },
             () => { picks++; if (replaceOnPick) session = Guid.NewGuid(); return "owned-fixture.zip"; },
-            path => { Assert.Equal("owned-fixture.zip", path); exports++; return Task.CompletedTask; });
+            path => { Assert.Equal("owned-fixture.zip", path); exports++; return Task.CompletedTask; }, () => true,
+            () => automatic, value => { if (writable) automatic = value; return writable; });
         var output = new NativeDiagnosticOutput(_ => current, _ => throw new InvalidOperationException("No clipboard"),
             () => throw new InvalidOperationException("No filtered picker"), (_, _) => throw new InvalidOperationException("No filtered export"));
         var view = DiagnosticFixture(settings, buffer, () => admitted, () => current, () => ReadDiagnosticFixture(buffer), output, history: history);
         Assert.False(Find<Button>(view, "ExportDiagnosticBundle").IsEnabled);
+        var autoStart = Find<CheckBox>(view, "AutoStartDiagnosticHistory");
+        Assert.False(autoStart.IsChecked);
+        void ChangeStart(bool value)
+        {
+            autoStart.IsChecked = value;
+            autoStart.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        }
+        ChangeStart(true);
+        Assert.True(automatic);
+        Assert.False(active);
+        writable = false;
+        ChangeStart(false);
+        Assert.True(autoStart.IsChecked);
+        writable = true;
+        ChangeStart(false);
+        Assert.False(automatic);
+        var resources = Find<CheckBox>(view, "DiagnosticResourceSampling");
+        Assert.False(resources.IsChecked);
+        resources.IsChecked = true;
         Click(view, "StartDiagnosticSession"); Assert.True(active); Assert.Equal(1, starts);
+        Assert.False(resources.IsEnabled);
         current = false; view.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent));
+        ChangeStart(true);
+        Assert.False(automatic);
         Assert.True(active); Assert.Equal(0, stops);
         Click(view, "StopDiagnosticSession"); Assert.Equal(0, stops);
         current = true;
         Find<TextBox>(view, "DiagnosticSearch").Text = "no matching filtered events";
         Find<CheckBox>(view, "DiagnosticErrorsOnly").IsChecked = true;
         Click(view, "StopDiagnosticSession"); Assert.False(active); Assert.Equal(1, stops);
+        Assert.True(resources.IsEnabled);
         Click(view, "ExportDiagnosticBundle"); Assert.Equal(1, exports); Assert.Equal(1, picks);
         replaceOnPick = true; Click(view, "ExportDiagnosticBundle"); Assert.Equal(1, exports);
         admitted = false; Click(view, "StartDiagnosticSession"); Assert.Equal(1, starts);

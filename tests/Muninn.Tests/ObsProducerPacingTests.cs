@@ -7,6 +7,32 @@ namespace Muninn.Tests;
 public sealed class ObsProducerPacingTests
 {
     [Fact]
+    public void Restore_card_is_bounded_from_first_eligible_surface_and_never_delays_startup()
+    {
+        var guard = new ObsRestoreGuard();
+        long start = 7 * Stopwatch.Frequency;
+        long interval = Stopwatch.Frequency / 10;
+        Assert.False(guard.KeepCard(0));
+        guard.MinimizedPublished();
+        Assert.True(guard.KeepCard(start));
+        Assert.True(guard.KeepCard(start + interval / 2));
+        Assert.False(guard.KeepCard(start + interval));
+        Assert.False(guard.Pending);
+        Assert.False(guard.KeepCard(start * 2));
+    }
+
+    [Fact]
+    public void Minimizing_again_restarts_the_restore_window_even_with_sparse_frames()
+    {
+        var guard = new ObsRestoreGuard();
+        guard.MinimizedPublished();
+        Assert.True(guard.KeepCard(0));
+        guard.MinimizedPublished();
+        Assert.True(guard.KeepCard(Stopwatch.Frequency));
+        Assert.False(guard.KeepCard(2 * Stopwatch.Frequency));
+    }
+
+    [Fact]
     public void Aggregates_distinct_outcomes_and_cpu_wall_clock_ticks()
     {
         var type = Assembly.Load("Muninn.ObsHost").GetType("Muninn.ObsHost.ObsProducerPacing",true)!;

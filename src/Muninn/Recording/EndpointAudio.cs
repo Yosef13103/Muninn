@@ -14,6 +14,8 @@ internal sealed record EndpointStatus(int TrackIndex, EndpointFlow Flow, Endpoin
 {
     public string MixFormat { get; init; } = "";
     public int CaptureChannels { get; init; }
+    public long NonzeroPackets { get; init; }
+    public long NonzeroMixerBlocks { get; init; }
     public long SilentPackets { get; init; }
     public long TimestampFallbacks { get; init; }
     public long Discontinuities { get; init; }

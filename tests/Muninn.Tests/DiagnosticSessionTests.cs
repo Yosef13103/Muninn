@@ -8,6 +8,65 @@ namespace Muninn.Tests;
 [Collection("Exclusive routing settings file")]
 public sealed class DiagnosticSessionTests(Xunit.Abstractions.ITestOutputHelper output)
 {
+    [Fact]
+    public async Task Resource_sampling_is_opt_in_for_each_session_and_exported_with_the_bundle()
+    {
+        var scratch = Directory.CreateTempSubdirectory("health-budget-");
+        try
+        {
+            await using var session = new DiagnosticSession(() => Task.FromResult<object>(new { }), () => null);
+            foreach (bool enabled in new[] { false, true, false })
+            {
+                if (enabled) session.Start(includeResources: true);
+                else session.Start();
+                session.Start(includeResources: !enabled);
+                Assert.Equal(enabled, session.ResourceSampling);
+                await session.StopAsync();
+                string path = Path.Combine(scratch.FullName, $"{session.SessionId}.zip");
+                await session.ExportAsync(path);
+                using var summary = JsonDocument.Parse(ReadBundle(path)["summary.json"]);
+                Assert.Equal(enabled, summary.RootElement.GetProperty("resourceSampling").GetBoolean());
+            }
+        }
+        finally { scratch.Delete(true); }
+    }
+
+    [Fact]
+    public async Task Auto_history_is_per_profile_starts_light_and_preserves_a_stopped_session()
+    {
+        var folder = Directory.CreateTempSubdirectory("diagnostic-start-");
+        bool saveDisabled = AppSettings.SaveDisabled;
+        try
+        {
+            AppSettings.SaveDisabled = false;
+            string file = Path.Combine(folder.FullName, "settings.json");
+            var settings = AppSettings.Load(file);
+            await using var history = new DiagnosticSession(() => Task.FromResult<object>(new { }), () => null);
+            history.StartIfRequested(settings);
+            Assert.False(history.HasHistory);
+            Assert.False(settings.AutoStartDiagnosticHistory);
+            Assert.True(settings.TrySave(autoStartDiagnosticHistory: true));
+            settings = AppSettings.Load(file);
+            Assert.True(settings.AutoStartDiagnosticHistory);
+            Assert.False(AppSettings.Load(Path.Combine(folder.FullName, "other.json")).AutoStartDiagnosticHistory);
+            history.StartIfRequested(settings);
+            Assert.True(history.Active);
+            Assert.False(history.ResourceSampling);
+            Guid id = history.SessionId;
+            await history.StopAsync();
+            history.StartIfRequested(settings);
+            Assert.False(history.Active);
+            Assert.Equal(id, history.SessionId);
+            Assert.True(settings.TrySave(autoStartDiagnosticHistory: false));
+            Assert.False(AppSettings.Load(file).AutoStartDiagnosticHistory);
+        }
+        finally
+        {
+            AppSettings.SaveDisabled = saveDisabled;
+            folder.Delete(true);
+        }
+    }
+
     private sealed class Clock : TimeProvider
     {
         private long ticks;

@@ -28,6 +28,8 @@ internal sealed class DiagnosticSession : IAsyncDisposable
     private DateTimeOffset started, stopped;
     private bool active;
     private LiveResourceSampler? resources;
+    private CaptureHealthSampler health;
+    private bool resourceSampling;
     private DiagnosticCursor cursor;
     private DateTimeOffset? firstExpiredSample, lastExpiredSample, firstExpiredEvent, lastExpiredEvent;
     private long? previousSampleTick;
@@ -57,7 +59,17 @@ internal sealed class DiagnosticSession : IAsyncDisposable
     internal bool HasHistory { get { lock (gate) return session != Guid.Empty; } }
     internal Guid SessionId { get { lock (gate) return session; } }
 
-    internal void Start(int? budgetMiB = null)
+    internal bool ResourceSampling { get { lock (gate) return resourceSampling; } }
+
+    // The host calls this once, only after admitting recorder commands.
+    // Detailed timing and resource counters require independent opt-ins.
+    internal void StartIfRequested(AppSettings settings)
+    {
+        if (!settings.AutoStartDiagnosticHistory || settings.LoadFailed || HasHistory) return;
+        Start(budgetMiB: 64, includeResources: false);
+    }
+
+    internal void Start(int? budgetMiB = null, bool includeResources = false)
     {
         if (budgetMiB is not (null or 64 or 128 or 256)) throw new ArgumentOutOfRangeException(nameof(budgetMiB));
         lock (gate)
@@ -76,6 +88,8 @@ internal sealed class DiagnosticSession : IAsyncDisposable
                 samplesExpired = eventsExpired = upstreamDropped = sequence = 0;
                 firstExpiredSample = lastExpiredSample = firstExpiredEvent = lastExpiredEvent = null;
                 previousSampleTick = null;
+                health = default;
+                resourceSampling = includeResources;
                 gaps = eventReadFailures = 0; longestGapSeconds = 0;
                 cursor = default;
                 configuration = newConfiguration;
@@ -157,7 +171,7 @@ internal sealed class DiagnosticSession : IAsyncDisposable
         long tick = clock.GetTimestamp();
         object value;
         try { value = await sample().ConfigureAwait(false); }
-        catch (Exception ex) { value = new { status = "unavailable", code = ex.HResult }; }
+        catch (Exception ex) { health = default; value = new { status = "unavailable", code = ex.HResult }; }
         DiagnosticSnapshot? batch = null;
         bool eventReadSucceeded = true;
         try { batch = readEvents(); }
@@ -277,7 +291,7 @@ internal sealed class DiagnosticSession : IAsyncDisposable
                     firstRetainedEventUtc = log.FirstOrDefault()?.Utc, lastRetainedEventUtc = log.LastOrDefault()?.Utc,
                     firstExpiredSample, lastExpiredSample, firstExpiredEvent, lastExpiredEvent,
                     firstRetainedSequence = recording.FirstOrDefault()?.Sequence, lastRetainedSequence = recording.LastOrDefault()?.Sequence,
-                    gaps, longestGapSeconds, eventReadFailures, configuration,
+                    gaps, longestGapSeconds, eventReadFailures, configuration, resourceSampling,
                     expiredBoundaryMeaning = "First/last expired timestamps enclose expired or skipped rows; they do not describe one continuously missing span. Upstream buffer drops do not carry exact timestamps. Logging-off intervals are recorded in sample rows.",
                     sampleLimit, eventLimit, byteLimit, intervalSeconds = 1, monotonicFrequency = clock.TimestampFrequency,
                     build = typeof(DiagnosticSession).Assembly.GetName().Version?.ToString(),
@@ -286,6 +300,7 @@ internal sealed class DiagnosticSession : IAsyncDisposable
                     runtime = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
                     operatingSystem = Environment.OSVersion.Version.ToString(),
                     privacy = "Local opt-in. Numeric and source-controlled summaries only; no media, names, paths, endpoints or credentials.",
+                    captureHealth = "Picture describes the replay marker at sampling time, not motion or save eligibility. Held or static video can have no recent marker. DroppedSinceSample is a delta between comparable samples of one graph, null across resets or unavailable observations. Transition events have no delta. DiscordWindow is the last capture eligibility decision, not proof of voice or call membership. Input packet age of 2 seconds or more is flagged. Quiet or idle inputs can legitimately stop sending packets. AudioPlan describes the fixed output layout and current mapped inputs. LaneRoles use TrackIndex. Empty roles or no reported lanes may mean unavailable meters. NonzeroMixerBlocks counts mixer activity, not audible content in a saved file. A mixer may report different workers over time. A recent OBS marker can still be a static image. Null OBS content means unavailable or not applicable.",
                     semantics = "Stats and native timing retain backend semantics. Native counters are cumulative per graph unless labelled interval. Audio lane packet, fallback and discontinuity counters are per stream; correlate track index with session/graph. Native timing text retains backend interval FPS, repeated frames, CPU wall timing and audio clock metrics where exposed. Latest native interval publications can repeat across samples: never sum repeated interval snapshots. CPU/GPU percentages use the sampler interval; process CPU total and I/O counters cover process lifetime. Null/busy/unavailable is not zero. No actual A/V sync or physical disk measurement. Process I/O includes cached and non-disk I/O; it cannot identify HDD latency/throughput. Sampling gaps are not missing-frame counts.",
                     retention = "Up to 8 hours, subject to count and UTF-8 payload byte budgets; 75% samples, 25% events. Object/export overhead is additional. Memory only; no per-sample disk writes. New session replaces history; exit discards history. Truncated history is not a whole-session record." });
                 // Freeze retained rows before I/O. Sampling resumes while compression and writes run.
@@ -329,9 +344,9 @@ internal sealed class DiagnosticSession : IAsyncDisposable
         var recording = await Recorder.Instance.ReadDiagnosticsAsync(includeHistory: true).ConfigureAwait(false);
         // Keep resource sampler lifetime identical to the explicit session; no process inventories in output.
         object resourceData;
-        try { resourceData = ReadResources(); }
+        try { resourceData = resourceSampling ? ReadResources() : new { status = "disabled" }; }
         catch (Exception ex) { resourceData = new { status = "unavailable", code = ex.HResult }; }
-        return RecordingData(recording, resourceData);
+        return RecordingData(recording, resourceData, health.Observe(recording));
     }
 
     private static object ReadConfiguration()
@@ -344,7 +359,7 @@ internal sealed class DiagnosticSession : IAsyncDisposable
             automaticGameCaptureSource = settings.AutomaticGameCaptureSource.ToString() };
     }
 
-    internal static object RecordingData(RecorderDiagnosticsSnapshot recording, object resourceData) =>
+    internal static object RecordingData(RecorderDiagnosticsSnapshot recording, object resourceData, CaptureHealth? observation = null) =>
         new { status = recording.Busy ? "busy" : recording.State == null ? "unavailable" : "available",
             mode = recording.State?.Mode.ToString(), running = recording.State?.Running,
             epoch = recording.State?.ReadyEpoch, awaitingFrames = recording.State?.AwaitingFrames,
@@ -352,6 +367,13 @@ internal sealed class DiagnosticSession : IAsyncDisposable
             recording.MasterEnabled, recording.ActiveEncoder, targetFps = recording.ActiveVideo?.Fps,
             recording.Stats, recording.Position, recording.ReplayMemory, recording.VideoTiming, recording.LastSaveTiming,
             recording.GraphGeneration, recording.RecordingSession, recording.BackendDescription,
+            recording.AudioPlan,
+            obsContent = recording.ObsContent is { } obs ? new
+            {
+                state = obs.State.ToString(), obs.Generation, obs.Source, obs.PublicationAgeUs, obs.CopyAgeUs,
+                obs.SampleAgeUs, obs.StaticUs, obs.Copies, obs.MissingSlots, obs.Samples, obs.Changes, obs.Misses
+            } : null,
+            captureHealth = observation ?? new CaptureHealthSampler().Observe(recording),
             Audio = recording.Audio?.Select(AudioData).ToArray(),
             audioStatus = recording.Busy ? "busy" : recording.State?.Running != true ? "inactive" : recording.Audio == null ? "unavailable" : recording.Audio.Count == 0 ? "no-reported-lanes" : "available",
             statsStatus = recording.Busy ? "busy" : recording.State?.Running != true ? "inactive" : recording.Stats == null ? "unavailable" : "available",
@@ -361,9 +383,9 @@ internal sealed class DiagnosticSession : IAsyncDisposable
     private static object AudioData(EndpointStatus lane)
     {
         static float? Metric(float? value) => value is float number && float.IsFinite(number) && number >= 0 ? number : null;
-        return new { lane.TrackIndex, flow = lane.Flow.ToString(), stage = lane.Stage.ToString(), lane.HResult,
+        return new { lane.TrackIndex, packetStatus = CaptureHealth.AudioInput(lane), flow = lane.Flow.ToString(), stage = lane.Stage.ToString(), lane.HResult,
             lane.MixRate, lane.MixChannels, lane.CaptureRate, lane.CaptureChannels, lane.PacketCount,
-            lane.MillisecondsSincePacket, lane.SilentPackets, lane.TimestampFallbacks, lane.Discontinuities,
+            lane.MillisecondsSincePacket, lane.SilentPackets, lane.NonzeroPackets, lane.NonzeroMixerBlocks, lane.TimestampFallbacks, lane.Discontinuities,
             LastPacketPeak = Metric(lane.LastPacketPeak), LastPacketRms = Metric(lane.LastPacketRms),
             MaxPacketPeak = Metric(lane.MaxPacketPeak), MaxPacketRms = Metric(lane.MaxPacketRms) };
     }

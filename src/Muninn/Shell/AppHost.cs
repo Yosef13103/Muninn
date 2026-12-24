@@ -104,6 +104,15 @@ internal sealed partial class AppHost : IDisposable
         recorder.StateChanged += OnRecorderState;
         if (RecorderCommandsAllowed)
         {
+            if (AppProfile.IsPersonal && AppSettings.Current.AutoStartDiagnosticHistory)
+            {
+                try { DiagnosticSession.Current.StartIfRequested(AppSettings.Current); }
+                catch (Exception ex)
+                {
+                    Log.Failure(DiagnosticCategory.General, "Could not start diagnostic history", ex);
+                    NotifySource("Diagnostics unavailable", "Try starting a diagnostic session in Settings.");
+                }
+            }
             // Startup is an admitted recorder operation, drained before shutdown.
             _nativeReconfigureTask = ApplyNativeSettingsAfterAsync(Task.CompletedTask);
             if (AppProfile.IsPersonal)

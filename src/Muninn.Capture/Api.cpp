@@ -1436,7 +1436,7 @@ extern "C"
     {
         std::shared_lock guard(g_engineLock);
         if (!g_engine || !position || !sourceStartUs || requestClockUs < 0 ||
-            requestClockUs > qc::NowUs() || g_engine->VideoSourceLost()) return 0;
+            requestClockUs > qc::NowUs() || g_engine->ReplaySourceLost()) return 0;
         g_engine->GetReplayPosition(*position, sourceStartUs, nullptr, requestClockUs, true);
         return position->eventUs >= 0 && *sourceStartUs >= 0 && position->sequence > 0;
     }
@@ -1452,7 +1452,7 @@ extern "C"
     __declspec(dllexport) int qc_get_window_capture_status_v1(QcWindowCaptureStatus* status)
     {
         std::shared_lock guard(g_engineLock);
-        return g_engine && status && !g_engine->VideoSourceLost() && g_engine->GetWindowCaptureStatus(*status);
+        return g_engine && status && !g_engine->ReplaySourceLost() && g_engine->GetWindowCaptureStatus(*status);
     }
 
     __declspec(dllexport) int qc_is_discord_replay_epoch_current(int64_t session, int64_t source)
@@ -1537,7 +1537,7 @@ extern "C"
         // requested endpoint stays pinned to the originally selected frame.
         if (g_engine) g_engine->GetReplayPosition(position, &sourceStartUs, nullptr, -1, true);
         if (!g_engine || position.session != session || position.source != source || sourceStartUs < 0 ||
-            g_engine->VideoSourceLost() || toUs > position.eventUs)
+            g_engine->ReplaySourceLost() || toUs > position.eventUs)
         {
             CopyError("The source segment is no longer authorized or available.", error, errorLength);
             return 0;

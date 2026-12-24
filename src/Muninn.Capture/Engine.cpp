@@ -563,6 +563,14 @@ namespace qc
             return true;
         }
 
+        // Never synthesize startup or hide a long producer outage. A repeat
+        // requires both a previous clean frame and a newly admitted real copy.
+        constexpr int ObsGapRepeats(int64_t previous, int64_t current, bool held)
+        {
+            const auto delta = current - previous;
+            return held && previous >= 0 && delta >= 2 && delta <= 3 ? static_cast<int>(delta - 1) : 0;
+        }
+
         /// Grid slot for a real frame captured at `slot` (in frame periods since t0); -1 rejects a second frame
         /// for the same slot. A frame that's a little late still takes the next slot; only a real gap skips slots.
         /// A repeated stationary slot never displaces changed content: the real frame takes the following slot.
@@ -843,6 +851,15 @@ namespace qc
             return FixedGameWindow() && windowFlow.source > 0 && windowFlow.source == nextSource &&
                 windowFlow.frames > 0 && windowFlow.pending <= fps;
         }
+        // A held picture is only usable by explicit replay requests. Its
+        // lifetime is the original pause deadline, never the latest repeat.
+        bool HeldReplayLocked(int64_t now) const
+        {
+            const int64_t since = windowPausedAt;
+            return since && now >= since && now - since < windowGraceUs &&
+                !stop && !companionMode && !resumeKeyUs && hasVideoOutput &&
+                AuthorizedVideo() && WindowDeliveredLocked() && EncoderEpochLocked(generation, windowFlow.source);
+        }
         bool WindowSaveAvailableLocked(int64_t now) const
         {
             return !companionMode && !windowPausedAt && !resumeKeyUs && AuthorizedVideo() && WindowDeliveredLocked() &&
@@ -857,7 +874,7 @@ namespace qc
             status.source = nextSource;
             if (windowFlow.source != nextSource) return true;
             status.frames = windowFlow.frames;
-            if (WindowSaveAvailableLocked(now))
+            if (WindowSaveAvailableLocked(now) || HeldReplayLocked(now))
                 status.quietUs = std::max<int64_t>(0, now - windowFlow.acceptedUs);
             QcReplayPosition position{};
             position.eventUs = now - t0;
@@ -1566,6 +1583,7 @@ namespace qc
             AVBufferRef* device = nullptr;
             AVBufferRef* frames = nullptr;
             AVFrame* frame = av_frame_alloc();
+            AVFrame* held = av_frame_alloc(); // one additional reference, no pixel copy
             AVPacket* packet = av_packet_alloc();
             VideoPipe pipe;
             Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
@@ -1661,6 +1679,84 @@ namespace qc
                 int64_t previous=-1, lastKey=-1;
                 auto frameDeadline=NowUs()+12'000'000;
                 ObsContentSampler content;
+                bool retain=false;
+                auto encode = [&](AVFrame* input, int64_t slot, bool repeat) {
+                    input->pts=slot;
+                    input->pict_type=(lastKey<0 || slot-lastKey>=s->fps)?AV_PICTURE_TYPE_I:AV_PICTURE_TYPE_NONE;
+                    if (input->pict_type==AV_PICTURE_TYPE_I) lastKey=slot;
+                    int submitted=AVERROR(EINVAL);
+                    const auto submitStart = diagnostics ? NowUs() : 0;
+                    {
+                        std::lock_guard guard(s->videoLock);
+                        // Epoch + lifetime/revocation only under videoLock.
+                        if (s->ReplayEpochCurrentLocked(generation, source))
+                        {
+                            if (repeat)
+                                submitted=pipe.Submit(input);
+                            else
+                            {
+                                // Preserve video -> camera lock order. Never retain
+                                // a frame containing a camera overlay for later use.
+                                const auto camera = s->camera.LockFrame(NowUs());
+                                const bool composed = pipe.cameraOverlay.Apply(input, camera);
+                                retain = !camera.pixels && !composed;
+                                submitted=pipe.Submit(input);
+                                if (submitted >= 0 && camera.pixels)
+                                    s->camera.ReportComposition(composed, input->width, input->height);
+                            }
+                        }
+                    }
+                    if (diagnostics)
+                    {
+                        pace.submitPath.Add(NowUs()-submitStart);
+                        if (submitted >= 0)
+                        {
+                            ++pace.submitted;
+                            if (repeat) ++pace.repeats;
+                        }
+                    }
+                    // Same bounded, opt-in encoder-input tap as the other
+                    // hardware capture paths; no second capture graph.
+                    // An unopened/dismissed preview publishes nothing. A concurrent open
+                    // can take the next frame; active sampling still checks lifetime
+                    // (the pixels were admitted by the display gate before the copy).
+                    if (!repeat && submitted >= 0 && s->preview.IsSampling() && live())
+                        s->preview.Sample(input,{generation,source,0});
+                    if (!flags()) return false;
+                    if (submitted<0)
+                    {
+                        // A frame refused only because the lease ended is not an encoder fault.
+                        if (!live()) return false;
+                        throw std::runtime_error("OBS game video encode failed.");
+                    }
+                    const auto drainStart = diagnostics ? NowUs() : 0;
+                    int rc;
+                    while ((rc=avcodec_receive_packet(pipe.encoder,packet))==0)
+                    {
+                        if (!flags()) { av_packet_unref(packet); break; }
+                        const bool key=(packet->flags&AV_PKT_FLAG_KEY)!=0;
+                        if (packet->pts>=0)
+                        {
+                            std::lock_guard guard(s->videoLock);
+                            // PushVideoLocked independently revalidates lifetime/revocation
+                            // and epoch before publication; moving an owned packet exposes no data.
+                            if (started || key)
+                                if (auto* owned=MoveEncodedPacket(packet))
+                                {
+                                    const int64_t timeUs=owned->pts*1000000/s->fps;
+                                    if (!s->PushVideoLocked(owned,timeUs,key,generation,source,NowUs())) continue;
+                                    if (diagnostics) ++pace.packets;
+                                    if (!started) { started=true; SetEvent(s->videoStarted); }
+                                }
+                        }
+                        av_packet_unref(packet);
+                    }
+                    if (diagnostics) pace.drainPath.Add(NowUs()-drainStart);
+                    if (!flags()) return false;
+                    if (rc!=AVERROR(EAGAIN) && rc!=AVERROR_EOF)
+                        throw std::runtime_error("OBS game packet encode failed.");
+                    return true;
+                };
                 int64_t nextHealthPublication = 0;
                 if (diagnostics) pace.Reset(NowUs());
                 // While waiting for a timeline slot, keep immediate process/window and
@@ -1709,6 +1805,7 @@ namespace qc
                     {
                         // Unproven display: never touch the slot. Not a producer
                         // stall; TransientGraceMs bounds this state instead.
+                        if (held) av_frame_unref(held);
                         if (diagnostics) ++pace.displayWaits;
                         frameDeadline = std::max(frameDeadline, NowUs() + ObsStallUs);
                         Sleep(1);
@@ -1764,72 +1861,23 @@ namespace qc
                             hw->unlock(hw->lock_ctx);
                         }
                     }
-                    previous=index;
                     frameDeadline=NowUs()+ObsStallUs;
-                    frame->pts=index;
-                    frame->pict_type=(lastKey<0 || index-lastKey>=s->fps)?AV_PICTURE_TYPE_I:AV_PICTURE_TYPE_NONE;
-                    if (frame->pict_type==AV_PICTURE_TYPE_I) lastKey=index;
-                    int submitted=AVERROR(EINVAL);
-                    const auto submitStart = diagnostics ? NowUs() : 0;
+                    // Fill only short scheduling holes after a fresh, admitted
+                    // copy. No submissions while waiting on a producer or display.
+                    // Keep the true missing-slot and content-health counters above.
+                    const int fills = ObsGapRepeats(previous, index, held && held->buf[0]);
+                    bool ok=true;
+                    for (int n=fills; n>0 && ok; --n)
+                        ok=encode(held,index-n,true);
+                    retain=false;
+                    if (!ok || !encode(frame,index,false)) break;
+                    if (held)
                     {
-                        std::lock_guard guard(s->videoLock);
-                        // Epoch + lifetime/revocation only under videoLock.
-                        if (s->ReplayEpochCurrentLocked(generation, source))
-                        {
-                            // Preserve video -> camera lock order.
-                            const auto camera = s->camera.LockFrame(NowUs());
-                            const bool cameraComposed = pipe.cameraOverlay.Apply(frame, camera);
-                            submitted=pipe.Submit(frame);
-                            if (submitted >= 0 && camera.pixels)
-                                s->camera.ReportComposition(cameraComposed, frame->width, frame->height);
-                        }
+                        av_frame_unref(held);
+                        if (retain) av_frame_move_ref(held,frame);
                     }
-                    if (diagnostics)
-                    {
-                        pace.submitPath.Add(NowUs()-submitStart);
-                        if (submitted >= 0) ++pace.submitted;
-                    }
-                    // Same bounded, opt-in encoder-input tap as the other
-                    // hardware capture paths; no second capture graph.
-                    // An unopened/dismissed preview publishes nothing. A concurrent open
-                    // can take the next frame; active sampling still checks lifetime
-                    // (the pixels were admitted by the display gate before the copy).
-                    if (submitted >= 0 && s->preview.IsSampling() && live())
-                        s->preview.Sample(frame,{generation,source,0});
                     av_frame_unref(frame);
-                    if (!flags()) break;
-                    if (submitted<0)
-                    {
-                        // A frame refused only because the lease ended is not an encoder fault.
-                        if (!live()) break;
-                        throw std::runtime_error("OBS game video encode failed.");
-                    }
-                    const auto drainStart = diagnostics ? NowUs() : 0;
-                    int rc;
-                    while ((rc=avcodec_receive_packet(pipe.encoder,packet))==0)
-                    {
-                        if (!flags()) { av_packet_unref(packet); break; }
-                        const bool key=(packet->flags&AV_PKT_FLAG_KEY)!=0;
-                        if (packet->pts>=0)
-                        {
-                            std::lock_guard guard(s->videoLock);
-                            // PushVideoLocked independently revalidates lifetime/revocation
-                            // and epoch before publication; moving an owned packet exposes no data.
-                            if (started || key)
-                                if (auto* owned=MoveEncodedPacket(packet))
-                                {
-                                    const int64_t timeUs=owned->pts*1000000/s->fps;
-                                    if (!s->PushVideoLocked(owned,timeUs,key,generation,source,NowUs())) continue;
-                                    if (diagnostics) ++pace.packets;
-                                    if (!started) { started=true; SetEvent(s->videoStarted); }
-                                }
-                        }
-                        av_packet_unref(packet);
-                    }
-                    if (diagnostics) pace.drainPath.Add(NowUs()-drainStart);
-                    if (!flags()) break;
-                    if (rc!=AVERROR(EAGAIN) && rc!=AVERROR_EOF)
-                        throw std::runtime_error("OBS game packet encode failed.");
+                    previous=index;
                     const int64_t now=NowUs();
                     {
                         std::lock_guard guard(s->statsLock);
@@ -1845,6 +1893,7 @@ namespace qc
                 if (!started) fail("OBS game capture ended before its first frame.");
             }
             catch (const std::exception& ex) { fail(ex.what()); }
+            av_frame_free(&held);
             av_frame_free(&frame);
             av_packet_free(&packet);
             pipe.Close();
@@ -3059,6 +3108,20 @@ namespace qc
         return VideoSourceLoss() != 0;
     }
 
+    bool Engine::ReplaySourceLost() const
+    {
+        // VideoSourceLoss rechecks the owner, process lifetime, display identity
+        // and deadline. Never admit a parked or just-restored window here.
+        const int loss = VideoSourceLoss();
+        if (loss != static_cast<int>(VideoLoss::WindowPaused)) return loss != 0;
+        PhysicalDpi dpi;
+        const auto hwnd = shared_->game.handle;
+        if (!IsIconic(hwnd) || MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) != shared_->gameMonitor)
+            return true;
+        std::lock_guard guard(shared_->videoLock);
+        return !shared_->HeldReplayLocked(NowUs());
+    }
+
     void Engine::SetGameWindowGrace(int seconds)
     {
         if (!shared_->FixedGameWindow() || seconds < 0 || seconds > 3600) return;
@@ -3462,7 +3525,8 @@ namespace qc
         position = {};
         position.session = shared_->replaySession;
         position.eventUs = (requestClockUs >= 0 ? requestClockUs : NowUs()) - shared_->t0;
-        if (shared_->windowPausedAt || (shared_->windowPauseRevision && !shared_->hasVideoOutput))
+        if ((shared_->windowPausedAt && !(sourceStartUs && forSave && shared_->FixedGameWindow())) ||
+            (shared_->windowPauseRevision && !shared_->hasVideoOutput))
         {
             if (sourceStartUs) *sourceStartUs = -1;
             if (retainedStartUs) *retainedStartUs = -1;
@@ -3476,7 +3540,8 @@ namespace qc
         {
             *sourceStartUs = -1;
             if (retainedStartUs) *retainedStartUs = -1;
-            if (!shared_->WindowSaveAvailableLocked(NowUs())) return;
+            const auto now = NowUs();
+            if (!shared_->WindowSaveAvailableLocked(now) && !shared_->HeldReplayLocked(now)) return;
             shared_->ring.RetainedPosition(position, sourceStartUs, retainedStartUs);
             if (position.eventUs - position.frameUs > 250'000)
             {
@@ -3818,7 +3883,17 @@ namespace qc
             if (!held || av_new_packet(held, 1) < 0 ||
                 !state.PushVideoLocked(held, 3 * second, false, 0, 1, 3 * second, {}, true) ||
                 state.WindowSaveAvailableLocked(3 * second)) return 107;
-            if (!state.PauseWindow(7 * second, true) || frame(state, 6 * second, true)) return 64;
+            if (!state.HeldReplayLocked(3 * second) || state.HeldReplayLocked(62 * second) ||
+                state.HeldReplayLocked(second) || state.ReplayEpochCurrentLocked(0, 1)) return 109;
+            QcReplayPosition retained{};
+            retained.eventUs = 3 * second;
+            int64_t sourceStart = -1;
+            state.ring.RetainedPosition(retained, &sourceStart);
+            if (retained.source != 1 || retained.frameUs != 3 * second || sourceStart != second) return 110;
+            state.nextSource = 2;
+            if (state.HeldReplayLocked(4 * second)) return 111;
+            state.nextSource = 1;
+            if (!state.PauseWindow(7 * second, true) || frame(state, 6 * second, true) || state.HeldReplayLocked(7 * second)) return 64;
             auto* delta = av_packet_alloc();
             if (!delta || av_new_packet(delta, 1) < 0) { av_packet_free(&delta); return 65; }
             if (state.PushVideoLocked(delta, 8 * second, false, 0, 1, 8 * second)) return 66;
@@ -4070,6 +4145,8 @@ namespace qc
         still.Reset();
         if (still.Next(4'000'000, lastIndex, lastIndex + 10) != -1) return 10;
         // Slot rule: a frame in the slot of a repeat takes the next slot; in the slot of a real frame it's dropped.
+        if (ObsGapRepeats(-1,1,true) || ObsGapRepeats(5,7,false) || ObsGapRepeats(5,6,true) ||
+            ObsGapRepeats(5,7,true)!=1 || ObsGapRepeats(5,8,true)!=2 || ObsGapRepeats(5,9,true)) return 112;
         if (FrameSlot(10.2, 10, true) != 11 || FrameSlot(10.2, 10, false) != -1 || FrameSlot(11.6, 10, false) != 11 ||
             FrameSlot(14.6, 10, true) != 15 || FrameSlot(3.4, -1, false) != 3) return 11;
         return 0;
@@ -4265,7 +4342,9 @@ namespace qc
         }
         const bool muninn = metadata == MetadataProfile::Muninn;
         const char* fullMixTitle = muninn ? "Muninn Full Mix" : "QuickClip Full Mix";
-        if (VideoSourceLost() || (apps_.count && !AppAudioCurrent()))
+        // Only source-bound saves can use a verified minimized game.
+        const auto lost = [&] { return requiredSource ? ReplaySourceLost() : VideoSourceLost(); };
+        if (lost() || (apps_.count && !AppAudioCurrent()))
         {
             error = "The recording source changed before the replay could be saved.";
             return false;
@@ -4295,7 +4374,7 @@ namespace qc
         int64_t startUs = 0;
         std::vector<PacketRing::Entry> entries;
         // Revalidate after the audio wait, before taking videoLock.
-        if (VideoSourceLost())
+        if (lost())
         {
             error = "The recording source changed before the replay could be saved.";
             return false;
@@ -4310,14 +4389,16 @@ namespace qc
             video = shared_->video;
             capturedGeneration = shared_->generation;
             capturedSource = shared_->nextSource;
-            if (shared_->FixedGameWindow() && !shared_->WindowSaveAvailableLocked(NowUs()))
+            const auto now = NowUs();
+            const bool held = requiredSource && requiredSource == capturedSource && shared_->HeldReplayLocked(now);
+            if (shared_->FixedGameWindow() && !held && !shared_->WindowSaveAvailableLocked(now))
             {
                 error = "The capture window could no longer be verified.";
                 return false;
             }
-            if (video && !shared_->stop && !shared_->VideoLost() && !shared_->windowPausedAt && !shared_->resumeKeyUs &&
+            if (video && !shared_->stop && !shared_->VideoLost() && (held || !shared_->windowPausedAt) && !shared_->resumeKeyUs &&
                 (!requiredSource || requiredSource == capturedSource) &&
-                (!(requiredSource || shared_->IsObsGame()) || shared_->ReplayEpochCurrentLocked(capturedGeneration, capturedSource)))
+                (held || !(requiredSource || shared_->IsObsGame()) || shared_->ReplayEpochCurrentLocked(capturedGeneration, capturedSource)))
                 entries = shared_->ring.Snapshot(
                     requestedFromUs >= 0 ? requestedFromUs : endUs - static_cast<int64_t>(seconds) * 1000000,
                     endUs, startUs, span, anchors, count,
@@ -4498,9 +4579,11 @@ namespace qc
             std::lock_guard guard(shared_->videoLock);
             // Ordinary stop closes admission only. This snapshot still needs
             // its original source, encoder generation and live authorization.
+            if (requiredSource && shared_->HeldReplayLocked(NowUs()))
+                return !shared_->EncoderEpochLocked(capturedGeneration, capturedSource);
             return !shared_->SnapshotStillAuthorizedLocked(capturedGeneration, capturedSource);
         };
-        if (VideoSourceLost() || epochEnded() || (apps_.count && !shared_->stop && !AppAudioCurrent()))
+        if (lost() || epochEnded() || (apps_.count && !shared_->stop && !AppAudioCurrent()))
         {
             error = "The recording source changed before the replay could be saved.";
             DeleteFileW(path.c_str());

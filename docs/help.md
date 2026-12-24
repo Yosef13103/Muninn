@@ -71,6 +71,18 @@ Setup starts with video only. To add sound, choose playback or microphone device
 
 Trim unused time first. Choose an export size under the receiving service's limit. A shorter clip leaves more room for image quality at the same file size. Check the exported file before sending.
 
+### Troubleshoot a missed game or Discord clip
+
+To collect history at each launch, check **Start a diagnostic session when Muninn opens** in Settings. This setting is off by default and applies only to the current profile. Automatic sessions use a 64 MiB payload budget with resource sampling off. Clear the checkbox to disable future automatic sessions. Choose **Stop sampling** to end the current one. History stays in memory until exit unless you export it.
+
+1. In Settings, find **Start diagnostic session**. Leave **Include CPU, GPU, memory and I/O samples** unchecked for ordinary capture troubleshooting. Check it before starting if you are investigating stutter or high resource use. These extra counters take time to initialize.
+2. Start the diagnostic session, reproduce the problem, then choose **Stop sampling**. Starting diagnostics does not start recording or change display permissions. You can close Settings during the test.
+3. Use **Export full bundle** before exiting Muninn or starting a new session. The history is local, bounded and stored in memory. Keep the exported ZIP private.
+
+The recording history shows frame drops between comparable samples, whether a recent picture was available, and the last Discord window eligibility decision. A minimized game may hold its last picture. A fresh replay marker can also refer to an unchanged image. Check OBS picture changes alongside the marker when available.
+
+For missing audio, look for muted inputs, a pending track layout, and packet activity on the mapped game, chat and microphone lanes. A quiet input can stop sending packets. Some routes do not expose individual meters. Neither packet counts nor Discord window eligibility can establish that a particular voice made it into a clip.
+
 ## Where are my files?
 
 | Installed edition | Default location |

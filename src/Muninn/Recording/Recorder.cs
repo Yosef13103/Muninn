@@ -786,7 +786,7 @@ internal sealed partial class Recorder
                 _lifecycle.CanKeepPaused(_observedGame!, Displays(), WindowDisplay, AllowsGameDisplay) &&
                 CaptureEngine.VideoSourceLoss() == CaptureEngine.VideoLoss.WindowPaused;
             if (!paused) _lifecycle.Reconcile(true, null, null, [], WindowDisplay, AllowsGameDisplay);
-            _minimizedStatus = paused ? "Game minimized — holding the last frame with audio. Restore the game to save."
+            _minimizedStatus = paused ? "Game minimized — holding the last frame with audio. Replays can still be saved."
                 : "Game minimized — recording suspended. Restore the game to resume.";
             _gameWindowLoss = null;
             Error = null;
@@ -1069,7 +1069,10 @@ internal sealed partial class Recorder
         _sessionCollectionOwner = activation.GameOwner;
         if (_gameWindowSource && _obsTrial == null && MinimizedGameSuspension.AppliesTo(game) &&
             currentSettings.SuspendMinimizedGames)
+        {
             CaptureEngine.SetGameWindowGrace(MinimizedGameSuspension.TimeoutSeconds(currentSettings));
+            if (game is not null) WatchRestore(game.Owner);
+        }
         _sessionDisplay = _actualMonitorName ?? activation.Display.Device;
         _captureStartedAt = Environment.TickCount64;
         return null;
@@ -1454,6 +1457,7 @@ internal sealed partial class Recorder
 
     private void StopGraph()
     {
+        WatchRestore(null);
         // The ordinary-stop disposition applies only to the exact retiring graph.
         // A disappeared OBS process is positively checked; unreadable/reused targets
         // and all generic reconfiguration, loss or privacy revocation fail closed.
@@ -1569,7 +1573,63 @@ internal sealed partial class Recorder
         _summary = "";
     }
 
-    private void Poll(int generation)
+    // The native window worker may resume only after managed re-admission. A
+    // targeted WinEvent wakes the normal poll instead of waiting up to two seconds.
+    // Keep install/removal on the same message-pumping thread and never take the
+    // recorder gate there. The periodic poll remains the fallback if hooks fail.
+    private sealed record RestoreWatch(WindowOwner Owner);
+    private RestoreWatch? _restoreWatch;
+    private IntPtr _restoreHook;
+    private const uint MinimizeEnd = 0x0017;
+    private delegate void RestoreProc(IntPtr hook, uint kind, IntPtr hwnd, int obj, int child, uint thread, uint time);
+    private static readonly RestoreProc RestoreCallback = OnRestore;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, RestoreProc callback,
+        uint process, uint thread, uint flags);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool UnhookWinEvent(IntPtr hook);
+
+    private void WatchRestore(WindowOwner? target)
+    {
+        if (_restoreWatch?.Owner == target) return;
+        var watch = target is { } owner ? new RestoreWatch(owner) : null;
+        Volatile.Write(ref _restoreWatch, watch);
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher == null || dispatcher.HasShutdownStarted) return;
+        dispatcher.InvokeAsync(() =>
+        {
+            if (!ReferenceEquals(Volatile.Read(ref _restoreWatch), watch)) return;
+            if (_restoreHook != IntPtr.Zero) UnhookWinEvent(_restoreHook);
+            _restoreHook = watch == null ? IntPtr.Zero : SetWinEventHook(MinimizeEnd, MinimizeEnd,
+                IntPtr.Zero, RestoreCallback, watch.Owner.ProcessId, watch.Owner.ThreadId, 0);
+        });
+    }
+
+    private static void OnRestore(IntPtr hook, uint kind, IntPtr hwnd, int obj, int child, uint thread, uint time)
+    {
+        var recorder = Instance;
+        if (hook != recorder._restoreHook || kind != MinimizeEnd ||
+            Volatile.Read(ref recorder._restoreWatch) is not { } watch || watch.Owner.Handle != hwnd) return;
+        _ = recorder.WakeAfterRestore(watch);
+    }
+
+    private async Task WakeAfterRestore(RestoreWatch watch)
+    {
+        // MinimizeEnd may precede a usable client rectangle. Bound retries for
+        // parked Windows 11 surfaces and a busy save gate.
+        foreach (int delay in new[] { 40, 100, 200 })
+        {
+            await Task.Delay(delay).ConfigureAwait(false);
+            if (!ReferenceEquals(Volatile.Read(ref _restoreWatch), watch)) return;
+            Poll(Volatile.Read(ref _pollGeneration), watch);
+            lock (_gate)
+                if (!ReferenceEquals(_restoreWatch, watch) || !IsRunning ||
+                    CaptureEngine.VideoSourceLoss() != CaptureEngine.VideoLoss.WindowPaused) return;
+        }
+    }
+
+    private void Poll(int generation, RestoreWatch? restore = null)
     {
         // Wait briefly instead of skipping a whole cycle when a save or status
         // read holds the gate; a skipped cycle ages the Discord observation.
@@ -1577,7 +1637,9 @@ internal sealed partial class Recorder
         var before = State;
         try
         {
-            if (generation != _pollGeneration) return;
+            if (generation != _pollGeneration || (restore != null &&
+                (!ReferenceEquals(_restoreWatch, restore) || _lifecycle.ActiveGame != restore.Owner ||
+                 !_gameWindowSource || _obsTrial != null || !IsRunning))) return;
             var s = AppSettings.Current;
             if (AppProfile.IsPersonal) ReconcilePersonal();
             if (!IsRunning) return;
@@ -1991,7 +2053,7 @@ internal sealed partial class Recorder
                     if (!sameEpoch) return false;
                     return discordCapture ? MaySaveDiscord(settings, discordGrant) :
                         (!gameTriggered || _sessionCollectionOwner is not { } owner || GameDetector.IsCurrent(owner)) &&
-                        MaySaveActiveDisplay(settings) && AppliedFallbackTargetCurrent() && !CaptureEngine.VideoSourceLost();
+                        MaySaveActiveDisplay(settings) && ReplayTargetCurrent(settings, gameWindowSource && !obsGameWindowSource);
                 }
             }
 
@@ -2482,6 +2544,30 @@ internal sealed partial class Recorder
             RefreshEligible(observed) is not { } game) return false;
         var activation = new CaptureActivation(new(device, identity), owner, _sessionGameId);
         return CaptureSourcePolicy.MatchesGameActivation(activation, game, Monitors.List(), Monitors.ForWindow);
+    }
+
+    // Explicit replay publication only. Preview, markers and new recordings
+    // still require a live picture. Never switch the source to a desktop.
+    private bool ReplayTargetCurrent(AppSettings settings, bool fixedWindow)
+    {
+        var loss = CaptureEngine.VideoSourceLoss();
+        if (loss != CaptureEngine.VideoLoss.WindowPaused)
+            return loss == CaptureEngine.VideoLoss.None && AppliedFallbackTargetCurrent();
+
+        if (!fixedWindow || !settings.RecordingEnabled || !settings.SuspendMinimizedGames ||
+            _manualDisplay != null || _utilityActive != null || _obsTrial != null ||
+            _lifecycle.Mode != RecordingMode.GameTriggered ||
+            _sessionCollectionOwner is not { } owner || _lifecycle.ActiveGame != owner ||
+            _observedGame is not { } observed || observed.Owner != owner ||
+            !GameDetector.IsMinimizedOwner(owner) ||
+            CaptureSourcePolicy.RefreshEligibleGame(observed with { IsForeground = false },
+                GameDetector.IsMinimizedOwner, GameCatalogRuntime.Match) is not { } verified)
+            return false;
+
+        return _lifecycle.CanKeepPaused(verified, Monitors.List(),
+            target => Monitors.ForWindow(target, out _, includeHidden: true),
+            identity => StringComparer.OrdinalIgnoreCase.Equals(identity, _captureDisplayIdentity)) &&
+            CaptureEngine.VideoSourceLoss() == CaptureEngine.VideoLoss.WindowPaused;
     }
 
     private bool MaySaveActiveDisplay(AppSettings settings)

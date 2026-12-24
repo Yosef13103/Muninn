@@ -15,8 +15,8 @@ public sealed partial class NativeSettingsPresentationTests
     {
         using var buffer = new DiagnosticBuffer();
         var history = new NativeDiagnosticHistoryAccess(() => false, () => false, () => Guid.Empty,
-            _ => throw new InvalidOperationException(), () => throw new InvalidOperationException(),
-            () => throw new InvalidOperationException(), _ => throw new InvalidOperationException());
+            (_, _) => throw new InvalidOperationException(), () => throw new InvalidOperationException(),
+            () => throw new InvalidOperationException(), _ => throw new InvalidOperationException(), () => false, () => false, _ => false);
         var output = new NativeDiagnosticOutput(_ => true, _ => throw new InvalidOperationException(),
             () => throw new InvalidOperationException(), (_, _) => throw new InvalidOperationException());
         var view = DiagnosticFixture(settings, buffer, () => true, () => true, () => ReadDiagnosticFixture(buffer), output, history: history);
