@@ -242,14 +242,19 @@ public sealed class NativeEditorScopeMediaTests(MediaFixture media)
         await Until(()=>engine.Get("eof-reached")=="yes"&&engine.Get("pause")=="yes","second endpoint",false);
         await Until(()=>player.State(id).Status==PlaybackStateDto.Ended,"second ended");
         Assert.Equal(second.End,player.NativeStoppedScopeEnd);
+        // The old frame can still be visible with seeking=no before mpv starts
+        // the queued seek. Require a new decoder restart, never a target position.
+        int restarts=0;
+        engine.Restarted+=()=>Interlocked.Increment(ref restarts);
         Cmd(PlaybackAction.Seek,3.1);
         Cmd(PlaybackAction.Play);
-        await Until(()=>engine.Get("seeking")=="no"&&engine.Get("pause")=="no","resume explicit interior seek",false);
+        await Until(()=>Volatile.Read(ref restarts)>0&&engine.Get("seeking")=="no"&&engine.Get("pause")=="no","resume explicit interior seek",false);
         Assert.InRange(At(),3.02,3.65);
         await Until(()=>engine.Get("eof-reached")=="yes"&&engine.Get("pause")=="yes","second endpoint again",false);
         await Until(()=>player.State(id).Status==PlaybackStateDto.Ended,"second ended again");
+        int beforeRestart=Volatile.Read(ref restarts);
         Cmd(PlaybackAction.Play);
-        await Until(()=>engine.Get("seeking")=="no"&&engine.Get("pause")=="no","restart second",false);
+        await Until(()=>Volatile.Read(ref restarts)>beforeRestart&&engine.Get("seeking")=="no"&&engine.Get("pause")=="no","restart second",false);
         Assert.InRange(At(),1.92,2.4);
         Cmd(PlaybackAction.Pause);
     }

@@ -766,6 +766,34 @@ public sealed class WebPlaybackTests : IDisposable
         Assert.Equal([2.5,2],Seeks());
     }
 
+    [Theory]
+    [InlineData(3.1,true)]
+    [InlineData(1.5,false)]
+    [InlineData(4,false)]
+    public async Task PlayAfterPausedSeekUsesTheRequestedPartPositionOnce(double target,bool inside)
+    {
+        var h=new Harness();
+        using var controller=h.Controller;
+        await h.OpenReadyAsync("m_a");
+        var e=h.Engine.Props;
+        controller.SetNativeScope("m_a",new Muninn.Media.MediaRange(2,4),false);
+        controller.Command(new("m_a",PlaybackAction.Play,null));
+        (e["time-pos"],e["eof-reached"],e["pause"])=("4","yes","yes");
+        h.Now+=PlaybackContract.MinPollIntervalMs;
+        controller.State("m_a");
+        Assert.Equal(4,controller.NativeStoppedScopeEnd);
+        h.Engine.Calls.Clear();
+        // This engine accepts the seek but deliberately leaves the old EOF and time-pos visible.
+        controller.Command(new("m_a",PlaybackAction.Seek,target));
+        controller.Command(new("m_a",PlaybackAction.Play,null));
+        double[] Seeks()=>h.Engine.Calls.Where(c=>c.StartsWith("seek ",StringComparison.Ordinal))
+            .Select(c=>double.Parse(c.Split(' ')[1],System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        Assert.Equal(inside?new[]{target}:new[]{target,2d},Seeks());
+        (e["time-pos"],e["eof-reached"],e["pause"])=("4","yes","yes");
+        controller.Command(new("m_a",PlaybackAction.Play,null));
+        Assert.Equal(inside?new[]{target,2d}:new[]{target,2d,2d},Seeks());
+    }
+
     [Fact]
     public async Task NativeDetachTransfersEngineWithoutDisposingAndRejectsQueuedReady()
     {

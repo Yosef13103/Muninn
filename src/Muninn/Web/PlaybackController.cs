@@ -217,6 +217,9 @@ internal sealed partial class PlaybackController : IDisposable
     // SetNativeScope clears an old scope's EOF with an asynchronous seek to the retained cursor.
     // While mpv still sits at that cursor, a stale eof-reached is not the new scope's endpoint.
     private double? _nativeCursorRestoreAt;
+    // The decoder can still report the old endpoint immediately after accepting
+    // a paused seek. Do not replace the user's in-range seek with a restart.
+    private bool _resumeScopedSeek;
     private double? _nativeEndLimit;
     private MediaRange? _nativeDecoderLoop;
     internal double? NativeStoppedScopeEnd=>_nativeBoundaryReached&&!_nativeLoop?_nativeScope?.End:null;
@@ -345,7 +348,12 @@ internal sealed partial class PlaybackController : IDisposable
                     throw new BridgeException(BridgeError.Unavailable("This part starts after the last playable frame."));
                 bool atEof=NativeEofReached(engine);
                 MarkNativeBoundary(engine);
-                if(_nativeScope is {} scope&&(_nativeBoundaryReached||atEof||
+                if(_resumeScopedSeek)
+                {
+                    _nativeBoundaryReached=false;
+                    _resumeScopedSeek=false;
+                }
+                else if(_nativeScope is {} scope&&(_nativeBoundaryReached||atEof||
                     ReadDouble(engine,"time-pos") is double current&&(current<scope.Start||current>=scope.End)))
                 {
                     SetNativeDecoderLoop(engine,null);
@@ -384,7 +392,8 @@ internal sealed partial class PlaybackController : IDisposable
                     throw new BridgeException(BridgeError.InvalidParams("Seek position is out of range."));
                 // Manual navigation is allowed across the entire source when paused.
                 // A direct seek during scoped playback cannot start outside that scope.
-                if(engine.Get("pause")=="no")
+                string? pauseState=engine.Get("pause");
+                if(pauseState=="no")
                 {
                     if(_nativeScope is {} active&&(target<active.Start||target>=active.End))target=active.Start;
                     ArmNativePlayback(engine);
@@ -395,12 +404,15 @@ internal sealed partial class PlaybackController : IDisposable
                     SetNativeEndLimit(engine,null);
                 }
                 ok = engine.Command("seek", Format(target), "absolute+exact");
+                _resumeScopedSeek=ok&&pauseState=="yes"&&_nativeScope is {} selected&&
+                    target>=selected.Start&&target<selected.End;
                 break;
             case PlaybackAction.Volume: ok = engine.Set("volume", Format(request.Value!.Value)); break;
             case PlaybackAction.Mute: ok = engine.Set("mute", "yes"); break;
             case PlaybackAction.Unmute: ok = engine.Set("mute", "no"); break;
             case PlaybackAction.StepForward:
             case PlaybackAction.StepBackward:
+                _resumeScopedSeek=false;
                 _nativeBoundaryReached=false;_previewPlaying=false;SetNativeDecoderLoop(engine,null);SetNativeEndLimit(engine,null);
                 ok=engine.Command(request.Action==PlaybackAction.StepForward?"frame-step":"frame-back-step");break;
             case PlaybackAction.Speed:
@@ -494,7 +506,7 @@ internal sealed partial class PlaybackController : IDisposable
         }
         if (selection == null)
         {
-            if(constrainRanges){SetNativeDecoderLoop(engine,null);SetNativeEndLimit(engine,null);_previewPlaying=false;_previewRanges=null;_nativeScope=null;_nativeLoop=false;_nativeBoundaryReached=false;_nativeCursorRestoreAt=null;}
+            if(constrainRanges){SetNativeDecoderLoop(engine,null);SetNativeEndLimit(engine,null);_previewPlaying=false;_previewRanges=null;_nativeScope=null;_nativeLoop=false;_nativeBoundaryReached=false;_nativeCursorRestoreAt=null;_resumeScopedSeek=false;}
             bool cropChanged=_previewFilters.Length!=0;
             _previewFilters="";
             _previewCrop = null;
@@ -550,7 +562,7 @@ internal sealed partial class PlaybackController : IDisposable
         }
         if(ranges != null)
         {
-            SetNativeDecoderLoop(engine,null);SetNativeEndLimit(engine,null);_nativeScope=null;_nativeLoop=false;_nativeBoundaryReached=false;_nativeCursorRestoreAt=null;
+            SetNativeDecoderLoop(engine,null);SetNativeEndLimit(engine,null);_nativeScope=null;_nativeLoop=false;_nativeBoundaryReached=false;_nativeCursorRestoreAt=null;_resumeScopedSeek=false;
             _previewRanges = ranges.Length==1 && ranges[0].Start==0 && Math.Abs(ranges[0].End-duration)<.001 ? null : ranges;
             _previewPlaying = _previewRanges!=null && engine.Get("pause") == "no";
         }
@@ -584,7 +596,7 @@ internal sealed partial class PlaybackController : IDisposable
         _previewPlaying=false;
         SetNativeDecoderLoop(engine,null);
         SetNativeEndLimit(engine,null);
-        if(changed){_nativeBoundaryReached=false;_nativeCursorRestoreAt=null;}
+        if(changed){_nativeBoundaryReached=false;_nativeCursorRestoreAt=null;_resumeScopedSeek=false;}
         _nativeScope=scope;_nativeLoop=loop;
         _previewRanges=playable?[scope!.Value]:null;
         if(scope.HasValue&&!playable)
@@ -742,6 +754,7 @@ internal sealed partial class PlaybackController : IDisposable
         RequireActive(id);
         if (_engine is not { } engine || _entry == 0 || _status is not (PlaybackStateDto.Ready or PlaybackStateDto.Ended)) return false;
         if (!PlaybackContract.IsSeekAllowed(seconds, duration)) return false;
+        _resumeScopedSeek=false;
         _nativeBoundaryReached=false;
         _previewPlaying=false;
         SetNativeDecoderLoop(engine,null);
@@ -1088,7 +1101,7 @@ internal sealed partial class PlaybackController : IDisposable
         }
         _nativeEndLimit=null;_nativeDecoderLoop=null;
         AutoFitReset();
-        _previewPlaying=false;_previewRanges=null;_nativeScope=null;_nativeLoop=false;_nativeBoundaryReached=false;_nativeCursorRestoreAt=null;_previewCrop=null;_previewFilters="";_zoom=default;_pan=null;
+        _previewPlaying=false;_previewRanges=null;_nativeScope=null;_nativeLoop=false;_nativeBoundaryReached=false;_nativeCursorRestoreAt=null;_resumeScopedSeek=false;_previewCrop=null;_previewFilters="";_zoom=default;_pan=null;
         _status = PlaybackStateDto.Loading;
         _error = null;
         _cached = null;
