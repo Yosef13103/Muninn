@@ -1,0 +1,13 @@
+encoder,scenario,restore_cycles,reported_drops,save,frames,end_ms,max_step_ms,tail_levels
+QSV,caption,1,0,before,244,4066,17,23
+QSV,caption,1,0,resumed,545,9083,17,33
+QSV,caption,1,0,after,725,12083,17,26
+QSV,stress,7,0,before,243,4049,17,28
+QSV,stress,7,0,resumed,543,9049,17,35
+QSV,stress,7,0,after,1507,25116,17,28
+NVENC,caption,1,0,before,243,4049,17,33
+NVENC,caption,1,0,resumed,545,9083,17,24
+NVENC,caption,1,0,after,726,12099,17,32
+NVENC,stress,7,0,before,243,4049,17,35
+NVENC,stress,7,0,resumed,544,9066,17,30
+NVENC,stress,7,0,after,1508,25133,17,28
