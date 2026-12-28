@@ -68,7 +68,7 @@ internal sealed partial class NativeCustomThemeCard : StackPanel
         UseLayoutRounding = true;
         Card.Id(this, "CustomThemeDropArea");
         Card.AttachStyles(this);
-        Card.ApplyColors(this, settings.Theme);
+        Card.ApplyColors(this, settings.Theme, settings.CustomThemeJson);
         AutomationProperties.SetLiveSetting(fileStatus, AutomationLiveSetting.Polite);
         AutomationProperties.SetLiveSetting(operations, AutomationLiveSetting.Polite);
         AutomationProperties.SetLiveSetting(validation, AutomationLiveSetting.Polite);
@@ -349,7 +349,7 @@ internal sealed partial class NativeCustomThemeCard : StackPanel
 
     private void RefreshChrome()
     {
-        Card.ApplyColors(this, settings.Theme);
+        Card.ApplyColors(this, settings.Theme, settings.CustomThemeJson);
         ChromeResourcesChanged?.Invoke();
         PaintSample(draft.Visual);
     }

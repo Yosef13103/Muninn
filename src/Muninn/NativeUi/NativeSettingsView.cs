@@ -63,9 +63,9 @@ internal sealed partial class NativeSettingsView : UserControl
     private readonly Border sidebar = new() { Width = 248 };
     private readonly Border sidebarSearchSlot = new() { Margin = new Thickness(10, 0, 10, 4) };
     private readonly Border narrowSearchSlot = new();
-    private readonly DockPanel narrowBar = new() { Margin = new Thickness(32, 24, 32, 0), Height = 34 };
+    private readonly DockPanel narrowBar = new() { Margin = new Thickness(20, 0, 16, 0), Height = 52 };
     private readonly Border scrim = new() { Background = System.Windows.Media.Brushes.Transparent };
-    private readonly Button categoriesButton = new() { Content = "Categories", Margin = new Thickness(0, 0, 10, 0) };
+    private readonly Button categoriesButton = new() { Width = 32, Height = 32, Padding = new Thickness(0), Margin = new Thickness(0, 0, 8, 0) };
     private readonly TextBox search = new() { MaxLength = 128 };
     private readonly ScrollViewer scroller;
     private readonly TextBlock crumbs = Text("", "Fg3", null, FontWeights.Normal);
@@ -121,7 +121,7 @@ internal sealed partial class NativeSettingsView : UserControl
         AutomationProperties.SetName(this, "Settings");
 
         // Page header, status and the section host.
-        var page = new StackPanel { MaxWidth = 900, Margin = new Thickness(32, 22, 32, 48), HorizontalAlignment = HorizontalAlignment.Stretch };
+        var page = new StackPanel { MaxWidth = 900, Margin = new Thickness(20, 16, 16, 48), HorizontalAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetAutomationId(page, "SettingsPage");
         pageTitle.SetResourceReference(TextBlock.FontFamilyProperty, "DisplayFont");
         pageTitle.Margin = new Thickness(0, 2, 0, 4);
@@ -202,12 +202,12 @@ internal sealed partial class NativeSettingsView : UserControl
         };
 
         var sideTitle = Text("Settings", "Fg1", 14, FontWeights.SemiBold);
-        sideTitle.Margin = new Thickness(14, 12, 10, 10);
-        sideTitle.Height=26;
+        sideTitle.VerticalAlignment = VerticalAlignment.Center;
+        var titleRow = new Border { Height = 48, Padding = new Thickness(14, 12, 10, 6), Child = sideTitle };
         var sideLayout = new DockPanel();
-        DockPanel.SetDock(sideTitle, Dock.Top);
+        DockPanel.SetDock(titleRow, Dock.Top);
         DockPanel.SetDock(sidebarSearchSlot, Dock.Top);
-        sideLayout.Children.Add(sideTitle);
+        sideLayout.Children.Add(titleRow);
         sideLayout.Children.Add(sidebarSearchSlot);
         if (!NativeWindow.LiveRecorderAllowed)
         {
@@ -235,17 +235,28 @@ internal sealed partial class NativeSettingsView : UserControl
         sidebar.CornerRadius=new CornerRadius(12,0,0,0);
         sidebar.SetResourceReference(Border.BackgroundProperty, "WorkspaceSidebar");
         sidebar.SetResourceReference(Border.BorderBrushProperty, "Line");
-        AutomationProperties.SetName(sidebar, "Settings categories");
+        AutomationProperties.SetName(sidebar, UiText.Get("settings.categories.open"));
         sidebarSearchSlot.Child = search;
 
         AutomationProperties.SetAutomationId(categoriesButton, "SettingsCategories");
+        categoriesButton.SetResourceReference(StyleProperty,"GhostButton");
+        var glyph = new VIcon("menu",16);
+        glyph.SetBinding(VIcon.InkProperty,new System.Windows.Data.Binding(nameof(Control.Foreground)){Source=categoriesButton});
+        categoriesButton.Content = glyph;
+        categoriesButton.ToolTip = UiText.Get("settings.categories.open");
+        AutomationProperties.SetName(categoriesButton, (string)categoriesButton.ToolTip);
         categoriesButton.Click += (_, _) => SetDrawer(!drawerOpen);
         DockPanel.SetDock(categoriesButton, Dock.Left);
         narrowBar.Children.Add(categoriesButton);
-        var previewLabel=Text(NativeWindow.LiveRecorderAllowed?"Settings":"Preview only","Fg3",12,FontWeights.Normal);
-        if (!NativeWindow.LiveRecorderAllowed) previewLabel.ToolTip = UiText.Get("settings.preview.notice");
-        previewLabel.VerticalAlignment=VerticalAlignment.Center;previewLabel.Margin=new Thickness(12,0,0,0);
-        DockPanel.SetDock(previewLabel,Dock.Right);narrowBar.Children.Add(previewLabel);
+        if (!NativeWindow.LiveRecorderAllowed)
+        {
+            var previewLabel=Text("Preview only","Fg3",12,FontWeights.Normal);
+            previewLabel.ToolTip = UiText.Get("settings.preview.notice");
+            previewLabel.VerticalAlignment=VerticalAlignment.Center;
+            previewLabel.Margin=new Thickness(12,0,0,0);
+            DockPanel.SetDock(previewLabel,Dock.Right);
+            narrowBar.Children.Add(previewLabel);
+        }
         narrowBar.Children.Add(narrowSearchSlot);
 
         var content = new Grid();
@@ -1201,9 +1212,9 @@ internal sealed partial class NativeSettingsView : UserControl
     {
         if (scroller.Content is not FrameworkElement page) return;
         // Only spare width is reserved: a page that already fills the viewport keeps its full width.
-        double spare = scroller.ActualWidth - 64 - page.MaxWidth;
+        double spare = scroller.ActualWidth - 36 - page.MaxWidth;
         double bar = scroller.ComputedVerticalScrollBarVisibility == Visibility.Visible ? 0 : Math.Clamp(spare, 0, SettingsScrollBarWidth);
-        var margin = new Thickness(32, narrow ? 0 : 24, 32 + bar, 48);
+        var margin = new Thickness(20, narrow ? 0 : 16, 16 + bar, 48);
         if (page.Margin != margin) page.Margin = margin;
     }
 

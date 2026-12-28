@@ -87,7 +87,8 @@ public partial class NativeWindow
         Grid.SetRow(OtherWorkspace,showHeader?1:0);Grid.SetRowSpan(OtherWorkspace,showHeader?1:2);
         GalleryList.Visibility=Visibility.Collapsed;
         SelectionBar.Visibility=Visibility.Collapsed;OtherWorkspace.Visibility=Visibility.Visible;
-        Heading.Children.Clear();GalleryActions.Children.Clear();Append(Heading,T(target,16,"Fg1",true));
+        Heading.Children.Clear();GalleryActions.Children.Clear();
+        if(showHeader)Append(Heading,T(target,16,"Fg1",true));
         if(target=="Editor")
         {
             var content=new StackPanel

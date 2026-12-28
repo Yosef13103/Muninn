@@ -234,4 +234,5 @@
   <data name="appaudio.grouped" xml:space="preserve"><value>App mixer · Tracks: {0} · Microphone off</value></data>
   <data name="appaudio.grouped.mic" xml:space="preserve"><value>App mixer · Tracks: {0} · Microphone included</value></data>
   <data name="appaudio.os" xml:space="preserve"><value>App capture needs Windows build 20348 or newer. On this PC, use Simple or Exact endpoints before starting capture.</value></data>
+  <data name="settings.categories.open" xml:space="preserve"><value>Settings categories</value></data>
 </root>

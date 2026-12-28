@@ -20,20 +20,19 @@ internal static class NativeThemeCardLayout
         });
     }
 
-    internal static void ApplyColors(FrameworkElement host, string? theme)
+    internal static void ApplyColors(FrameworkElement host, string? theme, string? savedJson = null)
     {
         // The inspector retains legible chrome even when the draft contains unreadable colors.
-        string[] keys = ["Panel", "Input", "Control", "Press", "Line", "Strong", "Ink", "Muted",
-            "FocusBrush", "Accent", "AccentHover", "OnAccent", "CheckFill", "Ok", "Warn"];
-        string[] values = ThemeResources.ThemeChoiceFrom(theme ?? "Dark") switch
-        {
-            ThemeChoice.Light => ["FFFFFF","E9E9EC","F3F3F5","E0E0E6","D6D6DD","B6B6C0","18181B","55555E",
-                "6223D0","6D28D9","6223D0","FFFFFF","FFFFFF","0B7D55","8F5400"],
-            ThemeChoice.Amoled => ["13151A","08090B","181B21","282D36","30343D","414957","EDEDEF","B0B8C5",
-                "A6CDFF","7C3AED","6D28D9","FFFFFF","FFFFFF","64D8A1","F0B44C"],
-            _ => ["272B33","20232B","2B3039","343D4A","414650","626B7B","EDEDEF","B0B8C5",
-                "A8CDFF","7C3AED","6D28D9","FFFFFF","FFFFFF","64D8A1","F0B44C"],
-        };
+        (string Key, string Token)[] roles = [
+            ("Panel", "Panel"), ("Input", "Sunken"), ("Control", "Raised"), ("Press", "Press"),
+            ("Line", "Line"), ("Strong", "Line2"), ("Ink", "Fg1"), ("Muted", "Fg2"),
+            ("FocusBrush", "AccentFg"), ("Accent", "Accent"), ("AccentHover", "AccentHover"),
+            ("OnAccent", "OnAccent"), ("CheckFill", "Panel"), ("Ok", "Ok"), ("Warn", "Warn")];
+        var choice = ThemeResources.ThemeChoiceFrom(theme);
+        var document = choice == ThemeChoice.Custom ? ThemeResources.ReadSaved(savedJson) : null;
+        if (choice == ThemeChoice.Custom && document is not { CanApply: true }) choice = ThemeChoice.Dark;
+        var brushes = NativeThemePreferences.BrushesFor(choice == ThemeChoice.Custom
+            ? document! : new ThemeDocument(choice.ToString(), ThemePalette.Get(choice)));
         Brush[]? highContrast = SystemParameters.HighContrast
             ? [SystemColors.WindowBrush, SystemColors.WindowBrush, SystemColors.ControlBrush,
                 SystemColors.ControlBrush, SystemColors.WindowTextBrush, SystemColors.WindowTextBrush,
@@ -41,9 +40,9 @@ internal static class NativeThemeCardLayout
                 SystemColors.HighlightBrush, SystemColors.HighlightBrush, SystemColors.HighlightTextBrush,
                 SystemColors.WindowBrush, SystemColors.WindowTextBrush, SystemColors.WindowTextBrush]
             : null;
-        for (int i = 0; i < keys.Length; i++)
-            host.Resources["ThemeCard" + keys[i]] = highContrast?[i] ??
-                ThemeResources.Frozen((Color)ColorConverter.ConvertFromString("#" + values[i]));
+        for (int i = 0; i < roles.Length; i++)
+            host.Resources["ThemeCard" + roles[i].Key] = highContrast?[i] ??
+                brushes[roles[i].Token];
     }
 
     internal static T Style<T>(T control, string style) where T : FrameworkElement

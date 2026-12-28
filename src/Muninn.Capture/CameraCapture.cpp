@@ -3,13 +3,20 @@
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
-#include <mfreadwrite.h>
+#include <MemoryBuffer.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Devices.Enumeration.h>
+#include <winrt/Windows.Media.Capture.Frames.h>
+#include <winrt/Windows.Media.MediaProperties.h>
+#include <winrt/Windows.Media.h>
+#include <winrt/Windows.Graphics.Imaging.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <future>
+#include <utility>
 
 using Microsoft::WRL::ComPtr;
 using namespace std::chrono_literals;
@@ -34,9 +41,6 @@ namespace qc
             std::unique_lock permit(cameraOpening, std::defer_lock);
             return permit.try_lock_for(ConsentWait) ? CameraConfiguration::Applied : CameraConfiguration::Busy;
         }
-        constexpr DWORD VideoStream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
-        constexpr DWORD AllStreams = static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS);
-
         struct MediaFoundation
         {
             // Camera support is optional on Windows installations without Media Foundation.
@@ -56,71 +60,12 @@ namespace qc
             }
         };
 
-        struct MediaSource
-        {
-            ComPtr<IMFMediaSource> source;
-            ~MediaSource() { if (source) source->Shutdown(); }
-        };
-
         HRESULT VideoAttributes(IMFAttributes** attributes)
         {
             HRESULT hr = MFCreateAttributes(attributes, 3);
             if (SUCCEEDED(hr))
                 hr = (*attributes)->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
             return hr;
-        }
-
-        bool CameraType(IMFMediaType* type, UINT32& width, UINT32& height, UINT32& numerator, UINT32& denominator)
-        {
-            return SUCCEEDED(MFGetAttributeSize(type, MF_MT_FRAME_SIZE, &width, &height)) &&
-                SUCCEEDED(MFGetAttributeRatio(type, MF_MT_FRAME_RATE, &numerator, &denominator)) &&
-                width > 0 && width <= MaxWidth && height > 0 && height <= MaxHeight &&
-                numerator > 0 && denominator > 0 && numerator <= static_cast<uint64_t>(denominator) * MaxFps;
-        }
-
-        HRESULT SetCameraType(IMFSourceReader* reader, int& width, int& height, LONG& stride)
-        {
-            struct Mode { ComPtr<IMFMediaType> type; double fps; UINT32 area; };
-            std::vector<Mode> modes;
-            for (DWORD index = 0;; ++index)
-            {
-                ComPtr<IMFMediaType> native;
-                HRESULT hr = reader->GetNativeMediaType(VideoStream, index, &native);
-                if (hr == MF_E_NO_MORE_TYPES) break;
-                if (FAILED(hr)) return hr;
-                UINT32 w, h, n, d;
-                if (!CameraType(native.Get(), w, h, n, d)) continue;
-                modes.push_back({std::move(native), static_cast<double>(n) / d, w * h});
-            }
-            std::stable_sort(modes.begin(), modes.end(), [](const Mode& a, const Mode& b) {
-                return a.fps == b.fps ? a.area > b.area : a.fps > b.fps;
-            });
-            ComPtr<IMFSourceReaderEx> nativeReader;
-            ComPtr<IMFMediaType> rgb, current;
-            HRESULT hr = reader->QueryInterface(IID_PPV_ARGS(&nativeReader));
-            if (SUCCEEDED(hr)) hr = MFCreateMediaType(&rgb);
-            if (SUCCEEDED(hr)) hr = rgb->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-            if (SUCCEEDED(hr)) hr = rgb->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
-            if (FAILED(hr)) return hr;
-            for (const auto& mode : modes)
-            {
-                DWORD flags = 0;
-                if (FAILED(nativeReader->SetNativeMediaType(VideoStream, mode.type.Get(), &flags)) ||
-                    FAILED(reader->SetCurrentMediaType(VideoStream, nullptr, rgb.Get())) ||
-                    FAILED(reader->GetCurrentMediaType(VideoStream, current.ReleaseAndGetAddressOf()))) continue;
-                UINT32 w, h, n, d, attributeStride;
-                GUID subtype{};
-                if (!CameraType(current.Get(), w, h, n, d) ||
-                    FAILED(current->GetGUID(MF_MT_SUBTYPE, &subtype)) || subtype != MFVideoFormat_RGB32) continue;
-                if (SUCCEEDED(current->GetUINT32(MF_MT_DEFAULT_STRIDE, &attributeStride)))
-                    stride = static_cast<LONG>(attributeStride);
-                else if (FAILED(MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.Data1, w, &stride)))
-                    continue;
-                width = static_cast<int>(w);
-                height = static_cast<int>(h);
-                return S_OK;
-            }
-            return MF_E_INVALIDMEDIATYPE;
         }
 
         bool CopyRows(const BYTE* first, LONG pitch, const BYTE* begin, DWORD length, CameraPixels& pixels)
@@ -139,32 +84,6 @@ namespace qc
             return true;
         }
 
-        bool ReadPixels(IMFSample* sample, LONG stride, CameraPixels& pixels)
-        {
-            ComPtr<IMFMediaBuffer> buffer;
-            DWORD count = 0;
-            if (FAILED(sample->GetBufferCount(&count)) || count != 1 ||
-                FAILED(sample->GetBufferByIndex(0, &buffer))) return false;
-            pixels.bgra.resize(static_cast<size_t>(pixels.width) * pixels.height * 4);
-            BYTE* first = nullptr;
-            DWORD length = 0;
-            ComPtr<IMF2DBuffer2> twoD;
-            if (SUCCEEDED(buffer.As(&twoD)))
-            {
-                BYTE* begin = nullptr;
-                LONG pitch = 0;
-                if (FAILED(twoD->Lock2DSize(MF2DBuffer_LockFlags_Read, &first, &pitch, &begin, &length))) return false;
-                const bool copied = CopyRows(first, pitch, begin, length, pixels);
-                twoD->Unlock2D();
-                return copied;
-            }
-            if (FAILED(buffer->Lock(&first, nullptr, &length))) return false;
-            const auto offset = stride < 0 ? -static_cast<int64_t>(stride) * (pixels.height - 1) : 0;
-            const auto* row = first && offset <= length ? first + offset : nullptr;
-            const bool copied = CopyRows(row, stride, first, length, pixels);
-            buffer->Unlock();
-            return copied;
-        }
     }
 
     struct CameraCapture::State
@@ -185,7 +104,7 @@ namespace qc
         bool retry = true;
 
         bool Current(uint64_t expected) const { return !stopped && !blocked && active && revision == expected; }
-        HRESULT Open(uint64_t expected, const auto& create)
+        template<typename Create> HRESULT Open(uint64_t expected, const Create& create)
         {
             // Keep the permit from the final consent check through the synchronous
             // driver call. Revocation can block new submissions without this permit.
@@ -213,130 +132,106 @@ namespace qc
             }
         }
 
-        class Callback final : public IMFSourceReaderCallback
-        {
-        public:
-            Callback(std::weak_ptr<State> state, uint64_t revision) : state_(std::move(state)), revision_(revision) {}
-
-            HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** value) override
-            {
-                if (!value) return E_POINTER;
-                *value = nullptr;
-                if (iid != IID_IUnknown && iid != __uuidof(IMFSourceReaderCallback)) return E_NOINTERFACE;
-                *value = static_cast<IMFSourceReaderCallback*>(this);
-                AddRef();
-                return S_OK;
-            }
-            ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&refs_); }
-            ULONG STDMETHODCALLTYPE Release() override
-            {
-                const ULONG remaining = InterlockedDecrement(&refs_);
-                if (!remaining) delete this;
-                return remaining;
-            }
-            HRESULT STDMETHODCALLTYPE OnReadSample(HRESULT status, DWORD, DWORD flags, LONGLONG, IMFSample* next) override
-            {
-                return Notify(status, flags, next);
-            }
-            HRESULT STDMETHODCALLTYPE OnEvent(DWORD, IMFMediaEvent* event) override
-            {
-                MediaEventType type = MEUnknown;
-                if (SUCCEEDED(event->GetType(&type)) &&
-                    (type == MEVideoCaptureDeviceRemoved || type == MEVideoCaptureDevicePreempted))
-                    return Notify(E_FAIL, 0, nullptr);
-                HRESULT status = S_OK;
-                if (SUCCEEDED(event->GetStatus(&status)) && FAILED(status)) Notify(status, 0, nullptr);
-                return S_OK;
-            }
-            HRESULT STDMETHODCALLTYPE OnFlush(DWORD) override { return S_OK; }
-
-            ComPtr<IMFSample> sample;
-            int64_t timeUs = 0;
-            bool ready = false, failed = false, closed = false; // State::mutex
-
-        private:
-            HRESULT Notify(HRESULT status, DWORD flags, IMFSample* next)
-            {
-                const auto time = NowUs();
-                auto state = state_.lock();
-                if (!state) return S_OK;
-                std::lock_guard lock(state->mutex);
-                if (closed || !state->Current(revision_)) return S_OK;
-                constexpr DWORD invalid = MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM |
-                    MF_SOURCE_READERF_NATIVEMEDIATYPECHANGED | MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED;
-                failed |= FAILED(status) || (flags & invalid);
-                if (failed) state->Clear();
-                else sample = next;
-                timeUs = time;
-                ready = true;
-                state->changed.notify_one();
-                return S_OK;
-            }
-
-            LONG refs_ = 1;
-            std::weak_ptr<State> state_;
-            uint64_t revision_;
-        };
-
         static void Read(const std::shared_ptr<State>& state, uint64_t revision, const std::wstring& device)
         {
+            using namespace winrt::Windows::Media::Capture;
+            using namespace winrt::Windows::Media::Capture::Frames;
+            using namespace winrt::Windows::Graphics::Imaging;
             std::unique_lock driver(cameraDriver, std::try_to_lock);
-            if (!driver) return;
-            MediaFoundation mf;
-            if (FAILED(mf.startup)) return;
-            ComPtr<IMFAttributes> attributes, options;
-            MediaSource source;
-            ComPtr<IMFSourceReader> reader;
-            ComPtr<Callback> callback;
-            callback.Attach(new Callback(state, revision));
-            if (FAILED(VideoAttributes(&attributes)) ||
-                FAILED(attributes->SetString(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, device.c_str())) ||
-                FAILED(attributes->SetUINT32(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_MAX_BUFFERS, 2)) ||
-                FAILED(MFCreateAttributes(&options, 3)) ||
-                FAILED(options->SetUnknown(MF_SOURCE_READER_ASYNC_CALLBACK, callback.Get())) ||
-                FAILED(options->SetUINT32(MF_SOURCE_READER_DISCONNECT_MEDIASOURCE_ON_SHUTDOWN, TRUE)) ||
-                FAILED(options->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE))) return;
-            // Windows enforces desktop camera privacy and driver access during open/read.
-            // Only the exact authorized symbolic link is passed, even on retries.
-            if (FAILED(state->Open(revision, [&] { return MFCreateDeviceSource(attributes.Get(), &source.source); })) ||
-                FAILED(MFCreateSourceReaderFromMediaSource(source.source.Get(), options.Get(), &reader)) ||
-                FAILED(reader->SetStreamSelection(AllStreams, FALSE)) ||
-                FAILED(reader->SetStreamSelection(VideoStream, TRUE))) return;
-            int width = 0, height = 0;
-            LONG stride = 0;
-            if (FAILED(SetCameraType(reader.Get(), width, height, stride))) return;
-
-            std::unique_lock lock(state->mutex);
-            auto lastSample = std::chrono::steady_clock::now();
-            while (state->Current(revision) && !callback->failed)
+            if (!driver || device.empty()) return;
+            winrt::init_apartment(winrt::apartment_type::multi_threaded);
+            struct Apartment { ~Apartment() { winrt::uninit_apartment(); } } apartment;
+            // Only the exact authorized video device. Windows owns its format.
+            // A sharing failure must never escalate to exclusive or default capture.
+            MediaCaptureInitializationSettings settings;
+            settings.VideoDeviceId(device);
+            settings.StreamingCaptureMode(StreamingCaptureMode::Video);
+            settings.SharingMode(MediaCaptureSharingMode::SharedReadOnly);
+            settings.MemoryPreference(MediaCaptureMemoryPreference::Cpu);
+            struct Session
             {
-                callback->ready = false;
-                lock.unlock();
-                const auto hr = reader->ReadSample(VideoStream, 0, nullptr, nullptr, nullptr, nullptr);
-                lock.lock();
-                if (FAILED(hr) || !state->changed.wait_until(lock, lastSample + SampleTimeout, [&] {
-                    return callback->ready || !state->Current(revision);
-                }) || !state->Current(revision) || callback->failed) break;
-
-                auto sample = std::move(callback->sample);
-                if (!sample)
+                MediaCapture capture;
+                MediaFrameReader reader{nullptr};
+                ~Session()
                 {
-                    if (std::chrono::steady_clock::now() >= lastSample + SampleTimeout) break;
-                    continue;
+                    try { if (reader) reader.Close(); } catch (...) {}
+                    try { capture.Close(); } catch (...) {}
                 }
-                lastSample = std::chrono::steady_clock::now();
-                const auto timeUs = callback->timeUs;
-                if (!state->pixels.bgra.empty() && timeUs - state->pixels.timeUs < FrameIntervalUs) continue;
-                lock.unlock();
-                CameraPixels pixels{width, height, timeUs, {}};
-                const bool copied = ReadPixels(sample.Get(), stride, pixels);
-                sample.Reset();
-                lock.lock();
-                if (!copied || callback->failed) break;
-                state->Publish(revision, std::move(pixels));
+            } session;
+            if (FAILED(state->Open(revision, [&] {
+                session.capture.InitializeAsync(settings).get();
+                return S_OK;
+            }))) return;
+            MediaFrameSource source{nullptr};
+            for (const auto& entry : session.capture.FrameSources())
+            {
+                auto candidate = entry.Value();
+                const auto info = candidate.Info();
+                if (info.SourceKind() != MediaFrameSourceKind::Color) continue;
+                auto identity = info.DeviceInformation();
+                if (identity && _wcsicmp(identity.Id().c_str(), device.c_str()) != 0) continue;
+                if (info.MediaStreamType() == MediaStreamType::VideoPreview) { source = candidate; break; }
+                if (info.MediaStreamType() == MediaStreamType::VideoRecord) source = candidate;
             }
-            callback->closed = true;
-            if (state->Current(revision)) state->Clear();
+            if (!source || !source.CurrentFormat()) return;
+            const auto format = source.CurrentFormat().VideoFormat();
+            if (!format || !format.Width() || !format.Height()) return;
+            const double scale = std::min({1., double(MaxWidth) / format.Width(), double(MaxHeight) / format.Height()});
+            BitmapSize size{uint32_t(format.Width() * scale), uint32_t(format.Height() * scale)};
+            auto& reader = session.reader;
+            reader = session.capture.CreateFrameReaderAsync(source,
+                winrt::Windows::Media::MediaProperties::MediaEncodingSubtypes::Bgra8(), size).get();
+            reader.AcquisitionMode(MediaFrameReaderAcquisitionMode::Realtime);
+            // Coalesce notifications without retaining camera-owned frames.
+            auto arrived = std::make_shared<int64_t>(0);
+            auto subscription = reader.FrameArrived(winrt::auto_revoke,
+                [weak = std::weak_ptr<State>(state), arrived](auto const&, auto const&) {
+                    if (auto current = weak.lock())
+                    {
+                        const auto stamp = NowUs();
+                        std::lock_guard guard(current->mutex);
+                        *arrived = std::max(*arrived, stamp);
+                        current->changed.notify_all();
+                    }
+                });
+            if (FAILED(state->Open(revision, [&] {
+                return reader.StartAsync().get() == MediaFrameReaderStartStatus::Success ? S_OK : E_FAIL;
+            }))) return;
+            std::unique_lock lock(state->mutex);
+            auto deadline = std::chrono::steady_clock::now() + SampleTimeout;
+            while (state->Current(revision))
+            {
+                if (!state->changed.wait_until(lock, deadline, [&] {
+                    return *arrived != 0 || !state->Current(revision);
+                }) || !state->Current(revision) || std::chrono::steady_clock::now() >= deadline) break;
+                const auto now = std::exchange(*arrived, 0);
+                if (NowUs() - now > MaxAgeUs) continue;
+                if (!state->pixels.bgra.empty() && now - state->pixels.timeUs < FrameIntervalUs) continue;
+                lock.unlock();
+                auto frame = reader.TryAcquireLatestFrame();
+                if (frame)
+                {
+                    auto video = frame.VideoMediaFrame();
+                    auto bitmap = video ? video.SoftwareBitmap() : nullptr;
+                    if (!bitmap || bitmap.BitmapPixelFormat() != BitmapPixelFormat::Bgra8) return;
+                    const int w = bitmap.PixelWidth(), h = bitmap.PixelHeight();
+                    if (w <= 0 || h <= 0 || w > MaxWidth || h > MaxHeight) return;
+                    auto buffer = bitmap.LockBuffer(BitmapBufferAccessMode::Read);
+                    auto plane = buffer.GetPlaneDescription(0);
+                    auto reference = buffer.CreateReference();
+                    BYTE* bytes = nullptr;
+                    UINT32 length = 0;
+                    winrt::check_hresult(reference.as<::Windows::Foundation::IMemoryBufferByteAccess>()->GetBuffer(&bytes, &length));
+                    if (!bytes || plane.StartIndex < 0 || UINT32(plane.StartIndex) >= length) return;
+                    CameraPixels pixels{w, h, now, {}};
+                    pixels.bgra.resize(size_t(w) * h * 4);
+                    if (!CopyRows(bytes + plane.StartIndex, plane.Stride, bytes, length, pixels)) return;
+                    std::lock_guard guard(state->mutex);
+                    state->Publish(revision, std::move(pixels));
+                    deadline = std::chrono::steady_clock::now() + SampleTimeout;
+                }
+                lock.lock();
+            }
         }
     };
 
@@ -498,8 +393,8 @@ namespace qc
         std::unique_lock lock(state_->mutex, std::defer_lock);
         // A preview tick can repeatedly land during encoder submission. Give
         // explicit frame reads a short window without blocking status polling.
-        if (destination) lock.try_lock_for(2ms);
-        else lock.try_lock();
+        if (destination) (void)lock.try_lock_for(2ms);
+        else (void)lock.try_lock();
         if (!lock) return CameraPreviewStatus::Waiting;
         if (state_->blocked || !state_->active) return CameraPreviewStatus::Inactive;
         const auto now = NowUs();
@@ -557,7 +452,7 @@ namespace qc
         };
         auto fixture = std::make_shared<Fixture>();
         auto& [activity, opened, closed, disconnected] = *fixture;
-        CameraCapture camera([fixture](const std::shared_ptr<State>& state, uint64_t revision, const std::wstring& id) {
+        CameraCapture camera([fixture, firstTime](const std::shared_ptr<State>& state, uint64_t revision, const std::wstring& id) {
             auto& [activity, opened, closed, disconnected] = *fixture;
             std::unique_lock lock(state->mutex);
             if (!state->Current(revision)) return;

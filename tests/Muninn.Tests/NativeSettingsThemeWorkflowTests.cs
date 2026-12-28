@@ -156,6 +156,11 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.Equal("Custom",loaded.Theme);
             Assert.Equal(canonical,loaded.CustomThemeJson);
             Assert.Single(loaded.SavedCustomThemes);
+            var cardHost=Find<NativeCustomThemeCard>(view,"CustomThemeDropArea");
+            var active=NativeThemePreferences.BrushesFor(NativeThemePreferences.Parse(canonical));
+            if (!SystemParameters.HighContrast)
+                foreach (var (cardRole, token) in new[]{("Control","Raised"),("Input","Sunken"),("Accent","Accent"),("Ink","Fg1")})
+                    Assert.Equal(active[token].ToString(),cardHost.Resources["ThemeCard"+cardRole].ToString());
 
             // Existing-name edits ask for consent before applying; the old file
             // and active theme remain unchanged on cancellation.

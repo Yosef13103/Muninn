@@ -15,7 +15,6 @@ NativeSettingsView.Presentation.cs=19
 NativeSettingsView.Utilities.cs=1
 NativeSettingsView.cs=10
 NativeThemeAuthoring.cs=16
-NativeThemeCardLayout.cs=1
 NativeThemeDraft.cs=1
 NativeThemePreferences.cs=4
 NativeThemeSample.cs=3

@@ -26,8 +26,8 @@ internal sealed partial class NativeSettingsView
             chrome.SetResourceReference(Border.BackgroundProperty, "ThemeCardPanel");
             chrome.SetResourceReference(Border.BorderBrushProperty, "ThemeCardLine");
             card.BindDropTarget(chrome);
-            card.ChromeResourcesChanged += () => NativeThemeCardLayout.ApplyColors(chrome, AppSettings.Current.Theme);
-            NativeThemeCardLayout.ApplyColors(chrome, AppSettings.Current.Theme);
+            card.ChromeResourcesChanged += () => NativeThemeCardLayout.ApplyColors(chrome, AppSettings.Current.Theme, AppSettings.Current.CustomThemeJson);
+            NativeThemeCardLayout.ApplyColors(chrome, AppSettings.Current.Theme, AppSettings.Current.CustomThemeJson);
         }
         var refreshBuiltIns = refreshThemeTiles;
         refreshThemeTiles = () => { refreshBuiltIns?.Invoke(); card.RefreshActive(); };

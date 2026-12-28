@@ -26,10 +26,19 @@ public partial class NativeWindow
         var info = Marshal.PtrToStructure<MinMaxInfo>(lParam);
         info.MaxPosition = new NativePoint { X = bounds.X, Y = bounds.Y };
         info.MaxSize = new NativePoint { X = bounds.Width, Y = bounds.Height };
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        info.MinTrackSize = new NativePoint
+        {
+            X = MinimumTrack(MinWidth, dpi.DpiScaleX, bounds.Width),
+            Y = MinimumTrack(MinHeight, dpi.DpiScaleY, bounds.Height)
+        };
         Marshal.StructureToPtr(info, lParam, false);
         handled = true;
         return 0;
     }
+
+    internal static int MinimumTrack(double minimum, double scale, int available) =>
+        (int)Math.Min(available, Math.Ceiling(minimum * scale));
 
     // Monitor and shell coordinates are already physical pixels, including mixed DPI.
     internal static Int32Rect MaximizeArea(int x, int y, int left, int top, int right, int bottom) =>

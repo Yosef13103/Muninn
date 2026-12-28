@@ -383,6 +383,53 @@ public sealed class PersonalUpdaterTests : IDisposable
     }
 
     [Fact]
+    public async Task Manual_repair_after_optional_payload_rollback_keeps_backup_and_rejects_partial_or_changed_files()
+    {
+        if (!AppProfile.IsPersonal) return;
+        await RunWorkerFixtureAsync("""
+            $root = Join-Path $Scratch 'app'
+            $backup = Join-Path $Scratch 'backup'
+            $pending = Join-Path $Scratch 'pending'
+            $null = [IO.Directory]::CreateDirectory($root)
+            # The managed DLL embeds the worker, including its optional package name.
+            # Use a real standard launcher with the affected release's version resource.
+            $source = Join-Path $Scratch 'launcher.cs'
+            [IO.File]::WriteAllText($source, 'using System.Reflection; [assembly:AssemblyProduct("Muninn")][assembly:AssemblyFileVersion("0.5.2.0")] class Fixture { public static void Main() {} }')
+            & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe "/out:$root\Muninn.exe" $source
+            if ($LASTEXITCODE) { throw 'Could not compile the standard launcher fixture.' }
+            $Version = '0.5.2'
+            [IO.File]::WriteAllText("$root\unins000.exe", 'fixture')
+            [IO.File]::WriteAllText("$root\old.dll", 'old')
+            $inventory = "$root\quickclip-install-files.txt"
+            [IO.File]::WriteAllLines($inventory, @('Muninn.exe','old.dll'))
+            Copy-OwnedFiles $root $backup @(Read-OwnedFiles $root) $false
+            [IO.File]::WriteAllText($pending, 'test')
+            [IO.File]::WriteAllText("$root\new.dll", 'new')
+            $null = [IO.Directory]::CreateDirectory("$root\Hrimthur")
+            [IO.File]::WriteAllLines($inventory, @('Muninn.exe','new.dll','Hrimthur\app-48.png','Hrimthur\app-64.png',
+                'Hrimthur\Muninn.Hrimthur.exe','Hrimthur\Muninn.Hrimthur.Cleanup.exe','Hrimthur\Muninn.Hrimthur.msix'))
+            [IO.File]::WriteAllText("$root\Hrimthur\app-48.png", 'partial')
+            Repair-052Inventory $root
+            try {
+                Complete-ManualRepair $root $backup $pending 'test' $Version
+                throw 'Partial add-on accepted'
+            } catch { if ($_.Exception.Message -notlike '*missing file*') { throw } }
+            [IO.File]::Delete("$root\Hrimthur\app-48.png")
+            Repair-052Inventory $root
+            [IO.File]::WriteAllText("$root\old.dll", 'user change')
+            try {
+                Complete-ManualRepair $root $backup $pending 'test' $Version
+                throw 'Modified file accepted'
+            } catch { if ($_.Exception.Message -notlike '*modified*') { throw } }
+            if (![IO.File]::Exists($pending) -or [IO.File]::ReadAllText("$root\old.dll") -ne 'user change') { throw 'Unsafe repair' }
+            [IO.File]::WriteAllText("$root\old.dll", 'old')
+            Complete-ManualRepair $root $backup $pending 'test' $Version
+            if ([IO.File]::Exists($pending) -or [IO.File]::Exists("$root\old.dll") -or
+                [IO.File]::ReadAllText("$backup\old.dll") -ne 'old') { throw 'Repair did not finish cleanly' }
+            """);
+    }
+
+    [Fact]
     public async Task Worker_rejects_inventory_with_missing_owned_file()
     {
         await RunWorkerFixtureAsync("""

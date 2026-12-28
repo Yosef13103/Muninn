@@ -55,13 +55,16 @@ Name: "hrimthur"; Description: "Hrimthur - trust a self-signed certificate on th
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked; Check: ShouldOfferDesktopShortcut
 
 [Files]
+Source: "..\src\Muninn\Updates\PersonalInstall.ps1"; Flags: dontcopy
 #ifdef HrimthurTest
 Source: "{#HrimthurHost}"; Flags: dontcopy
 Source: "{#HrimthurHost}"; DestDir: "{app}"; DestName: "Muninn.exe"; Flags: ignoreversion; Check: CanUseHrimthur
 Source: "{#SourceDir}\Muninn.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: not CanUseHrimthur
 Source: "{#SourceDir}\Hrimthur\*"; DestDir: "{app}\Hrimthur"; Flags: ignoreversion; Check: CanUseHrimthur
 Source: "{#SourceDir}\Hrimthur\Muninn.Hrimthur.Cleanup.exe"; DestDir: "{localappdata}"; Flags: ignoreversion; Check: CanUseHrimthur
-Source: "{#SourceDir}\*"; Excludes: "\Muninn.exe,\Hrimthur\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\quickclip-install-files.txt"; DestDir: "{app}"; Flags: ignoreversion; Check: CanUseHrimthur
+Source: "{#OutputDir}\standard-install-files.txt"; DestDir: "{app}"; DestName: "quickclip-install-files.txt"; Flags: ignoreversion; Check: not CanUseHrimthur
+Source: "{#SourceDir}\*"; Excludes: "\Muninn.exe,\Hrimthur,\Hrimthur\*,\quickclip-install-files.txt"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 #else
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
@@ -315,6 +318,7 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   OldExe, NewExe, OldCommand, NewCommand: String;
+  RepairExit: Integer;
 #ifdef HrimthurTest
   AddOnResult: Integer;
 #endif
@@ -342,6 +346,17 @@ begin
     end
     else if not RegWriteStringValue(HKCU, RunKey, RunValue, NewCommand) then
       RaiseException('Could not move the Windows startup entry.');
+  end;
+  { A manual repair verifies the new installation before the Finish page
+    can launch it. The OTA worker owns its own pending marker. }
+  if (ExpandConstant('{param:QCUPDATE|}') = '') and
+     FileExists(ExpandConstant('{localappdata}\Muninn\updates\pending')) then
+  begin
+    ExtractTemporaryFile('PersonalInstall.ps1');
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      ExpandConstant('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{tmp}\PersonalInstall.ps1" -ConfirmVersion {#AppVersion}'),
+      ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, RepairExit) or (RepairExit <> 0) then
+      Log('The interrupted update could not be verified. Recovery files were retained.');
   end;
 end;
 

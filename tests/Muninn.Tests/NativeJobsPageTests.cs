@@ -401,6 +401,8 @@ public sealed class NativeJobsPageTests
                 window.ShowRecordLaneForTest(view);
                 await Settle(window);
                 Assert.Equal(Visibility.Visible, lane.Visibility);
+                var recordButton = Field<System.Windows.Controls.Button>(window, "recordButton");
+                Assert.Same(window.FindResource("ButtonTemplateR12"), recordButton.Template);
                 var manual = Field<Grid>(window, "recordMark");
                 var replay = Field<Grid>(window, "captureMark");
                 Assert.Equal(view.Mark == FullRecordingMark.Live, manual.IsVisible);

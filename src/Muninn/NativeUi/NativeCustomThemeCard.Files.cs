@@ -168,7 +168,7 @@ internal sealed partial class NativeCustomThemeCard
             var body = Card.Stack(Card.Heading("Rename saved theme", 17), Card.Field("Theme name", field),
                 Card.Buttons(cancel, saveName));
             Card.AttachStyles(body);
-            Card.ApplyColors(body, settings.Theme);
+            Card.ApplyColors(body, settings.Theme, settings.CustomThemeJson);
             session.InitialFocus = field;
             return body;
         });
@@ -343,7 +343,7 @@ internal sealed partial class NativeCustomThemeCard
             var body = Card.Stack(Card.Heading(title, 17), Card.Field(guidance, box),
                 readOnly ? Card.Buttons(close) : Card.Buttons(close, load));
             Card.AttachStyles(body);
-            Card.ApplyColors(body, settings.Theme);
+            Card.ApplyColors(body, settings.Theme, settings.CustomThemeJson);
             session.InitialFocus = box;
             return body;
         });

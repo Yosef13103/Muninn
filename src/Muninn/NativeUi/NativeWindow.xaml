@@ -92,14 +92,14 @@
             </Style.Triggers>
           </Style>
         </Border.Style>
-        <Grid x:Name="Workspace">
+        <Grid x:Name="Workspace" ClipToBounds="True" SizeChanged="UpdateWorkspaceClip">
           <Grid.RowDefinitions><RowDefinition Height="52"/><RowDefinition Height="*"/></Grid.RowDefinitions>
           <local:NativeGalleryHeaderLayout x:Name="GalleryHeader" Margin="20,0,16,0">
             <StackPanel x:Name="Heading" ClipToBounds="True" Orientation="Horizontal" VerticalAlignment="Center"/>
             <WrapPanel x:Name="GalleryActions" Orientation="Horizontal" VerticalAlignment="Center"/>
           </local:NativeGalleryHeaderLayout>
           <!-- Centre the workspace selector in the full header, not the asymmetric free space. -->
-          <local:NativeMediaHeaderLayout x:Name="MediaHeader" Margin="12,0,12,0" Visibility="Collapsed" ClipToBounds="True">
+          <local:NativeMediaHeaderLayout x:Name="MediaHeader" Margin="20,0,16,0" Visibility="Collapsed" ClipToBounds="True">
             <StackPanel x:Name="MediaIdentity" ClipToBounds="True" Orientation="Horizontal" VerticalAlignment="Center"/>
             <ContentControl x:Name="MediaModes" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,0" Focusable="False"/>
             <StackPanel x:Name="MediaActions" ClipToBounds="True" Orientation="Horizontal" VerticalAlignment="Center"/>

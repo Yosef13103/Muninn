@@ -33,13 +33,14 @@ $vsVersion = [version]::Parse($vsVersionText)
 # coroutine header. VS2022+ uses standard C++20 coroutines; VS2026 rejects /await.
 $groupCoroutineFlags = if ($vsVersion.Major -lt 17) { '/await /std:c++17' } else { '/std:c++20' }
 
-$sources = (Get-ChildItem $src -Filter *.cpp | Where-Object Name -ne 'GroupCapture.cpp' | ForEach-Object { "`"$($_.FullName)`"" }) -join ' '
-$libs = 'avcodec.lib avformat.lib avfilter.lib avutil.lib swresample.lib swscale.lib dxgi.lib d3d11.lib d3dcompiler.lib runtimeobject.lib windowsapp.lib ole32.lib avrt.lib mmdevapi.lib winmm.lib user32.lib dwmapi.lib gdi32.lib mf.lib mfplat.lib mfreadwrite.lib mfuuid.lib delayimp.lib'
-$optionalMediaFoundation = '/DELAYLOAD:MF.dll /DELAYLOAD:MFPlat.DLL /DELAYLOAD:MFReadWrite.dll'
+$sources = (Get-ChildItem $src -Filter *.cpp | Where-Object Name -notin @('GroupCapture.cpp','CameraCapture.cpp') | ForEach-Object { "`"$($_.FullName)`"" }) -join ' '
+$libs = 'avcodec.lib avformat.lib avfilter.lib avutil.lib swresample.lib swscale.lib dxgi.lib d3d11.lib d3dcompiler.lib runtimeobject.lib windowsapp.lib ole32.lib avrt.lib mmdevapi.lib winmm.lib user32.lib dwmapi.lib gdi32.lib mf.lib mfplat.lib mfuuid.lib delayimp.lib'
+$optionalMediaFoundation = '/DELAYLOAD:MF.dll /DELAYLOAD:MFPlat.DLL'
 $commands = @(
     "call `"$vcvars`" >nul 2>nul",
     "cl /nologo /O2 /EHsc $groupCoroutineFlags /MT /W4 /DUNICODE /D_UNICODE /external:I `"$ffdev\include`" /external:W0 ${fixtureFlags}/c /Fo`"$out\GroupCapture.obj`" `"$src\GroupCapture.cpp`"",
-    "cl /nologo /O2 /EHsc /std:c++20 /MT /W4 /DUNICODE /D_UNICODE /external:I `"$ffdev\include`" /external:W0 /LD ${fixtureFlags}/Fo`"$out\\`" $sources `"$out\GroupCapture.obj`" /link /OUT:`"$out\$binary.dll`" /IMPLIB:`"$out\$binary.lib`" /LIBPATH:`"$ffdev\lib`" $optionalMediaFoundation $libs"
+    "cl /nologo /O2 /EHsc $groupCoroutineFlags /MT /W4 /DUNICODE /D_UNICODE /external:I `"$ffdev\include`" /external:W0 ${fixtureFlags}/c /Fo`"$out\CameraCapture.obj`" `"$src\CameraCapture.cpp`"",
+    "cl /nologo /O2 /EHsc /std:c++20 /MT /W4 /DUNICODE /D_UNICODE /external:I `"$ffdev\include`" /external:W0 /LD ${fixtureFlags}/Fo`"$out\\`" $sources `"$out\GroupCapture.obj`" `"$out\CameraCapture.obj`" /link /OUT:`"$out\$binary.dll`" /IMPLIB:`"$out\$binary.lib`" /LIBPATH:`"$ffdev\lib`" $optionalMediaFoundation $libs"
 ) -join ' && '
 cmd /c $commands
 if ($LASTEXITCODE -ne 0) { throw 'Building the recording engine failed.' }
