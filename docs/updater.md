@@ -36,6 +36,16 @@ A release is offered only if all hold: stable tag `vMAJOR.MINOR.PATCH`, not a dr
 
 User data lives outside the install folder (settings, library database, clips and custom clip folders) and is never in the setup's inventory, so Setup does not touch it. An install folder that contains files outside the installer inventory is refused ("Use the manual setup") before anything changes.
 
+## Interrupted installations
+
+On Windows 10 and on systems where the optional launcher cannot load, Setup installs only the standard files and their matching inventory. The Windows 11 launcher and helper files have a separate inventory. Certificate trust still requires explicit approval.
+
+The original 0.5.2 installer listed optional files even when it skipped them. An older worker could reject that installation, restore its backup, then refuse to launch because the upgrade had added files. Repeating rollback cannot resolve that combination. Leave the backup and pending marker intact.
+
+With the corrected installer, close Muninn and run Setup manually in the original folder from the same Windows account. Setup uses the worker bundled with the new installer to check the interrupted transaction, version, registration and inventory before allowing startup. It keeps the backup. A changed obsolete file, unexpected file or invalid installation stops verification.
+
+For a pending update specifically targeting 0.5.2, the standalone support build in `installer/Repair052.iss` wraps the pinned GitHub installer. It reruns Setup, corrects the five omitted entries only on a standard installation with no add-on files and performs the same checks. It does not run scripts from the interrupted update folder.
+
 ## Constraints
 
 - Installed copies update with the worker embedded in their own build. A fix to the worker or the schedule reaches a user only after they run a build that contains it.

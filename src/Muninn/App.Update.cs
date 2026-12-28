@@ -15,10 +15,9 @@ public partial class App
         try
         {
             if (!PersonalInstaller.CanStartInstalledApp()) return false;
-            if (PersonalInstaller.PendingRecoveryScript() is not { } script) return true;
+            if (PersonalInstaller.PendingRecoveryScript() is null) return true;
             if (!args.Contains("--windows-startup"))
-                MessageBox.Show($"A previous {AppProfile.Name} update was interrupted. Close any {AppProfile.Name} Setup window, then restore the backup before reopening {AppProfile.Name}.\n\n" +
-                    $"Run this in Windows PowerShell:\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{script}\" -Recover",
+                MessageBox.Show($"An update was interrupted. Close Setup, then run the latest {AppProfile.Name} installer from GitHub in the same folder. Keep the update files and backup until the repair finishes.",
                     AppProfile.Name + " update", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)

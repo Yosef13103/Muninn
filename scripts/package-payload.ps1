@@ -31,6 +31,16 @@ function Write-PersonalInstallInventory([string]$App) {
     if (!$files.Count) { throw 'Cannot inventory an empty payload.' }
     [IO.File]::WriteAllLines($inventory, [string[]]@($files | ForEach-Object { $_.path.Replace('/','\') }), [Text.UTF8Encoding]::new($false))
 }
+function Write-StandardInstallInventory([string]$App, [string]$Destination) {
+    # Older workers validate the installed list before the new app can run.
+    $full = [IO.File]::ReadAllLines((Join-Path $App 'quickclip-install-files.txt'))
+    $standard = @($full | Where-Object { $_ -notlike 'Hrimthur\*' })
+    if ($standard -notcontains 'Muninn.exe' -or $standard.Count -eq $full.Count) {
+        throw 'Expected a complete Muninn inventory with the optional payload.'
+    }
+    [IO.File]::WriteAllLines($Destination, [string[]]$standard, [Text.UTF8Encoding]::new($false))
+}
+
 function Assert-PortableArchive([string]$Zip, [string]$Name, [object[]]$Pins) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $expected = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)

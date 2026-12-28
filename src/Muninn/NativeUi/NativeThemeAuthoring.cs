@@ -64,7 +64,7 @@ internal sealed class NativeThemeColorEditor : StackPanel
         Candidate = initial;
         (h, s, v) = NativeThemeColorMath.ToHsv(initial.Color);
         Card.AttachStyles(this);
-        Card.ApplyColors(this, AppSettings.Current.Theme);
+        Card.ApplyColors(this, AppSettings.Current.Theme, AppSettings.Current.CustomThemeJson);
         session.StyleCard = chrome =>
         {
             chrome.Background = (Brush)Resources["ThemeCardPanel"];

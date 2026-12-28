@@ -1,4 +1,4 @@
-param([switch]$Recover)
+param([switch]$Recover, [string]$ConfirmVersion, [string]$RepairSetup)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
@@ -220,7 +220,7 @@ function Invoke-InstallTransaction([string]$Root, [string]$Backup, [string]$Pend
             & $RestoreRegistration
             Complete-Restoration $Root $Backup $Pending
         } catch {
-            throw "$errorMessage Recovery was incomplete. Keep the staging folder and run the recovery script after Setup exits. $($_.Exception.Message)"
+            throw "$errorMessage Recovery was incomplete. Keep the update files. Close Setup, then run the latest Muninn setup manually in the same folder. $($_.Exception.Message)"
         }
         throw "$errorMessage The previous installation was restored."
     }
@@ -283,6 +283,115 @@ function Invoke-PersonalSetup([string]$Setup, [string]$Work, [string]$Root, [str
     } finally { $process.Dispose() }
 }
 
+# Only the pinned 0.5.2 setup shipped by the repair tool needs this correction.
+# Never relax Read-OwnedFiles for a missing runtime or a partial add-on.
+function Repair-052Inventory([string]$Root) {
+    $folder = Join-Path $Root 'Hrimthur'
+    $inventory = Join-Path $Root 'quickclip-install-files.txt'
+    Assert-OrdinaryPath $folder
+    Assert-OrdinaryPath $inventory
+    if ([IO.Directory]::Exists($folder) -and ([IO.Directory]::EnumerateFileSystemEntries($folder) | Select-Object -First 1)) { return }
+    $names = [IO.File]::ReadAllLines($inventory)
+    $optional = @($names | Where-Object { $_ -like 'Hrimthur\*' })
+    if (!$optional.Count) { return }
+    $exe = Join-Path $Root 'Muninn.exe'
+    Assert-Version $exe '0.5.2' 'Muninn'
+    if ([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($exe)).Contains('Muninn.Hrimthur')) {
+        throw 'The optional launcher is missing its required files.'
+    }
+    $expected = @('Hrimthur\app-48.png','Hrimthur\app-64.png','Hrimthur\Muninn.Hrimthur.exe',
+        'Hrimthur\Muninn.Hrimthur.Cleanup.exe','Hrimthur\Muninn.Hrimthur.msix')
+    if (Compare-Object $expected $optional) { throw 'Unexpected optional payload in the 0.5.2 inventory.' }
+    Remove-EmptyParents $Root $optional
+    $temp = Join-Path $Root ('.muninn-inventory-' + [Guid]::NewGuid().ToString('N'))
+    try {
+        [IO.File]::WriteAllLines($temp, [string[]]@($names | Where-Object { $_ -notin $optional }), [Text.UTF8Encoding]::new($false))
+        [IO.File]::Replace($temp, $inventory, [NullString]::Value)
+    } finally { [IO.File]::Delete($temp) }
+}
+
+function Complete-ManualRepair([string]$Root, [string]$Backup, [string]$Pending, [string]$Id, [string]$Version) {
+    if ([IO.File]::ReadAllText($Pending) -cne $Id) { throw 'The pending update changed.' }
+    Assert-Version (Join-Path $Root 'Muninn.exe') $Version 'Muninn'
+    $old = @(Read-OwnedFiles $Backup)
+    $new = @(Read-OwnedFiles $Root $old)
+    $obsolete = @($old | Where-Object { $_ -notin $new })
+    foreach ($name in $obsolete) {
+        $path = Join-Path $Root $name
+        Assert-OrdinaryPath $path
+        if (![IO.File]::Exists($path)) { continue }
+        if ((Get-OwnedFileDigest $path) -ne (Get-OwnedFileDigest (Join-Path $Backup $name))) {
+            throw 'An older application file was modified. The file and backup were kept.'
+        }
+        [IO.File]::Delete($path)
+    }
+    Remove-EmptyParents $Root $obsolete
+    $null = Read-OwnedFiles $Root
+    if ([IO.File]::ReadAllText($Pending) -cne $Id) { throw 'The pending update changed.' }
+    [IO.File]::Delete($Pending)
+}
+
+function Invoke-ManualRepair([string]$Updates, [string]$Version, [string]$Setup) {
+    $pending = Join-Path $updates 'pending'
+    $lock = Join-Path $updates 'install.lock'
+    Assert-OrdinaryPath $pending
+    Assert-OrdinaryPath $lock
+    if (![IO.File]::Exists($pending)) { throw 'There is no interrupted Muninn update for this account.' }
+    $lease = [IO.File]::Open($lock, 'OpenOrCreate', 'ReadWrite', 'None')
+    try {
+        $id = [IO.File]::ReadAllText($pending)
+        if ($id -cnotmatch '\A[0-9a-f]{32}\z') { throw 'The pending update marker is damaged.' }
+        $work = Join-Path $updates $id
+        $planPath = Join-Path $work 'plan.json'
+        Assert-OrdinaryPath $planPath
+        $plan = [IO.File]::ReadAllText($planPath) | ConvertFrom-Json
+        $exe = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Muninn\Install' -Name Executable).Executable
+        Assert-OrdinaryPath $exe
+        if ($plan.Executable -ine $exe -or [IO.Path]::GetFileName($exe) -ine 'Muninn.exe' -or
+            [IO.Path]::GetFullPath($exe) -ine $exe -or $plan.CurrentVersion -notmatch '\A\d+\.\d+\.\d+\z' -or
+            $plan.Version -notmatch '\A\d+\.\d+\.\d+\z' -or [version]$plan.CurrentVersion -ge [version]$plan.Version -or
+            [version]$Version -lt [version]$plan.Version) { throw 'This repair does not match the interrupted update.' }
+        $root = [IO.Path]::GetDirectoryName($exe)
+        $backup = Join-Path $work 'backup'
+        Assert-Version (Join-Path $backup 'Muninn.exe') $plan.CurrentVersion 'Muninn'
+        if ($Setup) {
+            if ($Version -cne '0.5.2' -or $plan.Version -cne $Version) { throw 'This tool repairs only version 0.5.2.' }
+            try { Assert-Version $exe $plan.CurrentVersion 'Muninn' }
+            catch { Assert-Version $exe $Version 'Muninn' }
+            if (Get-Process -Name Muninn -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $exe }) {
+                throw 'Close Muninn before repairing the update.'
+            }
+            $null = Read-OwnedFiles $backup
+            # Do not let Setup write through a link left in a partial installation.
+            $folders = [Collections.Generic.Stack[string]]::new()
+            $folders.Push($root)
+            while ($folders.Count) {
+                foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($folders.Pop())) {
+                    if ([IO.File]::GetAttributes($entry) -band [IO.FileAttributes]::ReparsePoint) {
+                        throw 'The installation contains a redirected path.'
+                    }
+                    if ([IO.Directory]::Exists($entry)) { $folders.Push($entry) }
+                }
+            }
+            Assert-OrdinaryPath $Setup
+            $package = [IO.File]::Open($Setup, 'Open', 'Read', 'Read')
+            try {
+                if ((Get-OwnedFileDigest $Setup).Replace('-', '') -ine '65c5307d9e8b216d6ce00faeb88cc5c59aaeeb561f49249f00d09391d181d3bc') {
+                    throw 'The Muninn 0.5.2 setup did not pass verification.'
+                }
+                Invoke-PersonalSetup $Setup ([IO.Path]::GetDirectoryName($Setup)) $root ''
+            } finally { $package.Dispose() }
+        }
+        $registration = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E0B7C3A-52D8-4B1F-9A64-C3F18D2E75B9}_is1'
+        if ($registration.DisplayVersion -cne $Version -or $registration.InstallLocation.TrimEnd('\') -ine $root -or
+            (Get-ItemProperty -LiteralPath 'HKCU:\Software\Muninn\Install' -Name Executable).Executable -ine $exe) {
+            throw 'The repaired installation was not registered.'
+        }
+        if ($Setup) { Repair-052Inventory $root }
+        Complete-ManualRepair $root $backup $pending $id $Version
+    } finally { $lease.Dispose() }
+}
+
 function Invoke-PersonalInstall {
     $work = $PSScriptRoot
     $updates = [IO.Path]::GetDirectoryName($work)
@@ -325,7 +434,7 @@ function Invoke-PersonalInstall {
             $restart = $true
             return
         }
-        if ([IO.File]::Exists($pending)) { throw 'An interrupted update needs recovery before another installation.' }
+        if ([IO.File]::Exists($pending)) { throw 'Close Muninn and run the latest Muninn setup manually in the same folder to finish the interrupted update.' }
         if ($plan.Package -cne "Muninn-$($plan.Version)-setup.exe" -or
             $plan.Version -notmatch '^\d+\.\d+\.\d+$' -or $plan.CurrentVersion -notmatch '^\d+\.\d+\.\d+$' -or
             [version]$plan.Version -le [version]$plan.CurrentVersion) { throw 'Invalid Personal upgrade version.' }
@@ -388,4 +497,16 @@ function Invoke-PersonalInstall {
     }
 }
 
-if ($MyInvocation.InvocationName -ne '.') { Invoke-PersonalInstall }
+if ($MyInvocation.InvocationName -ne '.') {
+    if ($ConfirmVersion) {
+        try {
+            $updates = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Muninn\updates'
+            Invoke-ManualRepair $updates $ConfirmVersion $RepairSetup
+        }
+        catch {
+            Add-Type -AssemblyName System.Windows.Forms
+            [Windows.Forms.MessageBox]::Show($_.Exception.Message + ' Keep the update files and backup.', 'Muninn repair') | Out-Null
+            exit 1
+        }
+    } else { Invoke-PersonalInstall }
+}

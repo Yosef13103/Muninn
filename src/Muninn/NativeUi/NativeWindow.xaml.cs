@@ -704,7 +704,7 @@ public partial class NativeWindow : Window
         if(fullscreen==null)
         {
             Workspace.RowDefinitions[0].Height=IsGallery?GridLength.Auto:new GridLength(52);
-            if(IsGallery)GalleryHeader.Visibility=Visibility.Visible;
+            GalleryHeader.Visibility=IsGallery||page=="Recently Deleted"?Visibility.Visible:Visibility.Collapsed;
         }
         // The destination, not discovery teardown, owns workspace geometry.
         if(page is "Player" or "Editor"){Grid.SetRow(OtherWorkspace,1);Grid.SetRowSpan(OtherWorkspace,1);}
@@ -728,7 +728,7 @@ public partial class NativeWindow : Window
         // translate the media workspace, even during a resize or rapid reversal.
         if(!resizeEvent&&priorViewport is {} prior&&prior.Page!=page&&
             (page is "Settings" or "Games" or "Recently Deleted")&&OtherWorkspace.Content is FrameworkElement content)
-            NativeShellEntrance.Apply(content,false);
+            NativeShellEntrance.Apply(content,true,y:3);
         if(galleryDrawer!=null)
         {
             AutomationProperties.SetItemStatus(galleryDrawer,drawer&&width<=1100?"Expanded":"Collapsed");
@@ -736,6 +736,15 @@ public partial class NativeWindow : Window
             galleryDrawer.ToolTip=AutomationProperties.GetName(galleryDrawer);
         }
     }
+    private void UpdateWorkspaceClip(object sender, SizeChangedEventArgs args)
+    {
+        // A Border clips to its rectangle, so opaque pages could cover the rounded stroke.
+        var grid = (Grid)sender;
+        var corner = ContentPanel.CornerRadius.TopLeft;
+        grid.Clip = corner > 0 ? new RectangleGeometry(
+            new Rect(0, 0, grid.ActualWidth + corner, grid.ActualHeight + corner), corner, corner) : null;
+    }
+
     private void SetTheme(string name)
     {
         if(name=="Custom" && Muninn.Themes.ThemeResources.ResolveSavedTheme(AppSettings.Current) is (Muninn.Themes.ThemeChoice.Custom, { } document))

@@ -42,7 +42,8 @@ if($LASTEXITCODE -or ![Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($p
 }
 $pins=@(Get-PackagePayloadPins $app)
 if($pins.path -match '^(web|Data|settings|clips|local|temp)/|\.(pfx|key|pdb|sqlite3|log)$|BorderLab'){ throw 'Unexpected payload.' }
-if(!(Test-Path -LiteralPath "$app\quickclip-install-files.txt")){ Write-PersonalInstallInventory $app }
+Write-PersonalInstallInventory $app
+Write-StandardInstallInventory $app "$out\standard-install-files.txt"
 & $Iscc /Q /DMuninnInstallerAccepted=1 /DHrimthurTest=1 "/DHrimthurHost=$privateHost" "/DAppVersion=$version" "/DNumericVersion=$version.0" "/DDisplayVersion=$version" "/DSourceDir=$app" "/DOutputDir=$out" "$root\installer\Muninn.Personal.iss"
 if($LASTEXITCODE){ throw "Installer build failed ($LASTEXITCODE)" }
 Get-FileHash -LiteralPath "$out\Muninn-$version-setup.exe"

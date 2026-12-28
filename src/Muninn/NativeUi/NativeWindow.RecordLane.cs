@@ -43,7 +43,8 @@ public partial class NativeWindow
         recordLabel.TextTrimming = TextTrimming.CharacterEllipsis;
         Append(status, recordLabel, 8);
         recordLabel.Visibility = Visibility.Collapsed;
-        recordButton = Btn(RecordingText.Get("recording.action.start"), () => App.Host?.ToggleFullRecording(), null, "GhostButton", 24, "RecordToggle");
+        recordButton = Btn(RecordingText.Get("recording.action.start"), () => App.Host?.ToggleFullRecording(), null, "StandardButton", 24, "RecordToggle");
+        recordButton.SetResourceReference(TemplateProperty, "ButtonTemplateR12");
         Append(row, recordButton, 6);
         lane.Child = row;
         recordLane = lane;

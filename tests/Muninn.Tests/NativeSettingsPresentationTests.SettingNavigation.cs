@@ -168,6 +168,9 @@ public sealed partial class NativeSettingsPresentationTests
             var category = Find<RadioButton>(view, "SettingsCategory:recording");
             if (!category.IsVisible)
             {
+                var menu = Find<Button>(view, "SettingsCategories");
+                Assert.IsType<VIcon>(menu.Content);
+                Assert.Equal("Settings categories", AutomationProperties.GetName(menu));
                 Click(view, "SettingsCategories");
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             }

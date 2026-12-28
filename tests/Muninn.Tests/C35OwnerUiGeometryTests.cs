@@ -47,6 +47,32 @@ public sealed class C35OwnerUiGeometryTests
     });
 
     [Fact]
+    public Task Advanced_transport_keeps_both_trim_buttons_inside_the_viewer() => OnSta(() =>
+    {
+        var parts = EditorParts.FromLegacy([new(1, 10)], null);
+        var info = new EditSourceInfo(12, 640, 360, [new(1, "Game", 1)]);
+        using var edit = new NativeEditView(info,
+            parts.Project(new EditSelection(parts.Ranges, null, [], "mp4", "high", null)), null!, "fixture", default);
+        var watch = new WatchView();
+        watch.SetMode("Advanced", edit, animate: false);
+        watch.Present("", 12, 2, true, 100, false, true, "", "100%", false, false, false);
+        foreach (var width in new[] { 1440, 900, 820, 720, 640, 900, 1440 })
+        {
+            Layout(watch, width, 720);
+            var transport = (FrameworkElement)watch.FindName("TransportHost");
+            foreach (string id in new[] { "PlaybacksetIn", "PlaybacksetOut", "InspectorToggle" })
+            {
+                var button = Descendants<FrameworkElement>(transport).Single(element =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(element) == id);
+                var bounds = Bounds(button, transport);
+                Assert.True(bounds.Width > 0 && bounds.Left >= -1 && bounds.Right <= transport.ActualWidth + 1 &&
+                    bounds.Top >= -1 && bounds.Bottom <= transport.ActualHeight + 1,
+                    $"{id} at {width} was {bounds}, outside {transport.RenderSize}");
+            }
+        }
+    });
+
+    [Fact]
     public Task Held_trim_updates_stage_badge_and_repacks_ruler_then_cancel_restores_layout() => OnSta(() =>
     {
         var parts = EditorParts.FromLegacy([new(1, 10), new(2, 9), new(3, 8), new(10, 11)], null).Select(3);

@@ -18,7 +18,7 @@ public sealed class NativeShellChromeTests
     private static extern nint SendWindowMessage(nint hwnd, int message, nint wParam, [In, Out] int[] bounds);
 
     [OptInFact("MUNINN_TEST_FRONTEND_WINDOWS")]
-    public Task Maximize_constrains_the_real_shell_handle_without_changing_tracking_limits() => Sta(() =>
+    public Task Maximize_constrains_the_real_shell_handle_and_preserves_maximum_tracking_limits() => Sta(() =>
     {
         var window = new NativeWindow { ShowInTaskbar = false, ShowActivated = false };
         try
@@ -28,7 +28,10 @@ public sealed class NativeShellChromeTests
             SendWindowMessage(hwnd, 0x0024, 0, bounds);
             Assert.True(bounds[2] > 0 && bounds[3] > 0, string.Join(",", bounds));
             Assert.True(bounds[4] >= 0 && bounds[5] >= 0, string.Join(",", bounds));
-            Assert.Equal(new[] { 350, 300, 8192, 8192 }, bounds[6..]);
+            var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(window);
+            Assert.Equal(Math.Min(bounds[2], (int)Math.Ceiling(window.MinWidth * dpi.DpiScaleX)), bounds[6]);
+            Assert.Equal(Math.Min(bounds[3], (int)Math.Ceiling(window.MinHeight * dpi.DpiScaleY)), bounds[7]);
+            Assert.Equal(new[] { 8192, 8192 }, bounds[8..]);
         }
         finally
         {

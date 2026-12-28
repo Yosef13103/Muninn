@@ -219,7 +219,8 @@ public partial class WatchView : UserControl
         return root;
     }
     private readonly Grid advancedRows=new();
-    private readonly StackPanel advancedLeft=new(){Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center},advancedRight=new(){Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Right};
+    private readonly StackPanel advancedLeft=new(){Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+    private readonly WrapPanel advancedRight=new(){ItemHeight=38,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Right};
     /// <summary>
     /// Original Muninn transport: go to start, frame back, play, frame forward, go to end, time / duration,
     /// preview volume and fullscreen; then Set in, Set out, Loop and timeline zoom out / fit / in. The edit
@@ -244,8 +245,10 @@ public partial class WatchView : UserControl
         var timelineZoomLabel=new TextBlock{Text="Timeline",FontSize=11,Margin=new Thickness(8,0,2,0),VerticalAlignment=VerticalAlignment.Center};
         timelineZoomLabel.SetResourceReference(TextBlock.ForegroundProperty,"Fg3");
         AutomationProperties.SetAutomationId(timelineZoomLabel,"AdvancedTimelineZoomLabel");
-        advancedRight.Children.Add(timelineZoomLabel);
-        foreach(var z in new[]{zoomOut,fit,zoomIn})advancedRight.Children.Add(z);
+        var zoomGroup=new StackPanel{Orientation=Orientation.Horizontal};
+        zoomGroup.Children.Add(timelineZoomLabel);
+        foreach(var z in new[]{zoomOut,fit,zoomIn})zoomGroup.Children.Add(z);
+        advancedRight.Children.Add(zoomGroup);
         advancedRight.Children.Add(BuildSpeedSegment("PlaybackSpeed",speeds));
         inspectorToggle.SetResourceReference(StyleProperty,"EdToggleIcon");inspectorToggle.Height=32;inspectorToggle.Content=Glyph("sidebar");inspectorToggle.ToolTip="Inspector (Ctrl+.)";
         AutomationProperties.SetAutomationId(inspectorToggle,"InspectorToggle");AutomationProperties.SetName(inspectorToggle,"Inspector");
@@ -265,9 +268,10 @@ public partial class WatchView : UserControl
         double available=advancedRows.ActualWidth;if(available<=0)return;
         advancedLeft.Measure(new Size(double.PositiveInfinity,42));advancedRight.Measure(new Size(double.PositiveInfinity,42));
         bool wrap=advancedLeft.DesiredSize.Width+advancedRight.DesiredSize.Width+12>available;
-        if(wrap==advancedWrapped)return;advancedWrapped=wrap;
+        if(wrap==advancedWrapped){FitTimeline();return;}
+        advancedWrapped=wrap;
         Grid.SetRow(advancedRight,wrap?1:0);Grid.SetColumn(advancedRight,wrap?0:1);
-        advancedRows.RowDefinitions[1].Height=new GridLength(wrap?38:0);
+        advancedRows.RowDefinitions[1].Height=wrap?GridLength.Auto:new GridLength(0);
         FitTimeline();
     }
     private readonly List<FrameworkElement> tierLabels=new();
@@ -686,7 +690,7 @@ public partial class WatchView : UserControl
             double h=ClampTimelineHeight(requested);
             currentEditor.SetLaneHeight(Math.Floor((h-currentEditor.TimelineChrome)/stems)-3);return;
         }
-        double transport=advancedWrapped?80:42,card=10+12+10+8+NativeTimeline.RulerHeight+currentEditor.TimelineExtraHeight+36,minStage=EditorLayoutMath.MinStage;
+        double transport=advancedWrapped?Math.Max(80,advancedRows.ActualHeight):42,card=10+12+10+8+NativeTimeline.RulerHeight+currentEditor.TimelineExtraHeight+36,minStage=EditorLayoutMath.MinStage;
         double row=Math.Floor((ActualHeight-minStage-transport-card)/stems)-3;
         currentEditor.SetLaneHeight(Math.Clamp(row,NativeEditView.MinStemRow,NativeEditView.StemRow));
     }

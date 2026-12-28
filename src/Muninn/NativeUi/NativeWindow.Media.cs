@@ -318,7 +318,7 @@ public partial class NativeWindow
     private ModeSelector? modeSelector;
     private bool loopPart;
     private EditorTier TierFor()=>width>1100?EditorTier.Wide:width>950?EditorTier.Medium:EditorTier.Compact;
-    private void ShowMediaHeader(bool media){MediaHeader.Visibility=media?Visibility.Visible:Visibility.Collapsed;GalleryHeader.Visibility=media?Visibility.Collapsed:Visibility.Visible;}
+    private void ShowMediaHeader(bool media){MediaHeader.Visibility=media?Visibility.Visible:Visibility.Collapsed;GalleryHeader.Visibility=!media&&(IsGallery||page=="Recently Deleted")?Visibility.Visible:Visibility.Collapsed;}
     private static string DayLabel(ClipDto clip){var d=LocalDate(clip).Date;return d==DateTime.Today?"Today":d==DateTime.Today.AddDays(-1)?"Yesterday":d==DateTime.MinValue.Date?"":d.ToString("d MMM");}
     private string Resolution()=>info==null?"":$"{info.Width} × {info.Height} · {NativeEditView.AspectName(info.Width,info.Height)}";
     private static string Stems(int count)=>count==1?"1 stem":$"{count} stems";
