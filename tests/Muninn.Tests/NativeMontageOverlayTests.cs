@@ -10,7 +10,7 @@ using Muninn.NativeUi;
 
 namespace Muninn.Tests;
 
-[Collection("WPF controls")]
+[Collection("Exclusive routing settings file")]
 public sealed class NativeMontageOverlayTests
 {
     private static IEnumerable<T> Children<T>(DependencyObject node) where T:DependencyObject

@@ -119,6 +119,27 @@
   <data name="compression.confirm" xml:space="preserve"><value>Remove kept originals?</value></data>
   <data name="compression.prompt" xml:space="preserve"><value>Permanently remove {0:N0} original files to free {1}? Compressed clips will stay. You can’t undo their compression afterward.</value></data>
   <data name="compression.accept" xml:space="preserve"><value>Remove originals</value></data>
+  <data name="trash.title" xml:space="preserve"><value>Recently Deleted</value></data>
+  <data name="trash.sort" xml:space="preserve"><value>Sort retained clips</value></data>
+  <data name="trash.largest" xml:space="preserve"><value>Largest first</value></data>
+  <data name="trash.deadline" xml:space="preserve"><value>Retention ends first</value></data>
+  <data name="trash.search" xml:space="preserve"><value>Search clips, games, tags</value></data>
+  <data name="trash.reset" xml:space="preserve"><value>Reset filters</value></data>
+  <data name="trash.bytes" xml:space="preserve"><value>{0:N0} bytes</value></data>
+  <data name="trash.review" xml:space="preserve"><value>Review cleanup</value></data>
+  <data name="trash.review.shown" xml:space="preserve"><value>Review shown clips</value></data>
+  <data name="trash.review.help" xml:space="preserve"><value>Review clips before permanent deletion. Favorites and hidden clips stay safe by default.</value></data>
+  <data name="trash.include" xml:space="preserve"><value>Include favorites ({0:N0})</value></data>
+  <data name="trash.protected" xml:space="preserve"><value>Only favorites are eligible. Leave them out to keep them.</value></data>
+  <data name="trash.empty" xml:space="preserve"><value>Recently Deleted is empty.</value></data>
+  <data name="trash.nomatch" xml:space="preserve"><value>No matching clips. Try resetting the filters.</value></data>
+  <data name="trash.totals" xml:space="preserve"><value>{0:N0} of {1:N0} clips  ·  {2}</value></data>
+  <data name="trash.selection.single" xml:space="preserve"><value>{0}  ·  {1}</value></data>
+  <data name="trash.selection" xml:space="preserve"><value>{0:N0} selected ({1})  ·  {2:N0} restorable  ·  {3:N0} deletable</value></data>
+  <data name="trash.limit" xml:space="preserve"><value>Select up to 256 clips at a time.</value></data>
+  <data name="trash.select.all" xml:space="preserve"><value>Select all</value></data>
+  <data name="trash.select.first" xml:space="preserve"><value>Select first 256</value></data>
+  <data name="trash.selection.blocked" xml:space="preserve"><value>Restore unavailable for {1:N0} of {0:N0} selected clips.</value></data>
   <data name="updates.automatic" xml:space="preserve"><value>Check automatically</value></data>
   <data name="updates.automatic.failed" xml:space="preserve"><value>Automatic checks could not be changed. Previous choice retained.</value></data>
   <data name="updates.automatic.help" xml:space="preserve"><value>Checking alone does not install or restart Muninn. Turn off for manual updates only.</value></data>
@@ -153,14 +174,35 @@
 File created: {1:F}
 Age counts from the recording time.</value></data>
   <data name="collections.intro" xml:space="preserve"><value>Group clips from any game. Files, game folders and tags don't change.</value></data>
-  <data name="collections.example" xml:space="preserve"><value>A clip can be in several collections.</value></data>
+  <data name="collections.example" xml:space="preserve"><value>One clip can belong to several collections.</value></data>
+  <data name="collections.list" xml:space="preserve"><value>Collections</value></data>
+  <data name="collections.new" xml:space="preserve"><value>New collection</value></data>
+  <data name="collections.create" xml:space="preserve"><value>Create</value></data>
+  <data name="collections.create.empty" xml:space="preserve"><value>Create empty</value></data>
+  <data name="collections.create.selected" xml:space="preserve"><value>Create with selection</value></data>
+  <data name="collections.created" xml:space="preserve"><value>Collection created.</value></data>
+  <data name="collections.created.clips" xml:space="preserve"><value>Collection created. Clips added: {0:N0}.</value></data>
+  <data name="collections.rename" xml:space="preserve"><value>Save name</value></data>
+  <data name="collections.renamed" xml:space="preserve"><value>Name saved.</value></data>
+  <data name="collections.remove" xml:space="preserve"><value>Remove collection</value></data>
+  <data name="collections.keep" xml:space="preserve"><value>Keep collection</value></data>
+  <data name="collections.members.add" xml:space="preserve"><value>Add to collection</value></data>
+  <data name="collections.already" xml:space="preserve"><value>All selected clips are already here.</value></data>
+  <data name="collections.absent" xml:space="preserve"><value>None of the selected clips belong to this collection.</value></data>
   <data name="collections.empty" xml:space="preserve"><value>No collections yet. Type a name and choose Create.</value></data>
-  <data name="collections.details" xml:space="preserve"><value>Create or rename a collection. Removing one never deletes its clips.</value></data>
-  <data name="collections.remove.confirm" xml:space="preserve"><value>Remove this collection? Its clips are not deleted.</value></data>
+  <data name="collections.details" xml:space="preserve"><value>Removing a collection keeps its clips.</value></data>
+  <data name="collections.remove.confirm" xml:space="preserve"><value>Remove “{0}”? Its clips will stay in your library.</value></data>
+  <data name="collections.title" xml:space="preserve"><value>Cross-game collections</value></data>
+  <data name="collections.edit" xml:space="preserve"><value>Edit collection</value></data>
+  <data name="collections.name" xml:space="preserve"><value>Collection name</value></data>
+  <data name="collections.search" xml:space="preserve"><value>Find a collection</value></data>
+  <data name="collections.nomatch" xml:space="preserve"><value>No matching collections.</value></data>
+  <data name="collections.confirm" xml:space="preserve"><value>Confirm removal</value></data>
+  <data name="collections.selection" xml:space="preserve"><value>Selected clips</value></data>
   <data name="collections.unsaved" xml:space="preserve"><value>Create, rename or discard the typed name before switching collection.</value></data>
   <data name="collections.unsaved.remove" xml:space="preserve"><value>Rename the collection or discard the typed name first.</value></data>
   <data name="collections.removed" xml:space="preserve"><value>Collection removed. Its clips are kept.</value></data>
-  <data name="collections.updated" xml:space="preserve"><value>Selected clips updated: {0:N0}. Files and game folders are unchanged.</value></data>
+  <data name="collections.updated" xml:space="preserve"><value>Clips changed: {0:N0}. Files stayed in place.</value></data>
   <data name="collections.selected" xml:space="preserve"><value>{0:N0} selected. Adding or removing them here doesn't move files.</value></data>
   <data name="collections.members.remove" xml:space="preserve"><value>Remove from collection</value></data>
   <data name="savelocation.intro" xml:space="preserve"><value>New recordings of {0} are saved here. Existing recordings don't move.</value></data>

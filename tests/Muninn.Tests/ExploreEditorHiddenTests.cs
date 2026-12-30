@@ -10,7 +10,7 @@ using Muninn.Web;
 
 namespace Muninn.Tests;
 
-[Collection("WPF controls")]
+[Collection("Exclusive routing settings file")]
 public sealed class ExploreEditorHiddenTests
 {
     private sealed class Geometry : ISurfaceGeometry

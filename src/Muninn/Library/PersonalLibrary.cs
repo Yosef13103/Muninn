@@ -422,10 +422,13 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
 
     internal Task<LibraryTagDefinition[]> ReadTagDefinitionsAsync(CancellationToken token) =>
         Enabled ? _index.Value.ReadTagDefinitionsAsync(token) : Task.FromResult(Array.Empty<LibraryTagDefinition>());
-    internal Task<LibraryTagDefinition> CreateTagDefinitionAsync(LibraryTagDefinition definition, CancellationToken token)
+    internal Task<LibraryTagDefinition> CreateTagDefinitionAsync(LibraryTagDefinition definition, CancellationToken token,
+        IReadOnlyCollection<ClipAnnotationTarget>? targets=null)
     {
         if (!Enabled) throw new LibraryConflictException("Tags require the library index.");
-        return OrganizationChangedAsync(_index.Value.CreateTagDefinitionAsync(definition, token));
+        if(targets==null)return OrganizationChangedAsync(_index.Value.CreateTagDefinitionAsync(definition, token));
+        if(targets.Any(t=>!WithinConfiguredRoot(t.Path)))throw new LibraryConflictException("Choose indexed clips within the library.");
+        return OrganizationChangedAsync(_index.Value.CreateTagWithClipsAsync(definition,targets,token));
     }
     internal Task<int> UpdateTagDefinitionAsync(LibraryTagDefinition expected, LibraryTagDefinition replacement, CancellationToken token)
     {
@@ -447,10 +450,13 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
     // Read-only snapshot projection; do not create discovered folders on app.snapshot.
     internal Task<LibraryReferenceCollection[]> ReadReferenceCollectionsAsync(CancellationToken token) =>
         Enabled ? _index.Value.ReadReferenceCollectionsAsync(token) : Task.FromResult(Array.Empty<LibraryReferenceCollection>());
-    internal Task<LibraryReferenceCollection> CreateReferenceCollectionAsync(string name,CancellationToken token)
+    internal Task<LibraryReferenceCollection> CreateReferenceCollectionAsync(string name,CancellationToken token,
+        IReadOnlyCollection<ClipAnnotationTarget>? targets=null)
     {
         if(!Enabled)throw new LibraryConflictException("Collections require the library index.");
-        return OrganizationChangedAsync(_index.Value.CreateReferenceCollectionAsync(name,token));
+        if(targets==null)return OrganizationChangedAsync(_index.Value.CreateReferenceCollectionAsync(name,token));
+        if(targets.Any(t=>!WithinConfiguredRoot(t.Path)))throw new LibraryConflictException("Choose indexed clips within the library.");
+        return OrganizationChangedAsync(_index.Value.CreateWithClipsAsync(name,targets,token));
     }
     internal Task<int> EditReferenceCollectionAsync(LibraryReferenceCollection expected,string? name,CancellationToken token)
     {

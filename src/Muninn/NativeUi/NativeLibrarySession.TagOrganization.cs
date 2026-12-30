@@ -24,6 +24,13 @@ internal sealed partial class NativeLibrarySession
         };
     }
 
+    internal Task<int> MatchCountAsync(string query,bool favorite,string filter,string value,
+        IReadOnlyList<GalleryTagFilter> tags,bool matchAll,CancellationToken ct)
+    {
+        var page=CreatePageQuery(0,query,true,favorite,filter,value,tags,matchAll);
+        return ReadAsync(()=>Library.NativeMatchCountAsync(page,ct),ct);
+    }
+
     internal Task<LibraryPageDto> PageAsync(int offset, string query, bool newest, bool favorite,
         string filter, string value, IReadOnlyList<GalleryTagFilter> tags, bool matchAll, CancellationToken ct)
     {

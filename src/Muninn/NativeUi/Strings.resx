@@ -27,13 +27,13 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
-  <data name="trash.confirm.batch" xml:space="preserve"><value>Permanently delete {0} ({1}; {2} logical)? This cannot be undone and does not use the Windows Recycle Bin.{3}</value><comment>{0}=what is deleted, {1}=scope, {2}=logical size, {3}=optional skipped sentence (starts with a space).</comment></data>
+  <data name="trash.confirm.batch" xml:space="preserve"><value>Permanently delete {0} ({2}) {1}? This skips the Recycle Bin and cannot be undone.{3}</value><comment>{0}=what is deleted, {1}=scope, {2}=logical size, {3}=optional skipped sentence (starts with a space).</comment></data>
   <data name="trash.target.title" xml:space="preserve"><value>“{0}”</value><comment>One clip, by title, in a confirmation. {0}=title.</comment></data>
   <data name="trash.target.clips.one" xml:space="preserve"><value>{0:N0} clip</value><comment>Clip count in a confirmation. {0}=count.</comment></data>
   <data name="trash.target.clips.other" xml:space="preserve"><value>{0:N0} clips</value><comment>Clip count in a confirmation. {0}=count.</comment></data>
-  <data name="trash.scope.selected" xml:space="preserve"><value>selected</value><comment>Scope of a batch deletion: the selected clips.</comment></data>
-  <data name="trash.scope.all" xml:space="preserve"><value>all retained</value><comment>Scope: every retained clip.</comment></data>
-  <data name="trash.scope.filtered" xml:space="preserve"><value>all {0} shown by the current filters ({1} retained in total)</value><comment>Scope: only what the filters show.</comment></data>
+  <data name="trash.scope.selected" xml:space="preserve"><value>from the selected clips</value><comment>Scope of a batch deletion: the selected clips.</comment></data>
+  <data name="trash.scope.all" xml:space="preserve"><value>from all retained clips</value><comment>Scope: every retained clip.</comment></data>
+  <data name="trash.scope.filtered" xml:space="preserve"><value>from the {0} shown by the current filters ({1} retained in total)</value><comment>Scope: only what the filters show.</comment></data>
   <data name="trash.skipped.one" xml:space="preserve"><value> {0:N0} blocked clip is skipped.</value><comment>Appended to a confirmation.</comment></data>
   <data name="trash.skipped.other" xml:space="preserve"><value> {0:N0} blocked clips are skipped.</value><comment>Appended to a confirmation.</comment></data>
   <data name="trash.confirm.button.one" xml:space="preserve"><value>Delete permanently</value><comment>Confirm button for one clip.</comment></data>

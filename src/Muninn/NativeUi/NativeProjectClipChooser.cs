@@ -17,8 +17,8 @@ internal sealed class NativeProjectClipChooser : Expander
     private readonly Func<Func<CancellationToken,Task>,Task> run;
     private readonly TextBox search=new(){MaxLength=LibraryPageQuery.MaxQuery,MinWidth=0,Margin=new Thickness(0,4,0,4)};
     private readonly ListBox list=new(){SelectionMode=SelectionMode.Extended,MaxHeight=240,MinHeight=100};
-    private readonly TextBlock status=Text("Expand to browse library clips.","Fg2");
-    private readonly TextBlock selection=Text("No clips selected on this page.","Fg2");
+    private readonly TextBlock status=Text(OrganizeText.Get("chooser.expand"),"Fg2");
+    private readonly TextBlock selection=Text(OrganizeText.Get("chooser.none"),"Fg2");
     private readonly Button previous,next,append,find,clear,selectPage,clearSelection;
     private sealed record Choice(string Id,string Title,string Details)
     {
@@ -32,20 +32,20 @@ internal sealed class NativeProjectClipChooser : Expander
         Func<string[],CancellationToken,Task<int>> add,Func<Func<CancellationToken,Task>,Task> run)
     {
         this.read=read;this.add=add;this.run=run;
-        Header="Browse library clips";Margin=new Thickness(0,8,0,4);
+        SetResourceReference(ForegroundProperty,"Fg1");Header=OrganizeText.Get("chooser.browse");Margin=new Thickness(0,8,0,4);
         AutomationProperties.SetAutomationId(this,"ProjectBrowseClips");
         var body=new StackPanel();
-        body.Children.Add(Text("Search library clips","Fg1"));
-        AutomationProperties.SetAutomationId(search,"ProjectClipSearch");AutomationProperties.SetName(search,"Search library clips");
+        body.Children.Add(Text(OrganizeText.Get("chooser.search"),"Fg1"));
+        AutomationProperties.SetAutomationId(search,"ProjectClipSearch");AutomationProperties.SetName(search,OrganizeText.Get("chooser.search"));
         body.Children.Add(search);
         var tools=new WrapPanel();body.Children.Add(tools);
-        find=Button("Search","ProjectClipFind",()=>LoadPageAsync(0,search.Text));
-        clear=Button("Clear search","ProjectClipClearSearch",()=>{
+        find=Button(OrganizeText.Get("chooser.find"),"ProjectClipFind",()=>LoadPageAsync(0,search.Text));
+        clear=Button(OrganizeText.Get("chooser.clear"),"ProjectClipClearSearch",()=>{
             search.Clear();return LoadPageAsync(0,"");
         });
         tools.Children.Add(find);tools.Children.Add(clear);
-        previous=Button("Previous","ProjectClipPrevious",()=>LoadPageAsync(Math.Max(0,Math.Min(offset-LibraryPageQuery.MaxLimit,LastPageOffset(total))),query));
-        next=Button("Next","ProjectClipNext",()=>LoadPageAsync(offset+LibraryPageQuery.MaxLimit,query));
+        previous=Button(OrganizeText.Get("chooser.previous"),"ProjectClipPrevious",()=>LoadPageAsync(Math.Max(0,Math.Min(offset-LibraryPageQuery.MaxLimit,LastPageOffset(total))),query));
+        next=Button(OrganizeText.Get("chooser.next"),"ProjectClipNext",()=>LoadPageAsync(offset+LibraryPageQuery.MaxLimit,query));
         tools.Children.Add(previous);tools.Children.Add(next);
         AutomationProperties.SetAutomationId(status,"ProjectClipChooserStatus");AutomationProperties.SetLiveSetting(status,AutomationLiveSetting.Polite);body.Children.Add(status);
         list.SetResourceReference(Control.BackgroundProperty,"Sunken");
@@ -54,15 +54,15 @@ internal sealed class NativeProjectClipChooser : Expander
         list.ItemContainerStyle=RowStyle();list.ItemTemplate=RowTemplate();
         ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
         ScrollViewer.SetVerticalScrollBarVisibility(list,ScrollBarVisibility.Auto);
-        AutomationProperties.SetAutomationId(list,"ProjectClipChoices");AutomationProperties.SetName(list,"Select library clips to add");
+        AutomationProperties.SetAutomationId(list,"ProjectClipChoices");AutomationProperties.SetName(list,OrganizeText.Get("chooser.select"));
         body.Children.Add(list);
         body.Children.Add(Text(InterfaceText.Get("chooser.help"),"Fg2"));
         var selections=new WrapPanel();body.Children.Add(selections);
-        selectPage=Button("Select page","ProjectClipSelectPage",()=>{list.SelectAll();return Task.CompletedTask;});
-        clearSelection=Button("Clear selection","ProjectClipClearSelection",()=>{list.UnselectAll();return Task.CompletedTask;});
+        selectPage=Button(OrganizeText.Get("chooser.page"),"ProjectClipSelectPage",()=>{list.SelectAll();return Task.CompletedTask;});
+        clearSelection=Button(OrganizeText.Get("chooser.reset"),"ProjectClipClearSelection",()=>{list.UnselectAll();return Task.CompletedTask;});
         selections.Children.Add(selectPage);selections.Children.Add(clearSelection);
         AutomationProperties.SetAutomationId(selection,"ProjectClipSelectionStatus");AutomationProperties.SetLiveSetting(selection,AutomationLiveSetting.Polite);body.Children.Add(selection);
-        append=Button("Add chosen clips","ProjectAddChosenClips",AddSelectedAsync);
+        append=Button(OrganizeText.Get("chooser.add"),"ProjectAddChosenClips",AddSelectedAsync);
         body.Children.Add(append);append.HorizontalAlignment=HorizontalAlignment.Left;
         Content=body;
         list.SelectionChanged+=(_,_)=>Update();
@@ -73,7 +73,7 @@ internal sealed class NativeProjectClipChooser : Expander
         };
         search.TextChanged+=(_,_)=>{
             searchVersion++;loaded=false;list.ItemsSource=null;
-            status.Text="Search changed. Press Enter or Search to show matching clips.";Update();
+            status.Text=OrganizeText.Get("chooser.changed");Update();
         };
         search.KeyDown+=async(_,e)=>{
             if(e.Key==Key.Enter){e.Handled=true;await LoadPageAsync(0,search.Text);}
@@ -155,12 +155,12 @@ internal sealed class NativeProjectClipChooser : Expander
     {
         string date=clip.CaptureInstant?.ToLocalTime().ToString("g")??
             (DateTimeOffset.TryParse(clip.CapturedAt,CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out var captured)?
-                captured.ToLocalTime().ToString("g"):"Date unavailable");
+                captured.ToLocalTime().ToString("g"):OrganizeText.Get("chooser.date"));
         string duration=clip.DurationSeconds is double seconds&&double.IsFinite(seconds)&&seconds>=0?
             seconds>=3600?$"{Math.Floor(seconds/3600):0}:{Math.Floor(seconds/60)%60:00}:{Math.Floor(seconds%60):00}":
-                $"{Math.Floor(seconds/60):0}:{Math.Floor(seconds%60):00}":"Duration unavailable";
-        return new(clip.Id,string.IsNullOrWhiteSpace(clip.Title)?"Untitled clip":clip.Title,
-            $"{(string.IsNullOrWhiteSpace(clip.Game)?"Unknown game":clip.Game)} · {date} · {duration}");
+                $"{Math.Floor(seconds/60):0}:{Math.Floor(seconds%60):00}":OrganizeText.Get("chooser.duration");
+        return new(clip.Id,string.IsNullOrWhiteSpace(clip.Title)?OrganizeText.Get("chooser.untitled"):clip.Title,
+            OrganizeText.Format("chooser.meta",string.IsNullOrWhiteSpace(clip.Game)?OrganizeText.Get("chooser.unknown"):clip.Game,date,duration));
     }
 
     private static Button Button(string label,string id,Func<Task> action)
@@ -178,8 +178,8 @@ internal sealed class NativeProjectClipChooser : Expander
         next.IsEnabled=!busy&&loaded&&(long)offset+LibraryPageQuery.MaxLimit<total;
         append.IsEnabled=clearSelection.IsEnabled=!busy&&loaded&&list.SelectedItems.Count>0;
         selectPage.IsEnabled=!busy&&loaded&&list.Items.Count>list.SelectedItems.Count;
-        selection.Text=list.SelectedItems.Count==0?"No clips selected on this page.":
-            $"{list.SelectedItems.Count:N0} clips selected on this page. Added in displayed order.";
+        selection.Text=list.SelectedItems.Count==0?OrganizeText.Get("chooser.none"):
+            OrganizeText.Plural("chooser.picked",list.SelectedItems.Count);
     }
 
     private async Task ExecuteAsync(Func<CancellationToken,Task> work,string failure)
@@ -191,12 +191,12 @@ internal sealed class NativeProjectClipChooser : Expander
             await run(async ct=>{
                 entered=true;
                 try{await work(ct);}
-                catch(OperationCanceledException){reported=true;status.Text="Cancelled. Completed project changes are retained.";throw;}
+                catch(OperationCanceledException){reported=true;status.Text=OrganizeText.Get("chooser.cancel");throw;}
                 catch{reported=true;status.Text=failure;throw;}
             });
-            if(!entered)status.Text="Project is busy. Try again.";
+            if(!entered)status.Text=OrganizeText.Get("chooser.busy");
         }
-        catch(OperationCanceledException){if(!reported)status.Text="Cancelled. Completed project changes are retained.";}
+        catch(OperationCanceledException){if(!reported)status.Text=OrganizeText.Get("chooser.cancel");}
         catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Project clip chooser failed",ex);if(!reported)status.Text=failure;}
         finally{busy=false;Update();}
     }
@@ -207,7 +207,7 @@ internal sealed class NativeProjectClipChooser : Expander
     {
         int version=searchVersion;string requested=text.Trim();bool applied=false;
         await ExecuteAsync(async ct=>{
-            loaded=false;list.ItemsSource=null;status.Text="Reading library clips…";
+            loaded=false;list.ItemsSource=null;status.Text=OrganizeText.Get("chooser.reading");
             var page=await read(new(at,LibraryPageQuery.MaxLimit,requested,true,false),ct);
             ct.ThrowIfCancellationRequested();
             // A shrinking library may invalidate the last page. Recover once,
@@ -222,11 +222,12 @@ internal sealed class NativeProjectClipChooser : Expander
             if(page.Total<0||page.Items.Length>LibraryPageQuery.MaxLimit)throw new InvalidDataException("Invalid library page.");
             offset=page.Total==0?0:at;query=requested;total=page.Total;
             list.ItemsSource=page.Items.Select(ToChoice).ToArray();loaded=true;applied=true;
-            status.Text=page.Items.Length==0?(total>0?"No clips on this page. Search again to refresh the library.":
-                requested.Length==0?"No library clips available.":"No matching library clips. Clear search to browse all clips."):
-                $"{at+1:N0}–{at+page.Items.Length:N0} of {total:N0} clips{(requested.Length==0?"":$" matching “{requested}”")}.";
-        },"Could not read library clips. Search again to retry.");
-        if(version!=searchVersion)status.Text="Search changed. Press Enter or Search to show matching clips.";
+            status.Text=page.Items.Length==0?(total>0?OrganizeText.Get("chooser.empty.page"):
+                requested.Length==0?OrganizeText.Get("chooser.empty"):OrganizeText.Get("chooser.nomatch")):
+                requested.Length==0?OrganizeText.Format("chooser.results",at+1,at+page.Items.Length,total):
+                OrganizeText.Format("chooser.matching",at+1,at+page.Items.Length,total,requested);
+        },OrganizeText.Get("chooser.error"));
+        if(version!=searchVersion)status.Text=OrganizeText.Get("chooser.changed");
         if(applied&&IsExpanded){search.Focus();search.SelectAll();}
     }
 
@@ -237,10 +238,10 @@ internal sealed class NativeProjectClipChooser : Expander
         if(ids.Length==0)return;
         bool completed=false;
         await ExecuteAsync(async ct=>{
-            status.Text=$"Adding {ids.Length:N0} chosen clips…";
+            status.Text=OrganizeText.Plural("chooser.adding",ids.Length);
             int count=await add(ids,ct);
-            list.UnselectAll();status.Text=$"{count:N0} clips added to the project order.";completed=true;
-        },"Add incomplete. Reopen the project to verify completed changes before retrying.");
+            list.UnselectAll();status.Text=OrganizeText.Plural("chooser.added",count);completed=true;
+        },OrganizeText.Get("chooser.incomplete"));
         if(completed&&IsExpanded)list.Focus();
     }
 }

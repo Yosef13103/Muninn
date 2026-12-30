@@ -10,7 +10,7 @@ using Xunit.Abstractions;
 
 namespace Muninn.Tests;
 
-[Collection("WPF controls")]
+[Collection("Exclusive routing settings file")]
 public sealed class FrontendWindowAcceptanceTests(ITestOutputHelper output)
 {
     private sealed class ThemeTestApp : App

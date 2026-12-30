@@ -44,14 +44,30 @@ internal sealed partial class LibraryIndex
     // All-or-nothing tag-only edits for an explicit selection. Preserve the file,
     // title, game, favorites, bookmarks, drafts and associations. Never fall back
     // to legacy metadata writes or silently truncate existing tags.
-    internal Task<int> ApplyTagDeltaAsync(IReadOnlyCollection<ClipAnnotationTarget> selection,
+    internal async Task<int> ApplyTagDeltaAsync(IReadOnlyCollection<ClipAnnotationTarget> selection,
         IReadOnlyCollection<string> add, IReadOnlyCollection<string> remove, CancellationToken token = default,
         bool replaceOnlyPresent = false, bool? hidden = null,
         IReadOnlyCollection<LibraryTagDefinition>? addDefinitions = null,
         IReadOnlyCollection<LibraryTagDefinition>? removeDefinitions = null, bool globalOnly = false)
+        => (await ApplyTagChangesAsync(selection, add, remove, token, replaceOnlyPresent, hidden,
+            addDefinitions, removeDefinitions, globalOnly, null).ConfigureAwait(false)).Count;
+
+    internal async Task<LibraryTagDefinition> CreateTagWithClipsAsync(LibraryTagDefinition definition,
+        IReadOnlyCollection<ClipAnnotationTarget> selection, CancellationToken token = default)
+    {
+        var change = await ApplyTagChangesAsync(selection, [], [], token, false, null, null, null,
+            false, definition.Normalize()).ConfigureAwait(false);
+        return change.Created ?? throw new InvalidOperationException("No tag was created.");
+    }
+
+    private Task<(int Count, LibraryTagDefinition? Created)> ApplyTagChangesAsync(
+        IReadOnlyCollection<ClipAnnotationTarget> selection, IReadOnlyCollection<string> add,
+        IReadOnlyCollection<string> remove, CancellationToken token, bool replaceOnlyPresent, bool? hidden,
+        IReadOnlyCollection<LibraryTagDefinition>? addDefinitions,
+        IReadOnlyCollection<LibraryTagDefinition>? removeDefinitions, bool globalOnly, LibraryTagDefinition? create)
     {
         var targets = selection.Take(MaxTagBatch + 1).ToArray();
-        if (targets.Length > MaxTagBatch ||
+        if (targets.Length > MaxTagBatch || create != null && targets.Length == 0 ||
             targets.Any(t => t.Details.IndexId is null || t.Details.IndexId == Guid.Empty ||
                 t.Details.IndexRevision < 0 || t.Source?.Identity is null) ||
             targets.Select(t => t.Details.IndexId).Distinct().Count() != targets.Length)
@@ -83,9 +99,9 @@ internal sealed partial class LibraryIndex
         if (additions.Keys.Any(removals.ContainsKey) || typedAdds.Select(t => t.Id).Intersect(typedRemoves.Select(t => t.Id)).Any())
             throw new ArgumentException("A tag cannot be added and removed in the same edit.");
 
-        return Run(token, ct =>
+        return Run<(int, LibraryTagDefinition?)>(token, ct =>
         {
-            if (targets.Length == 0 || addCount + removeCount == 0 && hidden == null) return 0;
+            if (targets.Length == 0 || addCount + removeCount == 0 && hidden == null && create == null) return (0, null);
             var leases = new List<SafeFileHandle>(targets.Length);
             try
             {
@@ -109,6 +125,8 @@ internal sealed partial class LibraryIndex
                 using var connection = _database.Open();
                 using var transaction = connection.BeginTransaction(deferred: false);
                 foreach (var definition in typedAdds.Concat(typedRemoves)) VerifyTag(connection, transaction, definition);
+                var created = create == null ? null : InsertTagDefinition(connection, transaction, create);
+                var toAssign = created == null ? typedAdds : [created];
                 int changed = 0;
                 foreach (var target in targets)
                 {
@@ -137,7 +155,7 @@ internal sealed partial class LibraryIndex
                         next[definition.Id] = definition;
                     }
                     var game = ReadClipGameId(connection, transaction, id);
-                    foreach (var definition in typedAdds)
+                    foreach (var definition in toAssign)
                     {
                         if (!definition.AppliesTo(game))
                             throw new LibraryConflictException("A selected tag is not available for every selected recording.");
@@ -162,7 +180,7 @@ internal sealed partial class LibraryIndex
                 }
                 ct.ThrowIfCancellationRequested();
                 transaction.Commit();
-                return changed;
+                return (changed, created);
             }
             finally
             {

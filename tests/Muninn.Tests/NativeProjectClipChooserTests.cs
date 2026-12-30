@@ -13,7 +13,7 @@ using Muninn.Web;
 
 namespace Muninn.Tests;
 
-[Collection("WPF controls")]
+[Collection("Exclusive routing settings file")]
 public sealed class NativeProjectClipChooserTests
 {
     private static IEnumerable<T> Children<T>(DependencyObject node) where T:DependencyObject
@@ -156,7 +156,7 @@ public sealed class NativeProjectClipChooserTests
         Assert.False(list.IsEnabled);Assert.False(Find<Button>(chooser,"ProjectAddChosenClips").IsEnabled);
         Click(chooser,"ProjectAddChosenClips");Assert.Equal(1,calls);
         pending.SetResult(1);await WaitFor(()=>list.IsEnabled);
-        Assert.Empty(list.SelectedItems);Assert.Contains("1 clips added",Find<TextBlock>(chooser,"ProjectClipChooserStatus").Text);
+        Assert.Empty(list.SelectedItems);Assert.Contains("1 clip added",Find<TextBlock>(chooser,"ProjectClipChooserStatus").Text);
         Click(chooser,"ProjectClipSelectPage");Assert.Equal(3,list.SelectedItems.Count);
         Click(chooser,"ProjectClipClearSelection");Assert.Empty(list.SelectedItems);
     });
@@ -242,7 +242,7 @@ public sealed class NativeProjectClipChooserTests
             search.Text="second";Click(chooser,"ProjectClipFind");
             await WaitFor(()=>list.Items.Count==1&&search.IsEnabled);
             list.SelectedIndex=0;Click(chooser,"ProjectAddChosenClips");
-            await WaitFor(()=>status.Text.Contains("1 clips added")&&search.IsEnabled);
+            await WaitFor(()=>status.Text.Contains("1 clip added")&&search.IsEnabled);
             Assert.Equal("second.mkv",Path.GetFileName(Assert.Single(project.Clips)));
             search.Text="first";Click(chooser,"ProjectClipFind");
             await WaitFor(()=>list.Items.Count==1&&search.IsEnabled);

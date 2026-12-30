@@ -32,74 +32,81 @@
   <data name="organize.done" xml:space="preserve"><value>Done</value></data>
   <data name="organize.savecolor" xml:space="preserve"><value>Save color</value></data>
   <data name="organize.savename" xml:space="preserve"><value>Save name</value></data>
-  <data name="scope.global" xml:space="preserve"><value>Global</value></data>
+  <data name="organize.clips.one" xml:space="preserve"><value>{0} clip</value></data>
+  <data name="organize.clips.other" xml:space="preserve"><value>{0} clips</value></data>
+  <data name="scope.global" xml:space="preserve"><value>All games</value></data>
   <data name="folders.title" xml:space="preserve"><value>Game folders</value></data>
   <data name="folders.unavailable" xml:space="preserve"><value>Game folders unavailable.</value></data>
-  <data name="folders.intro" xml:space="preserve"><value>Group a game's clips into library folders. Files never move.</value></data>
-  <data name="folders.intro.selected.one" xml:space="preserve"><value>Put {0} selected clip in a folder, or manage this game's folders. Files never move.</value></data>
-  <data name="folders.intro.selected.other" xml:space="preserve"><value>Put {0} selected clips in a folder, or manage this game's folders. Files never move.</value></data>
+  <data name="folders.intro" xml:space="preserve"><value>Group a game's clips into folders. Your files never move.</value></data>
+  <data name="folders.intro.selected.one" xml:space="preserve"><value>Move {0} selected clip into a folder. Your file stays where it is.</value></data>
+  <data name="folders.intro.selected.other" xml:space="preserve"><value>Move {0} selected clips into a folder. Your files stay where they are.</value></data>
   <data name="folders.scope" xml:space="preserve"><value>Game</value></data>
   <data name="folders.scope.shared" xml:space="preserve"><value>All games · shared folders</value></data>
   <data name="folders.list" xml:space="preserve"><value>Folders</value></data>
-  <data name="folders.list.hint" xml:space="preserve"><value>Pick a folder to edit it or view its clips.</value></data>
   <data name="folders.count.one" xml:space="preserve"><value>{0} folder</value></data>
   <data name="folders.count.other" xml:space="preserve"><value>{0} folders</value></data>
   <data name="folders.root" xml:space="preserve"><value>Game root</value></data>
-  <data name="folders.root.subtitle" xml:space="preserve"><value>No folder</value></data>
+  <data name="folders.root.subtitle" xml:space="preserve"><value>Not in a folder</value></data>
   <data name="folders.kind.shared" xml:space="preserve"><value>Shared across games</value></data>
-  <data name="folders.kind.game" xml:space="preserve"><value>Game folder</value></data>
-  <data name="folders.note.physical" xml:space="preserve"><value>Moving files on disk is a separate Gallery action (folder tags).</value></data>
+  <data name="folders.kind.game" xml:space="preserve"><value>This game only</value></data>
   <data name="folders.assign" xml:space="preserve"><value>Selected clips</value></data>
-  <data name="folders.assign.hint" xml:space="preserve"><value>Pick a folder, then assign. Pick Game root to take clips out of folders.</value></data>
-  <data name="folders.assign.to.one" xml:space="preserve"><value>Put {0} clip in {1}</value></data>
-  <data name="folders.assign.to.other" xml:space="preserve"><value>Put {0} clips in {1}</value></data>
-  <data name="folders.assign.root.one" xml:space="preserve"><value>Return {0} clip to game root</value></data>
-  <data name="folders.assign.root.other" xml:space="preserve"><value>Return {0} clips to game root</value></data>
+  <data name="folders.assign.hint" xml:space="preserve"><value>Pick a folder on the left, or Game root to take clips out of folders.</value></data>
+  <data name="folders.assign.to.one" xml:space="preserve"><value>Move {0} clip to {1}</value></data>
+  <data name="folders.assign.to.other" xml:space="preserve"><value>Move {0} clips to {1}</value></data>
+  <data name="folders.assign.root.one" xml:space="preserve"><value>Move {0} clip to game root</value></data>
+  <data name="folders.assign.root.other" xml:space="preserve"><value>Move {0} clips to game root</value></data>
   <data name="folders.associate.name" xml:space="preserve"><value>Associate recordings without a game identity</value></data>
   <data name="folders.associate.one" xml:space="preserve"><value>Also link {0} clip without a game to {1} (library only)</value></data>
   <data name="folders.associate.other" xml:space="preserve"><value>Also link {0} clips without a game to {1} (library only)</value></data>
-  <data name="folders.details" xml:space="preserve"><value>Folder details</value></data>
-  <data name="folders.details.new" xml:space="preserve"><value>Name a new folder and pick a color, then create it.</value></data>
-  <data name="folders.details.edit" xml:space="preserve"><value>Name and color save separately. Removing a folder keeps its recordings.</value></data>
+  <data name="folders.details.new" xml:space="preserve"><value>Only for {0}.</value></data>
   <data name="folders.new" xml:space="preserve"><value>New folder</value></data>
-  <data name="folders.editing" xml:space="preserve"><value>Editing {0}</value></data>
   <data name="folders.name" xml:space="preserve"><value>Folder name</value></data>
   <data name="folders.color" xml:space="preserve"><value>Color</value></data>
   <data name="folders.create" xml:space="preserve"><value>Create folder</value></data>
   <data name="folders.create.shared" xml:space="preserve"><value>Create shared folder</value></data>
   <data name="folders.newdraft" xml:space="preserve"><value>New folder</value></data>
   <data name="folders.view" xml:space="preserve"><value>View clips</value></data>
-  <data name="folders.viewgame" xml:space="preserve"><value>View game</value></data>
+  <data name="folders.viewgame" xml:space="preserve"><value>View game clips</value></data>
   <data name="folders.remove" xml:space="preserve"><value>Remove folder</value></data>
   <data name="folders.remove.confirm" xml:space="preserve"><value>Remove {0} and its memberships? Recordings are kept.</value></data>
   <data name="folders.remove.keep" xml:space="preserve"><value>Keep folder</value></data>
   <data name="folders.remove.yes" xml:space="preserve"><value>Remove folder</value></data>
   <data name="folders.status.unsaved" xml:space="preserve"><value>Save or discard your changes before switching folder or game.</value></data>
   <data name="folders.status.failed" xml:space="preserve"><value>Folder change rejected. Refresh and try again.</value></data>
-  <data name="folders.status.createdshared" xml:space="preserve"><value>Shared folder created. Files did not move.</value></data>
-  <data name="folders.status.created" xml:space="preserve"><value>Folder created. Files did not move.</value></data>
+  <data name="folders.status.created" xml:space="preserve"><value>{0} created.</value></data>
   <data name="folders.status.choosegame" xml:space="preserve"><value>Choose a game first.</value></data>
-  <data name="folders.status.selectfirst" xml:space="preserve"><value>Select a folder first.</value></data>
   <data name="folders.status.renamed" xml:space="preserve"><value>Folder renamed.</value></data>
   <data name="folders.status.colorsaved" xml:space="preserve"><value>Folder color saved.</value></data>
   <data name="folders.status.removed" xml:space="preserve"><value>Folder removed. Recordings kept.</value></data>
   <data name="folders.status.assigned.one" xml:space="preserve"><value>{0} clip updated. Files did not move.</value></data>
   <data name="folders.status.assigned.other" xml:space="preserve"><value>{0} clips updated. Files did not move.</value></data>
+  <data name="folders.intro.toomany" xml:space="preserve"><value>Manage folders here. To move clips, select {0} or fewer in Gallery.</value></data>
+  <data name="folders.search" xml:space="preserve"><value>Search folders</value></data>
+  <data name="folders.list.empty" xml:space="preserve"><value>No folders here yet. Name one to start grouping clips.</value></data>
+  <data name="folders.list.nomatch" xml:space="preserve"><value>No folder matches that search.</value></data>
+  <data name="folders.assign.one" xml:space="preserve"><value>Move {0} selected clip</value></data>
+  <data name="folders.assign.other" xml:space="preserve"><value>Move {0} selected clips</value></data>
+  <data name="folders.assign.now" xml:space="preserve"><value>Currently in {0}.</value></data>
+  <data name="folders.assign.group" xml:space="preserve"><value>{0} ({1})</value></data>
+  <data name="folders.assign.elsewhere" xml:space="preserve"><value>another folder</value></data>
+  <data name="folders.assign.othergame" xml:space="preserve"><value>These clips belong to another game. Pick a shared folder or one of their own game's folders.</value></data>
+  <data name="folders.assign.needlink" xml:space="preserve"><value>Some clips have no game. Tick the box to link them, then move.</value></data>
+  <data name="folders.details.newshared" xml:space="preserve"><value>Available in every game. To limit it to one game, choose the game above.</value></data>
+  <data name="folders.name.taken" xml:space="preserve"><value>A folder with this name already exists here.</value></data>
+  <data name="folders.name.invalid" xml:space="preserve"><value>Enter a folder name without control characters.</value></data>
+  <data name="folders.status.creatednext" xml:space="preserve"><value>{0} created. Now move your selected clips into it.</value></data>
   <data name="routing.title" xml:space="preserve"><value>Where new clips go</value></data>
-  <data name="routing.hint" xml:space="preserve"><value>Choose the library folder that new recordings of this game join. Your save location and existing files stay the same.</value></data>
+  <data name="routing.hint" xml:space="preserve"><value>New recordings of this game join this library folder. Files keep their save location.</value></data>
   <data name="routing.state" xml:space="preserve"><value>Current routing</value></data>
-  <data name="routing.mode" xml:space="preserve"><value>Save new clips to</value></data>
   <data name="routing.automatic" xml:space="preserve"><value>Automatic</value></data>
-  <data name="routing.selected" xml:space="preserve"><value>Selected folder</value></data>
-  <data name="routing.mode.hint" xml:space="preserve"><value>Automatic uses executable links first, then related titles. Unknown titles go to the game root.</value></data>
-  <data name="routing.executable" xml:space="preserve"><value>Game executable</value></data>
-  <data name="routing.executable.none" xml:space="preserve"><value>No verified executable for this game yet.</value></data>
-  <data name="routing.link" xml:space="preserve"><value>Link to selected folder</value></data>
+  <data name="routing.selected" xml:space="preserve"><value>Pick a folder above</value></data>
+  <data name="routing.mode.hint" xml:space="preserve"><value>Automatic matches the running game to a folder. Game root uses none. Pick a folder above to always use it.</value></data>
+  <data name="routing.executable" xml:space="preserve"><value>When this executable runs</value></data>
+  <data name="routing.link" xml:space="preserve"><value>Link to a folder</value></data>
   <data name="routing.unlink" xml:space="preserve"><value>Remove link</value></data>
   <data name="routing.now.automatic" xml:space="preserve"><value>New clips: automatic</value></data>
   <data name="routing.now.folder" xml:space="preserve"><value>New clips: {0}</value></data>
-  <data name="routing.exe.none" xml:space="preserve"><value>No uniquely verified executable.</value></data>
-  <data name="routing.exe.target" xml:space="preserve"><value>This executable: {0}</value></data>
+  <data name="routing.exe.target" xml:space="preserve"><value>Automatic sends its clips to: {0}</value></data>
   <data name="routing.exe.related" xml:space="preserve"><value>verified related title, otherwise game root</value></data>
   <data name="routing.unavailable" xml:space="preserve"><value>unavailable folder (game root used)</value></data>
   <data name="routing.status.failed" xml:space="preserve"><value>Could not save the recording folder.</value></data>
@@ -108,23 +115,25 @@
   <data name="routing.status.selectgamefolder" xml:space="preserve"><value>Select a folder that belongs to this game.</value></data>
   <data name="routing.status.chooseexe" xml:space="preserve"><value>Choose a verified game executable.</value></data>
   <data name="routing.status.selectexe" xml:space="preserve"><value>Select an executable.</value></data>
+  <data name="routing.change" xml:space="preserve"><value>Change…</value></data>
+  <data name="routing.hide" xml:space="preserve"><value>Hide options</value></data>
+  <data name="routing.active" xml:space="preserve"><value>✓ {0}</value></data>
+  <data name="routing.link.to" xml:space="preserve"><value>Link to {0}</value></data>
   <data name="tags.title" xml:space="preserve"><value>Manage tags</value></data>
   <data name="tags.unavailable" xml:space="preserve"><value>Tag management unavailable.</value></data>
   <data name="tags.filters.retained" xml:space="preserve"><value>Tag filters kept; refresh to retry.</value></data>
-  <data name="tags.intro" xml:space="preserve"><value>Labels for finding clips. Tags never move files.</value></data>
-  <data name="tags.intro.selected.one" xml:space="preserve"><value>Tag {0} selected clip, or manage labels. Tags never move files.</value></data>
-  <data name="tags.intro.selected.other" xml:space="preserve"><value>Tag {0} selected clips, or manage labels. Tags never move files.</value></data>
+  <data name="tags.intro" xml:space="preserve"><value>Labels for finding clips. One clip can have many tags. Files never move.</value></data>
+  <data name="tags.intro.selected.one" xml:space="preserve"><value>Tag {0} selected clip, or edit your tags. Files never move.</value></data>
+  <data name="tags.intro.selected.other" xml:space="preserve"><value>Tag {0} selected clips, or edit your tags. Files never move.</value></data>
   <data name="tags.scope" xml:space="preserve"><value>Show tags for</value></data>
-  <data name="tags.scope.global" xml:space="preserve"><value>Global tags only</value></data>
-  <data name="tags.scope.hint" xml:space="preserve"><value>Global tags work in every game. Game tags belong to one game; same-named tags stay separate.</value></data>
+  <data name="tags.scope.global" xml:space="preserve"><value>All games</value></data>
   <data name="tags.list" xml:space="preserve"><value>Tags</value></data>
-  <data name="tags.list.hint" xml:space="preserve"><value>Pick a tag to edit it, or start a new one.</value></data>
-  <data name="tags.list.empty" xml:space="preserve"><value>No tags yet. Choose New tag to create one.</value></data>
-  <data name="tags.row.global" xml:space="preserve"><value>{0} (global)</value></data>
+  <data name="tags.list.empty" xml:space="preserve"><value>No tags yet. Name one to start labeling clips.</value></data>
+  <data name="tags.row.global" xml:space="preserve"><value>{0} (all games)</value></data>
   <data name="tags.row.game" xml:space="preserve"><value>{0} ({1})</value></data>
   <data name="tags.apply" xml:space="preserve"><value>Selected clips</value></data>
-  <data name="tags.apply.hint" xml:space="preserve"><value>Pick a tag, then add it to or remove it from the selection.</value></data>
-  <data name="tags.apply.none" xml:space="preserve"><value>Select 1 to 256 clips in Gallery to add or remove tags.</value></data>
+  <data name="tags.apply.hint" xml:space="preserve"><value>Pick a tag on the left, or create one below.</value></data>
+  <data name="tags.apply.none" xml:space="preserve"><value>Select 1 to {0} clips in Gallery, then open Tags to add or remove tags in one step.</value></data>
   <data name="tags.add.one" xml:space="preserve"><value>Add tag to {0} clip</value></data>
   <data name="tags.add.other" xml:space="preserve"><value>Add tag to {0} clips</value></data>
   <data name="tags.add.named.one" xml:space="preserve"><value>Add #{1} to {0} clip</value></data>
@@ -133,15 +142,11 @@
   <data name="tags.remove.other" xml:space="preserve"><value>Remove tag from {0} clips</value></data>
   <data name="tags.remove.named.one" xml:space="preserve"><value>Remove #{1} from {0} clip</value></data>
   <data name="tags.remove.named.other" xml:space="preserve"><value>Remove #{1} from {0} clips</value></data>
-  <data name="tags.details" xml:space="preserve"><value>Tag details</value></data>
-  <data name="tags.details.hint" xml:space="preserve"><value>Name and color save separately. No recordings are ever deleted.</value></data>
   <data name="tags.new" xml:space="preserve"><value>New tag</value></data>
-  <data name="tags.editing" xml:space="preserve"><value>Editing #{0}</value></data>
   <data name="tags.name" xml:space="preserve"><value>Tag name</value></data>
-  <data name="tags.name.hint" xml:space="preserve"><value>Use 1–{0} characters. Names must be unique within their scope.</value></data>
   <data name="tags.name.invalid" xml:space="preserve"><value>Enter a tag name without control characters.</value></data>
   <data name="tags.color" xml:space="preserve"><value>Color</value></data>
-  <data name="tags.create.global" xml:space="preserve"><value>Create global tag</value></data>
+  <data name="tags.create.global" xml:space="preserve"><value>Create tag</value></data>
   <data name="tags.create.game" xml:space="preserve"><value>Create game tag</value></data>
   <data name="tags.newdraft" xml:space="preserve"><value>New tag</value></data>
   <data name="tags.view" xml:space="preserve"><value>View clips</value></data>
@@ -168,6 +173,27 @@
   <data name="tags.status.converted.other" xml:space="preserve"><value>Folder created with {0} clips. Files did not move.</value></data>
   <data name="tags.status.applied.one" xml:space="preserve"><value>{0} clip updated.</value></data>
   <data name="tags.status.applied.other" xml:space="preserve"><value>{0} clips updated.</value></data>
+  <data name="tags.search" xml:space="preserve"><value>Search tags</value></data>
+  <data name="tags.count.one" xml:space="preserve"><value>{0} tag</value></data>
+  <data name="tags.count.other" xml:space="preserve"><value>{0} tags</value></data>
+  <data name="tags.kind.global" xml:space="preserve"><value>All games</value></data>
+  <data name="tags.held.all" xml:space="preserve"><value>on all selected</value></data>
+  <data name="tags.held.some" xml:space="preserve"><value>on {0} of {1} selected</value></data>
+  <data name="tags.list.nomatch" xml:space="preserve"><value>No tag matches that search.</value></data>
+  <data name="tags.apply.title" xml:space="preserve"><value>Tag clips</value></data>
+  <data name="tags.apply.one" xml:space="preserve"><value>Tag {0} selected clip</value></data>
+  <data name="tags.apply.other" xml:space="preserve"><value>Tag {0} selected clips</value></data>
+  <data name="tags.apply.unknown" xml:space="preserve"><value>Add #{0} to these clips, or remove it.</value></data>
+  <data name="tags.apply.held.none" xml:space="preserve"><value>None of these clips have #{0}.</value></data>
+  <data name="tags.apply.held.all" xml:space="preserve"><value>All of these clips have #{0}.</value></data>
+  <data name="tags.apply.held.some" xml:space="preserve"><value>#{0} is on {1} of {2} selected clips.</value></data>
+  <data name="tags.details.global" xml:space="preserve"><value>Works in every game. To limit it to one game, choose the game above.</value></data>
+  <data name="tags.details.game" xml:space="preserve"><value>Only for {0}.</value></data>
+  <data name="tags.name.taken" xml:space="preserve"><value>A tag with this name already exists here.</value></data>
+  <data name="tags.create.apply.one" xml:space="preserve"><value>Create and add to {0} clip</value></data>
+  <data name="tags.create.apply.other" xml:space="preserve"><value>Create and add to {0} clips</value></data>
+  <data name="tags.status.createdapplied.one" xml:space="preserve"><value>#{1} created and added to {0} clip.</value></data>
+  <data name="tags.status.createdapplied.other" xml:space="preserve"><value>#{1} created and added to {0} clips.</value></data>
   <data name="filter.title" xml:space="preserve"><value>Filter by tags</value></data>
   <data name="filter.unavailable" xml:space="preserve"><value>Tag filters unavailable. Current filters kept.</value></data>
   <data name="filter.button" xml:space="preserve"><value>Tags</value></data>
@@ -176,53 +202,48 @@
   <data name="filter.button.any.one" xml:space="preserve"><value>Tags ({0} any)</value></data>
   <data name="filter.button.any.other" xml:space="preserve"><value>Tags ({0} any)</value></data>
   <data name="filter.button.tip" xml:space="preserve"><value>Filter by one or more tags</value></data>
-  <data name="filter.intro" xml:space="preserve"><value>Show clips by the tags available in this view. Game and global tags stay separate.</value></data>
-  <data name="filter.match" xml:space="preserve"><value>Match</value></data>
-  <data name="filter.match.hint" xml:space="preserve"><value>Filtering never changes tags or files.</value></data>
-  <data name="filter.matchall" xml:space="preserve"><value>Require every selected tag</value></data>
+  <data name="filter.intro" xml:space="preserve"><value>Show only the clips you tagged.</value></data>
+  <data name="filter.match" xml:space="preserve"><value>When you pick several</value></data>
+  <data name="filter.matchall" xml:space="preserve"><value>Clips must have every selected tag</value></data>
   <data name="filter.meaning.all" xml:space="preserve"><value>Shows clips that have every selected tag. Uncheck to show clips with any of them.</value></data>
   <data name="filter.meaning.any" xml:space="preserve"><value>Shows clips that have at least one selected tag. Check to require all of them.</value></data>
-  <data name="filter.available" xml:space="preserve"><value>Available tags</value></data>
-  <data name="filter.available.hint" xml:space="preserve"><value>Search by name or game. Checked tags stay selected while hidden by search.</value></data>
-  <data name="filter.search" xml:space="preserve"><value>Search tags</value></data>
-  <data name="filter.search.name" xml:space="preserve"><value>Search available tags and scopes</value></data>
+  <data name="filter.available" xml:space="preserve"><value>Tags</value></data>
+  <data name="filter.search" xml:space="preserve"><value>Search tags or games</value></data>
   <data name="filter.count.none" xml:space="preserve"><value>No tags selected · all clips shown</value></data>
   <data name="filter.count.one" xml:space="preserve"><value>{0} tag selected</value></data>
   <data name="filter.count.other" xml:space="preserve"><value>{0} tags selected</value></data>
-  <data name="filter.empty" xml:space="preserve"><value>No tags available in this view.</value></data>
+  <data name="filter.empty" xml:space="preserve"><value>No tags in this view yet. Create tags from Manage tags.</value></data>
   <data name="filter.nomatch" xml:space="preserve"><value>No matching tags. Try another name or game.</value></data>
   <data name="filter.clear" xml:space="preserve"><value>Clear</value></data>
   <data name="filter.apply" xml:space="preserve"><value>Apply</value></data>
+  <data name="filter.result.one" xml:space="preserve"><value>{0} clip matches</value></data>
+  <data name="filter.result.other" xml:space="preserve"><value>{0} clips match</value></data>
   <data name="badge.folder.global" xml:space="preserve"><value>{0} (shared folder)</value></data>
   <data name="projects.title" xml:space="preserve"><value>Montage projects</value></data>
   <data name="projects.noroot" xml:space="preserve"><value>No library folder is available for projects.</value></data>
   <data name="projects.unavailable" xml:space="preserve"><value>Projects unavailable. Check the library folder.</value></data>
-  <data name="projects.intro" xml:space="preserve"><value>Combine clips into one video, with optional music. Export makes a new clip; originals never change.</value></data>
-  <data name="projects.next.open" xml:space="preserve"><value>Start: pick a saved project, or type a name and choose Create project.</value></data>
+  <data name="projects.intro" xml:space="preserve"><value>Combine clips into one video, with optional music. Originals never change.</value></data>
+  <data name="projects.next.open" xml:space="preserve"><value>Open a project, or name a new one to start.</value></data>
   <data name="projects.next.add" xml:space="preserve"><value>Next: add clips to this project.</value></data>
   <data name="projects.next.export.one" xml:space="preserve"><value>{0} clip ready. Preview it, then export.</value></data>
   <data name="projects.next.export.other" xml:space="preserve"><value>{0} clips ready. Preview them, then export.</value></data>
-  <data name="projects.step.project" xml:space="preserve"><value>1 · Project</value></data>
-  <data name="projects.step.project.hint" xml:space="preserve"><value>Every action saves right away. Only the name waits for Create or Rename.</value></data>
   <data name="projects.root" xml:space="preserve"><value>Library folder</value></data>
   <data name="projects.saved" xml:space="preserve"><value>Saved projects</value></data>
-  <data name="projects.saved.empty" xml:space="preserve"><value>No saved projects yet.</value></data>
+  <data name="projects.saved.empty" xml:space="preserve"><value>No projects yet. Name one below to start.</value></data>
   <data name="projects.name" xml:space="preserve"><value>Project name</value></data>
   <data name="projects.create" xml:space="preserve"><value>Create project</value></data>
   <data name="projects.rename" xml:space="preserve"><value>Rename</value></data>
   <data name="projects.reload" xml:space="preserve"><value>Reload</value></data>
   <data name="projects.reload.tip" xml:space="preserve"><value>Reopen the selected project from disk</value></data>
-  <data name="projects.step.add" xml:space="preserve"><value>2 · Add clips</value></data>
-  <data name="projects.step.add.hint" xml:space="preserve"><value>Add the clips you selected in Gallery, or browse the library. Originals stay unchanged.</value></data>
+  <data name="projects.step.add" xml:space="preserve"><value>Add clips</value></data>
+  <data name="projects.step.add.hint" xml:space="preserve"><value>Browse the library here, or select clips in Gallery before opening Projects.</value></data>
   <data name="projects.add.selected.one" xml:space="preserve"><value>Add {0} selected clip</value></data>
   <data name="projects.add.selected.other" xml:space="preserve"><value>Add {0} selected clips</value></data>
-  <data name="projects.add.tip" xml:space="preserve"><value>Tip: select clips in Gallery before opening Projects to add them in one step.</value></data>
   <data name="projects.add.needproject" xml:space="preserve"><value>Open or create a project, then choose library clips.</value></data>
   <data name="projects.add.incomplete" xml:space="preserve"><value>Add incomplete; the project could not be reopened safely. Completed media was kept. {0}</value></data>
-  <data name="projects.step.order" xml:space="preserve"><value>3 · Order and music</value></data>
-  <data name="projects.step.order.hint" xml:space="preserve"><value>Clips play top to bottom. Select one to preview it; the soundtrack plays across the whole montage.</value></data>
+  <data name="projects.step.order" xml:space="preserve"><value>Order and preview</value></data>
+  <data name="projects.step.order.hint" xml:space="preserve"><value>Clips play top to bottom. Select one to preview it.</value></data>
   <data name="projects.order" xml:space="preserve"><value>Project clips in play order</value></data>
-  <data name="projects.order.empty" xml:space="preserve"><value>No clips yet. Add clips in step 2.</value></data>
   <data name="projects.order.item" xml:space="preserve"><value>{0}. {1}</value></data>
   <data name="projects.order.keys" xml:space="preserve"><value>Drag, or Alt+↑/↓</value></data>
   <data name="projects.moveup" xml:space="preserve"><value>Move selected clip up</value></data>
@@ -240,8 +261,8 @@
   <data name="projects.removed" xml:space="preserve"><value>Removed clips</value></data>
   <data name="projects.removed.hint" xml:space="preserve"><value>Removed clips stay in the project folder. Restore one to put it back.</value></data>
   <data name="projects.restore" xml:space="preserve"><value>Restore selected</value></data>
-  <data name="projects.step.export" xml:space="preserve"><value>4 · Export</value></data>
-  <data name="projects.step.export.hint" xml:space="preserve"><value>Export creates a new MP4 in your library. Follow progress and cancel in Jobs.</value></data>
+  <data name="projects.step.export" xml:space="preserve"><value>Export options</value></data>
+  <data name="projects.step.export.hint" xml:space="preserve"><value>Export makes a new MP4 in your library. Follow it in Jobs.</value></data>
   <data name="projects.software" xml:space="preserve"><value>Software H.264 encoding (slower, most compatible)</value></data>
   <data name="projects.export" xml:space="preserve"><value>Export MP4</value></data>
   <data name="projects.stop" xml:space="preserve"><value>Stop operation</value></data>
@@ -263,4 +284,51 @@
   <data name="projects.status.musiccleared" xml:space="preserve"><value>Soundtrack cleared; previous file kept.</value></data>
   <data name="projects.status.exportqueued" xml:space="preserve"><value>Export queued. Follow progress and cancel in Jobs.</value></data>
   <data name="projects.status.stopping" xml:space="preserve"><value>Stopping… completed changes are kept.</value></data>
+  <data name="projects.next.place.one" xml:space="preserve"><value>{0} selected clip ready. Name a new project or open one to add it.</value></data>
+  <data name="projects.next.place.other" xml:space="preserve"><value>{0} selected clips ready. Name a new project or open one to add them.</value></data>
+  <data name="projects.saved.nomatch" xml:space="preserve"><value>No project matches that search.</value></data>
+  <data name="projects.search" xml:space="preserve"><value>Search projects</value></data>
+  <data name="projects.count.one" xml:space="preserve"><value>{0} project</value></data>
+  <data name="projects.count.other" xml:space="preserve"><value>{0} projects</value></data>
+  <data name="projects.new" xml:space="preserve"><value>New project</value></data>
+  <data name="projects.new.hint" xml:space="preserve"><value>Give it a name. You can rename it later.</value></data>
+  <data name="projects.rename.hint" xml:space="preserve"><value>Type a new name to rename it, or to start another project.</value></data>
+  <data name="projects.create.with.one" xml:space="preserve"><value>Create with {0} clip</value></data>
+  <data name="projects.create.with.other" xml:space="preserve"><value>Create with {0} clips</value></data>
+  <data name="projects.create.another" xml:space="preserve"><value>Create new</value></data>
+  <data name="projects.status.addednone" xml:space="preserve"><value>Those clips are already in this project.</value></data>
+  <data name="chooser.browse" xml:space="preserve"><value>Browse library clips</value></data>
+  <data name="chooser.expand" xml:space="preserve"><value>Expand to browse library clips.</value></data>
+  <data name="chooser.none" xml:space="preserve"><value>No clips selected.</value></data>
+  <data name="chooser.search" xml:space="preserve"><value>Search library clips</value></data>
+  <data name="chooser.find" xml:space="preserve"><value>Search</value></data>
+  <data name="chooser.clear" xml:space="preserve"><value>Clear search</value></data>
+  <data name="chooser.previous" xml:space="preserve"><value>Previous</value></data>
+  <data name="chooser.next" xml:space="preserve"><value>Next</value></data>
+  <data name="chooser.select" xml:space="preserve"><value>Select library clips to add</value></data>
+  <data name="chooser.page" xml:space="preserve"><value>Select page</value></data>
+  <data name="chooser.reset" xml:space="preserve"><value>Clear selection</value></data>
+  <data name="chooser.add" xml:space="preserve"><value>Add chosen clips</value></data>
+  <data name="chooser.changed" xml:space="preserve"><value>Search changed. Press Enter to refresh.</value></data>
+  <data name="chooser.cancel" xml:space="preserve"><value>Cancelled. Saved changes are kept.</value></data>
+  <data name="chooser.busy" xml:space="preserve"><value>Project is busy. Try again.</value></data>
+  <data name="chooser.reading" xml:space="preserve"><value>Reading library clips…</value></data>
+  <data name="chooser.empty.page" xml:space="preserve"><value>No clips on this page. Search again to refresh the library.</value></data>
+  <data name="chooser.empty" xml:space="preserve"><value>No library clips available.</value></data>
+  <data name="chooser.nomatch" xml:space="preserve"><value>No matching clips. Clear search to see all clips.</value></data>
+  <data name="chooser.error" xml:space="preserve"><value>Could not read library clips. Search again to retry.</value></data>
+  <data name="chooser.incomplete" xml:space="preserve"><value>Add incomplete. Reopen the project to check before retrying.</value></data>
+  <data name="chooser.untitled" xml:space="preserve"><value>Untitled clip</value></data>
+  <data name="chooser.unknown" xml:space="preserve"><value>Unknown game</value></data>
+  <data name="chooser.date" xml:space="preserve"><value>Date unavailable</value></data>
+  <data name="chooser.duration" xml:space="preserve"><value>Duration unavailable</value></data>
+  <data name="chooser.picked.one" xml:space="preserve"><value>{0:N0} clip selected.</value></data>
+  <data name="chooser.picked.other" xml:space="preserve"><value>{0:N0} clips selected. Added in displayed order.</value></data>
+  <data name="chooser.adding.one" xml:space="preserve"><value>Adding {0:N0} clip…</value></data>
+  <data name="chooser.adding.other" xml:space="preserve"><value>Adding {0:N0} clips…</value></data>
+  <data name="chooser.added.one" xml:space="preserve"><value>{0:N0} clip added to the project.</value></data>
+  <data name="chooser.added.other" xml:space="preserve"><value>{0:N0} clips added to the project.</value></data>
+  <data name="chooser.results" xml:space="preserve"><value>{0:N0}–{1:N0} of {2:N0}</value></data>
+  <data name="chooser.matching" xml:space="preserve"><value>{0:N0}–{1:N0} of {2:N0} matching “{3}”</value></data>
+  <data name="chooser.meta" xml:space="preserve"><value>{0} · {1} · {2}</value></data>
 </root>

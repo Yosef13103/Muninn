@@ -432,9 +432,10 @@ internal sealed partial class NativeLibrarySession : IDisposable
         },token);
     internal Task<LibraryCollection[]> CollectionsAsync(CancellationToken ct)=>PersonalLibrary.Current.ReadCollectionsAsync(ct);
     internal Task<LibraryReferenceCollection[]> ReferenceCollectionsAsync(CancellationToken ct)=>PersonalLibrary.Current.ReadReferenceCollectionsAsync(ct);
-    internal async Task<LibraryReferenceCollection> CreateReferenceCollectionAsync(string name,CancellationToken ct)
+    internal async Task<LibraryReferenceCollection> CreateReferenceCollectionAsync(string name,CancellationToken ct,string[]? ids=null)
     {
-        var result=await PersonalLibrary.Current.CreateReferenceCollectionAsync(name,ct);Library.Invalidate();return result;
+        var targets=ids==null?null:await ResolveAnnotationTargetsAsync(ids,ct);
+        var result=await PersonalLibrary.Current.CreateReferenceCollectionAsync(name,ct,targets);Library.Invalidate();return result;
     }
     internal async Task EditReferenceCollectionAsync(LibraryReferenceCollection expected,string? name,CancellationToken ct)
     {
@@ -495,9 +496,10 @@ internal sealed partial class NativeLibrarySession : IDisposable
         Library.Invalidate();return result;
     }
     internal Task<LibraryTagDefinition[]> TagsAsync(CancellationToken ct)=>PersonalLibrary.Current.ReadTagDefinitionsAsync(ct);
-    internal async Task<LibraryTagDefinition> CreateTagAsync(string name,string? scope,CancellationToken ct,string? color=null)
+    internal async Task<LibraryTagDefinition> CreateTagAsync(string name,string? scope,CancellationToken ct,string? color=null,string[]? ids=null)
     {
-        var result=await PersonalLibrary.Current.CreateTagDefinitionAsync(new(0,name,scope,color),ct);Library.Invalidate();return result;
+        var targets=ids==null?null:await ResolveAnnotationTargetsAsync(ids,ct);
+        var result=await PersonalLibrary.Current.CreateTagDefinitionAsync(new(0,name,scope,color),ct,targets);Library.Invalidate();return result;
     }
     internal async Task EditTagAsync(LibraryTagDefinition expected,string? name,CancellationToken ct)
     {

@@ -811,14 +811,38 @@ internal sealed class LibraryPageService
         },token).ConfigureAwait(false);
     }
 
-    private ClipItem[] OrderPage(IReadOnlyList<ClipItem> clips, LibraryPageQuery query, CancellationToken token,
-        IReadOnlyList<string>? capturedRoots=null)
+    // Tag previews need a count, never a sorted page or new media handles.
+    internal async Task<int> NativeMatchCountAsync(LibraryPageQuery query,CancellationToken token)
+    {
+        var snapshot=await SnapshotAsync(token).ConfigureAwait(false);
+        if(snapshot.Clips is not {} clips)throw new BridgeException(BridgeError.Unavailable("The library index is unavailable."));
+        return await Task.Run(()=>{
+            int count=0;
+            foreach(var _ in MatchingClips(clips,query,null))
+            {
+                token.ThrowIfCancellationRequested();
+                count++;
+            }
+            token.ThrowIfCancellationRequested();
+            return count;
+        },token).ConfigureAwait(false);
+    }
+
+    private IEnumerable<ClipItem> MatchingClips(IReadOnlyList<ClipItem> clips, LibraryPageQuery query,
+        IReadOnlyList<string>? capturedRoots)
     {
         var matching = BaseGroup(clips, query,capturedRoots);
         if (query.Favorite) matching = matching.Where(clip => clip.IsFavorite);
         if (query.NativeTagFilter is { } tags)
             matching = matching.Where(clip => tags.MatchesTags(clip.Details));
         if (query.Query.Length > 0) matching = matching.Where(clip => Matches(clip, query.Query));
+        return matching;
+    }
+
+    private ClipItem[] OrderPage(IReadOnlyList<ClipItem> clips, LibraryPageQuery query, CancellationToken token,
+        IReadOnlyList<string>? capturedRoots=null)
+    {
+        var matching=MatchingClips(clips,query,capturedRoots);
         // Match SQLite's canonical N-format identity order. The opaque media
         // handle changes on remux; the indexed clip ID does not. Unindexed
         // compatibility fixtures have no catalog ID: hash their path as an
