@@ -45,6 +45,10 @@ internal sealed partial class NativeLibrarySession
         return ReadAsync(()=>Library.NativeWindowAsync(page,requested,previous,ct),ct);
     }
 
+    internal Task<NativeGalleryWindow> ExtendWatchQueueAsync(NativeGalleryWindow previous, CancellationToken ct) =>
+        ReadAsync(() => Library.NativeWindowAsync(previous.Query,
+            (int)Math.Min(previous.Total, (long)previous.Scanned + LibraryPageQuery.MaxLimit), previous, ct), ct);
+
     internal Task<LibraryTagDefinition[]> AvailableGalleryTagsAsync(string filter, string value, CancellationToken ct)
     {
         var query = CreatePageQuery(0, "", true, false, filter, value);

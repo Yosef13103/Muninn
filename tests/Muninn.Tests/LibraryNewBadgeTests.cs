@@ -385,15 +385,15 @@ public sealed class NativeLibraryNewBadgeTests
             var view=new WatchView();
             Set(window,"watch",view);Set(window,"clips",new[]{first,second});
             Call(window,"BuildWatchQueue",first);
-            var containers=view.Queue.Items.Cast<ListBoxItem>().ToArray();
+            var containers=view.Queue.Items.Cast<WatchView.QueueEntry>().ToArray();
             Assert.Equal(2,containers.Length);
             Call(window,"ApplyCommittedBadgeAcknowledgement",new object[]{new[]{first.IndexId!.Value}});
             Call(window,"BuildWatchQueue",second);
             Assert.Equal(containers.Length,view.Queue.Items.Count);
             for(int i=0;i<containers.Length;i++)Assert.Same(containers[i],view.Queue.Items[i]);
             Assert.Same(containers[1],view.Queue.SelectedItem);
-            Assert.True(((ClipDto)containers[0].Tag).NewSeen);
-            Assert.False(((ClipDto)containers[1].Tag).NewSeen);
+            Assert.True(containers[0].Clip.NewSeen);
+            Assert.False(containers[1].Clip.NewSeen);
         }
         finally{Call(window,"DisposeWindow");}
         return Task.CompletedTask;

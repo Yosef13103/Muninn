@@ -1,4 +1,5 @@
 using Muninn.Discovery;
+using System.Net.Http;
 
 namespace Muninn.Recording.Voice;
 
@@ -18,6 +19,34 @@ internal sealed class VoiceLab(string dataDir, Func<bool> admitted, Func<VoiceTr
     internal bool LocalProfile { get; } = LocalFolder(dataDir) != null;
     internal bool Available => !_disposed && LocalProfile && admitted();
     internal bool Checking { get; private set; }
+    private CancellationTokenSource? download;
+    internal bool Downloading => download != null;
+    internal void CancelDownload() => download?.Cancel();
+
+    internal Task CheckDefaultAsync() => CheckAsync(VoiceModelDownload.DirectoryFor(dataDir), allowBundled: true);
+
+    internal async Task<bool> DownloadAsync()
+    {
+        if (!Available || Checking || Activity != null) return false;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        download = timeout;
+        Checking = true;
+        try
+        {
+            using var client = new HttpClient();
+            var path = await Task.Run(() => VoiceModelDownload.FetchAsync(dataDir, client, timeout.Token));
+            if (!Available) return false;
+            Models = new(VoiceModelState.Ready, path, null);
+            Phrase = VoicePhraseProfile.Load(dataDir).State;
+            return true;
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException
+            or HttpRequestException or OperationCanceledException or ArgumentException)
+        {
+            return false;
+        }
+        finally { download = null; Checking = false; }
+    }
 
     private static string? LocalFolder(string directory)
     {
@@ -26,7 +55,7 @@ internal sealed class VoiceLab(string dataDir, Func<bool> admitted, Func<VoiceTr
     }
 
     // On demand, from the visible Labs page. The worker verifies the bytes again when loading.
-    internal async Task CheckAsync(string directory)
+    internal async Task CheckAsync(string directory, bool allowBundled = false)
     {
         if (!Available || Checking || Activity != null) return;
         Checking = true;
@@ -38,6 +67,8 @@ internal sealed class VoiceLab(string dataDir, Func<bool> admitted, Func<VoiceTr
                 var check = path != null
                     ? VoiceModelLocation.Check(path)
                     : new VoiceModelCheck(VoiceModelState.Unreadable, directory, null);
+                if (allowBundled && check.State == VoiceModelState.Missing)
+                    check = VoiceModelLocation.CheckBundled();
                 return (check, VoicePhraseProfile.Load(dataDir).State);
             });
         }
@@ -107,6 +138,7 @@ internal sealed class VoiceLab(string dataDir, Func<bool> admitted, Func<VoiceTr
     public void Dispose()
     {
         _disposed = true;
+        CancelDownload();
         Stop();
     }
 }

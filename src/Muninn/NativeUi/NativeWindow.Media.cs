@@ -70,6 +70,13 @@ public partial class NativeWindow
     }
     private void RestoreInitialCursor()
     {
+        if (mode=="Watch" && initialCursor==null && initialPlaying && Ready)
+        {
+            initialPlaying=false;
+            if(!closingPending && !JobsPageOpen && modalDepth==0 && WindowState!=WindowState.Minimized)
+                RunCommand(PlaybackAction.Play);
+            return;
+        }
         if(!Ready||initialCursor is not double at||(playback?.DurationSeconds??info?.Duration) is not double duration)return;
         var playing=initialPlaying;initialCursor=null;initialPlaying=false;
         BeginScrub();resumeAfterSettle=playing;EndScrub(Math.Clamp(at,0,duration));
@@ -90,7 +97,7 @@ public partial class NativeWindow
         OpenMediaAsync(clip,target,null,null,new GalleryAction(clip.Id,clip.IndexId,"Clip"));
     private Task OpenClipAsync(ClipDto clip,string target,EditorReturn? resume,NativeLibrarySession.StandaloneMedia? standalone=null)=>
         OpenMediaAsync(clip,target,resume,standalone,null);
-    private async Task OpenMediaAsync(ClipDto clip,string target,EditorReturn? resume,NativeLibrarySession.StandaloneMedia? standalone,GalleryAction? launchCard)
+    private async Task OpenMediaAsync(ClipDto clip,string target,EditorReturn? resume,NativeLibrarySession.StandaloneMedia? standalone,GalleryAction? launchCard,bool? queuePlay=null)
     {
         if(closed||closingPending||transition||libraryMutation||session.MutationActive||modalDepth>0||!DismissJobsPage())return;
         // Reopening the verified HDD row before transfer cleanup must see
@@ -104,7 +111,7 @@ public partial class NativeWindow
                 // original gallery binding so a replacement cannot inherit the request.
                 if (handoff.Migrated && session.Library.Registry.TryGetBinding(clip.Id, out _, out var current)
                     && media.Equals(current))
-                    await OpenMediaAsync(clip, target, null, null, launchCard);
+                    await OpenMediaAsync(clip, target, null, null, launchCard, queuePlay);
                 else Notify(UiText.Get("transfer.unavailable"));
             });
             return;
@@ -128,6 +135,11 @@ public partial class NativeWindow
             activeClip=clip;mode=target;page=mode=="Watch"?"Player":"Editor";info=null;playback=null;
             editorReturn=null;lastEditorMode=target=="Watch"?null:target;lastEditorPreview=resume?.Preview??true;
             PrepareInitialPlayback(target,resume);
+            if(target=="Watch")
+            {
+                watchManuallyPaused=queuePlay==false;
+                initialPlaying=queuePlay==true;
+            }
             mediaLife=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             var ct=mediaLife.Token;
             if(watch==null)
@@ -139,6 +151,7 @@ public partial class NativeWindow
                 // Workspace transitions: lay out and re-place the same surface in the frame that moved the slot.
                 watch.LayoutFrame+=OnWatchLayoutFrame;
                 watch.Queue.SelectionChanged+=OnWatchQueueSelectionChanged;
+                watch.Queue.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler(OnWatchQueueScroll));
             }
             watch.SetTier(TierFor());watch.SetDay(DayLabel(clip));loopPart=resume?.Loop??false;
             watch.SetPlaybackOptions(resume?.EntireSource??false,loopPart);
@@ -174,7 +187,7 @@ public partial class NativeWindow
         finally
         {
             if(!closed&&watch is {} view&&activeClip is {} current)
-                view.Queue.SelectedItem=view.Queue.Items.OfType<ListBoxItem>().FirstOrDefault(i=>i.Tag is ClipDto c&&c.Id==current.Id);
+                SelectQueueClip(view,current);
             transition=false;
             NotifyReplayViewerReleased();
         }
@@ -269,23 +282,72 @@ public partial class NativeWindow
     }
     private void OnWatchVideoSizeChanged(object sender,SizeChangedEventArgs e)=>QueueMediaLayout();
     private void OnWatchLayoutFrame(){if(closed||watch==null)return;UpdateLayout();UpdateMediaLayout();}
+    private bool watchManuallyPaused;
+    private Task OpenQueueClipAsync(ClipDto clip) => mode=="Watch"
+        ? OpenMediaAsync(clip,mode,null,null,galleryLaunchCard,!watchManuallyPaused)
+        : OpenClipAsync(clip,mode);
+
     private async void OnWatchQueueSelectionChanged(object sender,SelectionChangedEventArgs e)
     {
-        if(!transition&&watch?.Queue.SelectedItem is ListBoxItem {Tag:ClipDto c}&&c.Id!=activeClip?.Id)await OpenClipAsync(c,mode);
+        if(!transition&&watch?.Queue.SelectedItem is WatchView.QueueEntry entry&&entry.Clip.Id!=activeClip?.Id)
+            await OpenQueueClipAsync(entry.Clip);
     }
+
+    private static void SelectQueueClip(WatchView view,ClipDto current)
+    {
+        var queue=view.Queue;
+        if(queue.SelectedItem is WatchView.QueueEntry selected && selected.Clip.Id==current.Id)return;
+        queue.SelectedItem=queue.Items.OfType<WatchView.QueueEntry>().FirstOrDefault(i=>i.Clip.Id==current.Id);
+        if(queue.SelectedItem!=null)queue.ScrollIntoView(queue.SelectedItem);
+    }
+
+    private bool extendingQueue;
+    private async void OnWatchQueueScroll(object sender,ScrollChangedEventArgs e)
+    {
+        if(extendingQueue||standaloneMedia!=null||mode!="Watch"||mediaLife==null||watch is not {} view||
+           !ReferenceEquals(sender,view.Queue)||!view.Queue.IsVisible||e.ViewportHeight<=0||
+           e.VerticalOffset+e.ViewportHeight<e.ExtentHeight-3)return;
+        var token=mediaLife.Token;
+        extendingQueue=true;
+        try
+        {
+            while(galleryWindow is {} previous && previous.Scanned<previous.Total && CurrentGalleryScope(previous))
+            {
+                var next=await session.ExtendWatchQueueAsync(previous,token);
+                if(!CurrentMedia(token)||!ReferenceEquals(view,watch)||!ReferenceEquals(previous,galleryWindow)||
+                   !CurrentGalleryScope(next)||next.Scanned<=previous.Scanned||next.Items.Length<clips.Length||
+                   !clips.Select(c=>c.Id).SequenceEqual(next.Items.Take(clips.Length).Select(c=>c.Id)))return;
+                int start=clips.Length;
+                Array.Copy(clips,next.Items,start);
+                galleryWindow=next;clips=next.Items;total=next.Total;
+                offset=Math.Max(0,next.Scanned-LibraryPageQuery.MaxLimit);
+                for(int i=start;i<clips.Length;i++)view.Queue.Items.Add(new WatchView.QueueEntry(clips[i]));
+                if(start<clips.Length){UpdatePlayback();return;}
+            }
+        }
+        catch(OperationCanceledException)when(token.IsCancellationRequested){}
+        catch(Exception ex)
+        {
+            Log.Failure(DiagnosticCategory.Library,"Up next page failed",ex);
+            if(CurrentMedia(token))Notify(UiText.Get("player.queue.retry"));
+        }
+        finally{extendingQueue=false;}
+    }
+
     private void BuildWatchQueue(ClipDto current)
     {
         if(watch==null)return;
-        int at=Math.Max(0,Array.FindIndex(clips,c=>c.Id==current.Id));
-        var candidates=standaloneMedia!=null?new[]{current}:clips.Skip(Math.Max(0,at-3)).Take(12).ToArray();
+        var candidates=standaloneMedia!=null?new[]{current}:clips;
+        watch.Queue.Render=RenderQueueClip;
         // Keep the existing list and selection container if the visible queue is unchanged.
-        if(watch.Queue.Items.OfType<ListBoxItem>().Select(i=>i.Tag).SequenceEqual(candidates))
+        if(!watch.Queue.Items.OfType<WatchView.QueueEntry>().Select(i=>i.Clip).SequenceEqual(candidates))
         {
-            watch.Queue.SelectedItem=watch.Queue.Items.OfType<ListBoxItem>().FirstOrDefault(i=>i.Tag is ClipDto c&&c.Id==current.Id);
-            return;
+            watch.Queue.Items.Clear();
+            foreach(var c in candidates)watch.Queue.Items.Add(new WatchView.QueueEntry(c));
         }
-        watch.Queue.Items.Clear();
-        foreach(var c in candidates)
+        SelectQueueClip(watch,current);
+    }
+    private void RenderQueueClip(ListBoxItem item,ClipDto c)
         {
             var row=new Grid();
             row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(104)});
@@ -298,10 +360,8 @@ public partial class NativeWindow
             var title=T(c.Title,12,"Fg1");title.TextWrapping=TextWrapping.Wrap;title.TextTrimming=TextTrimming.CharacterEllipsis;title.MaxHeight=32;title.LineHeight=16;text.Children.Add(title);
             text.Children.Add(T(c.Game+" · "+LocalDate(c).ToString("t"),12,"Fg3"));
             Grid.SetColumn(text,1);row.Children.Add(text);
-            var item=new ListBoxItem{Content=row,Tag=c,HorizontalContentAlignment=HorizontalAlignment.Stretch};Auto(item,"Queue"+c.Id,c.Title);
-            watch.Queue.Items.Add(item);if(c.Id==current.Id)watch.Queue.SelectedItem=item;
+            item.Content=row;Auto(item,"Queue"+c.Id,c.Title);
         }
-    }
     private void ApplyAnnotation(ClipDto clip,WebAnnotation saved)
     {
         var updated=clip with{Title=saved.Title??clip.Title,Game=saved.Game,Favorite=saved.Favorite,Tags=saved.Tags};
@@ -311,9 +371,11 @@ public partial class NativeWindow
         // selected container, or scroll position.
         if(watch!=null)
         {
-            foreach(var item in watch.Queue.Items.OfType<ListBoxItem>().Where(i=>i.Tag is ClipDto c&&c.Id==updated.Id))
+            foreach(var entry in watch.Queue.Items.OfType<WatchView.QueueEntry>().Where(i=>i.Clip.Id==updated.Id))
             {
-                item.Tag=updated;AutomationProperties.SetName(item,updated.Title);
+                entry.Clip=updated;
+                if(watch.Queue.ItemContainerGenerator.ContainerFromItem(entry) is not ListBoxItem item)continue;
+                AutomationProperties.SetName(item,updated.Title);
                 if(item.Content is Grid row&&row.Children.OfType<StackPanel>().FirstOrDefault() is {} text&&
                     text.Children.Count>=2&&text.Children[0] is TextBlock title&&text.Children[1] is TextBlock subtitle)
                 {
@@ -1119,11 +1181,12 @@ public partial class NativeWindow
         if(closed||activeClip==null||transition&&!(action=="scrubEnd"&&scrubbing))return;
         switch(action)
         {
-            case "previous":case "next":int i=Array.FindIndex(clips,c=>c.Id==activeClip.Id)+(action=="next"?1:-1);if(i>=0&&i<clips.Length)await OpenClipAsync(clips[i],mode);break;
+            case "previous":case "next":int i=Array.FindIndex(clips,c=>c.Id==activeClip.Id)+(action=="next"?1:-1);if(i>=0&&i<clips.Length)await OpenQueueClipAsync(clips[i]);break;
             case "playPause":
                 // A second toggle cancels the pending Play. Never block the dispatcher
                 // on the renderer, or carry a click across a seek or source change.
-                if(pendingWatchPlay!=null){pendingWatchPlay=null;break;}
+                if(pendingWatchPlay!=null){pendingWatchPlay=null;watchManuallyPaused=true;break;}
+                if(mode=="Watch"&&Ready)watchManuallyPaused=PlayingIntent;
                 if(mode=="Watch"&&Ready&&!PlayingIntent&&!scrubbing&&settleTarget==null&&
                    player is {} current&&current.PrepareWatchPlay(info is { Width: >=3840, Height: >=2160 }) is { IsCompleted:false } read)
                 {
@@ -1411,7 +1474,10 @@ public partial class NativeWindow
         {
             oldWatch.LayoutUpdated-=OnMediaLayoutUpdated;oldWatch.IsVisibleChanged-=OnMediaVisibilityChanged;oldWatch.Requested-=OnMediaRequest;
             oldWatch.VideoSlot.SizeChanged-=OnWatchVideoSizeChanged;oldWatch.VideoRectChanged-=QueueMediaLayout;oldWatch.LayoutFrame-=OnWatchLayoutFrame;
-            oldWatch.Queue.SelectionChanged-=OnWatchQueueSelectionChanged;oldWatch.ReleaseMediaSession();
+            oldWatch.Queue.SelectionChanged-=OnWatchQueueSelectionChanged;
+            oldWatch.Queue.RemoveHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler(OnWatchQueueScroll));
+            oldWatch.Queue.Render=null;
+            oldWatch.ReleaseMediaSession();
             if(ReferenceEquals(OtherWorkspace.Content,oldWatch))OtherWorkspace.Content=null;
         }
         var pending=standaloneMedia?.Pending;

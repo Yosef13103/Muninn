@@ -25,6 +25,8 @@ Idle compression is off by default. If enabled, Muninn stores a local queue of n
 
 ## Updates and network requests
 
+**Clip with voice** contacts GitHub for three openWakeWord model files only when you select **Download models**. Muninn verifies their sizes and SHA-256 hashes before installing them in the local profile. No audio or phrase data is sent. You can also select a local model folder.
+
 Automatic update checks are on by default for installed copies using the standard Muninn profile. About 20 seconds after startup (or an hour after the last successful check, if Muninn was restarted sooner) and about every 3 hours while Muninn is running, the app asks GitHub for public release information. If GitHub cannot be reached, it retries after 2 minutes, then less often, up to a 6-hour delay. Muninn keeps GitHub's last answer in its local updates folder so it can show a known update while offline. Turn off **Check automatically** under **Settings → General → Updates** to disable automatic checking, downloads and installation. You can still choose **Check for updates**.
 
 GitHub receives your IP address and a request that identifies Muninn and its version. Update checks do not send your recordings, library, settings or diagnostic logs. See the [GitHub General Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).

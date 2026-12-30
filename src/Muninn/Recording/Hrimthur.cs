@@ -29,7 +29,7 @@ internal static partial class Hrimthur
     private static extern int GetPackagesByPackageFamily(string family, ref uint count, IntPtr names,
         ref uint length, IntPtr buffer);
 
-    private static bool Supported => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
+    internal static bool Supported => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
     private static bool InstalledApp => AppProfile.IsPersonal && AppProfile.UsesDefaultDataRoot &&
         Updater.IsPersonalInstalledCopy;
 

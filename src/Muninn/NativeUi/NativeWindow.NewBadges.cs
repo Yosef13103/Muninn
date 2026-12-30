@@ -165,9 +165,9 @@ public partial class NativeWindow
         // The Watch queue is reused only while its records equal the current clips.
         // Keep them in step so an acknowledgement cannot rebuild an unchanged queue.
         if(watch is {} view)
-            foreach(var item in view.Queue.Items.OfType<ListBoxItem>())
-                if(item.Tag is ClipDto {NewSeen:false,IndexId:{} queued} queuedClip&&seenThisWindow.Contains(queued))
-                    item.Tag=queuedClip with{NewSeen=true};
+            foreach(var item in view.Queue.Items.OfType<WatchView.QueueEntry>())
+                if(item.Clip is {NewSeen:false,IndexId:{} queued} queuedClip&&seenThisWindow.Contains(queued))
+                    item.Clip=queuedClip with{NewSeen=true};
         RefreshVisibleGalleryAges();
         if(IsGallery)BuildSidebar();
     }

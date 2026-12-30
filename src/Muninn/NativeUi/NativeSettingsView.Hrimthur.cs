@@ -12,7 +12,7 @@ internal sealed partial class NativeSettingsView
 {
     private void BuildHrimthur(SectionUi section)
     {
-        if (!AppProfile.IsPersonal) return;
+        if (!AppProfile.IsPersonal || !Hrimthur.Supported) return;
         var group=Group(section,UiText.Get("border.title"));
         var install=ActionButton(UiText.Get("border.install"),"HrimthurInstall");
         var remove=ActionButton(UiText.Get("border.remove"),"HrimthurRemove");

@@ -17,33 +17,76 @@ public partial class NativeWindow
     private CancellationTokenSource? soundPreparation;
     private Task? soundPreviewTask;
 
+    private bool pickingSound;
+    internal Func<string[]> SoundPicker { get; set; } = ShowSoundPicker;
+    private static string[] ShowSoundPicker()
+    {
+        var dialog=new Microsoft.Win32.OpenFileDialog
+        {
+            Title=UiText.Get("editor.audio.picker"),
+            Filter="Audio and video files|*.wav;*.flac;*.mp3;*.ogg;*.opus;*.m4a;*.aac;*.mp4;*.mkv;*.mov;*.webm|Audio files|*.wav;*.flac;*.mp3;*.ogg;*.opus;*.m4a;*.aac|Video files (first audio stream)|*.mp4;*.mkv;*.mov;*.webm",
+            CheckFileExists=true,Multiselect=true
+        };
+        return dialog.ShowDialog()==true?dialog.FileNames:[];
+    }
+
+    // Shell extensions can block inside the native dialog. Keep the editor dispatcher
+    // independent and discard results if the original editor session has gone away.
+    internal static Task<string[]> PickSoundsAsync(Func<string[]> pick)
+    {
+        var result=new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread=new Thread(()=>
+        {
+            try { result.SetResult(pick()); }
+            catch(Exception ex) { result.SetException(ex); }
+        }) { IsBackground=true,Name="Muninn audio picker" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return result.Task;
+    }
+
     private async Task RequestAddedSoundAsync(string[]? dropped=null,double? dropAt=null)
     {
         if(closed||transition||modalDepth>0||mode=="Watch"||edit is not {} view||activeClip is not {} clip||info==null||mediaLife==null)return;
         if(info.Duration>EditorSound.MaxDuration)
         {Notify("Added sound requires a clip up to one hour.");return;}
         var token=mediaLife.Token;double duration=info.Duration,at=dropAt??CurrentEditorPosition;
+        if(dropped==null)
+        {
+            if(pickingSound){Notify(UiText.Get("editor.audio.waiting"));return;}
+            pickingSound=true;
+            try
+            {
+                if(PlayingIntent)RunCommand(PlaybackAction.Pause);
+                dropped=await PickSoundsAsync(SoundPicker);
+            }
+            catch(Exception ex)
+            {
+                Log.Failure(DiagnosticCategory.Editor,"Audio picker failed",ex);
+                if(CurrentMedia(token))Notify(UiText.Get("editor.audio.pickerFailed"));
+                return;
+            }
+            finally { pickingSound=false; }
+            if(dropped.Length==0||!CurrentMedia(token)||closingPending||transition||modalDepth>0||mode=="Watch"||
+                !ReferenceEquals(edit,view)||activeClip?.Id!=clip.Id)return;
+        }
+        else if(!view.CanDropSounds(dropped))return;
         transition=true;
         try
         {
-            var (source,_)=await MediaLibrary.ResolveEditAsync(clip.Id,token);
+            var library=MediaLibrary;
+            var (source,_)=await Task.Run(()=>library.ResolveEditAsync(clip.Id,token),token);
             if(Muninn.Recording.SharedReplayManifest.IsManifest(source.Path))
             {Notify("Export this shared replay as an ordinary video before adding sound.");return;}
-            string[] paths;
-            if(dropped!=null){if(!view.CanDropSounds(dropped))return;paths=dropped;}
-            else
-            {
-            var dialog=new Microsoft.Win32.OpenFileDialog{Title="Choose sounds",Filter="Audio and video files|*.wav;*.flac;*.mp3;*.ogg;*.opus;*.m4a;*.aac;*.mp4;*.mkv;*.mov;*.webm|Audio files|*.wav;*.flac;*.mp3;*.ogg;*.opus;*.m4a;*.aac|Video files (first audio stream)|*.mp4;*.mkv;*.mov;*.webm",CheckFileExists=true,Multiselect=true};
-            if(dialog.ShowDialog(this)!=true)return;
-            paths=dialog.FileNames;
-            }
+            token.ThrowIfCancellationRequested();
+            var paths=dropped;
             view.IsEnabled=false;
             if(paths.Length+view.Selection.ExternalSounds.Count>EditorSound.MaxCount)
                 throw new ExportException("Keep at most eight added sounds.");
             var sounds=new List<EditorSound>();
             foreach(string path in paths)
             {
-                var sound=await EditorSound.ImportAsync(path,dropAt.HasValue?at:at>=duration-.05?0:at,duration,token);
+                var sound=await Task.Run(()=>EditorSound.ImportAsync(path,dropAt.HasValue?at:at>=duration-.05?0:at,duration,token),token);
                 if(sound.Source.Stamp.Identity==source.Stamp.Identity)throw new ExportException("Choose a separate audio file.");
                 sounds.Add(sound);
             }

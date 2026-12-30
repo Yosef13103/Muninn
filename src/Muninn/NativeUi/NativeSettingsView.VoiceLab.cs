@@ -20,10 +20,14 @@ internal sealed partial class NativeSettingsView
         if (!AppProfile.IsPersonal) return;
         var group = Group(section, VoiceText("title"));
         var choose = ActionButton(VoiceText("choose"), "VoiceChooseModels");
+        var download = ActionButton(VoiceText("download"), "VoiceDownloadModels");
+        download.Margin = new Thickness(0, 0, 8, 6);
         var model = Note("");
         model.TextWrapping = TextWrapping.Wrap;
         AutomationProperties.SetAutomationId(model, "VoiceModelState");
-        Row(group, VoiceText("models"), VoiceText("files"), new StackPanel { Children = { choose, model } });
+        AutomationProperties.SetLiveSetting(model, AutomationLiveSetting.Polite);
+        var buttons = new WrapPanel { Children = { download, choose } };
+        Row(group, VoiceText("models"), VoiceText("files"), new StackPanel { Children = { buttons, model } });
 
         var consent = new CheckBox { Content = VoiceText("consent") };
         AutomationProperties.SetAutomationId(consent, "VoiceMicConsent");
@@ -45,6 +49,7 @@ internal sealed partial class NativeSettingsView
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
         VoiceLab? lab = null;
         string? result = null;
+        bool downloadStopped = false;
         bool Live() => NativeWindow.LiveRecorderAllowed && lab is { Available: true } && App.Host?.VoiceLab == lab;
 
         void Refresh()
@@ -55,13 +60,16 @@ internal sealed partial class NativeSettingsView
             bool ready = live && !busy && lab?.Models?.State == VoiceModelState.Ready;
             bool trained = lab?.Phrase == VoiceProfileState.Ready;
             choose.IsEnabled = live && !busy && !active;
+            download.IsEnabled = lab?.Downloading == true || choose.IsEnabled && !ready;
+            download.Content = VoiceText(lab?.Downloading == true ? "cancelDownload" : "download");
             consent.IsEnabled = ready || active;
             enroll.IsEnabled = ready && !active && consent.IsChecked == true;
             test.IsEnabled = arm.IsEnabled = enroll.IsEnabled && trained;
             stop.IsEnabled = active;
             forget.IsEnabled = choose.IsEnabled && lab?.Phrase != VoiceProfileState.Missing;
             model.Text = VoiceText(lab is { LocalProfile: false } ? "localProfile" :
-                !live ? "preview" : busy ? "checking" : lab?.Models?.State switch
+                !live ? "preview" : lab?.Downloading == true ? "downloading" : busy ? "checking" :
+                downloadStopped && !ready ? "downloadStopped" : lab?.Models?.State switch
             {
                 VoiceModelState.Ready => "ready",
                 VoiceModelState.Tampered => "mismatch",
@@ -124,11 +132,23 @@ internal sealed partial class NativeSettingsView
             result = lab!.Forget() ? "deleted" : "deleteFailed";
             Refresh();
         };
+        download.Click += async (_, _) =>
+        {
+            if (lab is not { } current || !Live()) return;
+            if (current.Downloading) { current.CancelDownload(); return; }
+            result = null;
+            consent.IsChecked = false;
+            var task = current.DownloadAsync();
+            Refresh();
+            downloadStopped = !await task;
+            Refresh();
+        };
         choose.Click += async (_, _) =>
         {
             if (!Live() || Window.GetWindow(this) is not { } owner) return;
             var picker = new Microsoft.Win32.OpenFolderDialog { Title = VoiceText("choose") };
             if (picker.ShowDialog(owner) != true || !Live()) return;
+            downloadStopped = false;
             result = null;
             var check = lab!.CheckAsync(picker.FolderName);
             Refresh();
@@ -147,7 +167,7 @@ internal sealed partial class NativeSettingsView
             consent.IsChecked = lab?.Activity == VoiceAction.Arm;
             if (lab is { Models: null })
             {
-                var check = lab.CheckAsync(VoiceModelLocation.Bundled);
+                var check = lab.CheckDefaultAsync();
                 Refresh();
                 await check;
             }
