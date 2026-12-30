@@ -13,6 +13,7 @@ public partial class NativeWindow
 {
     private Popup? jobsPopup;
     private NativeJobsPopout? jobsPopout;
+    private string? activityRecordingWarning;
 
     internal bool JobsPopoutOpen => jobsPopup?.IsOpen == true;
     internal NativeJobsPopout? JobsPopoutForTest => jobsPopout;
@@ -34,7 +35,8 @@ public partial class NativeWindow
             () => !libraryMutation && !session.MutationActive,
             () => { CloseJobsPopout(false); OpenJobsPageFrom(titleJobsButton); },
             () => { CloseJobsPopout(false); OpenActivityHistory(); },
-            () => CloseJobsPopout(true));
+            () => CloseJobsPopout(true),
+            () => activityRecordingWarning, OpenRecordingAudioSettings);
         jobsPopup = new Popup
         {
             PlacementTarget = titleJobsButton, Placement = PlacementMode.Bottom, AllowsTransparency = true, StaysOpen = true,
@@ -57,6 +59,14 @@ public partial class NativeWindow
         return jobsPopout;
     }
 
+    private async void OpenRecordingAudioSettings()
+    {
+        CloseJobsPopout(false);
+        if (!DismissJobsPage()) return;
+        if (await OpenSetting("recording.audio") != SettingNavigationResult.Focused && !closed)
+            ShowNavigationToast(RecordingText.Get("jobs.popout.audio.unavailable"));
+    }
+
     internal void OpenJobsPopout()
     {
         if (closed || modalDepth != 0 || titleJobsButton == null || !ActivityAnchorReady(out _)) return;
@@ -72,8 +82,9 @@ public partial class NativeWindow
         }
         popout.Say("");
         popout.Refresh();
+        popout.Scroll.ScrollToTop();
         jobsPopup!.IsOpen = true;
-        popout.HistoryButton.Focus();
+        popout.InitialFocus.Focus();
     }
 
     internal void CloseJobsPopout(bool restoreFocus)

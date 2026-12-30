@@ -5,6 +5,23 @@ namespace Muninn.Tests;
 public sealed class AudioRoutingTransactionTests
 {
     [Fact]
+    public async Task Incompatible_audio_waits_for_clip_save_and_manual_recording_before_retiring_replay()
+    {
+        var saves = new ReplaySaveGate();
+        int retired = 0;
+        bool TryRestart(bool recording) => Recorder.TryRetireAudioLayout(saves, recording, () => retired++);
+        var finish = new TaskCompletionSource<int?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = saves.RunAsync<int>(() => finish.Task, CancellationToken.None);
+        Assert.False(TryRestart(false));
+        finish.SetResult(1);
+        Assert.Equal(1, await pending);
+        Assert.False(TryRestart(true));
+        Assert.Equal(0, retired);
+        Assert.True(TryRestart(false));
+        Assert.Equal(1, retired);
+    }
+
+    [Fact]
     public void Idle_change_persists_without_starting_capture()
     {
         var s = new AppSettings();

@@ -15,7 +15,7 @@ internal enum AudioReplacement { Stale, Applied, Partial, Muted }
 
 internal sealed partial class Recorder
 {
-    // The muxer owns a fixed set of streams until the next natural capture.
+    // The muxer owns a fixed set of streams until the graph restarts.
     // Keep their identities separate from the user's latest source selections.
     private AudioSourcePlan? _outputAudio;
     private (string Key, string Title)[]? _mixerOutputs;
@@ -35,8 +35,8 @@ internal sealed partial class Recorder
             if (!AudioRoutingPreferences.Read(settings).Equivalent(baseline))
                 return AudioRoutingApplyResult.StaleDraft;
 
-            // No graph retirement. A concurrent save keeps its original ring,
-            // stream order and authorization while future audio changes.
+            // Revoke old inputs now. Reconciliation restarts an incompatible
+            // layout once existing clip saves and manual recordings are safe.
             result = ApplyAudioRouting(settings, requested, candidate => settings.TrySave(audioRouting: candidate),
                 IsRunning, () => ReplaceInputs(settings), () =>
                 {
@@ -44,6 +44,9 @@ internal sealed partial class Recorder
                     StopCore(forgetGame: false);
                     Error = AppAudioUnavailable;
                 });
+            if (result == AudioRoutingApplyResult.SavedPendingLayout ||
+                (result == AudioRoutingApplyResult.SavedDeferred && baseline.AppAudio.Enabled && !requested.AppAudio.Enabled))
+                _poll?.Change(0, _pollPeriod);
         }
         try { StateChanged?.Invoke(State); }
         catch (Exception ex) { Log.Failure(DiagnosticCategory.Audio, "Audio routing state notification failed", ex); }
@@ -52,11 +55,13 @@ internal sealed partial class Recorder
 
     internal static AudioRoutingApplyResult ApplyAudioRouting(AppSettings settings,
         AudioRoutingPreferences requested, Func<AudioRoutingPreferences, bool> save,
-        bool active, Func<AudioRoutingApplyResult> replace, Action failClosed)
+        bool active, Func<AudioRoutingApplyResult> replace, Action failClosed, bool? appAudioSupported = null)
     {
         var before = AudioRoutingPreferences.Read(settings).Copy();
         var candidate = requested.Copy();
-        if (!AudioRoutingPreferences.Valid(candidate)) return AudioRoutingApplyResult.Rejected;
+        if (!AudioRoutingPreferences.Valid(candidate) ||
+            AudioRouting.RequiresUnavailableAppAudio(candidate.AppAudio, appAudioSupported ?? AudioRouting.AppAudioSupported))
+            return AudioRoutingApplyResult.Rejected;
         if (before.Equivalent(candidate)) return AudioRoutingApplyResult.Unchanged;
         if (!save(candidate)) return AudioRoutingApplyResult.Rejected;
         if (!active) return AudioRoutingApplyResult.SavedDeferred;
@@ -69,6 +74,22 @@ internal sealed partial class Recorder
             failClosed();
             return AudioRoutingApplyResult.AppUnavailable;
         }
+    }
+
+    internal static bool TryRetireAudioLayout(ReplaySaveGate saves, bool manualRecording, Action retire)
+    {
+        if (manualRecording) return false;
+        return saves.TryWithRemuxIdleVersion(_ =>
+        {
+            retire();
+            return true;
+        });
+    }
+
+    private void RetireAudioLayout()
+    {
+        if (_discordActive || _utilityActive != null) StopGraph();
+        else _lifecycle.InvalidateGraph();
     }
 
     private AudioRoutingApplyResult ReplaceInputs(AppSettings settings)

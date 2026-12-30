@@ -104,7 +104,7 @@ public sealed partial class NativeSettingsPresentationTests
     {
         var settings = new AppSettings { AppAudio = new(true) };
         var panel = View().CreateAudioRoutingPanel(settings, null,
-            (_, _) => Task.FromResult(AudioRoutingApplyResult.Unchanged));
+            (_, _) => Task.FromResult(AudioRoutingApplyResult.Unchanged), appAudioSupported: true);
         ApplyTheme(panel, "Dark");
         Arrange(panel, 860);
         var refresh = Bounds(Find<Button>(panel, "AudioRefreshDevices"), panel);

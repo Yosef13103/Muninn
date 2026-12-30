@@ -580,6 +580,8 @@ public partial class NativeWindow
         if (overLimit) warning ??= "Clip storage running low";
         if(updates&&!Updater.IsChecking)history.ObserveUpdate(release?.Version.ToString(),Updater.LastError); activityPanel?.SetUpdateState(LiveRecorderAllowed,updates,updates&&Updater.IsChecking,release?.Version.Display,updates?Updater.LastError:null,updates&&Updater.LastChecked!=null);
         if(activityPopup?.IsOpen==true)activityPanel?.SetJobs(jobs);
+        // Use the same warning as the title button, including failures outside the media jobs queue.
+        activityRecordingWarning = activity.RecorderWarning;
         RefreshJobsSurfaces(jobs);
         var view=titleJobsPresentation.Update(jobs,updates,release!=null,warning,Environment.TickCount64);
         ApplyTitleActivity(view,release?.Version.ToString());

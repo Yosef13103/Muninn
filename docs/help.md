@@ -34,7 +34,9 @@ On Windows build 20348 or later, open **Settings → Audio → App audio** and t
 1. New apps start in **Game**. Drag Chrome and Spotify to **Media** and Discord to **Chat**, or open each app's menu. Use **Aux** for another group. Empty optional groups add no tracks.
 2. Choose **Own track** to edit an app separately later. Up to three apps can have their own tracks. Choose **Don't record** to exclude an app. Search or show background apps to find hidden helpers.
 3. Set app and group levels. A 75% app in an 80% group records at 60%. Levels apply to new audio on existing tracks. They do not change Windows playback. Once apps share a track, the editor can adjust only their combined sound.
-4. Changes save automatically. Replay and recording keep their current tracks. Removing an input silences it going forward. A yellow notice means some tracks cannot start until the next capture. Switching audio modes can silence all inputs. Switch back to a compatible route to restore audio without restarting, or start a new capture to use the new layout.
+4. Changes save automatically. Removing an input silences it immediately. Compatible changes keep the current replay. **Save any replay you want to keep before switching track layouts.** If the new tracks do not fit, Muninn restarts replay automatically after any clip saves and manual recordings finish. Some or all inputs may be silent while waiting.
+
+On older Windows builds, choose **Simple** for all playback or **Exact endpoints** for selected devices. If a saved profile requires unsupported app audio, Muninn pauses capture until you choose an available route. Click the title bar warning to read the full reason and open Audio settings.
 
 The board lists running apps when opened or refreshed. The recorder checks for new playback sessions separately every one to two seconds, so it can miss the start of a new sound. Rules follow the executable name across updates, including unrelated apps with the same executable name. A renamed executable starts in Game.
 

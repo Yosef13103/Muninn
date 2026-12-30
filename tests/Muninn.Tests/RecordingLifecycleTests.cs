@@ -204,6 +204,25 @@ public sealed class RecordingLifecycleTests
 
     private static readonly MonitorInfo Display1 = new("DISPLAY1", "", 0, 0, 3440, 1440) { CaptureIdentity = "A" };
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Audio_layout_restart_discards_old_frames_and_rechecks_display_permission(bool stillAllowed)
+    {
+        var backend = new Backend();
+        var life = new RecordingLifecycle(backend.Start, backend.Stop);
+        var game = Game(1);
+        life.Reconcile(true, null, game, [Display1], _ => "DISPLAY1", _ => true);
+        Assert.NotNull(backend.Active);
+        backend.Frames = 60;
+        Assert.True(Recorder.TryRetireAudioLayout(new ReplaySaveGate(), false, life.InvalidateGraph));
+        Assert.Equal(0, backend.Frames);
+        Assert.Equal(1, backend.Stops);
+        life.Reconcile(true, null, game, [Display1], _ => "DISPLAY1", _ => stillAllowed);
+        Assert.Equal(stillAllowed, backend.Active != null);
+        Assert.Equal(stillAllowed ? 2 : 1, backend.Starts.Count);
+    }
+
     [Fact]
     public void Automatic_fallback_changes_retire_the_old_buffer_and_require_current_permission()
     {

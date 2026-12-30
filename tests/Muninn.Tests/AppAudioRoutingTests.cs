@@ -99,11 +99,30 @@ public sealed class AppAudioRoutingTests
         int saves = 0, stops = 0, starts = 0;
         var result = Recorder.ApplyAudioRouting(settings, request,
             value => { saves++; value.Write(settings); return true; }, true,
-            () => { starts++; throw new InvalidOperationException(); }, () => stops++);
+            () => { starts++; throw new InvalidOperationException(); }, () => stops++, appAudioSupported: true);
         Assert.Equal(AudioRoutingApplyResult.AppUnavailable, result);
         Assert.Equal((1, 1, 1), (saves, starts, stops));
         Assert.True(request.Equivalent(AudioRoutingPreferences.Read(settings)));
         Assert.True(before.Tracks.SequenceEqual(settings.EndpointTracks));
+    }
+
+    [Fact]
+    public void Unsupported_windows_blocks_saved_and_new_app_sources_without_widening_capture()
+    {
+        var settings = Settings();
+        var saved = AudioRoutingPreferences.Read(settings).Copy();
+        Assert.True(AudioRouting.RequiresUnavailableAppAudio(saved.AppAudio, false));
+        Assert.False(AudioRouting.RequiresUnavailableAppAudio(saved.AppAudio, true));
+        Assert.False(AudioRouting.RequiresUnavailableAppAudio(saved.AppAudio with { Enabled = false }, false));
+        Assert.False(AudioRouting.RequiresUnavailableAppAudio(new(true) { AllowEmpty = true }, false));
+        foreach (var selection in new[] { new AppAudioSelection(true, Chat), new AppAudioSelection(true) { Mixer = new(true) } })
+        {
+            Assert.Equal(AudioRoutingApplyResult.Rejected, Recorder.ApplyAudioRouting(settings,
+                saved with { AppAudio = selection }, _ => throw new InvalidOperationException(), true,
+                () => throw new InvalidOperationException(), () => throw new InvalidOperationException(),
+                appAudioSupported: false));
+            Assert.True(saved.Equivalent(AudioRoutingPreferences.Read(settings)));
+        }
     }
 
     [Fact]

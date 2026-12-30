@@ -64,7 +64,7 @@ Muninn can also record multiple audio tracks from Windows audio devices, includi
 **Using one headset for game and chat?** On Windows build 20348 or later, open **Settings → Audio → App audio**. Turn on **Record app audio by group** to [mix apps into channels](docs/help.md#group-app-audio). New apps and background apps join Game by default. To record only the apps you choose, leave grouping off and follow these steps.
 
 1. Open the apps you want to record. Choose **List running apps** and add up to three apps. Each gets its own track. The microphone is off unless you select a specific input.
-2. Routing saves automatically. Replay and manual recording keep running. If a track cannot fit the current recording, a yellow notice appears. That track stays silent until the next capture. Switching audio modes can silence all inputs until you switch back or start a new capture.
+2. Changes save automatically. Compatible changes take effect live. Save any replay you want to keep before changing track layouts. If the new tracks do not fit, Muninn resets replay automatically once active saves and manual recordings finish. A yellow notice flags any audio that is silent while waiting.
 3. Once replay starts, play sound in each app separately and check its meter. Save a short test clip and listen to each track in the editor.
 
 Each selection includes the processes that app launches, potentially including a browser opened from a link. Avoid selecting a launcher if you only want the game. Muninn rejects overlapping or unverifiable process trees. If a selected app closes or the microphone disappears, capture stops without switching to desktop audio. Select the new process after an app restarts.

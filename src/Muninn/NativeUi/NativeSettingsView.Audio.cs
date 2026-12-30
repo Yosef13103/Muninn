@@ -92,11 +92,12 @@ internal sealed partial class NativeSettingsView
         Func<Task<IReadOnlyList<AudioEndpoint>>>? enumerate,
         Func<AudioRoutingPreferences, AudioRoutingPreferences, Task<AudioRoutingApplyResult>> applyRouting,
         bool preview = false, Func<Task<IReadOnlyList<AppAudioCandidate>>>? listApps = null,
-        Func<bool>? pendingLayout = null, Func<bool>? inputsMuted = null)
+        Func<bool>? pendingLayout = null, Func<bool>? inputsMuted = null, bool? appAudioSupported = null)
     {
         var baseline = AudioRoutingPreferences.Read(settings).Copy();
         var draft = baseline.Copy();
-        var appPickers = new AppAudioPickers(preview ? null : listApps);
+        bool appsAvailable = appAudioSupported ?? AudioRouting.AppAudioSupported;
+        var appPickers = new AppAudioPickers(preview || !appsAvailable ? null : listApps);
         Action? refreshAppChoices = null;
         int ModeIndex() => draft.AppAudio.Enabled ? 2 : draft.Exact ? 1 : 0;
         IReadOnlyList<AudioEndpoint> endpoints = [];
@@ -114,18 +115,21 @@ internal sealed partial class NativeSettingsView
         AutomationProperties.SetAutomationId(warning, "AudioPendingLayout");
         AutomationProperties.SetLiveSetting(warning, AutomationLiveSetting.Polite);
         panel.Children.Add(warning);
-        var mode = new ComboBox
-        {
-            ItemsSource = new[] { "Simple — Desktop + Microphone", "Advanced — exact Windows endpoints", UiText.Get("appaudio.tile") },
-            SelectedIndex = ModeIndex(), MinWidth = 170, MaxWidth = 280
-        };
+        var mode = new ComboBox { MinWidth = 170, MaxWidth = 280 };
+        mode.Items.Add("Simple — Desktop + Microphone");
+        mode.Items.Add("Advanced — exact Windows endpoints");
+        var appOption = new ComboBoxItem { Content = UiText.Get("appaudio.tile"), IsEnabled = appsAvailable };
+        string appHint = appsAvailable ? UiText.Get("appaudio.tile.hint") : AudioRouting.AppAudioUnsupportedMessage;
+        AutomationProperties.SetHelpText(appOption, appHint);
+        mode.Items.Add(appOption);
+        mode.SelectedIndex = ModeIndex();
         AutomationProperties.SetAutomationId(mode, "AudioRoutingMode");
         AutomationProperties.SetName(mode, "Audio routing mode");
         // Tiles move the selector only; its change handler owns the draft.
         var routes = ChoiceTiles(mode, "AudioRouteChoice", "Audio route",
             [("Simple", "Simple", "All desktop audio, plus optional microphones"),
              ("Exact", "Exact endpoints", "One track for each Windows device you choose"),
-             ("Apps", UiText.Get("appaudio.tile"), UiText.Get("appaudio.tile.hint"))], 240, 3);
+             ("Apps", UiText.Get("appaudio.tile"), appHint)], 240, 3);
         routes.Margin = new Thickness(0, 10, 0, 0);
         var routeCard = new StackPanel();
         routeCard.Children.Add(CardHeader("Recording route", UiText.Get("appaudio.route.help"), mode));
@@ -140,7 +144,8 @@ internal sealed partial class NativeSettingsView
         var deviceCard = new StackPanel();
         deviceCard.Children.Add(CardHeader("Devices", "", refresh));
         deviceCard.Children.Add(rows);
-        panel.Children.Add(CardSurface(deviceCard));
+        var devices = CardSurface(deviceCard);
+        panel.Children.Add(devices);
 
         var summary = Note("");
         AutomationProperties.SetAutomationId(summary, "AudioDraftSummary");
@@ -158,7 +163,8 @@ internal sealed partial class NativeSettingsView
         var summaryCard = new StackPanel();
         summaryCard.Children.Add(CardHeader(UiText.Get("appaudio.saved.title"),
             preview ? "Session only. No device access or replay restart." : "", null));
-        var processAudio = Note(UiText.Get(OperatingSystem.IsWindowsVersionAtLeast(10,0,AudioRouting.AppAudioMinimumBuild) ? "appaudio.hint" : "appaudio.os"));
+        var processAudio = Note(appsAvailable ? UiText.Get("appaudio.hint") : appHint);
+        if (!appsAvailable) processAudio.SetResourceReference(TextBlock.ForegroundProperty, "Warn");
         AutomationProperties.SetAutomationId(processAudio, "AudioApplicationCaptureStatus");
         summaryCard.Children.Add(processAudio);
         foreach (var element in new UIElement[] { summary, savedSummary, status, actions }) summaryCard.Children.Add(element);
@@ -223,7 +229,7 @@ internal sealed partial class NativeSettingsView
             if (changed) savedSummary.Text = UiText.Format(preview ? "appaudio.session.route" : "appaudio.saved.route",
                 Describe(AudioRoutingPreferences.Read(settings)));
             processAudio.Visibility = draft.AppAudio.Enabled ? Visibility.Visible : Visibility.Collapsed;
-            bool missing = draft.AppAudio.Enabled && appPickers.Missing(draft.AppAudio, endpoints, checkedDevices);
+            bool missing = appsAvailable && draft.AppAudio.Enabled && appPickers.Missing(draft.AppAudio, endpoints, checkedDevices);
             if (missing) summary.Text = UiText.Get("appaudio.blocked");
             cancel.IsEnabled = !busy && changed;
             retry.IsEnabled = needsDecision && cancel.IsEnabled && AudioRoutingPreferences.Valid(draft);
@@ -255,8 +261,9 @@ internal sealed partial class NativeSettingsView
                 line.Visibility = warning == null ? Visibility.Collapsed : Visibility.Visible;
                 AutomationProperties.SetName(line, warning == null ? "" : $"Warning, {title.Text}: {warning.Message}");
             }
-            ShowAudioCategoryWarning(found.Count > 0);
-            updateSettingsRail?.Invoke(found.Count > 0);
+            bool warn = found.Count > 0 || (!appsAvailable && saved.AppAudio.Enabled);
+            ShowAudioCategoryWarning(warn);
+            updateSettingsRail?.Invoke(warn);
         }
 
         void Render(IReadOnlyList<AudioEndpoint>? freshInventory = null)
@@ -264,6 +271,15 @@ internal sealed partial class NativeSettingsView
             rows.Children.Clear();
             refreshAppChoices = null;
             warningLines.Clear();
+            // A saved route can outlive the OS it was set up on. Keep it selected until the user chooses an alternative.
+            bool blocked = !appsAvailable && draft.AppAudio.Enabled;
+            devices.Visibility = blocked ? Visibility.Collapsed : Visibility.Visible;
+            if (blocked)
+            {
+                UpdateSummary();
+                ShowWarnings(inventory: freshInventory);
+                return;
+            }
             if (draft.AppAudio.Enabled)
             {
                 // Only an explicit edit may choose silence. Simply opening the Apps route
@@ -573,6 +589,13 @@ internal sealed partial class NativeSettingsView
         {
             if (!syncing && mode.SelectedIndex >= 0)
             {
+                if (mode.SelectedItem == appOption && !appsAvailable)
+                {
+                    syncing = true;
+                    try { mode.SelectedIndex = ModeIndex(); }
+                    finally { syncing = false; }
+                    return;
+                }
                 draft = draft with
                 {
                     Exact = mode.SelectedIndex == 2 ? draft.Exact : mode.SelectedIndex == 1,

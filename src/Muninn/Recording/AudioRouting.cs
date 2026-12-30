@@ -20,6 +20,11 @@ internal static class AudioRouting
     // activation result. Explore must not call the native loopback probe.
     internal const int ProcessLoopbackMinimumBuild = 19041;
     internal const int AppAudioMinimumBuild = 20348;
+    internal static bool AppAudioSupported => OperatingSystem.IsWindowsVersionAtLeast(10, 0, AppAudioMinimumBuild);
+    internal static string AppAudioUnsupportedMessage => NativeUi.UiText.Get("appaudio.os");
+    // An explicitly empty route uses the endpoint path (silence or microphone only).
+    internal static bool RequiresUnavailableAppAudio(AppAudioSelection selection, bool supported) =>
+        !supported && selection is { Enabled: true, Empty: false };
     internal static bool CanProbeProcessLoopback(int windowsBuild) => windowsBuild >= ProcessLoopbackMinimumBuild;
     internal static string ProcessCaptureExplanation(int windowsBuild) =>
         !CanProbeProcessLoopback(windowsBuild)

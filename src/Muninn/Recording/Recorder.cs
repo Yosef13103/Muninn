@@ -678,6 +678,20 @@ internal sealed partial class Recorder
             ReconcileOwnedFixture(s, fixture);
             return;
         }
+        // A saved profile can come from a newer OS. Never replace its app
+        // selection with desktop audio or retry an unsupported native start.
+        if (s.RecordingEnabled && AudioRouting.RequiresUnavailableAppAudio(s.AppAudio, AudioRouting.AppAudioSupported))
+        {
+            if (_discordActive || _utilityActive != null) StopGraph();
+            _lifecycle.Reset(forgetGame: false);
+            ClearDiscordRetry();
+            Error = AudioRouting.AppAudioUnsupportedMessage;
+            return;
+        }
+        // Resume through normal source/permission checks, never directly
+        // start the last target. StopGraph clears pending on retirement.
+        if (IsRunning && AudioLayoutPending)
+            TryRetireAudioLayout(_saveGate, _directDesktop != null || App.Host?.FullRecordingStatusNow.Active == true, RetireAudioLayout);
         if (IsRunning && !AudioRouteCurrent(s))
         {
             if (_utilityActive is { } failedUtility) { MarkUtilityFailed(failedUtility); StopGraph(); }
