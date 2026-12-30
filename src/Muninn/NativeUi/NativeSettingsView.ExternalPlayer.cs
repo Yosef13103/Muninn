@@ -17,7 +17,7 @@ internal sealed partial class NativeSettingsView
                 if (!NativeWindow.LiveRecorderAllowed) return null;
                 var picker = new Microsoft.Win32.OpenFileDialog
                 {
-                    Title = "Choose external player", Filter = "Applications (*.exe)|*.exe",
+                    Title = InterfaceText.Get("player.picker.title"), Filter = "Applications (*.exe)|*.exe",
                     CheckFileExists = true, Multiselect = false
                 };
                 return picker.ShowDialog(Window.GetWindow(this)) == true ? picker.FileName : null;
@@ -25,8 +25,7 @@ internal sealed partial class NativeSettingsView
             admitted ? () => NativeWindow.LiveRecorderAllowed ? ExternalPlayer.FindVlc() : null : null,
             admitted ? requested => NativeWindow.LiveRecorderAllowed &&
                 !AppSettings.SaveDisabled && TryExternalPlayerPreference(settings, requested, () => settings.TrySave()) : null);
-        Row(group, "External player",
-            "Used when explicitly opening a saved clip outside Muninn. Windows file associations are not changed.", panel);
+        Row(group, "External player", InterfaceText.Get("player.help"), panel);
     }
 
     internal static bool TryExternalPlayerPreference(AppSettings settings, string? requested, Func<bool> save) =>
@@ -44,15 +43,16 @@ internal sealed partial class NativeSettingsView
         AutomationProperties.SetAutomationId(current, "CurrentExternalPlayer");
         AutomationProperties.SetName(current, "Current external player");
         panel.Children.Add(current);
-        var status = Note(commit == null
-            ? "Read-only in protected preview. No player or installed applications are accessed."
-            : "Choose an existing player or use the Windows default.");
+        var status = SubText("");
         AutomationProperties.SetAutomationId(status, "ExternalPlayerPreferenceStatus");
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         var actions = new WrapPanel();
-        var choose = ActionButton("Browse for player…", "ChooseExternalPlayer");
-        var vlc = ActionButton("Use installed VLC", "ChooseExternalVlc");
-        var reset = ActionButton("Use Windows default", "ResetExternalPlayer");
+        var choose = ActionButton(InterfaceText.Get("player.browse"), "ChooseExternalPlayer");
+        var vlc = ActionButton(InterfaceText.Get("player.vlc"), "ChooseExternalVlc");
+        var reset = ActionButton(InterfaceText.Get("player.default"), "ResetExternalPlayer");
+        AutomationProperties.SetName(choose, InterfaceText.Get("player.browse.name"));
+        AutomationProperties.SetName(vlc, InterfaceText.Get("player.vlc.name"));
+        AutomationProperties.SetName(reset, InterfaceText.Get("player.default.name"));
         actions.Children.Add(choose);
         actions.Children.Add(vlc);
         actions.Children.Add(reset);
@@ -68,19 +68,22 @@ internal sealed partial class NativeSettingsView
             // do not scan installations or access the filesystem on refresh.
             bool isVlc = !windows && string.Equals(System.IO.Path.GetFileNameWithoutExtension(settings.ExternalPlayerPath),
                 "vlc", StringComparison.OrdinalIgnoreCase);
-            MarkSelected(choose, !windows && !isVlc, "Browse for player…");
-            MarkSelected(vlc, isVlc, "Use installed VLC");
-            MarkSelected(reset, windows, "Use Windows default");
+            // The current player is named above; only the alternatives are offered.
+            bool vlcFocused = vlc.IsKeyboardFocused, resetFocused = reset.IsKeyboardFocused;
+            vlc.Visibility = isVlc ? Visibility.Collapsed : Visibility.Visible;
+            reset.Visibility = windows ? Visibility.Collapsed : Visibility.Visible;
+            AutomationProperties.SetItemStatus(vlc, isVlc ? "Selected" : "");
+            AutomationProperties.SetItemStatus(reset, windows ? "Selected" : "");
             choose.IsEnabled = !busy && commit != null && browse != null;
             vlc.IsEnabled = !busy && commit != null && findVlc != null;
             reset.IsEnabled = !busy && commit != null && settings.ExternalPlayerPath != null;
+            if (vlcFocused && isVlc || resetFocused && windows) choose.Focus();
         }
 
-        static void MarkSelected(Button button, bool selected, string label)
+        void Say(string message)
         {
-            button.Content = selected ? label + " (selected)" : label;
-            button.SetResourceReference(FrameworkElement.StyleProperty, selected ? "PrimaryButton" : "StandardButton");
-            AutomationProperties.SetItemStatus(button, selected ? "Selected" : "");
+            status.Text = message;
+            status.Visibility = message.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         void Apply(Func<string?> selection, bool nullMeansDefault, string emptyMessage)
         {
@@ -92,29 +95,28 @@ internal sealed partial class NativeSettingsView
                 string? requested = selection();
                 if (requested == null && !nullMeansDefault)
                 {
-                    status.Text = emptyMessage;
+                    Say(emptyMessage);
                     return;
                 }
                 if (requested != null && !ExternalPlayer.IsExecutablePath(requested))
                 {
-                    status.Text = "Choose an existing player executable other than Muninn.";
+                    Say(InterfaceText.Get("player.invalid"));
                     return;
                 }
-                status.Text = commit(requested)
-                    ? "External player preference saved. No player was opened."
-                    : "Could not save external player preference. Previous selection retained.";
+                Say(InterfaceText.Get(commit(requested) ? "player.saved" : "player.save.failed"));
             }
             catch (Exception ex)
             {
                 Log.Failure(DiagnosticCategory.Settings, "External player preference failed", ex);
-                status.Text = "Could not change external player. Current preference retained.";
+                Say(InterfaceText.Get("player.failed"));
             }
             finally { busy = false; Refresh(); }
         }
 
-        choose.Click += (_, _) => { if (choose.IsEnabled && browse != null) Apply(browse, false, "Player selection cancelled."); };
-        vlc.Click += (_, _) => { if (vlc.IsEnabled && findVlc != null) Apply(findVlc, false, "VLC was not found in the standard installation locations."); };
+        choose.Click += (_, _) => { if (choose.IsEnabled && browse != null) Apply(browse, false, InterfaceText.Get("player.cancelled")); };
+        vlc.Click += (_, _) => { if (vlc.IsEnabled && findVlc != null) Apply(findVlc, false, InterfaceText.Get("player.vlc.missing")); };
         reset.Click += (_, _) => { if (reset.IsEnabled) Apply(() => null, true, ""); };
+        Say(commit == null ? InterfaceText.Get("player.preview") : "");
         Refresh();
         return panel;
     }

@@ -3,6 +3,7 @@ using Muninn.NativeUi;
 using Muninn.Recording;
 using Button = System.Windows.Controls.Button;
 using ComboBox = System.Windows.Controls.ComboBox;
+using ComboBoxItem = System.Windows.Controls.ComboBoxItem;
 using ProgressBar = System.Windows.Controls.ProgressBar;
 using RadioButton = System.Windows.Controls.RadioButton;
 
@@ -21,6 +22,57 @@ public sealed partial class NativeSettingsPresentationTests
         Assert.Equal(settings.AppAudio, AppSettings.Parse(settings.ToJson()).AppAudio);
         Assert.Equal("recording.audio", NativeSettingsView.FindSettingIds("selected apps")[0]);
     }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    public Task Unsupported_app_audio_preserves_saved_rules_until_an_explicit_route_change(int alternative, bool mixer) => Sta(() =>
+    {
+        var selection = new AppAudioSelection(true, Game: new(177777, 1234, "Synthetic")) { Mixer = new(mixer) };
+        var settings = new AppSettings { AppAudio = selection };
+        int writes = 0, lists = 0;
+        var panel = View().CreateAudioRoutingPanel(settings, null, (_, next) =>
+        {
+            writes++;
+            next.Write(settings);
+            return Task.FromResult(AudioRoutingApplyResult.SavedDeferred);
+        }, listApps: () =>
+        {
+            lists++;
+            return Task.FromResult<IReadOnlyList<AppAudioCandidate>>([]);
+        }, appAudioSupported: false);
+        ApplyTheme(panel, "Dark");
+        Arrange(panel, 560);
+
+        var mode = Find<ComboBox>(panel, "AudioRoutingMode");
+        var tile = Find<RadioButton>(panel, "AudioRouteChoice:Apps");
+        var reason = Find<System.Windows.Controls.TextBlock>(panel, "AudioApplicationCaptureStatus");
+        Assert.Equal(2, mode.SelectedIndex);
+        Assert.True(tile.IsChecked);
+        Assert.False(tile.IsEnabled);
+        Assert.False(Assert.IsType<ComboBoxItem>(mode.Items[2]).IsEnabled);
+        Assert.Equal(Visibility.Visible, reason.Visibility);
+        Assert.Equal(AudioRouting.AppAudioUnsupportedMessage, reason.Text);
+        Assert.DoesNotContain(Walk(panel), e => System.Windows.Automation.AutomationProperties.GetAutomationId(e) is "MixerEnabled" or "AppAudioList");
+        Assert.Equal(selection, settings.AppAudio);
+        Assert.Equal(0, writes);
+
+        var other = Find<RadioButton>(panel, alternative == 0 ? "AudioRouteChoice:Simple" : "AudioRouteChoice:Exact");
+        Assert.True(other.IsEnabled);
+        other.IsChecked = true;
+        Assert.Equal(Visibility.Collapsed, reason.Visibility);
+        Assert.Equal(alternative == 1, settings.UseAudioEndpoints);
+        Assert.Equal(selection with { Enabled = false }, settings.AppAudio);
+
+        // Disabled items can still be selected programmatically. Neither selector may re-arm Apps.
+        tile.IsChecked = true;
+        mode.SelectedIndex = 2;
+        Assert.False(tile.IsChecked);
+        Assert.True(other.IsChecked);
+        Assert.Equal(alternative, mode.SelectedIndex);
+        Assert.Equal(1, writes);
+        Assert.Equal(0, lists);
+    });
 
     [Theory]
     [InlineData(560, "Light")]
@@ -47,8 +99,10 @@ public sealed partial class NativeSettingsPresentationTests
             {
                 lists++;
                 return Task.FromResult<IReadOnlyList<AppAudioCandidate>>([new(game, true), new(chat, true), new(music, false), new(new(177780, 2345, "Chat"), false)]);
-            });
+            }, appAudioSupported: true);
         ApplyTheme(panel, theme);
+        Assert.True(Find<RadioButton>(panel, "AudioRouteChoice:Apps").IsEnabled);
+        Assert.True(Assert.IsType<ComboBoxItem>(Find<ComboBox>(panel, "AudioRoutingMode").Items[2]).IsEnabled);
         Find<RadioButton>(panel, "AudioRouteChoice:Apps").IsChecked = true;
         Arrange(panel, width);
         Assert.Equal(0, lists);
@@ -99,7 +153,8 @@ public sealed partial class NativeSettingsPresentationTests
         var settings = new AppSettings { AppAudio = selection };
         var panel = view.CreateAudioRoutingPanel(settings, null,
             (_, _) => throw new InvalidOperationException("Must not apply"),
-            listApps: () => Task.FromResult<IReadOnlyList<AppAudioCandidate>>([new(game with { Started = 5678 }, true)]));
+            listApps: () => Task.FromResult<IReadOnlyList<AppAudioCandidate>>([new(game with { Started = 5678 }, true)]),
+            appAudioSupported: true);
         var meter = Find<ProgressBar>(panel, "AppAudioGameMeter");
         var track = new EndpointTrack(EndpointFlow.Playback, "muninn:app:game", "Game");
         var status = new EndpointStatus(0, EndpointFlow.Playback, EndpointStage.Streaming, 0, 48000, 2, 48000, 42, 5, .5f) { RecentPeak = .5f };
@@ -127,7 +182,7 @@ public sealed partial class NativeSettingsPresentationTests
     public Task App_preview_never_enumerates_processes() => Sta(() =>
     {
         var panel = View().CreateAudioRoutingPanel(new(), null, (_, _) => throw new InvalidOperationException(),
-            preview: true, listApps: () => throw new InvalidOperationException());
+            preview: true, listApps: () => throw new InvalidOperationException(), appAudioSupported: true);
         Find<ComboBox>(panel, "AudioRoutingMode").SelectedIndex = 2;
         Assert.False(Find<Button>(panel, "AppAudioList").IsEnabled);
         Assert.DoesNotContain(Walk(panel), e => System.Windows.Automation.AutomationProperties.GetAutomationId(e) == "AudioApplyRouting");

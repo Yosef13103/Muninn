@@ -31,8 +31,8 @@ internal sealed partial class NativeSettingsView
     {
         if (access.History is not {} history) return;
         var panel = new StackPanel();
-        panel.Children.Add(Note("Opt in before gameplay. Samples once a second, even with Settings closed. Includes frame drops, replay picture availability, Discord window eligibility, audio packet activity and detailed events. Does not start capture. Timing sampling above is separate; enable it before recording for native timing and audio clock details."));
-        panel.Children.Add(Note("Keeps up to 8 hours in memory, limited by the selected payload budget and event counts. Busy or missing samples and expired spans are reported. Export before exiting; a new session replaces history. Additional memory and sampling CPU cost. History has no sampling writes or uploads; an existing development event log can still update."));
+        panel.Children.Add(Note(InterfaceText.Get("diagnostics.history.help")));
+        panel.Children.Add(Note(InterfaceText.Get("diagnostics.history.limits")));
         var autoStart = new System.Windows.Controls.CheckBox
         {
             Content = "Start a diagnostic session when Muninn opens",
@@ -41,7 +41,7 @@ internal sealed partial class NativeSettingsView
         };
         AutomationProperties.SetAutomationId(autoStart, "AutoStartDiagnosticHistory");
         panel.Children.Add(autoStart);
-        panel.Children.Add(Note("Applies on the next launch for this profile. Automatic sessions use 64 MiB of in-memory history without resource counters. Stop sampling ends the current session. Export before closing Muninn."));
+        panel.Children.Add(Note(InterfaceText.Get("diagnostics.history.automatic")));
         var budget = RecordingPicker("DiagnosticHistoryBudget", "Diagnostic history payload budget");
         budget.ItemsSource = new[] { 64, 128, 256 }; budget.SelectedItem = 128;
         budget.ToolTip = "MiB of retained UTF-8 payload; object and export memory are additional. 75% recorder samples, 25% events.";

@@ -9,6 +9,7 @@ internal sealed partial class NativeSettingsView
     {
         var section = Section(page, "labs", UiText.Get("labs.title"), UiText.Get("labs.help"));
         BuildLabRecording(section);
+        BuildVoiceLab(section);
     }
 
     internal static string PlanSummary(DisplayLayout plan)

@@ -24,7 +24,7 @@ public sealed partial class NativeSettingsPresentationTests
             if (writes.Count == 1) return gate.Task;
             after.Write(settings);
             return Task.FromResult(AudioRoutingApplyResult.SavedPendingLayout);
-        }, pendingLayout: () => pending, inputsMuted: () => muted);
+        }, pendingLayout: () => pending, inputsMuted: () => muted, appAudioSupported: true);
         var warning = Find<TextBlock>(panel, "AudioPendingLayout");
         Assert.Equal(Visibility.Collapsed, warning.Visibility);
         var mixer = Find<ToggleButton>(panel, "MixerEnabled");
@@ -44,6 +44,7 @@ public sealed partial class NativeSettingsPresentationTests
         muted = true;
         view.RefreshAudioWarnings(null);
         Assert.Contains("without audio", warning.Text);
+        Assert.Contains("restart automatically", warning.Text);
         pending = false;
         view.RefreshAudioWarnings(null);
         Assert.Equal(Visibility.Collapsed, warning.Visibility);
@@ -67,7 +68,7 @@ public sealed partial class NativeSettingsPresentationTests
             after.Write(settings);
             saves++;
             return Task.FromResult(AudioRoutingApplyResult.SavedDeferred);
-        }, listApps:()=>Task.FromResult<IReadOnlyList<AppAudioCandidate>>([new(selected,true)]));
+        }, listApps:()=>Task.FromResult<IReadOnlyList<AppAudioCandidate>>([new(selected,true)]), appAudioSupported:true);
         ApplyTheme(panel,"Dark");
         Arrange(panel,560);
         Find<ToggleButton>(panel,"MixerEnabled").IsChecked=true;

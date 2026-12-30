@@ -24,16 +24,30 @@ internal sealed partial class LibraryIndex
         return result.ToArray();
     });
 
+    private static void InsertReference(Microsoft.Data.Sqlite.SqliteConnection connection,
+        Microsoft.Data.Sqlite.SqliteTransaction tx,LibraryReferenceCollection item)
+    {
+        string key=LibraryFiles.TextKey(item.Name);
+        if(Convert.ToInt64(Scalar(connection,tx,"SELECT count(*) FROM reference_collections WHERE name_key=$key;",("$key",key)))!=0)
+            throw new LibraryConflictException("A reference collection with that name already exists.");
+        Execute(connection,tx,"INSERT INTO reference_collections(id,name,name_key) VALUES($id,$name,$key);",
+            ("$id",Id(item.Id)),("$name",item.Name),("$key",key));
+    }
+
+    internal async Task<LibraryReferenceCollection> CreateWithClipsAsync(string name,
+        IReadOnlyCollection<ClipAnnotationTarget> targets,CancellationToken token=default)
+    {
+        var item=new LibraryReferenceCollection(Guid.NewGuid(),NormalizeReferenceName(name));
+        await AssignCollectionsAsync(targets,null,null,token,item,createReference:true).ConfigureAwait(false);
+        return item;
+    }
+
     internal Task<LibraryReferenceCollection> CreateReferenceCollectionAsync(string name,CancellationToken token=default)
     {
         var item=new LibraryReferenceCollection(Guid.NewGuid(),NormalizeReferenceName(name));
         return Run(token,ct=>{
             using var connection=_database.Open();using var tx=connection.BeginTransaction(deferred:false);
-            string key=LibraryFiles.TextKey(item.Name);
-            if(Convert.ToInt64(Scalar(connection,tx,"SELECT count(*) FROM reference_collections WHERE name_key=$key;",("$key",key)))!=0)
-                throw new LibraryConflictException("A reference collection with that name already exists.");
-            Execute(connection,tx,"INSERT INTO reference_collections(id,name,name_key) VALUES($id,$name,$key);",
-                ("$id",Id(item.Id)),("$name",item.Name),("$key",key));
+            InsertReference(connection,tx,item);
             ct.ThrowIfCancellationRequested();tx.Commit();return item;
         });
     }

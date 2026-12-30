@@ -108,6 +108,18 @@ internal sealed partial class LibraryIndex
             throw new LibraryConflictException("Tag definition changed. Refresh before editing.");
     }
 
+    private static LibraryTagDefinition InsertTagDefinition(SqliteConnection connection, SqliteTransaction tx,
+        LibraryTagDefinition item)
+    {
+        string key = LibraryFiles.TextKey(item.Name);
+        if (FindTag(connection, tx, key, item.GameId) != null)
+            throw new LibraryConflictException("A tag with this name already exists in the selected scope.");
+        Execute(connection, tx, """
+            INSERT INTO tags(name,name_key,game_id,color) VALUES($name,$key,$scope,$color);
+            """, ("$name", item.Name), ("$key", key), ("$scope", item.GameId ?? ""), ("$color", item.Color));
+        return FindTag(connection, tx, key, item.GameId)!;
+    }
+
     internal Task<LibraryTagDefinition> CreateTagDefinitionAsync(LibraryTagDefinition definition, CancellationToken token = default)
     {
         var item = definition.Normalize();
@@ -115,13 +127,7 @@ internal sealed partial class LibraryIndex
         {
             using var connection = _database.Open();
             using var tx = connection.BeginTransaction(deferred: false);
-            string key = LibraryFiles.TextKey(item.Name);
-            if (FindTag(connection, tx, key, item.GameId) != null)
-                throw new LibraryConflictException("A tag with this name already exists in the selected scope.");
-            Execute(connection, tx, """
-                INSERT INTO tags(name,name_key,game_id,color) VALUES($name,$key,$scope,$color);
-                """, ("$name", item.Name), ("$key", key), ("$scope", item.GameId ?? ""), ("$color", item.Color));
-            var result = FindTag(connection, tx, key, item.GameId)!;
+            var result = InsertTagDefinition(connection, tx, item);
             ct.ThrowIfCancellationRequested();
             tx.Commit();
             return result;

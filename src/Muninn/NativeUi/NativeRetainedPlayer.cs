@@ -52,6 +52,9 @@ internal sealed class NativeRetainedPlayer : DockPanel
         tools.Children.Add(Button("Forward 5s","TrashPlaybackForward",()=>Skip(5)));
         tools.Children.Add(position);tools.Children.Add(mute);tools.Children.Add(volume);tools.Children.Add(speed);
         position.SetResourceReference(TextBlock.ForegroundProperty,"Fg2");
+        mute.SetResourceReference(Control.ForegroundProperty,"Fg1");
+        seek.SetResourceReference(StyleProperty,"EdScrub");
+        volume.SetResourceReference(StyleProperty,"EdScrub");
         AutomationProperties.SetAutomationId(mute,"TrashPlaybackMute");AutomationProperties.SetAutomationId(volume,"TrashPlaybackVolume");
         AutomationProperties.SetName(volume,"Playback volume");AutomationProperties.SetAutomationId(speed,"TrashPlaybackSpeed");AutomationProperties.SetName(speed,"Playback speed");
         speed.ItemsSource=new[]{.5,1d,1.5,2d};speed.SelectedIndex=1;

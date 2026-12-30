@@ -35,6 +35,10 @@ internal sealed class NativeTrashWorkspace:UserControl
     private readonly ListBox list=new(){SelectionMode=SelectionMode.Extended,Margin=new Thickness(-NativeFocusRing.Gutter,12-NativeFocusRing.Gutter,-NativeFocusRing.Gutter,-NativeFocusRing.Gutter),BorderThickness=new Thickness(0)};
     private readonly TextBlock totals=Text("Reading retained clips...","Fg2"),detail=Text("","Fg2"),feedback=Text("","Fg1");
     private readonly TextBlock warning=Text("","Err");
+    private readonly CheckBox includeFavorites=new(){Margin=new Thickness(0,4,0,4)};
+    private readonly Button resetFilters;
+    private readonly WrapPanel actions=new();
+    private bool filtering, filterAgain;
     private readonly StackPanel confirmation=new(){Visibility=Visibility.Collapsed,Margin=new Thickness(0,8,0,0)};
     private readonly Grid library=new(){Margin=new Thickness(20)}; private readonly NativeRetainedPlayer preview;
 
@@ -80,24 +84,48 @@ internal sealed class NativeTrashWorkspace:UserControl
         // Everything the user acts on lives in this one header, directly above the cards: there is no footer
         // pinned to the bottom of the window, so a short list never leaves actions and confirmation far from the clips.
         var header=new StackPanel();Grid.SetRow(header,0);root.Children.Add(header);
-        var toolbar=new WrapPanel();
+        var toolbar=new DockPanel { LastChildFill=true };
+        var tools=new WrapPanel { HorizontalAlignment=HorizontalAlignment.Right };
         back=Button("Back to Clips","TrashBack",backAction);
         refresh=Button("Refresh","TrashRefresh",async()=>await LoadAsync());
-        select=Button("Select all","TrashSelectAll",()=>list.SelectAll());
+        select=Button(InterfaceText.Get("trash.select.all"),"TrashSelectAll",SelectBatch);
         clearSelection=Button("Clear selection","TrashClearSelection",()=>list.SelectedItems.Clear());
         cancelOperation=Button("Cancel operation","TrashCancelOperation",cancelAction);
-        toolbar.Children.Add(back);toolbar.Children.Add(refresh);toolbar.Children.Add(cancelOperation);
+        tools.Children.Add(back);tools.Children.Add(refresh);tools.Children.Add(cancelOperation);
+        DockPanel.SetDock(tools,Dock.Right);toolbar.Children.Add(tools);
+        var heading=Text(InterfaceText.Get("trash.title"),"Fg1");
+        heading.FontSize=20;heading.FontWeight=FontWeights.SemiBold;heading.VerticalAlignment=VerticalAlignment.Center;
+        toolbar.Children.Add(heading);
         header.Children.Add(toolbar);
         var filters=new WrapPanel();
         AutomationProperties.SetAutomationId(search,"TrashSearch");AutomationProperties.SetName(search,"Search retained clips");
         AutomationProperties.SetAutomationId(games,"TrashGameFilter");AutomationProperties.SetName(games,"Filter by game");
         AutomationProperties.SetAutomationId(dates,"TrashDateFilter");AutomationProperties.SetName(dates,"Deleted date");
-        AutomationProperties.SetAutomationId(order,"TrashSort");AutomationProperties.SetName(order,"Sort by deleted date");
+        AutomationProperties.SetAutomationId(order,"TrashSort");AutomationProperties.SetName(order,InterfaceText.Get("trash.sort"));
         AutomationProperties.SetAutomationId(favorite,"TrashFavorites");
+        favorite.SetResourceReference(Control.ForegroundProperty,"Fg1");
+        includeFavorites.SetResourceReference(Control.ForegroundProperty,"Fg1");
         games.ItemsSource=new[]{"All games"};games.SelectedIndex=0;
         dates.ItemsSource=new[]{"All dates","Today","Yesterday","Last 7 days","Last 30 days"};dates.SelectedIndex=0;
-        order.ItemsSource=new[]{"Newest deleted","Oldest deleted"};order.SelectedIndex=0;
-        filters.Children.Add(search);filters.Children.Add(games);filters.Children.Add(dates);filters.Children.Add(order);filters.Children.Add(favorite);
+        order.ItemsSource=new[]{"Newest deleted","Oldest deleted",InterfaceText.Get("trash.largest"),InterfaceText.Get("trash.deadline")};order.SelectedIndex=0;
+        search.SetResourceReference(StyleProperty,"SearchTextBox");
+        var searchBox=new Grid();
+        var hint=Text(InterfaceText.Get("trash.search"),"Fg3");
+        hint.VerticalAlignment=VerticalAlignment.Center;hint.Margin=new Thickness(10,0,12,0);hint.IsHitTestVisible=false;
+        search.ToolTip=hint.Text;
+        search.TextChanged+=(_,_)=>hint.Visibility=search.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
+        searchBox.Children.Add(search);searchBox.Children.Add(hint);
+        filters.Children.Add(searchBox);filters.Children.Add(games);filters.Children.Add(dates);filters.Children.Add(order);filters.Children.Add(favorite);
+        resetFilters=Button(InterfaceText.Get("trash.reset"),"TrashResetFilters",async()=>
+        {
+            if (busy && !filtering) return;
+            updatingFilters=true;
+            try { search.Clear();games.SelectedIndex=dates.SelectedIndex=order.SelectedIndex=0;favorite.IsChecked=false; }
+            finally { updatingFilters=false; }
+            search.Focus();
+            await ChangeFiltersAsync();
+        });
+        filters.Children.Add(resetFilters);
         if(readRetention!=null&&changeRetention!=null)
         {
             // Label and box stay together when the strip wraps, and share one centre line.
@@ -128,32 +156,46 @@ internal sealed class NativeTrashWorkspace:UserControl
         order.SelectionChanged+=async(_,_)=>await ChangeFiltersAsync();
         favorite.Checked+=async(_,_)=>await ChangeFiltersAsync();
         favorite.Unchecked+=async(_,_)=>await ChangeFiltersAsync();
-        header.Children.Add(Text("Retained clips can be restored. Delete permanently is irreversible; it does not use the Windows Recycle Bin. Retained sizes are logical file sizes, not guaranteed reclaimed space. Clips are not removed automatically when retention elapses.","Fg2"));
-        totals.Margin=new Thickness(0,4,0,0);AutomationProperties.SetAutomationId(totals,"TrashTotals");header.Children.Add(totals);
+        totals.ToolTip=InterfaceText.Get("trash.intro.help");
+        AutomationProperties.SetHelpText(totals,InterfaceText.Get("trash.intro.help"));
+        totals.Margin=new Thickness(0,4,0,0);AutomationProperties.SetAutomationId(totals,"TrashTotals");
         // Selection summary, bulk actions and the one batch confirmation: one grouped bar.
         var bar=new Border{Margin=new Thickness(0,8,0,0),Padding=new Thickness(12,8,12,8),CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(1)};
-        bar.SetResourceReference(Border.BackgroundProperty,"Sunken");bar.SetResourceReference(Border.BorderBrushProperty,"Line");
+        bar.SetResourceReference(Border.BackgroundProperty,"Panel");bar.SetResourceReference(Border.BorderBrushProperty,"Line");
         AutomationProperties.SetAutomationId(bar,"TrashActionBar");
         var barStack=new StackPanel();bar.Child=barStack;
-        detail.Margin=new Thickness(0,0,0,4);AutomationProperties.SetAutomationId(detail,"TrashDetails");barStack.Children.Add(detail);
-        var buttons=new WrapPanel();barStack.Children.Add(buttons);
+        var line=new WrapPanel();barStack.Children.Add(line);
+        var counts=new WrapPanel{VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,16,0)};counts.Children.Add(totals);
+        detail.Margin=new Thickness(12,4,0,0);AutomationProperties.SetAutomationId(detail,"TrashDetails");counts.Children.Add(detail);
+        line.Children.Add(counts);
+        var buttons=actions;line.Children.Add(buttons);
         restoreButton=Button("Restore selected","TrashRestoreSelected",async()=>await ExecuteAsync(false,SelectedIds()),"PrimaryButton");
         purgeButton=Button("Delete selected","TrashDeletePermanent",()=>Arm(false));
         purgeButton.SetResourceReference(ForegroundProperty,"Err");
         purgeButton.ToolTip="Permanently delete the selected clips after one confirmation. This cannot be undone.";
-        deleteAllButton=Button("Delete all","TrashDeleteAll",()=>Arm(true));
-        deleteAllButton.SetResourceReference(ForegroundProperty,"Err");
+        deleteAllButton=Button(InterfaceText.Get("trash.review"),"TrashDeleteAll",()=>Arm(true),"StandardButton");
         clearStaleButton=Button("Clear stale entries","TrashClearStale",async()=>await ForgetAsync(StaleIds()));
         buttons.Children.Add(select);buttons.Children.Add(clearSelection);buttons.Children.Add(restoreButton);
         buttons.Children.Add(purgeButton);buttons.Children.Add(deleteAllButton);buttons.Children.Add(clearStaleButton);
-        confirmation.Children.Add(warning);
+        AutomationProperties.SetAutomationId(warning,"TrashWarning");
+        AutomationProperties.SetLiveSetting(warning,AutomationLiveSetting.Polite);
+        AutomationProperties.SetAutomationId(includeFavorites,"TrashIncludeFavorites");
+        includeFavorites.Checked+=(_,_)=>RefreshConfirmation();
+        includeFavorites.Unchecked+=(_,_)=>RefreshConfirmation();
+        confirmation.Children.Add(warning);confirmation.Children.Add(includeFavorites);
         var confirms=new WrapPanel();confirmation.Children.Add(confirms);
-        confirm=Button("Delete permanently","TrashConfirmPermanent",async()=>await ConfirmAsync());
+        confirm=Button("Delete permanently","TrashConfirmPermanent",async()=>await ConfirmAsync(),"StandardButton");
         confirm.SetResourceReference(ForegroundProperty,"Err");
-        keepFiles=Button("Keep files","TrashKeepFiles",Disarm);
+        keepFiles=Button("Keep files","TrashKeepFiles",Disarm,"StandardButton");
         confirms.Children.Add(keepFiles);confirms.Children.Add(confirm);
         barStack.Children.Add(confirmation);
-        AutomationProperties.SetAutomationId(feedback,"TrashFeedback");feedback.Margin=new Thickness(0,4,0,0);barStack.Children.Add(feedback);
+        AutomationProperties.SetAutomationId(feedback,"TrashFeedback");
+        AutomationProperties.SetLiveSetting(feedback,AutomationLiveSetting.Polite);
+        feedback.Margin=new Thickness(0);
+        var feedbackStyle=new Style(typeof(TextBlock));
+        var empty=new Trigger{Property=TextBlock.TextProperty,Value=""};
+        empty.Setters.Add(new Setter(VisibilityProperty,Visibility.Collapsed));
+        feedbackStyle.Triggers.Add(empty);feedback.Style=feedbackStyle;barStack.Children.Add(feedback);
         header.Children.Add(bar);
         preview=new NativeRetainedPlayer(async()=>await StopPreviewAsync());
         list.Background=Brushes.Transparent;list.SetResourceReference(Control.ForegroundProperty,"Fg1");
@@ -199,7 +241,7 @@ internal sealed class NativeTrashWorkspace:UserControl
     private static Row RowOf(object item)=>(Row)((FrameworkElement)item).Tag;
     private Row[] Chosen()=>list.SelectedItems.Cast<object>().Select(RowOf).ToArray();
     private Guid[] SelectedIds()=>Chosen().Select(x=>x.Entry.Id).ToArray();
-    private static string Size(long bytes)=>$"{bytes:N0} bytes";
+    private static string Size(long bytes)=>bytes<1024?InterfaceText.Format("trash.bytes",bytes):Fmt.Size(bytes);
     internal sealed record RetentionPresentation(string Label,string Detail,bool Urgent);
     internal static RetentionPresentation PresentRetention(DateTimeOffset? expires,DateTimeOffset now)
     {
@@ -245,7 +287,7 @@ internal sealed class NativeTrashWorkspace:UserControl
             CornerRadius=new CornerRadius(6),Padding=new Thickness(6,2,6,2),IsHitTestVisible=false,
             Child=new TextBlock{Text=text,Foreground=Brushes.White,FontSize=11,FontWeight=FontWeights.SemiBold}}; // theme-exempt: scrim and glyph drawn over a clip thumbnail, dark in every theme
     }
-    private FrameworkElement Card(NativeTrashJournal.Entry entry)
+    private FrameworkElement Card(NativeTrashJournal.Entry entry,bool reserveTags,bool reserveReason)
     {
         var image=new Image{Stretch=Stretch.UniformToFill};
         var placeholder=Text(entry.RetainedBytes==0?"Retained file unavailable":"No preview","Fg3");
@@ -307,6 +349,7 @@ internal sealed class NativeTrashWorkspace:UserControl
         if(entry.Favorite)facts.Add("Favorite");
         facts.Add(Fmt.Size(entry.RetainedBytes));
         var meta=Text(string.Join(" \u00b7 ",facts),"Fg3");meta.FontSize=12;meta.TextWrapping=TextWrapping.NoWrap;meta.TextTrimming=TextTrimming.CharacterEllipsis;words.Children.Add(meta);
+        if(reserveTags)
         {
             var tags=Text(entry.Tags.Length>0?string.Join(" \u00b7 ",entry.Tags):" ","Fg2");tags.FontSize=12;tags.TextWrapping=TextWrapping.NoWrap;tags.TextTrimming=TextTrimming.CharacterEllipsis;
             if(entry.Tags.Length==0)tags.Visibility=Visibility.Hidden;
@@ -325,11 +368,14 @@ internal sealed class NativeTrashWorkspace:UserControl
         words.Children.Add(retentionCard);
         // Every card reserves the same rows (tags, reason, actions), so titles, retention boxes and action rows
         // line up across a wrapped row of cards whether a clip is healthy, blocked or missing.
-        string? reason=entry.BlockReason??entry.PurgeBlockReason;
-        var blocked=Text(reason??" ","Warn");blocked.FontSize=11;blocked.Height=32;blocked.Margin=new Thickness(0,0,0,4);
-        blocked.TextTrimming=TextTrimming.CharacterEllipsis;blocked.Visibility=reason==null?Visibility.Hidden:Visibility.Visible;
-        if(reason!=null)blocked.ToolTip=reason;
-        words.Children.Add(blocked);
+        if(reserveReason)
+        {
+            string? reason=entry.BlockReason??entry.PurgeBlockReason;
+            var blocked=Text(reason??" ","Warn");blocked.FontSize=11;blocked.Height=32;blocked.Margin=new Thickness(0,0,0,4);
+            blocked.TextTrimming=TextTrimming.CharacterEllipsis;blocked.Visibility=reason==null?Visibility.Hidden:Visibility.Visible;
+            if(reason!=null)blocked.ToolTip=reason;
+            words.Children.Add(blocked);
+        }
         words.Children.Add(CardActions(entry,stale));
         var row=new Row(entry,image,placeholder,retentionCard,retentionLabel,retentionDetail);
         PaintRetention(row,DateTimeOffset.UtcNow);
@@ -360,7 +406,7 @@ internal sealed class NativeTrashWorkspace:UserControl
             var text=new TextBlock{Text=label,TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(7,0,0,0),VerticalAlignment=VerticalAlignment.Center};
             text.SetResourceReference(TextBlock.ForegroundProperty,ink);
             var content=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};content.Children.Add(glyph);content.Children.Add(text);
-            var button=Button("",id,action);button.Content=content;button.Margin=new Thickness(0);button.HorizontalAlignment=HorizontalAlignment.Stretch;
+            var button=Button("",id,action,icon=="restore"?"StandardButton":"GhostButton");button.Content=content;button.Margin=new Thickness(0);button.HorizontalAlignment=HorizontalAlignment.Stretch;
             button.ToolTip=tip;button.IsEnabled=enabled;ToolTipService.SetShowOnDisabled(button,true);
             AutomationProperties.SetName(button,name);AutomationProperties.SetHelpText(button,tip);return button;
         }
@@ -401,7 +447,24 @@ internal sealed class NativeTrashWorkspace:UserControl
         if(item==null)return false;
         list.SelectedItems.Clear();list.SelectedItems.Add(item);return true;
     }
-    private void Disarm(){armed=[];armedAll=false;confirmation.Visibility=Visibility.Collapsed;}
+    private void SelectBatch()
+    {
+        if(busy||detached||previewWork!=null)return;
+        Disarm();
+        if(list.Items.Count<=256){list.SelectAll();return;}
+        applyingRows=true;
+        try
+        {
+            list.SelectedItems.Clear();
+            foreach(var card in list.Items.Cast<object>().Take(256))list.SelectedItems.Add(card);
+        }
+        finally{applyingRows=false;Update();}
+    }
+    private void Disarm()
+    {
+        armed=[];armedAll=false;confirmation.Visibility=Visibility.Collapsed;
+        actions.Visibility=Visibility.Visible;
+    }
     // Batch permanent deletion: one visible confirmation that states the count, the scope and the size.
     private void Arm(bool all)
     {
@@ -410,14 +473,33 @@ internal sealed class NativeTrashWorkspace:UserControl
         var eligible=rows.Where(x=>x.Entry.CanPurge).ToArray();
         // "Selected" never silently shrinks to a subset: every selected clip must be eligible. "All" skips blocked ones, and says so.
         if(eligible.Length==0||(!all&&(rows.Length is <1 or >256||eligible.Length!=rows.Length)))return;
-        armed=eligible.Select(x=>x.Entry.Id).ToArray();armedAll=all;
+        Disarm();
+        armedAll=all;
+        int protectedCount=all?eligible.Count(row=>row.Entry.Favorite):0;
+        includeFavorites.Visibility=protectedCount>0?Visibility.Visible:Visibility.Collapsed;
+        includeFavorites.Content=InterfaceText.Format("trash.include",protectedCount);
+        includeFavorites.IsChecked=false;
+        actions.Visibility=Visibility.Collapsed;
+        confirmation.Visibility=Visibility.Visible;
+        RefreshConfirmation();
+        keepFiles.Focus();
+    }
+    private void RefreshConfirmation()
+    {
+        if(confirmation.Visibility!=Visibility.Visible)return;
+        bool all=armedAll;
+        var rows=all?VisibleRows():Chosen();
+        var eligible=rows.Where(x=>x.Entry.CanPurge&&(!all||!x.Entry.Favorite||includeFavorites.IsChecked==true)).ToArray();
+        armed=eligible.Select(x=>x.Entry.Id).ToArray();
+        confirm.IsEnabled=armed.Length>0;
+        confirm.Content=UiText.Plural("trash.confirm.button",eligible.Length);
+        if(armed.Length==0){warning.Text=InterfaceText.Get("trash.protected");return;}
         long bytes=eligible.Sum(x=>x.Entry.RetainedBytes);
         string scope=!all?UiText.Get("trash.scope.selected"):FiltersActive?UiText.Format("trash.scope.filtered",rows.Length.ToString("N0"),allEntries.Length.ToString("N0")):UiText.Get("trash.scope.all");
-        string skipped=rows.Length>eligible.Length?UiText.Plural("trash.skipped",rows.Length-eligible.Length):"";
+        int blocked=rows.Count(x=>!x.Entry.CanPurge);
+        string skipped=blocked>0?UiText.Plural("trash.skipped",blocked):"";
         string target=eligible.Length==1?UiText.Format("trash.target.title",eligible[0].Entry.Title):UiText.Plural("trash.target.clips",eligible.Length);
         warning.Text=UiText.Format("trash.confirm.batch",target,scope,Size(bytes),skipped);
-        confirm.Content=UiText.Plural("trash.confirm.button",eligible.Length);
-        confirmation.Visibility=Visibility.Visible;keepFiles.Focus();
     }
     private async Task ConfirmAsync()
     {
@@ -433,17 +515,24 @@ internal sealed class NativeTrashWorkspace:UserControl
         back.IsEnabled=!detached;
         refresh.IsEnabled=!busy&&previewWork==null;
         list.IsEnabled=!detached&&previewWork==null;
-        search.IsEnabled=games.IsEnabled=dates.IsEnabled=order.IsEnabled=favorite.IsEnabled=!busy;
-        select.IsEnabled=!busy&&list.Items.Count is >0 and <=256;
+        search.IsEnabled=games.IsEnabled=dates.IsEnabled=order.IsEnabled=favorite.IsEnabled=resetFilters.IsEnabled=!busy||filtering;
+        resetFilters.Visibility=FiltersActive||order.SelectedIndex>0?Visibility.Visible:Visibility.Collapsed;
+        select.Content=InterfaceText.Get(list.Items.Count>256?"trash.select.first":"trash.select.all");
+        select.IsEnabled=!busy&&previewWork==null&&list.Items.Count>0;
         clearSelection.IsEnabled=!busy&&chosen.Length>0;
         if(retentionChoice!=null)retentionChoice.IsEnabled=!busy&&previewWork==null;
-        cancelOperation.IsEnabled=busy;
+        cancelOperation.IsEnabled=busy&&!filtering;
+        cancelOperation.Visibility=cancelOperation.IsEnabled?Visibility.Visible:Visibility.Collapsed;
+        clearSelection.Visibility=restoreButton.Visibility=purgeButton.Visibility=chosen.Length>0?Visibility.Visible:Visibility.Collapsed;
+        select.Visibility=shown.Length==0?Visibility.Collapsed:Visibility.Visible;
         restoreButton.IsEnabled=!busy&&previewWork==null&&valid&&chosen.All(x=>x.Entry.CanRestore);
+        restoreButton.ToolTip=chosen.FirstOrDefault(x=>!x.Entry.CanRestore)?.Entry.BlockReason;
+        ToolTipService.SetShowOnDisabled(restoreButton,true);
         purgeButton.Content=chosen.Length>0?$"Delete selected ({chosen.Length:N0})":"Delete selected";
         purgeButton.IsEnabled=!busy&&previewWork==null&&valid&&chosen.All(x=>x.Entry.CanPurge);
-        deleteAllButton.Content=(FiltersActive?"Delete all shown":"Delete all")+(eligibleShown>0?$" ({eligibleShown:N0})":"");
-        deleteAllButton.ToolTip=FiltersActive?"Permanently delete every eligible clip the current filters show. Clips hidden by filters are kept."
-            :"Permanently delete every eligible retained clip. Blocked clips are skipped.";
+        deleteAllButton.Content=InterfaceText.Get(FiltersActive?"trash.review.shown":"trash.review");
+        deleteAllButton.Visibility=eligibleShown>0?Visibility.Visible:Visibility.Collapsed;
+        deleteAllButton.ToolTip=InterfaceText.Get("trash.review.help");
         deleteAllButton.IsEnabled=!busy&&previewWork==null&&eligibleShown>0;
         int stale=shown.Count(x=>IsStale(x.Entry));
         clearStaleButton.Visibility=stale>0?Visibility.Visible:Visibility.Collapsed;
@@ -453,9 +542,18 @@ internal sealed class NativeTrashWorkspace:UserControl
         clearStaleButton.ToolTip=clearable==0?"No shown stale records can safely be cleared. Check the reason on each card."
             :"Clear the eligible stale records shown. No media files are deleted.";
         ToolTipService.SetShowOnDisabled(clearStaleButton,true);
-        detail.Text=chosen.Length==1
-            ?$"{chosen[0].Entry.Title} \u00b7 {chosen[0].Entry.Original}\nDeleted {chosen[0].Entry.TrashedAt.LocalDateTime:g} / {Expiry(chosen[0].Entry)}\nRestore: {chosen[0].Entry.BlockReason??(chosen[0].Entry.IndexRepairPending?"Finish index repair":"Ready")} \u00b7 Permanent deletion: {chosen[0].Entry.PurgeBlockReason??"Eligible"}"
-            :chosen.Length>256?"Select no more than 256 clips per operation.":chosen.Length==0?"Select retained clips to restore or permanently delete. Use Ctrl or Shift to select several.":$"{chosen.Length} selected / {chosen.Count(x=>x.Entry.CanRestore)} restorable / {chosen.Count(x=>x.Entry.CanPurge)} eligible for permanent deletion";
+        detail.ToolTip=chosen.Length==1?chosen[0].Entry.Original:null;
+        detail.Text=chosen.Length switch
+        {
+            0=>"",
+            1=>InterfaceText.Format("trash.selection.single",chosen[0].Entry.Title,
+                chosen[0].Entry.BlockReason??chosen[0].Entry.PurgeBlockReason??Expiry(chosen[0].Entry)),
+            >256=>InterfaceText.Get("trash.limit"),
+            _ when chosen.Any(x=>!x.Entry.CanRestore)=>InterfaceText.Format("trash.selection.blocked",
+                chosen.Length,chosen.Count(x=>!x.Entry.CanRestore)),
+            _=>InterfaceText.Format("trash.selection",chosen.Length,Size(chosen.Sum(r=>r.Entry.RetainedBytes)),
+                chosen.Count(r=>r.Entry.CanRestore),chosen.Count(r=>r.Entry.CanPurge))
+        };
     }
     private async Task ReadAsync(CancellationToken ct)
     {
@@ -481,40 +579,55 @@ internal sealed class NativeTrashWorkspace:UserControl
         var snapshot=allEntries;
         string query=search.Text, day=dates.SelectedItem as string??"All dates";
         string? game=games.SelectedIndex>0?games.SelectedItem as string:null;
-        bool descending=order.SelectedIndex!=1, favorites=favorite.IsChecked==true;
+        var sort=(TrashOrder)order.SelectedIndex;
+        bool favorites=favorite.IsChecked==true;
         var today=DateTime.Today;
-        var entries=snapshot.Length<=64
-            ? BetaLibraryPresentation.FilterTrash(snapshot,query,game,day,descending,favorites,today)
-            : await Task.Run(()=>BetaLibraryPresentation.FilterTrash(snapshot,query,game,day,descending,favorites,today),ct);
-        if(detached)return;
+        NativeTrashJournal.Entry[] Filter()=>BetaLibraryPresentation.FilterTrash(snapshot,query,game,day,sort,favorites,today);
+        var entries=snapshot.Length<=64?Filter():await Task.Run(Filter,ct);
+        if(detached||filterAgain)return;
         ct.ThrowIfCancellationRequested();
         applyingRows=true;
         try
         {
             list.Items.Clear();
+            bool reserveTags=entries.Any(x=>x.Tags.Length>0);
+            bool reserveReason=entries.Any(x=>x.BlockReason!=null||x.PurgeBlockReason!=null);
             for(int i=0;i<entries.Length;i++)
             {
                 if(i>0&&i%16==0)
                 {
                     await Dispatcher.Yield(DispatcherPriority.Background);
-                    if(detached)return;
+                    if(detached||filterAgain)return;
                     ct.ThrowIfCancellationRequested();
                 }
                 var entry=entries[i];
-                var card=Card(entry);list.Items.Add(card);
+                var card=Card(entry,reserveTags,reserveReason);list.Items.Add(card);
                 if(selected.Contains(entry.Id))list.SelectedItems.Add(card);
             }
         }
         finally { applyingRows=false; }
-        ResizeCards();QueueThumbnails();totals.Text=allEntries.Length==0?"Recently Deleted is empty.":$"{entries.Length:N0} of {allEntries.Length:N0} retained clips / {Size(entries.Sum(e=>e.RetainedBytes))} logical retained size";
+        ResizeCards();QueueThumbnails();
+        totals.Text=allEntries.Length==0?InterfaceText.Get("trash.empty"):entries.Length==0?InterfaceText.Get("trash.nomatch"):
+            InterfaceText.Format("trash.totals",entries.Length,allEntries.Length,Size(entries.Sum(e=>e.RetainedBytes)));
         Update();
     }
     private async Task ChangeFiltersAsync()
     {
-        if(busy||detached||updatingFilters||lifetime.IsCancellationRequested)return;
-        Disarm();busy=true;Update();
-        try{await StopThumbnailsAsync();await StopPreviewAsync();if(!detached)await ApplyFiltersAsync(lifetime);}
-        finally{busy=false;if(!detached){Update();StartThumbnails();}}
+        if(detached||updatingFilters||lifetime.IsCancellationRequested)return;
+        if(filtering){filterAgain=true;return;}
+        if(busy)return;
+        Disarm();filtering=busy=true;Update();
+        try
+        {
+            await StopThumbnailsAsync();await StopPreviewAsync();
+            do
+            {
+                filterAgain=false;
+                if(!detached)await ApplyFiltersAsync(lifetime);
+            }while(filterAgain&&!detached);
+        }
+        catch(OperationCanceledException)when(lifetime.IsCancellationRequested){}
+        finally{filterAgain=filtering=busy=false;if(!detached){Update();StartThumbnails();}}
     }
     private bool thumbnailQueued;
     private void QueueThumbnails()
@@ -666,7 +779,8 @@ internal sealed class NativeTrashWorkspace:UserControl
     private async Task PurgeAsync(Guid[] ids,bool reselectFailed)
     {
         if(busy||detached||previewWork!=null||ids.Length==0)return;
-        var eligible=allEntries.Where(e=>e.CanPurge&&ids.Contains(e.Id)).Select(e=>e.Id).ToArray();
+        var requested=ids.ToHashSet();
+        var eligible=allEntries.Where(e=>e.CanPurge&&requested.Contains(e.Id)).Select(e=>e.Id).ToArray();
         if(eligible.Length==0)return;
         await RunAsync(async ct=>
         {

@@ -16,7 +16,6 @@ public sealed class TimelineBar : FrameworkElement
     public static readonly Brush PlayheadBrush = Freeze(new SolidColorBrush(Colors.White));
     private static readonly Brush TickBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x5A, 0x5A, 0x5A)));
     private static readonly Brush LabelBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xA8, 0xA8, 0xA8)));
-    private static readonly Pen TickPen = Freeze(new Pen(TickBrush, 1));
     private static readonly Pen PlayheadPen = Freeze(new Pen(PlayheadBrush, 1.5));
     private static readonly Brush BookmarkBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x80, 0xCC, 0xFF)));
     private static DependencyProperty ThemeBrush(string name, Brush fallback) =>

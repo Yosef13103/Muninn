@@ -43,7 +43,7 @@ internal sealed partial class NativeSettingsView
             1=>DisplayLayoutMode.UpscaleSmaller,2=>DisplayLayoutMode.DownscaleLarger,
             3=>DisplayLayoutMode.Separate,_=>DisplayLayoutMode.Native
         };
-        void Preview()
+        void Preview(bool keepResult = false)
         {
             if (session != null) return;
             var selected=Selected();
@@ -51,20 +51,30 @@ internal sealed partial class NativeSettingsView
             var plan=selected.Length is 1 or 2 ? DisplayLayout.Create(settings.PublicationRevision,settings,
                 selected,selected.Select(m=>m.CaptureIdentity!).ToArray(),Output(mode.SelectedIndex),LabDesktopRecording.Limits) : null;
             bool pointer=mode.SelectedIndex==4 && selected.Length is 1 or 2;
-            start.IsEnabled=Live() && (pointer || plan!=null) && settings.AllowsManualDesktop(settings.RecordingDisableRevision);
-            status.Text=!start.IsEnabled ? UiText.Get("lab.choose") : pointer ? UiText.Get("lab.move") : PlanSummary(plan!);
+            var blocked = LabDesktopRecording.BlockedReason(Live(), settings, selected.Length, pointer || plan != null);
+            start.IsEnabled = blocked == null;
+            if (!keepResult)
+                status.Text = blocked switch
+                {
+                    LabDesktopRecording.Block.Unavailable => UiText.Get("lab.unavailable"),
+                    LabDesktopRecording.Block.Disabled => UiText.Get("lab.disabled"),
+                    LabDesktopRecording.Block.Selection => UiText.Get("lab.choose"),
+                    LabDesktopRecording.Block.Layout => UiText.Get("lab.layout"),
+                    _ => pointer ? UiText.Get("lab.move") : PlanSummary(plan!)
+                };
         }
         mode.SelectionChanged+=(_,_)=>Preview();
         refresh.IsEnabled=Live();
         start.IsEnabled=false;
-        refresh.Click += async (_,_) =>
+        async Task RefreshAllowedAsync()
         {
-            if (!Live() || session != null) return;
+            if (!Live() || session != null || !refresh.IsEnabled) return;
             refresh.IsEnabled=start.IsEnabled=false;
             selections.Children.Clear();
             try
             {
                 var connected = await Task.Run(Monitors.List);
+                if (!Live() || !start.IsVisible) return;
                 foreach (var monitor in connected.Where(m => m.CaptureIdentity != null &&
                     CaptureSourcePolicy.HasExplicitDisplayPermission(AppSettings.Current,m.CaptureIdentity!)))
                 {
@@ -78,7 +88,8 @@ internal sealed partial class NativeSettingsView
             }
             catch (Exception) { status.Text=UiText.Get("lab.none"); }
             finally { refresh.IsEnabled=Live(); }
-        };
+        }
+        refresh.Click += async (_, _) => await RefreshAllowedAsync();
         void Stop()
         {
             if (session == null) return;
@@ -88,7 +99,11 @@ internal sealed partial class NativeSettingsView
         }
         start.Unloaded += (_,_) => Stop();
         DisplaySelectionChanged += () => { if (session!=null) Stop(); else Preview(); };
-        start.IsVisibleChanged += (_,_) => { if (!start.IsVisible) Stop(); };
+        start.IsVisibleChanged += async (_,_) =>
+        {
+            if (!start.IsVisible) Stop();
+            else await RefreshAllowedAsync();
+        };
         start.Click += async (_,_) =>
         {
             if (session != null) { Stop(); return; }
@@ -98,8 +113,8 @@ internal sealed partial class NativeSettingsView
             long generation = settings.PublicationRevision;
             var chosen = Selected();
             int choice = mode.SelectedIndex;
-            if (!settings.AllowsManualDesktop(revision) || chosen.Length is < 1 or > 2 || choice < 0)
-            { status.Text=UiText.Get("lab.choose"); return; }
+            if (!LabDesktopRecording.RecordingAllowed(settings, revision) || chosen.Length is < 1 or > 2 || choice < 0)
+            { Preview(); return; }
             using var token = session = new CancellationTokenSource();
             list.IsEnabled=mode.IsEnabled=false;
             start.Content=UiText.Get("lab.stop");
@@ -139,7 +154,7 @@ internal sealed partial class NativeSettingsView
                 start.Content=UiText.Get("lab.start");
                 AutomationProperties.SetName(start,UiText.Get("lab.start"));
                 list.IsEnabled=mode.IsEnabled=true;
-                start.IsEnabled=Live();
+                Preview(keepResult: true);
             }
         };
     }

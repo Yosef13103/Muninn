@@ -40,7 +40,10 @@ internal sealed class NativeMontagePreview:StackPanel
         Children.Add(border);AutomationProperties.SetAutomationId(image,"ProjectPreviewVideo");
         Children.Add(seek);AutomationProperties.SetAutomationId(seek,"ProjectPreviewSeek");
         var controls=new WrapPanel();Children.Add(controls);controls.Children.Add(play);controls.Children.Add(mute);controls.Children.Add(volume);
-        play.SetResourceReference(StyleProperty,"GhostButton");
+        play.SetResourceReference(StyleProperty,"StandardButton");
+        mute.SetResourceReference(Control.ForegroundProperty,"Fg1");
+        seek.SetResourceReference(StyleProperty,"EdScrub");
+        volume.SetResourceReference(StyleProperty,"EdScrub");
         AutomationProperties.SetAutomationId(play,"ProjectPreviewPlay");
         AutomationProperties.SetAutomationId(mute,"ProjectPreviewMute");
         AutomationProperties.SetAutomationId(volume,"ProjectPreviewVolume");

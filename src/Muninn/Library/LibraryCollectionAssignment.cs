@@ -12,10 +12,11 @@ internal sealed partial class LibraryIndex
     internal Task<int> AssignCollectionsAsync(IReadOnlyCollection<ClipAnnotationTarget> selection,
         Guid? collectionId, string? associateGameId, CancellationToken token = default,
         LibraryReferenceCollection? referenceCollection = null, bool addReference = true,
-        LibraryCollection? expectedCollection = null)
+        LibraryCollection? expectedCollection = null, bool createReference = false)
     {
         var targets = selection.Take(257).ToArray();
         if (targets.Length is < 1 or > 256 || collectionId == Guid.Empty ||
+            createReference && (referenceCollection == null || !addReference || collectionId != null || associateGameId != null) ||
             expectedCollection != null && (expectedCollection.Id != collectionId || referenceCollection != null) ||
             associateGameId != null && !GameRecordingPolicy.IsId(associateGameId, 256) ||
             targets.Any(t => t.Details.IndexId is null || t.Details.IndexId == Guid.Empty ||
@@ -44,6 +45,12 @@ internal sealed partial class LibraryIndex
 
                 using var connection = _database.Open();
                 using var tx = connection.BeginTransaction(deferred: false);
+                int membershipChanges=0;
+                if (createReference) InsertReference(connection,tx,referenceCollection!);
+                else if(referenceCollection is {} saved && Convert.ToInt64(Scalar(connection,tx,
+                    "SELECT count(*) FROM reference_collections WHERE id=$id AND name=$name;",
+                    ("$id",Id(saved.Id)),("$name",saved.Name)))!=1)
+                    throw new LibraryConflictException("Collection changed. Refresh before assigning.");
                 if (expectedCollection is {} expected && Convert.ToInt64(Scalar(connection,tx,"""
                     SELECT count(*) FROM collections WHERE id=$id AND name=$name AND game_id=$game
                         AND color IS $color AND folder_leaf IS $leaf;
@@ -67,10 +74,7 @@ internal sealed partial class LibraryIndex
 
                     if(referenceCollection is {} reference)
                     {
-                        if(Convert.ToInt64(Scalar(connection,tx,"SELECT count(*) FROM reference_collections WHERE id=$id AND name=$name;",
-                            ("$id",Id(reference.Id)),("$name",reference.Name)))!=1)
-                            throw new LibraryConflictException("Collection changed. Refresh before assigning.");
-                        Execute(connection,tx,addReference
+                        membershipChanges+=Execute(connection,tx,addReference
                             ?"INSERT OR IGNORE INTO clip_reference_collections(clip_id,collection_id) VALUES($clip,$collection);"
                             :"DELETE FROM clip_reference_collections WHERE clip_id=$clip AND collection_id=$collection;",
                             ("$clip",id),("$collection",Id(reference.Id)));
@@ -103,7 +107,7 @@ internal sealed partial class LibraryIndex
                 }
                 ct.ThrowIfCancellationRequested();
                 tx.Commit();
-                return targets.Length;
+                return referenceCollection==null?targets.Length:membershipChanges;
             }
             finally { foreach (var lease in leases) lease.Dispose(); }
         });

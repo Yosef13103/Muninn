@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using Muninn.Updates;
 
 namespace Muninn.NativeUi;
@@ -9,7 +10,8 @@ internal sealed record NativeUpdateObservation(bool Checking, DateTime? LastChec
 internal sealed record NativeUpdateSettingsAccess(
     Func<bool> Admitted, Func<bool> Enabled, Func<NativeUpdateObservation> Read,
     Func<Task> Check, Func<bool, bool> SaveAutomatic, Action<Action> Subscribe, Action<Action> Unsubscribe,
-    Func<bool>? CanInstall = null, Func<IProgress<double>, Task<string?>>? Install = null);
+    Func<bool>? CanInstall = null, Func<IProgress<double>, Task<string?>>? Install = null,
+    Func<bool, bool, bool>? SaveDelivery = null, Func<bool>? SupportsExitInstall = null);
 
 internal sealed partial class NativeSettingsView
 {
@@ -31,23 +33,35 @@ internal sealed partial class NativeSettingsView
         var settings = AppSettings.Current;
         // Update checks do not issue recorder commands. Keep protected previews and isolated profiles out.
         bool Admitted() => Application.Current is App { NativeProduction: true } && IsLoaded && IsVisible;
+        bool Save(bool check, bool download, bool install)
+        {
+            if (!Admitted() || !Updater.IsEnabled) return false;
+            bool accepted = NativeSettingCommit.Change(
+                () => (settings.CheckForUpdates, settings.AutoDownloadUpdates, settings.AutoInstallUpdates),
+                value => (settings.CheckForUpdates, settings.AutoDownloadUpdates, settings.AutoInstallUpdates) = value,
+                (check, check && download, check && download && install));
+            if (accepted) Updater.RefreshAutomation();
+            return accepted;
+        }
         var access = new NativeUpdateSettingsAccess(Admitted, () => Updater.IsEnabled,
             () => new(Updater.IsChecking, Updater.LastChecked, Updater.Available?.Version.Display, Updater.LastError,
                 Updater.AvailableIsCached),
             async () => { if (Admitted() && Updater.IsEnabled) await Updater.CheckAsync(); },
-            requested => Admitted() && Updater.IsEnabled &&
-                NativeSettingCommit.Change(() => settings.CheckForUpdates, value => settings.CheckForUpdates = value, requested),
+            requested => Save(requested, settings.AutoDownloadUpdates, settings.AutoInstallUpdates),
             callback => Updater.Changed += callback, callback => Updater.Changed -= callback,
             () => NativeWindow.LiveRecorderAllowed && Updater.Available is { } release && Updater.CanDownloadPersonal(release),
-            InstallVerifiedUpdateAsync);
+            InstallVerifiedUpdateAsync,
+            (download, install) => Save(settings.CheckForUpdates, download, install),
+            () => PersonalInstaller.CanApply);
         // Updates lead the General page so availability shown by the shell lands on the control itself.
         var updates = Group(general, "Updates");
         general.Root.Children.Remove(updates.Root);
         general.Root.Children.Insert(general.Root.Children.IndexOf(general.Heading) + 1, updates.Root);
         general.Groups.Remove(updates);
         general.Groups.Insert(0, updates);
-        Row(updates, "Updates", "Availability from the configured release service. Checking does not install or restart Muninn.",
-            CreateUpdateSettingsPanel(settings, access));
+        // The card heading already says Updates; the panel leads with the result instead of repeating it.
+        AddRow(updates, CreateUpdateSettingsPanel(settings, access), "Updates",
+            "Installed version availability release service last checked check for updates automatically download install");
         ApplyDensity(dense);
         ApplyFilter();
     }
@@ -113,28 +127,95 @@ internal sealed partial class NativeSettingsView
     internal FrameworkElement CreateUpdateSettingsPanel(AppSettings settings, NativeUpdateSettingsAccess access)
     {
         var panel = new StackPanel();
-        var automatic = SwitchControl("Check for updates automatically", "Checkforupdatesautomatically",
-            settings.CheckForUpdates, out var toggle);
-        var autoLine = new DockPanel();
-        DockPanel.SetDock(automatic, Dock.Right);
-        autoLine.Children.Add(automatic);
-        autoLine.Children.Add(Note("Check automatically"));
-        var version = Note(UiText.Format("settings.about.installed.version", AppVersion.InstalledDisplay));
-        AutomationProperties.SetAutomationId(version, "UpdateInstalledVersion");
-        var status = Note("");
+        AutomationProperties.SetAutomationId(panel, "UpdateSettingsPanel");
+        var status = Text("", "Fg1", 14, FontWeights.SemiBold);
         AutomationProperties.SetAutomationId(status, "UpdateAvailabilityStatus");
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
-        var checkedAt = Note("");
+        var version = SubText(UiText.Format("settings.about.installed.version", AppVersion.InstalledDisplay));
+        AutomationProperties.SetAutomationId(version, "UpdateInstalledVersion");
+        version.Margin = new Thickness(0, 2, 16, 0);
+        var checkedAt = SubText("");
         AutomationProperties.SetAutomationId(checkedAt, "UpdateLastChecked");
-        var manual = ActionButton("Check for updates", "CheckForUpdatesNow");
-        panel.Children.Add(version);
-        panel.Children.Add(autoLine);
-        panel.Children.Add(status);
-        panel.Children.Add(checkedAt);
-        panel.Children.Add(manual);
-        var install = ActionButton("Download and install", "InstallMuninnUpdate");
+        var facts = new WrapPanel();
+        facts.Children.Add(version);
+        facts.Children.Add(checkedAt);
+        var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        words.Children.Add(status);
+        words.Children.Add(facts);
+        var mark = new Border { Width = 40, Height = 40, CornerRadius = new CornerRadius(10),
+            Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center };
+        mark.SetResourceReference(Border.BackgroundProperty, "Sunken");
+        var summary = new DockPanel { MinWidth = 260 };
+        DockPanel.SetDock(mark, Dock.Left);
+        summary.Children.Add(mark);
+        summary.Children.Add(words);
+
+        var manual = ActionButton(InterfaceText.Get("updates.check"), "CheckForUpdatesNow");
+        var install = ActionButton(InterfaceText.Get("updates.install"), "InstallMuninnUpdate");
+        install.SetResourceReference(FrameworkElement.StyleProperty, "PrimaryButton");
         install.Visibility = Visibility.Collapsed;
-        panel.Children.Add(install);
+        manual.Margin = new Thickness(0, 4, 0, 4);
+        var actions = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        actions.Children.Add(install);
+        actions.Children.Add(manual);
+        // Result and actions share a line, and stack when the card is narrow.
+        var lead = new Grid();
+        lead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        lead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        lead.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        lead.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        lead.Children.Add(summary);
+        lead.Children.Add(actions);
+        void Place(bool stacked)
+        {
+            Grid.SetRow(actions, stacked ? 1 : 0);
+            Grid.SetColumn(actions, stacked ? 0 : 1);
+            Grid.SetColumnSpan(actions, stacked ? 2 : 1);
+            Grid.SetColumnSpan(summary, stacked ? 2 : 1);
+            actions.Margin = stacked ? new Thickness(54, 8, 0, 0) : new Thickness(20, 0, 0, 0);
+        }
+        Place(false);
+        lead.SizeChanged += (_, e) => { if (e.WidthChanged) Place(e.NewSize.Width < 560); };
+        panel.Children.Add(lead);
+
+        var divider = new Border { Height = 1, Margin = new Thickness(0, 12, 0, 10) };
+        divider.SetResourceReference(Border.BackgroundProperty, "Line");
+        panel.Children.Add(divider);
+        ToggleButton Preference(string label, string help, string id, bool initial)
+        {
+            var control = SwitchControl(label, id, initial, out var button);
+            AutomationProperties.SetHelpText(button, help);
+            control.VerticalAlignment = VerticalAlignment.Center;
+            control.Margin = new Thickness(16, 0, 2, 0);
+            var line = new DockPanel { Margin = new Thickness(0, 4, 0, 6) };
+            DockPanel.SetDock(control, Dock.Right);
+            line.Children.Add(control);
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            text.Children.Add(Text(label, "Fg1", null, FontWeights.Normal));
+            text.Children.Add(SubText(help));
+            line.Children.Add(text);
+            panel.Children.Add(line);
+            return button;
+        }
+        var toggle = Preference(InterfaceText.Get("updates.automatic"), InterfaceText.Get("updates.automatic.help"),
+            "Checkforupdatesautomatically", settings.CheckForUpdates);
+        var download = Preference(InterfaceText.Get("updates.fetch"), InterfaceText.Get("updates.fetch.help"),
+            "AutoDownloadUpdates", settings.AutoDownloadUpdates);
+        bool installed = access.SupportsExitInstall?.Invoke() == true;
+        var onExit = Preference(InterfaceText.Get("updates.exit"),
+            installed ? InterfaceText.Get("updates.exit.help") : InterfaceText.Get("updates.exit.manual"),
+            "AutoInstallUpdates", settings.AutoInstallUpdates);
+
+        // The icon repeats the status text for a quick scan; it carries nothing of its own.
+        string? shownMark = null;
+        void Mark(string icon, string brush)
+        {
+            if (shownMark == icon + brush) return;
+            shownMark = icon + brush;
+            var glyph = new VIcon(icon, 18) { HorizontalAlignment = HorizontalAlignment.Center };
+            glyph.SetResourceReference(VIcon.InkProperty, brush);
+            mark.Child = glyph;
+        }
         bool busy = false, syncing = false, subscribed = false;
         bool Allowed() => access.Admitted() && access.Enabled();
 
@@ -145,35 +226,55 @@ internal sealed partial class NativeSettingsView
             {
                 toggle.IsChecked = settings.CheckForUpdates;
                 toggle.IsEnabled = Allowed() && !busy;
+                download.IsEnabled = toggle.IsEnabled && settings.CheckForUpdates && access.SaveDelivery != null;
+                download.IsChecked = settings.CheckForUpdates && settings.AutoDownloadUpdates;
+                onExit.IsEnabled = download.IsEnabled && download.IsChecked == true && installed;
+                onExit.IsChecked = installed && download.IsChecked == true && settings.AutoInstallUpdates;
                 manual.IsEnabled = false;
                 install.IsEnabled = false;
                 install.Visibility = Visibility.Collapsed;
                 checkedAt.Text = "";
                 if (!access.Admitted())
                 {
-                    status.Text = "Protected preview: no update service access.";
+                    status.Text = InterfaceText.Get("updates.preview");
+                    Mark("info", "Fg3");
                     return;
                 }
                 if (!access.Enabled())
                 {
-                    status.Text = "Update checks unavailable in this isolated profile. Your automatic-check preference is retained.";
+                    status.Text = InterfaceText.Get("updates.isolated");
+                    Mark("info", "Fg3");
                     return;
                 }
                 var state = access.Read();
+                bool fetching = access.SaveDelivery != null && Updater.Automatic.Downloading;
+                bool ready = access.SaveDelivery != null && Updater.Automatic.Ready is { } package &&
+                    package.Release.Version.Display == state.AvailableVersion;
                 manual.IsEnabled = !busy && !state.Checking;
                 if (state.AvailableVersion != null && access.Install != null && access.CanInstall?.Invoke() == true)
                 {
                     install.Visibility = Visibility.Visible;
-                    install.IsEnabled = !busy && !state.Checking;
+                    install.IsEnabled = !busy && !state.Checking && !fetching;
+                    install.Content = !installed ? InterfaceText.Get("updates.zip") :
+                        ready ? InterfaceText.Get("updates.apply") : InterfaceText.Get("updates.install");
                 }
                 if (state.LastChecked is { } time)
-                    checkedAt.Text = "Last checked: " + time.ToString("g");
-                status.Text = busy || state.Checking ? "Checking for updates..." :
-                    state.AvailableVersion != null ? "Update available: " + state.AvailableVersion +
-                        (state.Error != null ? " (last known; could not refresh: " + state.Error + ")" :
-                            state.IsCached ? " (last known; not checked this session)" : "") :
-                    state.Error != null ? "Could not check for updates: " + state.Error :
-                    state.LastChecked.HasValue ? "No newer release was found." : "Not checked yet.";
+                    checkedAt.Text = InterfaceText.Format("updates.checked", time);
+                bool checking = busy || state.Checking;
+                if (checking) Mark("refresh", "Fg2");
+                else if (state.AvailableVersion != null) Mark("import", "AccentFg");
+                else if (state.Error != null) Mark("warn", "Warn");
+                else if (state.LastChecked.HasValue) Mark("check", "Ok");
+                else Mark("info", "Fg3");
+                status.Text = checking ? InterfaceText.Get("updates.checking") :
+                    fetching ? InterfaceText.Get("updates.downloading") :
+                    ready ? InterfaceText.Format(onExit.IsChecked == true ? "updates.queued" : "updates.ready", state.AvailableVersion!) :
+                    access.SaveDelivery != null && Updater.Automatic.RetryPending ? InterfaceText.Get("updates.retry") :
+                    state.AvailableVersion != null ? state.Error != null
+                        ? InterfaceText.Format("updates.available.stale", state.AvailableVersion, state.Error)
+                        : InterfaceText.Format(state.IsCached ? "updates.available.cached" : "updates.available", state.AvailableVersion) :
+                    state.Error != null ? InterfaceText.Format("updates.failed.reason", state.Error) :
+                    InterfaceText.Get(state.LastChecked.HasValue ? "updates.none" : "updates.unchecked");
             }
             finally { syncing = false; }
         }
@@ -205,13 +306,13 @@ internal sealed partial class NativeSettingsView
             catch (Exception ex)
             {
                 Log.Failure(DiagnosticCategory.Updater, "Manual update check failed", ex);
-                failure = "Could not check for updates.";
+                failure = InterfaceText.Get("updates.failed");
             }
             finally
             {
                 busy = false;
                 Render();
-                if (failure != null && Allowed()) status.Text = failure;
+                if (failure != null && Allowed()) { status.Text = failure; Mark("warn", "Warn"); }
             }
         };
         install.Click += async (_, _) =>
@@ -222,9 +323,9 @@ internal sealed partial class NativeSettingsView
             string? result;
             try
             {
-                status.Text = "Downloading verified update...";
+                status.Text = InterfaceText.Get("updates.downloading");
                 result = await access.Install(new Progress<double>(value =>
-                    { if (busy) status.Text = $"Downloading verified update: {value:P0}"; }));
+                    { if (busy) status.Text = InterfaceText.Format("updates.downloading.progress", value); }));
             }
             catch (Exception ex)
             {
@@ -234,15 +335,20 @@ internal sealed partial class NativeSettingsView
             finally { busy = false; Render(); }
             if (result != null && Allowed()) status.Text = result;
         };
-        toggle.Click += (_, _) =>
+        download.Click += (_, _) => SavePreference(() => download.IsEnabled &&
+            access.SaveDelivery?.Invoke(download.IsChecked == true, onExit.IsChecked == true) == true);
+        onExit.Click += (_, _) => SavePreference(() => onExit.IsEnabled &&
+            access.SaveDelivery?.Invoke(true, onExit.IsChecked == true) == true);
+        toggle.Click += (_, _) => SavePreference(() => access.SaveAutomatic(toggle.IsChecked == true));
+        void SavePreference(Func<bool> save)
         {
             if (syncing) return;
             bool accepted = false;
-            try { if (Allowed() && !busy) accepted = access.SaveAutomatic(toggle.IsChecked == true); }
+            try { if (Allowed() && !busy) accepted = save(); }
             catch (Exception ex) { Log.Failure(DiagnosticCategory.Settings, "Update preference could not be saved", ex); }
             Render();
-            if (!accepted && Allowed()) status.Text = "Automatic-check preference could not be saved; previous choice retained.";
-        };
+            if (!accepted && Allowed()) status.Text = InterfaceText.Get("updates.automatic.failed");
+        }
         Render();
         return panel;
     }

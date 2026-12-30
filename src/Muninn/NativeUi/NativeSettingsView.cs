@@ -332,7 +332,7 @@ internal sealed partial class NativeSettingsView : UserControl
         var enabled = SwitchControl("Instant replay", "Instantreplay", settings.RecordingEnabled, out var enabledToggle);
         bool live=NativeWindow.LiveRecorderAllowed;
         enabledToggle.IsEnabled=live;
-        string captureReason=live?"Enable or disable replay recording. Existing capture permissions still apply.":"Read-only. Capture cannot be turned on or off in this preview.";
+        string captureReason=live?InterfaceText.Get("recording.replay.help"):"Read-only. Capture cannot be turned on or off in this preview.";
         ToolTipService.SetShowOnDisabled(enabledToggle,true);enabledToggle.ToolTip=captureReason;AutomationProperties.SetHelpText(enabledToggle,captureReason);
         bool changingMaster=false;
         Action<RecorderState> refreshMaster=_=>Dispatcher.BeginInvoke(new Action(()=>{
@@ -350,7 +350,7 @@ internal sealed partial class NativeSettingsView : UserControl
             catch(Exception ex){Log.Failure(DiagnosticCategory.Settings,"Native recording master rejected",ex);Report("Instant replay",false);}
             finally{changingMaster=false;enabledToggle.IsChecked=settings.RecordingEnabled;enabledToggle.IsEnabled=NativeWindow.LiveRecorderAllowed;}
         };
-        Row(replay,"Instant replay","Whether recording is enabled in your settings.",enabled,captureReason,live?null:"Read-only");
+        Row(replay,"Instant replay",InterfaceText.Get("recording.replay.help"),enabled,live?null:captureReason,live?null:"Read-only");
 
         string clipLength = live
             ? "How far back Save Clip reaches. Changing the length may restart active replay."
@@ -361,7 +361,7 @@ internal sealed partial class NativeSettingsView : UserControl
         RecordingSummary(section, settings);
 
         var saved = Group(section, "Saved clips");
-        const string overlapHelp = "Keep each save separate or combine verified overlaps after recording ends. Discord clips can combine sooner, once a new save can no longer overlap them. Originals remain available for recovery.";
+        string overlapHelp = InterfaceText.Get("recording.overlap.help");
         var modes = (model.OverlapModes ?? Array.Empty<string>())
             .Distinct(StringComparer.Ordinal)
             .Select(mode => (mode, mode=="CombineAfterRecording"?"After session":Humanize(mode), true))
@@ -439,7 +439,7 @@ internal sealed partial class NativeSettingsView : UserControl
             Report("Minimized timeout",NativeSettingCommit.Change(()=>settings.MinimizedGameTimeoutSeconds,v=>settings.MinimizedGameTimeoutSeconds=v,seconds,valid:MinimizedGameSuspension.ValidCustomSeconds));
             custom.Text=settings.MinimizedGameTimeoutSeconds.ToString(CultureInfo.InvariantCulture);Sync();
         };
-        Row(group,"Suspend minimized games","Window capture holds the last game frame and continues configured audio until timeout. At timeout, game capture stops and unsaved replay is discarded. Applications and Discord are excluded.",enabled);
+        Row(group,"Suspend minimized games",InterfaceText.Get("recording.minimized.help"),enabled);
         Row(group,"Match replay duration","Use the configured replay length as the minimized timeout.",linked);
         Row(group,"Custom minimized timeout","1 second to 60 minutes. Applies without restarting an active game.",controls);
         group.Rows[^1] = group.Rows[^1] with { Available = () => !settings.LinkMinimizedTimeoutToReplay };
@@ -449,7 +449,7 @@ internal sealed partial class NativeSettingsView : UserControl
     private void BuildQuality(Panel page, NativeSettingsModel model, AppSettings settings, Action<int> fps)
     {
         var section = Section(page, "quality", "Video quality",
-            NativeWindow.LiveRecorderAllowed ? "Bigger files do not automatically mean smoother footage. Supported changes are saved." : "Bigger files do not automatically mean smoother footage. These choices apply to this session only.");
+            NativeWindow.LiveRecorderAllowed ? InterfaceText.Get("quality.intro") : InterfaceText.Get("quality.intro.preview"));
 
         BuildRecommendedQuality(Group(section, "Recommended quality"), settings);
 
@@ -542,7 +542,7 @@ internal sealed partial class NativeSettingsView : UserControl
 
     private void BuildHotkeys(Panel page)
     {
-        var section = Section(page, "hotkeys", "Hotkeys", NativeWindow.LiveRecorderAllowed?"Select a shortcut to register it with Windows. Clear leaves it unbound; Reset restores its default.":"Select a shortcut to change it. Clear leaves it unbound; Reset restores its default. Preview changes are session-only and never register global shortcuts.");
+        var section = Section(page, "hotkeys", "Hotkeys", NativeWindow.LiveRecorderAllowed?InterfaceText.Get("hotkeys.intro"):InterfaceText.Get("hotkeys.intro.preview"));
         var group = Group(section, "Recording hotkeys");
         foreach(var (command,label,description) in new[]{
             (RecordingCommand.SaveClip,"Save clip","Save the last moments of your recording."),
@@ -614,7 +614,7 @@ internal sealed partial class NativeSettingsView : UserControl
         status.TextWrapping=TextWrapping.Wrap;
         var measure=ActionButton("Refresh","MeasureStorage");
         measure.IsEnabled=readStorage!=null;
-        HeadedRow(usage,"Verified file lengths","Shared files are deduplicated by identity. Not allocated disk space or reclaimable bytes. Recovery is not included in the total.",
+        HeadedRow(usage,"Verified file lengths",InterfaceText.Get("storage.lengths.help"),
             measure,cards,status);
 
         var group = Group(section, "Clips folder and exports");
@@ -625,12 +625,14 @@ internal sealed partial class NativeSettingsView : UserControl
         Row(group, "Exports", "New exports save beside the original. Use Save As to choose another folder.", null);
         if (NativeWindow.LiveRecorderAllowed) BuildExcludedFolders(group);
 
+        if (AppProfile.IsPersonal && NativeWindow.LiveRecorderAllowed) BuildCompression(section);
+
         var retention=Group(section,"Retention");
         var retentionDays=new[]{0}.Concat(Enumerable.Range(7,24)).ToArray();
         static string RetentionLabel(int days)=>days==0?"Disabled":$"{days} days";
         var keep=Select("Trash retention","Recently Deleted retention",retentionDays,
             RetentionLabel,()=>AppSettings.Current.TrashRetentionDays,v=>AppSettings.Current.TrashRetentionDays=v);
-        HeadedRow(retention,"Keep deleted clips","Disabled hides Deleted and stops new retained deletions. Re-enable to recover existing files. Expiry follows the current setting; no automatic deletion.",
+        HeadedRow(retention,"Keep deleted clips",InterfaceText.Get("storage.deleted.help"),
             keep,QuickChoices(keep,"TrashretentionChoice","Trash retention",new[]{0,7,14,30}.Select(days=>
                 (Array.IndexOf(retentionDays,days),days.ToString(CultureInfo.InvariantCulture),RetentionLabel(days))).ToArray()));
         var originalDays=new[]{-1,0,1,7,30};
@@ -647,7 +649,7 @@ internal sealed partial class NativeSettingsView : UserControl
                 int requested=originalDays[originalKeep.SelectedIndex];
                 bool accepted=requested<0||Window.GetWindow(this) is NativeWindow owner&&
                     await owner.ConfirmLibraryOverlayAsync("Automatically delete combined originals?",
-                    "This permanently removes redundant originals of new combinations after the selected interval, measured from successful combination. Live extensions keep originals until recording stops. Existing combinations are not silently enrolled. Undo becomes unavailable after cleanup starts.","Enable automatic deletion");
+                    InterfaceText.Get("storage.originals.confirm"),"Enable automatic deletion");
                 if(accepted)accepted=NativeSettingCommit.Change(()=>AppSettings.Current.CombinedOriginalRetentionDays,
                     v=>AppSettings.Current.CombinedOriginalRetentionDays=v,requested);
                 Report("Combined original retention",accepted);
@@ -655,7 +657,7 @@ internal sealed partial class NativeSettingsView : UserControl
             finally{originalKeep.SelectedIndex=Array.IndexOf(originalDays,AppSettings.Current.CombinedOriginalRetentionDays);
                 originalKeep.IsEnabled=true;changingOriginalRetention=false;}
         };
-        HeadedRow(retention,"Combined original retention","Never keeps originals for Undo. Automatic expiry applies to newly published combinations only; referenced media is protected.",originalKeep);
+        HeadedRow(retention,"Combined original retention",InterfaceText.Get("storage.originals.help"),originalKeep);
         var settings = AppSettings.Current;
         var limit = new TextBox { Width = 110, MaxLength = 10, Text = settings.ClipStorageLimitGB.ToString(CultureInfo.InvariantCulture) };
         AutomationProperties.SetName(limit, "Clip storage limit in GB");
@@ -677,7 +679,7 @@ internal sealed partial class NativeSettingsView : UserControl
             RefreshLimit();
         };
         RefreshLimit();
-        Row(retention, "Storage limit", "New saves must fit within this size, including pending transfers. Counts visible videos in the Clips folder. Set 0 for unlimited.", warning);
+        Row(retention, "Storage limit", InterfaceText.Get("storage.limit.help"), warning);
         const string percentHelp = "Warn when this much of the clip limit remains.";
         var percent = Select("Clip storage warning percent", percentHelp, new[] { 5, 10, 15, 20, 25 },
             n => n + "%", () => settings.ClipStorageWarningPercent, v => settings.ClipStorageWarningPercent = v);
@@ -742,9 +744,9 @@ internal sealed partial class NativeSettingsView : UserControl
 
         var export=Group(section,"Sharing and export");
         BuildShareFolder(export,settings);
-        BoolRow(export,"Motion blur when sharing","Blend frames when supported high-frame-rate footage is reduced to 60 fps (for example, 120 fps to 60 fps). Turn off for sharper individual frames. The original is unchanged.",()=>settings.ShareMotionBlur,value=>settings.ShareMotionBlur=value);
-        BoolRow(export,"Mix enabled tracks into one audio stream","For new exports. Most players play only one track. Turn off to keep separate tracks in supported formats. Share always mixes; replacing a clip preserves editable stems.",()=>settings.NativeExportMixAudio,value=>settings.NativeExportMixAudio=value);
-        const string afterHelp="After all new export files are successfully saved and verified. Copy puts the video files on the clipboard, not a link. Share and replacement are unchanged.";
+        BoolRow(export,"Motion blur when sharing",InterfaceText.Get("sharing.blur.help"),()=>settings.ShareMotionBlur,value=>settings.ShareMotionBlur=value);
+        BoolRow(export,"Mix enabled tracks into one audio stream",InterfaceText.Get("sharing.mix.help"),()=>settings.NativeExportMixAudio,value=>settings.NativeExportMixAudio=value);
+        string afterHelp=InterfaceText.Get("sharing.after.help");
         Row(export,"After exporting",afterHelp,Select("After exporting",afterHelp,
             new[]{AppSettings.ExportNothing,AppSettings.ExportReveal,AppSettings.ExportCopy},v=>v,
             ()=>settings.NativeAfterExport,v=>settings.NativeAfterExport=v));
@@ -791,7 +793,7 @@ internal sealed partial class NativeSettingsView : UserControl
                 return NativeWindow.LiveRecorderAllowed?settings.NativeOpenMode:requested;
             }));
 
-        BoolRow(library,"Autoplay editor clips","Play a newly opened clip in Quick Edit or Advanced. Returning to an existing editor restores its previous playing or paused state.",
+        BoolRow(library,"Autoplay editor clips",InterfaceText.Get("library.autoplay.help"),
             ()=>settings.GalleryEditorAutoplay,value=>settings.GalleryEditorAutoplay=value);
         BoolRow(library,UiText.Get("fit.new"),UiText.Get("fit.new.hint"),
             ()=>settings.AutoCropNewRecordings,value=>settings.AutoCropNewRecordings=value);
@@ -799,14 +801,14 @@ internal sealed partial class NativeSettingsView : UserControl
             ()=>settings.AutoFitPlayback,value=>settings.AutoFitPlayback=value);
         BoolRow(library,UiText.Get("fit.hud"),UiText.Get("fit.hud.hint"),
             ()=>settings.AutoFitPreserveOverlays,value=>settings.AutoFitPreserveOverlays=value);
-        const string editorHelp = "Initial editor mode for a new edit, independently of how the library opens clips.";
+        string editorHelp = InterfaceText.Get("library.editor.help");
         var editor = Select("Default editor mode", editorHelp,
             new[] { AppSettings.QuickEditDefault, AppSettings.AdvancedEditorMode }, value => value,
             () => settings.NativeDefaultEditorMode, value => settings.NativeDefaultEditorMode = value);
         HeadedRow(library, "Default editor mode", editorHelp, editor, ChoiceTiles(editor, "DefaulteditormodeChoice", "Default editor mode",
             [(AppSettings.QuickEditDefault, "Quick Edit", "Start a new edit in Quick Edit"),
              (AppSettings.AdvancedEditorMode, "Advanced", "Start a new edit in Advanced")], 200, 2));
-        const string exportHelp = "Initial export action only. Replacing the original still requires the editor's reversible replacement flow.";
+        string exportHelp = InterfaceText.Get("library.export.help");
         var export = Select("Default export action", exportHelp,
             new[] { AppSettings.NewClipExport, AppSettings.ReplaceOriginalExport }, value => value,
             () => settings.NativeDefaultExportAction, value => settings.NativeDefaultExportAction = value);

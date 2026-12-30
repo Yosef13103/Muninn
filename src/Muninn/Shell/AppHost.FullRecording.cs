@@ -4,8 +4,8 @@ using Muninn.Recording;
 
 namespace Muninn.Shell;
 
-// Explicit Start/Stop recording. Independent of the replay lane: it never arms capture, picks a display, changes
-// consent or turns replay on. It records the capture graph the user's existing settings already admitted.
+// Explicit Start/Stop. An idle recorder can borrow the approved primary display for this command only.
+// An active graph remains bound to its own source and never falls back to a desktop.
 internal sealed partial class AppHost
 {
     private FullRecordingService? _fullRecording;
@@ -19,7 +19,11 @@ internal sealed partial class AppHost
     internal FullRecordingService? FullRecording =>
         AppProfile.IsPersonal && RecorderCommandsAllowed ? _fullRecording ??= CreateFullRecording() : null;
 
-    internal FullRecordingStatus FullRecordingStatusNow => _fullRecording?.Status ?? FullRecordingStatus.Idle;
+    internal FullRecordingStatus FullRecordingStatusNow => _desktopStart != null && _fullRecording?.Status.Active != true
+        ? new() { Phase = FullRecordingPhase.Starting } : _fullRecording?.Status ?? FullRecordingStatus.Idle;
+
+    internal bool OffersPrimaryRecording => RecorderCommandsAllowed && AppSettings.Current.RecordingEnabled &&
+        DirectDesktop.CanOffer(Recorder.Instance.State) && CaptureEngine.IsAvailable;
 
     private FullRecordingService CreateFullRecording()
     {
@@ -40,7 +44,10 @@ internal sealed partial class AppHost
         if (FullRecording is not { } service) return;
         var seen = service.Status;
         // The click is bound to what the user saw: the recording attempt to stop, or the one pending Start to run.
-        if (seen.Active) _ = StopFullRecordingAsync(seen.Attempt);
+        if (_desktopStart != null) _desktopStart.Cancel();
+        else if (seen.Active) _ = StopFullRecordingAsync(seen.Attempt);
+        else if (_recordingDesktop != null) return; // The previous graph is being released.
+        else if (OffersPrimaryRecording) _desktopTask = StartPrimaryRecordingAsync(service);
         else _ = StartFullRecordingAsync();
     }
 
@@ -79,6 +86,9 @@ internal sealed partial class AppHost
 
     private void OnFullRecordingChanged(FullRecordingStatus status)
     {
+        if (!status.Active && _fullRecording?.Status.Active != true && _desktopStart == null &&
+            _recordingDesktop is { } desktop)
+            _desktopTask = ReleasePrimaryAsync(desktop);
         // Callbacks arrive after the fact: the timer follows the service as it is now, never a status that was already
         // replaced, and never restarts once the app is closing.
         if (_fullRecording?.Status.Active == true && !_recorderCommandsClosing)
@@ -142,6 +152,9 @@ internal sealed partial class AppHost
     private async Task FinishFullRecordingForShutdownAsync()
     {
         _fullRecordingTimer?.Stop();
+        _desktopStart?.Cancel();
+        await _desktopTask;
         if (_fullRecording is { } service) await Task.Run(service.Close);
+        if (_recordingDesktop is { } desktop) await ReleasePrimaryAsync(desktop);
     }
 }

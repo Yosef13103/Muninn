@@ -13,6 +13,20 @@ internal static class LabDesktopRecording
     private static int active;
     internal static readonly DisplayLayoutLimits Limits = new(8192, 8192, 16_777_216, 2);
 
+    // Labs owns an explicit, temporary selection. Desktop replay is a separate feature.
+    internal static bool RecordingAllowed(AppSettings settings, int revision) =>
+        settings.RecordingEnabled && revision == settings.RecordingDisableRevision;
+
+    internal enum Block { Unavailable, Disabled, Selection, Layout }
+
+    internal static Block? BlockedReason(bool live, AppSettings settings, int count, bool supported)
+    {
+        if (!live) return Block.Unavailable;
+        if (!settings.RecordingEnabled) return Block.Disabled;
+        if (count is < 1 or > 2) return Block.Selection;
+        return supported ? null : Block.Layout;
+    }
+
     [DllImport("MuninnCapture.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
     private static extern nint qc_lab_open(string device, int x, int y, int width, int height);
     [DllImport("MuninnCapture.dll", ExactSpelling = true)]
@@ -87,7 +101,7 @@ internal static class LabDesktopRecording
         var handles = new List<nint>();
         try
         {
-            bool Allowed() => settings == AppSettings.Current && settings.AllowsManualDesktop(revision) &&
+            bool Allowed() => settings == AppSettings.Current && RecordingAllowed(settings, revision) &&
                 settings.PublicationRevision == plan.Generation && !AppSettings.SaveDisabled;
             void Check()
             {

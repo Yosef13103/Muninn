@@ -23,7 +23,7 @@ public partial class NativeWindow
                 layout.Header.Children.Add(T("Physical folder tag", 20, "Fg1", true));
                 var help = T($"{ids.Length} selected · moves real files on disk", 13, "Fg2");
                 help.TextWrapping = TextWrapping.Wrap; layout.Header.Children.Add(help);
-                var location = FolderSection(layout.Body, "Folder path", "Replace the physical folder tag beneath each clip's remembered base. Ordinary tags and game identity stay unchanged.", "PhysicalFolderTagPathCard");
+                var location = FolderSection(layout.Body, "Folder path", InterfaceText.Get("foldertags.path.help"), "PhysicalFolderTagPathCard");
                 var input = new TextBox { MaxLength = 240, MinHeight = 34 };
                 Auto(input, "PhysicalFolderTagPath", "Relative folder path; empty removes the folder tag");
                 FolderField(location, "Relative folder path", input);

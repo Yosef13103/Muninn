@@ -238,7 +238,8 @@ public partial class App : Application
         }
         if (args.Contains("--quit"))
         {
-            Quit();
+            // An external installer or uninstaller may already be waiting for us.
+            _ = QuitAsync();
             return;
         }
         if (args.Contains("--save-clip"))
@@ -265,6 +266,21 @@ public partial class App : Application
     internal bool NativeProduction => !_quitting && _nativeProduction && !_nativePreview && !_webPreview && !AppSettings.SaveDisabled;
     private NativeUi.NativeWindow? _native;
     private readonly NativeUi.NativeWindow.TrayPlacement _trayPlacement = new();
+    private int _trayGeneration;
+
+    private async Task ReleaseNativeWindowMemoryAsync()
+    {
+        int generation = ++_trayGeneration;
+        await Task.Delay(6000);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        if (generation != _trayGeneration || _native != null || _quitting ||
+            Recorder.Instance.IsRunning || Host?.FullRecordingStatusNow.Active == true ||
+            BackgroundActivity.Snapshot(0).Length != 0) return;
+
+        // A closed WPF tree can sit in an idle tray process indefinitely. Return
+        // unused managed pages without evicting the live backend's working set.
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+    }
 
     private void ShowNativePreview()
     {
@@ -285,7 +301,9 @@ public partial class App : Application
             _native = null;
             if (!_nativeProduction) return;
             MainWindow = null;
-            if (!_quitting && !AppSettings.Current.CloseToTray) Quit();
+            if (_quitting) return;
+            if (!AppSettings.Current.CloseToTray) Quit();
+            else _ = ReleaseNativeWindowMemoryAsync();
         };
         if (_nativeTest)
         {
@@ -414,13 +432,13 @@ public partial class App : Application
         TrimMemorySoon();
     }
 
-    internal async void Quit() => await QuitAsync();
+    internal async void Quit() => await QuitAsync(allowAutomaticUpdate: true);
 
     /// <summary>
     /// Closes the window, stops recording and exits. <paramref name="beforeExit"/> runs only once the exit is certain
     /// (it's how an update gets installed). Returns false if the user kept the window open.
     /// </summary>
-    internal async Task<bool> QuitAsync(Action? beforeExit = null)
+    internal async Task<bool> QuitAsync(Action? beforeExit = null, bool allowAutomaticUpdate = false)
     {
         if (_quitting) return true;
         _quitting = true;
@@ -459,6 +477,7 @@ public partial class App : Application
                     AppProfile.Name, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.Yes) == MessageBoxResult.No)
                 {
                     beforeExit = null;
+                    allowAutomaticUpdate = false;
                     ReplayAutoConsolidation.Current.CancelForExplicitExit();
                     break;
                 }
@@ -466,11 +485,25 @@ public partial class App : Application
         }
         if (pendingSaves.IsCompleted) await pendingSaves;
         try { await Recorder.Instance.StopReplayArchiveAsync().WaitAsync(TimeSpan.FromSeconds(3)); }
-        catch (TimeoutException) { Log.Essential(DiagnosticCategory.Library, "Archive pending for next startup"); }
+        catch (TimeoutException)
+        {
+            allowAutomaticUpdate = false;
+            Log.Essential(DiagnosticCategory.Library, "Archive pending for next startup");
+        }
+        using var automatic = allowAutomaticUpdate && beforeExit == null && pendingSaves.IsCompletedSuccessfully
+            ? await PrepareExitUpdateAsync() : null;
         Host?.Dispose();
         AppSettings.Current.Save();
         ShellClipboard.KeepAfterExit();
-        try { beforeExit?.Invoke(); }
+        try
+        {
+            if (automatic != null) automatic.Commit();
+            else beforeExit?.Invoke();
+        }
+        catch (Exception ex) when (automatic != null)
+        {
+            Log.Failure(DiagnosticCategory.Updater, "Automatic install deferred", ex);
+        }
         catch (Exception ex) when (_quittingForUpdate)
         {
             Log.Write("Could not hand off the approved update: " + ex.Message);

@@ -39,6 +39,9 @@
   <data name="recording.lane.interrupted.detail" xml:space="preserve"><value>Muninn found a recording that did not finish last time and kept it, renamed (recovered).</value></data>
   <data name="recording.taskbar.active" xml:space="preserve"><value>Manual recording in progress</value></data>
   <data name="recording.action.start" xml:space="preserve"><value>Record</value></data>
+  <data name="recording.primary.action" xml:space="preserve"><value>Record the entire primary display</value></data>
+  <data name="recording.primary.permission" xml:space="preserve"><value>Allow the primary display in Settings → Capture &amp; displays first.</value></data>
+  <data name="recording.primary.failed" xml:space="preserve"><value>Couldn’t start the primary display. Check the capture source and encoder.</value></data>
   <data name="recording.action.stop" xml:space="preserve"><value>Stop</value></data>
   <data name="recording.action.start.name" xml:space="preserve"><value>Start recording</value></data>
   <data name="recording.action.stop.name" xml:space="preserve"><value>Stop recording</value></data>
@@ -89,6 +92,9 @@
   <data name="jobs.page.back.name" xml:space="preserve"><value>Back to the previous page</value><comment>Accessible name of the Jobs page back button.</comment></data>
   <data name="jobs.popout.name" xml:space="preserve"><value>Jobs popout</value><comment>Accessible name of the title-bar Jobs popout.</comment></data>
   <data name="jobs.popout.title" xml:space="preserve"><value>Jobs</value><comment>Heading of the title-bar Jobs popout.</comment></data>
+  <data name="jobs.popout.recording" xml:space="preserve"><value>Recording issue</value><comment>Title of the expanded recording warning.</comment></data>
+  <data name="jobs.popout.audio" xml:space="preserve"><value>Open audio settings</value><comment>Show the audio routing selector without changing it.</comment></data>
+  <data name="jobs.popout.audio.unavailable" xml:space="preserve"><value>Couldn’t open audio routing. Go to Settings → Audio.</value><comment>Fallback when the direct audio settings jump is unavailable.</comment></data>
   <data name="jobs.popout.summary.name" xml:space="preserve"><value>Jobs summary</value><comment>Accessible name of the popout summary line.</comment></data>
   <data name="jobs.popout.status.name" xml:space="preserve"><value>Job action status</value><comment>Accessible name of the popout action feedback line.</comment></data>
   <data name="jobs.popout.list.name" xml:space="preserve"><value>Current jobs</value><comment>Accessible name of the popout job list.</comment></data>

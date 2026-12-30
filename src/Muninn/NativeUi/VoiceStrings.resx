@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="title" xml:space="preserve"><value>Clip with voice</value></data>
+  <data name="models" xml:space="preserve"><value>Offline voice models</value></data>
+  <data name="files" xml:space="preserve"><value>Choose the folder containing the pinned openWakeWord 0.5.1 files melspectrogram.onnx, embedding_model.onnx and silero_vad.onnx. Muninn checks each file locally. The folder choice lasts until exit.</value></data>
+  <data name="choose" xml:space="preserve"><value>Choose model folder</value></data>
+  <data name="preview" xml:space="preserve"><value>Open the live app to set up voice clips.</value></data>
+  <data name="localProfile" xml:space="preserve"><value>Voice clips require a local Muninn profile.</value></data>
+  <data name="checking" xml:space="preserve"><value>Checking model files…</value></data>
+  <data name="ready" xml:space="preserve"><value>Three models verified.</value></data>
+  <data name="mismatch" xml:space="preserve"><value>Model size or checksum mismatch. Choose the original files.</value></data>
+  <data name="unreadable" xml:space="preserve"><value>Choose a readable folder on a local drive.</value></data>
+  <data name="missing" xml:space="preserve"><value>Models missing. Standard installations omit these files.</value></data>
+  <data name="mic" xml:space="preserve"><value>Microphone access</value></data>
+  <data name="privacy" xml:space="preserve"><value>Voice clips use only the microphone already selected for a running replay. Recognition stays on this device. Muninn stores a phrase template locally. Your regular recording still includes the microphone.</value></data>
+  <data name="consent" xml:space="preserve"><value>Allow voice clips to use this mic</value></data>
+  <data name="phrase" xml:space="preserve"><value>Voice phrase</value></data>
+  <data name="instructions" xml:space="preserve"><value>Say the same short phrase three times, pausing between attempts. Test without saving, then arm to save a replay on a match. False matches are possible. Arming lasts across recordings until you stop or quit.</value></data>
+  <data name="enroll" xml:space="preserve"><value>Train phrase</value></data>
+  <data name="test" xml:space="preserve"><value>Test</value></data>
+  <data name="arm" xml:space="preserve"><value>Arm voice clips</value></data>
+  <data name="stop" xml:space="preserve"><value>Stop</value></data>
+  <data name="forget" xml:space="preserve"><value>Forget phrase</value></data>
+  <data name="confirm" xml:space="preserve"><value>Delete the saved voice template from this device?</value></data>
+  <data name="deleted" xml:space="preserve"><value>Phrase deleted.</value></data>
+  <data name="deleteFailed" xml:space="preserve"><value>Could not delete the template.</value></data>
+  <data name="failed" xml:space="preserve"><value>Voice stopped. Check the model files and local storage, then try again.</value></data>
+  <data name="ended" xml:space="preserve"><value>Session ended. Voice clips are off.</value></data>
+  <data name="paused" xml:space="preserve"><value>Armed. Waiting for a replay with a microphone.</value></data>
+  <data name="starting" xml:space="preserve"><value>Waiting for microphone audio and model startup…</value></data>
+  <data name="progress" xml:space="preserve"><value>{0} of 3 accepted. {1}</value></data>
+  <data name="speak" xml:space="preserve"><value>Say your phrase.</value></data>
+  <data name="testing" xml:space="preserve"><value>Say the phrase to test. No clips will be saved.</value></data>
+  <data name="match" xml:space="preserve"><value>Last test matched. No clip saved.</value></data>
+  <data name="miss" xml:space="preserve"><value>No match. Try saying the phrase again.</value></data>
+  <data name="armed" xml:space="preserve"><value>Listening for your phrase. Matches request a replay at most once every 10 seconds.</value></data>
+  <data name="empty" xml:space="preserve"><value>No phrase saved.</value></data>
+  <data name="saved" xml:space="preserve"><value>Phrase saved. Voice clips are off.</value></data>
+  <data name="invalid" xml:space="preserve"><value>Cannot read the saved phrase. Train it again.</value></data>
+  <data name="noMic" xml:space="preserve"><value>Start a replay with a selected microphone and check your voice setup.</value></data>
+  <data name="voice.err.short" xml:space="preserve"><value>Too short. Speak for at least 0.4 seconds.</value></data>
+  <data name="voice.err.long" xml:space="preserve"><value>Too long. Keep the phrase under 2.5 seconds.</value></data>
+  <data name="voice.err.different" xml:space="preserve"><value>Try the same words and pace again.</value></data>
+  <data name="voice.err.notAlike" xml:space="preserve"><value>One sample differed. Repeat the phrase.</value></data>
+  <data name="voice.enrolled" xml:space="preserve"><value>Phrase saved. Test it before arming.</value></data>
+  <data name="voice.enrolledLoose" xml:space="preserve"><value>Phrase saved with some variation. Test it before arming.</value></data>
+</root>

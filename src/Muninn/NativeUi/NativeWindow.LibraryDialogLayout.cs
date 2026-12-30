@@ -33,8 +33,18 @@ public partial class NativeWindow
         }
         internal void Finish(FrameworkElement status)
         {
-            Footer.Children.Add(status);
-            Actions.Margin=new Thickness(0,6,0,0);Footer.Children.Add(Actions);
+            var bar=new DockPanel();
+            DockPanel.SetDock(Actions,Dock.Bottom);
+            status.VerticalAlignment=VerticalAlignment.Center;
+            Actions.Margin=new Thickness(0,6,0,0);
+            bar.Children.Add(Actions);bar.Children.Add(status);Footer.Children.Add(bar);
+            bar.SizeChanged+=(_,e)=>{
+                if(!e.WidthChanged)return;
+                bool wide=e.NewSize.Width>=640;
+                DockPanel.SetDock(Actions,wide?Dock.Right:Dock.Bottom);
+                Actions.MaxWidth=wide?e.NewSize.Width*.62:double.PositiveInfinity;
+                Actions.Margin=wide?new Thickness(12,0,0,0):new Thickness(0,6,0,0);
+            };
         }
     }
 

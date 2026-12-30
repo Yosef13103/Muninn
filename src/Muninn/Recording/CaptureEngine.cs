@@ -370,8 +370,8 @@ internal static partial class CaptureEngine
                 // with zero playback sources, even when there's no mic either.
                 if (!appAudio.Empty)
                 {
-                    if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, AudioRouting.AppAudioMinimumBuild))
-                        return new("Application audio requires Windows build 20348 or later.");
+                    if (!AudioRouting.AppAudioSupported)
+                        return new(AudioRouting.AppAudioUnsupportedMessage);
                     apps = appAudio.Mixer is { Enabled:true } mixer ? PrepareMixer(mixer) : AppSources(appAudio);
                     if (apps.Length == 0)
                         return new("A selected audio source changed. Choose the running apps again in Audio settings.");

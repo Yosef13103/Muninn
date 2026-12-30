@@ -12,7 +12,7 @@ namespace Muninn.Tests;
 
 // Game folders, tags and montage projects: the OrganizeStrings catalog is complete
 // and the dialogs only offer actions that can act (new vs edit modes, guided steps).
-[Collection("WPF controls")]
+[Collection("Exclusive routing settings file")]
 public sealed class NativeOrganizationUsabilityTests
 {
     private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;

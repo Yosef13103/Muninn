@@ -372,12 +372,13 @@ internal sealed partial class NativeSettingsView
 
     private void BuildDesktopEligibility(GroupUi group, AppSettings settings)
     {
-        var toggle = Toggle("Desktop recording", "Desktoprecording", "", settings.PersistentDesktopEnabled);
+        var label = UiText.Get("desktop.replay.label");
+        var toggle = Toggle(label, "Desktoprecording", "", settings.PersistentDesktopEnabled);
         var feedback = Note("");
         feedback.Visibility = Visibility.Collapsed;
         AutomationProperties.SetLiveSetting(feedback, AutomationLiveSetting.Polite);
         bool pending = false;
-        const string help = "Record your chosen display when no game is recording. Turn off to stop. If Instant Replay is off, this starts when you turn replay on.";
+        string help = UiText.Get("desktop.replay.help");
         void Update()
         {
             toggle.IsChecked = settings.PersistentDesktopEnabled;
@@ -418,66 +419,8 @@ internal sealed partial class NativeSettingsView
             finally { pending = false; Update(); }
         };
         Update();
-        Row(group, "Desktop recording", help, toggle);
+        Row(group, label, help, toggle);
         AddRow(group, feedback, "Desktop recording status", null);
-    }
-
-    private void BuildManualDesktop(GroupUi group, AppSettings settings)
-    {
-        if (!NativeWindow.LiveRecorderAllowed)
-        {
-            Unavailable(group, "Screen for manual capture", "Only allowed displays are offered.",
-                "Displays are not listed or selected in this preview.");
-            return;
-        }
-        var panel = new StackPanel();
-        var status = Note("");
-        var action = ActionButton("Start manual desktop recording", "ManualDesktopRecording");
-        panel.Children.Add(status);
-        panel.Children.Add(action);
-        bool pending = false;
-        void Update()
-        {
-            if (!NativeWindow.LiveRecorderAllowed) { action.IsEnabled = false; return; }
-            var recorder = Recorder.Instance;
-            bool requested = recorder.ManualDesktopRequested;
-            action.Content = requested ? "Stop manual desktop recording" : "Start manual desktop recording";
-            action.IsEnabled = !pending && (requested || settings.RecordingEnabled);
-            status.Text = !settings.RecordingEnabled ? "Enable instant replay first." :
-                requested ? recorder.State.Mode == RecordingMode.ManualDesktop && recorder.State.Running
-                    ? recorder.State.ReadyEpoch.HasValue ? "Manual desktop recording; replay available." : "Manual desktop recording; filling replay buffer."
-                    : recorder.State.Error ?? "Manual capture requested; waiting for the authorized display."
-                : "Choose an allowed display in Capture & displays before starting.";
-        }
-        Action<RecorderState> changed = _ => Dispatcher.BeginInvoke(new Action(() => { if (panel.IsLoaded && !pending) Update(); }));
-        panel.Loaded += (_, _) =>
-        {
-            Recorder.Instance.StateChanged -= changed;
-            Recorder.Instance.StateChanged += changed;
-            Update();
-        };
-        panel.Unloaded += (_, _) => Recorder.Instance.StateChanged -= changed;
-        action.Click += async (_, _) =>
-        {
-            if (!NativeWindow.LiveRecorderAllowed || pending) return;
-            bool start = !Recorder.Instance.ManualDesktopRequested;
-            pending = true;
-            action.IsEnabled = false;
-            bool accepted = false;
-            try { accepted = await App.Host!.RequestManualDesktopAsync(start); }
-            catch (Exception ex)
-            {
-                Log.Failure(DiagnosticCategory.Settings, "Manual desktop capture request failed", ex);
-            }
-            finally
-            {
-                pending = false;
-                Update();
-                if (!accepted) status.Text = "Manual capture request rejected. Check the master switch, physical display identity and permission.";
-            }
-        };
-        Update();
-        Row(group, "Manual desktop recording", "Deliberately start or stop capture on the allowed manual default. Stopping returns to automatic recording.", panel);
     }
 
 }

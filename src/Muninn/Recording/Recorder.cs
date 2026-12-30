@@ -678,6 +678,20 @@ internal sealed partial class Recorder
             ReconcileOwnedFixture(s, fixture);
             return;
         }
+        // A saved profile can come from a newer OS. Never replace its app
+        // selection with desktop audio or retry an unsupported native start.
+        if (s.RecordingEnabled && AudioRouting.RequiresUnavailableAppAudio(s.AppAudio, AudioRouting.AppAudioSupported))
+        {
+            if (_discordActive || _utilityActive != null) StopGraph();
+            _lifecycle.Reset(forgetGame: false);
+            ClearDiscordRetry();
+            Error = AudioRouting.AppAudioUnsupportedMessage;
+            return;
+        }
+        // Resume through normal source/permission checks, never directly
+        // start the last target. StopGraph clears pending on retirement.
+        if (IsRunning && AudioLayoutPending)
+            TryRetireAudioLayout(_saveGate, _directDesktop != null || App.Host?.FullRecordingStatusNow.Active == true, RetireAudioLayout);
         if (IsRunning && !AudioRouteCurrent(s))
         {
             if (_utilityActive is { } failedUtility) { MarkUtilityFailed(failedUtility); StopGraph(); }
@@ -767,11 +781,17 @@ internal sealed partial class Recorder
             _persistentDesktopActive = true;
         }
 
-        bool higherPriority = _manualDisplay != null || _observedGame != null;
+        if (_directDesktop is { } direct && (_manualDisplay != null || !direct.Current(s) ||
+            Monitors.FindPhysicalDisplay(Displays(), direct.Display.CaptureIdentity) != direct.Display))
+        {
+            _directDesktop = null;
+            _lifecycle.InvalidateGraph();
+        }
+        bool higherPriority = _directDesktop != null || _manualDisplay != null || _observedGame != null;
         if (_utilityActive != null && (higherPriority || !s.RecordingEnabled)) StopGraph();
         if (_discordActive && (higherPriority || !s.DiscordCaptureEnabled))
             StopGraph();
-        bool trackMinimized = s.RecordingEnabled && s.SuspendMinimizedGames && _manualDisplay == null &&
+        bool trackMinimized = s.RecordingEnabled && s.SuspendMinimizedGames && _manualDisplay == null && _directDesktop == null &&
             MinimizedGameSuspension.AppliesTo(_observedGame) && _observedGame?.Owner == retainMinimized;
         bool minimized = trackMinimized && retainMinimized is { } owner && GameDetector.IsMinimizedOwner(owner);
         int timeout = MinimizedGameSuspension.TimeoutSeconds(s);
@@ -877,9 +897,10 @@ internal sealed partial class Recorder
         }
         else if (IsRunning && Environment.TickCount64 - _captureStartedAt >= 15_000 && CaptureEngine.HasVideoOutput())
             _lifecycle.MarkHealthy();
-        _lifecycle.Reconcile(s.RecordingEnabled, _manualDisplay, _observedGame,
-            s.RecordingEnabled && (_observedGame != null || _manualDisplay != null) ? Displays() : [],
-            WindowDisplay, _manualDisplay != null ? AllowsDisplay : AllowsGameDisplay,
+        var desktop = _manualDisplay ?? _directDesktop?.Display.CaptureIdentity;
+        _lifecycle.Reconcile(s.RecordingEnabled, desktop, _observedGame,
+            s.RecordingEnabled && (_observedGame != null || desktop != null) ? Displays() : [],
+            WindowDisplay, desktop != null ? AllowsDisplay : AllowsGameDisplay,
             retainGameAcrossDisplays: _obsTrial is not null);
         if (_obsTrial is { } retainedObs && _observedGame?.Owner == retainedObs.Owner &&
             CaptureSourcePolicy.ResolveGameDisplay(_observedGame, Displays(), WindowDisplay) is { CaptureIdentity: { } currentIdentity } currentDisplay &&
@@ -982,10 +1003,11 @@ internal sealed partial class Recorder
             var settings = AppSettings.Current;
             bool permitted = settings.RecordingEnabled && CaptureSourcePolicy.AllowsRecordingDisplay(settings, activation.Display.Identity);
             if (activation.GameOwner == null)
-                return permitted && ManualDesktopRequested &&
+                return permitted && (ManualDesktopRequested || _directDesktop?.Current(settings) == true) &&
                     CaptureSourcePolicy.HasExplicitDisplayPermission(settings, activation.Display.Identity) &&
-                    StringComparer.OrdinalIgnoreCase.Equals(_manualDisplay, activation.Display.Identity) &&
+                    StringComparer.OrdinalIgnoreCase.Equals(_manualDisplay ?? _directDesktop?.Display.CaptureIdentity, activation.Display.Identity) &&
                     Monitors.FindPhysicalDisplay(Monitors.List(), activation.Display.Identity) is { } selected &&
+                    (_directDesktop == null || selected == _directDesktop.Display) &&
                     StringComparer.OrdinalIgnoreCase.Equals(selected.DeviceName, activation.Display.Device)
                     ? null : "Manual desktop permission or physical display identity has expired.";
             if (!permitted || !CaptureSourcePolicy.AllowsGameDisplay(settings, activation.Display.Identity,
@@ -1457,6 +1479,7 @@ internal sealed partial class Recorder
 
     private void StopGraph()
     {
+        _directDesktop = null;
         WatchRestore(null);
         // The ordinary-stop disposition applies only to the exact retiring graph.
         // A disappeared OBS process is positively checked; unreadable/reused targets
@@ -2585,6 +2608,8 @@ internal sealed partial class Recorder
         if (_utilityActive is { } utility) return UtilityStillAllowed(settings,utility);
         if (!MayContinueAppliedObsFallback(settings)) return false;
         string? identity = _captureDisplayIdentity;
+        if (_directDesktop is { } direct)
+            return direct.OwnsSource(settings, _lifecycle.Mode, identity, _captureDevice);
         if (_obsTrial is { } obs)
         {
             if (!obs.Current || Win32ObsVerdict(obs) != Obs.TargetVerdict.Admitted) return false;

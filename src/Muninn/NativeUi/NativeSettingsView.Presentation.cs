@@ -47,34 +47,6 @@ internal sealed partial class NativeSettingsView
         else nav.Focus();
     }
 
-    // Moves the illustration (first row) beside the rows that configure it.
-    private static void SplitRows(GroupUi group, int first)
-    {
-        var rows = group.Rows.Skip(first).Select(row => row.Root).ToArray();
-        if (rows.Length < 2) return;
-        int index = group.Body.Children.IndexOf(rows[0]);
-        var split = new NativeSettingsSplitPanel();
-        foreach (var row in rows)
-        {
-            group.Body.Children.Remove(row);
-            split.Children.Add(row);
-        }
-        group.Body.Children.Insert(index, split);
-    }
-
-    private static void PairCards(params GroupUi[] groups)
-    {
-        var host = groups[0].Section.Root.Children;
-        int index = host.IndexOf(groups[0].Root);
-        var pair = new NativeSettingsColumnsPanel { MinColumnWidth = 350, MaxColumns = 2, ColumnGap = 12 };
-        foreach (var group in groups)
-        {
-            host.Remove(group.Root);
-            pair.Children.Add(group.Root);
-        }
-        host.Insert(index, pair);
-    }
-
     // Label, description and exact selector on one line; the visual selector below at full width.
     private void HeadedRow(GroupUi group, string label, string description, FrameworkElement? selector, params UIElement[] body)
     {
@@ -186,7 +158,7 @@ internal sealed partial class NativeSettingsView
         var customApply = ActionButton("Apply custom", "ApplyCustomClipLength");
         var customStatus = Text("", "Fg2", 12, FontWeights.Normal);
         AutomationProperties.SetAutomationId(customStatus, "CustomClipLengthStatus");
-        var customWarning = Text("Custom length: 10-300 seconds or 1-5 whole minutes. Longer buffers consume more RAM. Changing an active buffer may restart replay. This is an estimate, not reserved memory.", "Warn", 12, FontWeights.Normal);
+        var customWarning = Text(InterfaceText.Get("recording.length.help"), "Warn", 12, FontWeights.Normal);
         AutomationProperties.SetAutomationId(customWarning, "CustomClipLengthWarning");
         var customRow = new WrapPanel();
         customRow.Children.Add(custom); customRow.Children.Add(units); customRow.Children.Add(customApply);
@@ -411,61 +383,6 @@ internal sealed class NativeSettingsColumnsPanel : Panel
             for (int column = 0; column < row.Length; column++)
                 row[column].Arrange(new Rect(column * (width + ColumnGap), y, width, height));
             y += height + RowGap;
-        }
-        return final;
-    }
-}
-
-/// <summary>First child beside a stack of the others; one stack when narrow or when search hides either side.</summary>
-internal sealed class NativeSettingsSplitPanel : Panel
-{
-    internal const double Breakpoint = 640;
-
-    private (UIElement? Lead, UIElement[] Following) Shown()
-    {
-        var all = InternalChildren.Cast<UIElement>().ToArray();
-        var lead = all.Length > 0 && all[0].Visibility != Visibility.Collapsed ? all[0] : null;
-        return (lead, all.Skip(1).Where(c => c.Visibility != Visibility.Collapsed).ToArray());
-    }
-
-    private static bool Split(double width, UIElement? lead, UIElement[] rest) =>
-        lead != null && rest.Length > 0 && double.IsFinite(width) && width >= Breakpoint;
-
-    protected override Size MeasureOverride(Size available)
-    {
-        var (lead, rest) = Shown();
-        bool split = Split(available.Width, lead, rest);
-        var size = new Size(split ? available.Width / 2 : available.Width, double.PositiveInfinity);
-        double left = 0, right = 0, width = 0;
-        if (lead != null)
-        {
-            lead.Measure(size);
-            left = lead.DesiredSize.Height;
-            width = lead.DesiredSize.Width;
-        }
-        foreach (var child in rest)
-        {
-            child.Measure(size);
-            right += child.DesiredSize.Height;
-            width = Math.Max(width, child.DesiredSize.Width);
-        }
-        return new Size(double.IsFinite(available.Width) ? available.Width : width, split ? Math.Max(left, right) : left + right);
-    }
-
-    protected override Size ArrangeOverride(Size final)
-    {
-        var (lead, rest) = Shown();
-        bool split = Split(final.Width, lead, rest);
-        double width = split ? final.Width / 2 : final.Width, x = split ? width : 0, y = 0;
-        if (lead != null)
-        {
-            lead.Arrange(new Rect(0, 0, width, lead.DesiredSize.Height));
-            if (!split) y = lead.DesiredSize.Height;
-        }
-        foreach (var child in rest)
-        {
-            child.Arrange(new Rect(x, y, width, child.DesiredSize.Height));
-            y += child.DesiredSize.Height;
         }
         return final;
     }

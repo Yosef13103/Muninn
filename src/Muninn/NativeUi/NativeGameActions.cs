@@ -246,14 +246,14 @@ internal sealed class NativeGameActions
                 {
                     var state=State;
                     var root=ReadRoots().SingleOrDefault(r=>r.Key==command.Id)??throw new IOException("Source folder changed.");
-                    var prompt="Remove discovery access to this folder? Game files are unchanged.\n"+root.Path;
+                    var prompt=InterfaceText.Get("gameactions.folder.confirm")+"\n"+root.Path;
                     bool confirmed=qualificationInputs!=null||owner is not NativeWindow native
                         ? Confirm(prompt,"Remove source folder","Remove")
                         : await native.ConfirmLibraryOverlayAsync("Remove source folder",prompt,"Remove");
                     if(!confirmed)
                         return new(false,"Cancelled.");
                     Commit(state,ManualGameInput.RemoveRoot(state,root.Key));
-                    message="Source folder removed; other grants and manual games remain.";
+                    message=InterfaceText.Get("gameactions.folder.removed");
                     break;
                 }
                 case NativeGameCommandKind.SetRootEnabled:
@@ -261,7 +261,7 @@ internal sealed class NativeGameActions
                     if(!bool.TryParse(command.Value,out var enabled))throw new ArgumentException("Invalid source folder preference.");
                     var state=State;var next=ManualGameInput.SetRootEnabled(state,command.Id,enabled);
                     if(!ReferenceEquals(state,next))Commit(state,next);
-                    message=enabled?"Source folder discovery enabled.":"Source folder discovery disabled; other grants and manual games remain.";
+                    message=enabled?"Source folder discovery enabled.":InterfaceText.Get("gameactions.folder.off");
                     break;
                 }
                 case NativeGameCommandKind.RefreshRoot:
@@ -326,11 +326,11 @@ internal sealed class NativeGameActions
                     var index=new GameCatalogIndex(new(Entries,[],0,false,default),CatalogClaims.BlockedExecutables(state));
                     if(index.Match(path,true) is not {Kind:CatalogMatchKind.Candidate,Entry:var match}||match?.Id!=entry.Id||
                        !File.Exists(path)||GamesSettingsView.ValidateManualGameExecutables([path])!=null)
-                        throw new InvalidOperationException("Only an existing, unambiguous candidate executable can be approved. Blocks and launcher roles take precedence.");
+                        throw new InvalidOperationException(InterfaceText.Get("gameactions.approve.rejected"));
                     if(!await ConfirmAsync("Approve this exact detected executable?\n"+path,"Approve detected executable","Approve"))return new(false,"Cancelled.");
                     if(!ReferenceEquals(State,state))throw new InvalidOperationException("Discovery changed. Refresh and try again.");
                     SaveRules(state,entry,entry.Rules with{ApprovedExecutables=entry.Rules.ApprovedExecutables.Add(path)});
-                    message="Exact detection approval saved; existing capture permissions still apply.";break;
+                    message=InterfaceText.Get("gameactions.approve.saved");break;
                 }
                 case NativeGameCommandKind.Detach:
                 {
@@ -339,12 +339,12 @@ internal sealed class NativeGameActions
                     {
                         var candidate=ManualGameInput.Detach(state,entry.Id,path);
                         Commit(state,candidate);
-                        message="Manual executable detached; game files unchanged. Independent discovery and explicit blocks still apply.";break;
+                        message=InterfaceText.Get("gameactions.detach.manual");break;
                     }
-                    if(!entry.Rules.AttachedExecutables.Contains(path,StringComparer.OrdinalIgnoreCase))throw new InvalidOperationException("This executable is not an explicit attachment.");
+                    if(!entry.Rules.AttachedExecutables.Contains(path,StringComparer.OrdinalIgnoreCase))throw new InvalidOperationException(InterfaceText.Get("gameactions.detach.rejected"));
                     var ids=entry.AliasIds.Prepend(entry.Id).ToHashSet(StringComparer.Ordinal);
                     Commit(state,state with{Request=state.Request with{Overrides=[..state.Request.Overrides.Select(item=>ids.Contains(item.Id)?item with{Rules=item.Rules with{AttachedExecutables=item.Rules.AttachedExecutables.RemoveAll(v=>string.Equals(v,path,StringComparison.OrdinalIgnoreCase))}}:item)]}});
-                    message="Attachment removed; discovery and explicit blocks still apply.";break;
+                    message=InterfaceText.Get("gameactions.detach.saved");break;
                 }
                 case NativeGameCommandKind.SetAutoScan:
                 {
@@ -385,7 +385,7 @@ internal sealed class NativeGameActions
                     bool accepted=sessionOnly
                         ? Recorder.TryUpdateDiscordPolicy(s,enabled,s.DiscordCaptureMode,s.DiscordEdition,_=>true)
                         : App.Host is { } host && await host.RequestDiscordEnabledAsync(enabled);
-                    if(!accepted)throw new IOException("Could not confirm Discord capture preference. Previous policy retained.");
+                    if(!accepted)throw new IOException(InterfaceText.Get("gameactions.discord.failed"));
                     message="Discord capture preference updated.";break;
                 }
                 case NativeGameCommandKind.SetDesktopCaptureEnabled:
@@ -395,7 +395,7 @@ internal sealed class NativeGameActions
                     bool accepted=sessionOnly
                         ? Recorder.TryChangeDesktopPolicy(s,enabled,value=>s.TrySave(desktopCaptureEnabled:value),()=>{})
                         : App.Host is {} host && await host.RequestPersistentDesktopAsync(enabled);
-                    if(!accepted)throw new IOException("Could not confirm desktop recording preference. Previous policy retained.");
+                    if(!accepted)throw new IOException(InterfaceText.Get("gameactions.desktop.failed"));
                     message="Desktop capture preference updated.";break;
                 }
                 case NativeGameCommandKind.ChooseArtwork:
@@ -426,7 +426,7 @@ internal sealed class NativeGameActions
                 case NativeGameCommandKind.AssignProfile:
                 {
                     var state=State;var entry=Required(command.Id);var loaded=LoadProfiles();
-                    if(!loaded.CanEdit)throw new IOException("Profile file is invalid or unavailable; it was not changed.");
+                    if(!loaded.CanEdit)throw new IOException(InterfaceText.Get("gameactions.profile.unchanged"));
                     var id=string.IsNullOrEmpty(command.Value)?null:command.Value;
                     if(id!=null&&!loaded.Document.Profiles.ContainsKey(id))throw new InvalidOperationException("Profile no longer exists.");
                     var next=entry with{Rules=entry.Rules with{ProfileId=id}};
@@ -435,7 +435,7 @@ internal sealed class NativeGameActions
                     var claimed=RecordingProfileSelection.KeysClaimedByOtherGames(entry,entries,state.Request.Overrides);
                     if(rows.SingleOrDefault(r=>r.GameId==entry.Id) is not {Enabled:true,ProfileKey:{} key}||
                         claimed.Contains(key))
-                        throw new InvalidOperationException("Profile assignment is ambiguous or shared with another game.");
+                        throw new InvalidOperationException(InterfaceText.Get("gameactions.profile.shared"));
                     SaveRules(state,entry,next.Rules);
                     if(!sessionOnly)await Recorder.Instance.RefreshActiveProfileAsync();
                     message="Profile assignment updated.";break;
@@ -478,19 +478,19 @@ internal sealed class NativeGameActions
         if(paths.IsEmpty)throw new ArgumentException("Choose at least one executable.");
         if(paths.Any(CatalogPaths.IsProtectedExecutable))throw new IOException("A selected file is protected or unsupported.");
         if(paths.Any(path=>GameDetector.ApplyProcessRole(path,new(CatalogPaths.DefaultRole(path))).Kind!=CatalogMatchKind.Unknown)&&
-            !await ConfirmAsync("Some selected files look like launchers or non-game apps. Only add if recording should target a window owned by that exact executable.","Non-game executable warning","Add anyway",warning:true))throw new OperationCanceledException();
+            !await ConfirmAsync(InterfaceText.Get("gameactions.launcher.warning"),"Non-game executable warning","Add anyway",warning:true))throw new OperationCanceledException();
         if(paths.Any(CatalogPaths.IsJavaRuntime)&&!await ConfirmAsync("Only add a Java executable dedicated to this game. Shared Java installations need manual recording.","Confirm dedicated Java executable","Add dedicated executable",warning:true))throw new OperationCanceledException();
         var state=State;var entries=GameCatalogRuntime.Rows(state);
         var entry=targetId==null?null:entries.FirstOrDefault(e=>e.Id==targetId)??throw new InvalidOperationException("Game changed.");
         ManualGameInput.RequireAvailableAttachment(state,entry,paths);
         if(entries.Any(e=>e.Id!=entry?.Id&&(e.Source==CatalogSource.Manual||e.Rules.AttachedExecutables.Intersect(paths,StringComparer.OrdinalIgnoreCase).Any())&&e.Executables.Intersect(paths,StringComparer.OrdinalIgnoreCase).Any()))
-            throw new InvalidOperationException("A selected executable already belongs to another explicit game entry.");
+            throw new InvalidOperationException(InterfaceText.Get("gameactions.owned.manual"));
         if(entry==null)
         {
             var owners=entries.Where(e=>e.Source!=CatalogSource.Manual&&e.Executables.Intersect(paths,StringComparer.OrdinalIgnoreCase).Any()).ToArray();
             if(owners.Length>0)
             {
-                if(owners.Length!=1||!paths.All(path=>owners[0].Executables.Contains(path,StringComparer.OrdinalIgnoreCase)))throw new InvalidOperationException("Select the existing game and attach its executable there to resolve ownership.");
+                if(owners.Length!=1||!paths.All(path=>owners[0].Executables.Contains(path,StringComparer.OrdinalIgnoreCase)))throw new InvalidOperationException(InterfaceText.Get("gameactions.owned.catalogue"));
                 if(!await ConfirmAsync("Attach to "+owners[0].DisplayName+" instead of creating a duplicate?","Existing game","Attach"))throw new OperationCanceledException();
                 entry=owners[0];
             }
@@ -498,12 +498,12 @@ internal sealed class NativeGameActions
         if(entry is {Source:not CatalogSource.Manual})
         {
             SaveRules(state,entry,entry.Rules with{AttachedExecutables=[..entry.Rules.AttachedExecutables.Union(paths,StringComparer.OrdinalIgnoreCase)]});
-            return "Exact executable attachment saved. Explicit blocks still apply.";
+            return InterfaceText.Get("gameactions.attached");
         }
         if(entry!=null)
         {
             Commit(state,ManualGameInput.Attach(state,entry,paths));
-            return "Manual executable attachment saved. Explicit blocks still apply.";
+            return InterfaceText.Get("gameactions.attached");
         }
         var name=(await AskAsync("Game display name",ManualGameInput.FriendlyName(paths[0]),"Add Game"))?.Trim();
         if(string.IsNullOrWhiteSpace(name))throw new OperationCanceledException();
@@ -514,7 +514,7 @@ internal sealed class NativeGameActions
             ManualEntries=request.ManualEntries.Add(new(id,name,paths)),
             Overrides=request.Overrides.Add(new(key,new CatalogRules{AttachedExecutables=paths}))
         }});
-        return "Manual entry saved. Explicit blocks still apply.";
+        return InterfaceText.Get("gameactions.added");
     }
     private async Task<bool> EditProfileAsync(string? id,string? presetId)
     {

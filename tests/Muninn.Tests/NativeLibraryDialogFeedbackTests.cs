@@ -9,7 +9,7 @@ using Muninn.NativeUi;
 
 namespace Muninn.Tests;
 
-[Collection("WPF controls")]
+[Collection("Exclusive routing settings file")]
 public sealed class NativeLibraryDialogFeedbackTests
 {
     private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
@@ -89,14 +89,31 @@ public sealed class NativeLibraryDialogFeedbackTests
             var suffix=Guid.NewGuid().ToString("N")[..8];
             var one=await session.CreateReferenceCollectionAsync("First "+suffix,default);
             var two=await session.CreateReferenceCollectionAsync("Second "+suffix,default);
+            for(int i=0;i<4;i++)await session.CreateReferenceCollectionAsync($"Sessions {suffix} {i}",default);
             var root=(FrameworkElement)window.Content;
             pending=Invoke(window,"ManageReferenceCollectionsAsync");
             await Wait(()=>{Arrange(root);return Children<ListBox>(root).Any(x=>AutomationProperties.GetAutomationId(x)=="ReferenceCollectionList");});
             var list=Find<ListBox>(root,"ReferenceCollectionList");
+            var create=Find<Button>(root,"CreateReferenceCollection");
+            var search=Find<TextBox>(root,"ReferenceCollectionSearch");
+            Assert.Equal(Visibility.Visible,((FrameworkElement)search.Parent).Visibility);
+            search.Text=one.Name;
+            Assert.Equal(one,Assert.Single(list.Items.Cast<LibraryReferenceCollection>()));
+            search.Clear();
+            Assert.False(create.IsEnabled);
+            Assert.Equal(Visibility.Collapsed,Find<Button>(root,"RenameReferenceCollection").Visibility);
+            list.SelectedItem=list.Items.Cast<LibraryReferenceCollection>().Single(x=>x.Id==one.Id);
+            Assert.Equal(Visibility.Collapsed,create.Visibility);
+            Click(root,"NewReferenceCollection");
+            Assert.Null(list.SelectedItem);
+            Assert.Equal(Visibility.Visible,create.Visibility);
             list.SelectedItem=list.Items.Cast<LibraryReferenceCollection>().Single(x=>x.Id==one.Id);
             CheckLayout(root,"ReferenceCollections","CloseReferenceCollections");
             var name=Find<TextBox>(root,"ReferenceCollectionName");
             name.Text="Unapplied "+suffix;
+            Assert.False(Find<Button>(root,"NewReferenceCollection").IsEnabled);
+            Assert.False(Find<Button>(root,"DeleteReferenceCollection").IsEnabled);
+            Assert.False(search.IsEnabled);
             Assert.False(Overlay(window).RequestDismiss(true));
             list.SelectedItem=list.Items.Cast<LibraryReferenceCollection>().Single(x=>x.Id==two.Id);
             Assert.Equal(one.Id,((LibraryReferenceCollection)list.SelectedItem).Id);

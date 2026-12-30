@@ -64,9 +64,13 @@ Source: "{#SourceDir}\Hrimthur\*"; DestDir: "{app}\Hrimthur"; Flags: ignoreversi
 Source: "{#SourceDir}\Hrimthur\Muninn.Hrimthur.Cleanup.exe"; DestDir: "{localappdata}"; Flags: ignoreversion; Check: CanUseHrimthur
 Source: "{#SourceDir}\quickclip-install-files.txt"; DestDir: "{app}"; Flags: ignoreversion; Check: CanUseHrimthur
 Source: "{#OutputDir}\standard-install-files.txt"; DestDir: "{app}"; DestName: "quickclip-install-files.txt"; Flags: ignoreversion; Check: not CanUseHrimthur
-Source: "{#SourceDir}\*"; Excludes: "\Muninn.exe,\Hrimthur,\Hrimthur\*,\quickclip-install-files.txt"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\Muninn*.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+; Keep frequently rebuilt binaries out of the dependency stream so a patch can reuse its compressed bytes.
+Source: "{#SourceDir}\*"; Excludes: "\Muninn.exe,\Muninn*.dll,\Hrimthur,\Hrimthur\*,\quickclip-install-files.txt"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs solidbreak
 #else
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\Muninn.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\Muninn*.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SourceDir}\*"; Excludes: "\Muninn.exe,\Muninn*.dll"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs solidbreak
 #endif
 
 [Icons]

@@ -132,11 +132,11 @@ public sealed class BetaLibraryPresentationTests
         }
         var first=await Move("First","A",true);var second=await Move("Second","B",false);
         var inventory=journal.Inventory(_=>true,default);
-        var chosen=Assert.Single(BetaLibraryPresentation.FilterTrash(inventory,"ranked","A","Today",true,true,DateTime.Today));
+        var chosen=Assert.Single(BetaLibraryPresentation.FilterTrash(inventory,"ranked","A","Today",TrashOrder.Newest,true,DateTime.Today));
         Assert.Equal(first.Id,chosen.Id);Assert.True(chosen.Favorite);Assert.True(chosen.CanRestore);
         Assert.NotNull(chosen.AccountingSource);
-        Assert.Empty(BetaLibraryPresentation.FilterTrash(inventory,"","A","Yesterday",true,false,DateTime.Today));
-        Assert.Equal(2,BetaLibraryPresentation.FilterTrash(inventory,"",null,"All dates",false,false,DateTime.Today).Length);
+        Assert.Empty(BetaLibraryPresentation.FilterTrash(inventory,"","A","Yesterday",TrashOrder.Newest,false,DateTime.Today));
+        Assert.Equal(2,BetaLibraryPresentation.FilterTrash(inventory,"",null,"All dates",TrashOrder.Oldest,false,DateTime.Today).Length);
         await journal.RestoreAsync(chosen.Id,_=>true,(_,_,_,_,_)=>Task.CompletedTask,default);
         Assert.True(File.Exists(first.Original));Assert.True(File.Exists(second.Retained));
         Assert.Equal(second.Id,Assert.Single(journal.Inventory(_=>true,default)).Id);

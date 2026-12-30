@@ -3,6 +3,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using Muninn.Media;
+using Muninn.Recording;
 
 namespace Muninn.NativeUi;
 
@@ -21,18 +22,24 @@ internal sealed class NativeJobsPopout : Border
     private readonly Func<Guid, bool> cancel, reveal;
     private readonly Func<bool> actionsAllowed;
     private readonly StackPanel body = new();
-    private readonly TextBlock summary, feedback;
+    private readonly TextBlock title, summary, feedback;
+    private readonly Func<string?>? readWarning;
+    private readonly Action? openAudio;
+    private string? shownWarning;
     private readonly Dictionary<Guid, (TextBlock Status, ProgressBar? Bar)> live = [];
     private string shape = "\0";
 
     internal NativeJobsPopout(Func<IReadOnlyList<MediaJobView>> snapshot, Func<Guid, Task<bool>> retry, Func<Guid, bool> cancel,
-        Func<Guid, bool> reveal, Func<bool> actionsAllowed, Action openHistory, Action openActivity, Action close)
+        Func<Guid, bool> reveal, Func<bool> actionsAllowed, Action openHistory, Action openActivity, Action close,
+        Func<string?>? readWarning = null, Action? openAudio = null)
     {
         this.snapshot = snapshot;
         this.retry = retry;
         this.cancel = cancel;
         this.reveal = reveal;
         this.actionsAllowed = actionsAllowed;
+        this.readWarning = readWarning;
+        this.openAudio = openAudio;
         Width = 340;
         MaxWidth = 340;
         Padding = new Thickness(11);
@@ -49,7 +56,9 @@ internal sealed class NativeJobsPopout : Border
         DockPanel.SetDock(CloseButton, Dock.Right);
         header.Children.Add(CloseButton);
         var heading = new StackPanel();
-        heading.Children.Add(Label(RecordingText.Get("jobs.popout.title"), 15, "Fg1", true));
+        title = Label(RecordingText.Get("jobs.popout.title"), 15, "Fg1", true);
+        title.TextWrapping = TextWrapping.Wrap;
+        heading.Children.Add(title);
         summary = Label("", 12, "Fg2");
         Auto(summary, "JobsPopoutSummary", RecordingText.Get("jobs.popout.summary.name"));
         AutomationProperties.SetLiveSetting(summary, AutomationLiveSetting.Polite);
@@ -90,6 +99,8 @@ internal sealed class NativeJobsPopout : Border
     internal Button CloseButton { get; }
     internal Button HistoryButton { get; }
     internal Button ActivityButton { get; }
+    private Button? warningFocus;
+    internal Button InitialFocus => warningFocus ?? HistoryButton;
     internal ScrollViewer Scroll { get; }
     internal StackPanel Body => body;
     internal string SummaryText => summary.Text;
@@ -115,17 +126,39 @@ internal sealed class NativeJobsPopout : Border
 
         string next = string.Join("|", working.Concat(attention).Select(j => $"{j.Id:N}:{j.State}:{j.CanRetry}:{j.CanReveal}:{j.Message}"))
             + $"|{moreWorking}|{moreAttention}|{actionsAllowed()}";
-        if (next == shape)
+        var warning = readWarning?.Invoke();
+        if (next == shape && shownWarning == warning)
         {
             foreach (var job in working)
                 if (live.TryGetValue(job.Id, out var row)) Apply(row.Status, row.Bar, job);
             return;
         }
         shape = next;
+        shownWarning = warning;
         var focused = Keyboard.FocusedElement is DependencyObject owner && IsAncestorOf(owner) ? AutomationProperties.GetAutomationId(owner) : null;
         body.Children.Clear();
         live.Clear();
-        if (working.Count == 0 && attention.Count == 0)
+        warningFocus = null;
+        title.Text = RecordingText.Get(warning == null ? "jobs.popout.title" : "jobs.popout.recording");
+        AutomationProperties.SetName(this, warning == null ? RecordingText.Get("jobs.popout.name") : title.Text);
+        if (warning != null)
+        {
+            var detail = Label(warning, 14, "Warn");
+            detail.TextWrapping = TextWrapping.Wrap;
+            Auto(detail, "JobsPopoutRecordingWarning", warning);
+            AutomationProperties.SetLiveSetting(detail, AutomationLiveSetting.Polite);
+            body.Children.Add(detail);
+            if (warning == AudioRouting.AppAudioUnsupportedMessage && openAudio != null)
+            {
+                var audio = Act(RecordingText.Get("jobs.popout.audio"), "JobsPopoutAudioSettings", openAudio, 30);
+                audio.HorizontalAlignment = HorizontalAlignment.Left;
+                audio.Margin = new Thickness(0, 10, 0, 4);
+                body.Children.Add(audio);
+                warningFocus = audio;
+            }
+            else warningFocus = CloseButton;
+        }
+        else if (working.Count == 0 && attention.Count == 0)
             body.Children.Add(Label(RecordingText.Get("jobs.popout.empty"), 13, "Fg2"));
         if (working.Count > 0)
         {
@@ -142,7 +175,7 @@ internal sealed class NativeJobsPopout : Border
         if (focused != null)
         {
             var again = Find(body, focused);
-            if (again?.Focus() != true && !CloseButton.IsKeyboardFocusWithin) HistoryButton.Focus();
+            if (again?.Focus() != true && !CloseButton.IsKeyboardFocusWithin) InitialFocus.Focus();
         }
     }
 

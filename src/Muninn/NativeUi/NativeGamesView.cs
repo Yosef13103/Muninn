@@ -292,6 +292,8 @@ internal sealed partial class NativeGamesView:UserControl
     private readonly GameTablePanel tableHeaderCells=new(){VerticalAlignment=VerticalAlignment.Center};
     private readonly TextBlock headerSource,headerRecording;
     private readonly StackPanel estate=new(){HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(20,62,20,0),IsHitTestVisible=false};
+    private readonly StackPanel emptyPanel=new(){HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Top};
+    private Button emptyAdd=null!,emptyClear=null!;
     private readonly TextBlock estateTitle=Txt("",18,"Fg1",true,18),estateText=Txt("",13,"Fg2",false,20);
     private readonly DispatcherTimer appStatusTimer=new(){Interval=TimeSpan.FromSeconds(1)};
     private sealed record ProviderChoice(string? Provider,string Label){public override string ToString()=>Label;}
@@ -350,7 +352,7 @@ internal sealed partial class NativeGamesView:UserControl
         sidebar.Children.Add(SectionTitle("Folders and collections"));
         sidebar.Children.Add(folderRows);
         addFolder=SidebarAction("Add folder or collection…","folderplus","GameAddFolder",ShowFolderMenu);
-        AutomationProperties.SetName(addFolder,"Add folder or collection");addFolder.ToolTip="Add one game folder or a collection folder containing several games";
+        AutomationProperties.SetName(addFolder,"Add folder or collection");addFolder.ToolTip=InterfaceText.Get("games.folder.add");
         sidebar.Children.Add(addFolder);
         shell.Children.Add(sidebarPanel);Grid.SetColumn(root,1);shell.Children.Add(root);
 
@@ -383,7 +385,7 @@ internal sealed partial class NativeGamesView:UserControl
         var apps=new StackPanel();
         var appHeading=new DockPanel();
         utilitySettings=Btn("Manage utilities","GameUtilitySettings",()=>{if(!busy&&!disposed)openUtilitySettings?.Invoke();},"SmallGhostButton","Manage recordable applications and priority","sliders",true);
-        utilitySettings.Visibility=Visibility.Collapsed;utilitySettings.ToolTip="Open Recording settings at Utility priority. No recording starts here.";
+        utilitySettings.Visibility=Visibility.Collapsed;utilitySettings.ToolTip=InterfaceText.Get("games.utilities.tip");
         DockPanel.SetDock(utilitySettings,Dock.Right);appHeading.Children.Add(utilitySettings);
         var appTitle=Txt("Apps",13,"Fg1",true,18);appTitle.VerticalAlignment=VerticalAlignment.Center;appHeading.Children.Add(appTitle);apps.Children.Add(appHeading);
         appGrid.Margin=new Thickness(0,8,0,18);
@@ -392,7 +394,7 @@ internal sealed partial class NativeGamesView:UserControl
         discordSettings=Btn("Settings","GameDiscordSettings",()=>{if(!busy&&!disposed)openDiscordSettings?.Invoke();},
             "SmallGhostButton","Open Discord capture settings");
         discordSettings.ToolTip="Configure Discord capture edition and mode";discordSettings.Visibility=Visibility.Collapsed;
-        discordCard=AppCard("Discord","Records authorized Discord windows; eligible games take priority.","discord",true,discordPill,discordToggle,discordSettings);
+        discordCard=AppCard("Discord",InterfaceText.Get("games.discord"),"discord",true,discordPill,discordToggle,discordSettings);
         AutomationProperties.SetAutomationId(discordCard,"DiscordAppCard");appGrid.Children.Add(discordCard);
         discordToggle.SetResourceReference(StyleProperty,"MuninnSettingsSwitch");
         AutomationProperties.SetAutomationId(discordToggle,"GameDiscordCapture");AutomationProperties.SetName(discordToggle,"Discord capture");
@@ -406,11 +408,11 @@ internal sealed partial class NativeGamesView:UserControl
         apps.Children.Add(appGrid);
         // V2.1 .gsec/.stores: independent discovery, batch actions and catalogue filtering.
         storesCollapse=Btn("Game stores","GameStoresCollapse",()=>SetStoresOpen(!storesOpen),"SmallGhostButton","Collapse game stores","chevd");
-        storesCollapse.ToolTip="Expand or collapse stores without changing discovery";
+        storesCollapse.ToolTip=InterfaceText.Get("games.stores.tip");
         enableStores=Btn("Enable all","GameStoresEnableAll",()=>Run(new(NativeGameCommandKind.SetAllProviders,Value:"True")),"SmallGhostButton");
         disableStores=Btn("Disable all","GameStoresDisableAll",()=>Run(new(NativeGameCommandKind.SetAllProviders,Value:"False")),"SmallGhostButton");
-        enableStores.ToolTip="Enable discovery for all supported stores";
-        disableStores.ToolTip="Disable discovery for all supported stores; existing games remain";
+        enableStores.ToolTip=InterfaceText.Get("games.stores.enable");
+        disableStores.ToolTip=InterfaceText.Get("games.stores.disable");
         var storesHeader=new WrapPanel{Margin=new Thickness(0,0,0,4)};storeCount.MinWidth=40;
         foreach(var e in new FrameworkElement[]{storesCollapse,storeCount,enableStores,disableStores})
         {e.Margin=new Thickness(0,0,6,4);e.VerticalAlignment=VerticalAlignment.Center;storesHeader.Children.Add(e);}
@@ -418,7 +420,7 @@ internal sealed partial class NativeGamesView:UserControl
         sourceScroll.Content=sourceRows;AutomationProperties.SetAutomationId(sourceScroll,"GameStoresCards");
         storeSection.Children.Add(sourceScroll);
         allSources=Btn("Clear filter","GameSourceFilterAll",()=>providers.SelectedIndex=0,"SmallGhostButton","Clear source filter","x");
-        allSources.ToolTip="Show games from every source without changing discovery";
+        allSources.ToolTip=InterfaceText.Get("games.sources.all");
         storeFilterBar.SetResourceReference(Border.BackgroundProperty,"AccentTint");
         storeFilterBar.SetResourceReference(Border.BorderBrushProperty,"AccentLine");
         var filterLine=new DockPanel();DockPanel.SetDock(allSources,Dock.Right);filterLine.Children.Add(allSources);
@@ -437,7 +439,7 @@ internal sealed partial class NativeGamesView:UserControl
         discovery.Padding=new Thickness(14,12,14,12);discovery.Margin=new Thickness(0,8,0,10);discovery.MinHeight=78;
         autoScan.SetResourceReference(StyleProperty,"MuninnSettingsSwitch");autoScan.VerticalAlignment=VerticalAlignment.Center;autoScan.Margin=new Thickness(0,0,8,0);
         AutomationProperties.SetName(autoScan,"Automatically discover installed games");AutomationProperties.SetAutomationId(autoScan,"GameAutoScan");
-        AutomationProperties.SetHelpText(autoScan,"Checks the stores turned on in the sidebar and your added folders.");
+        AutomationProperties.SetHelpText(autoScan,InterfaceText.Get("games.discover.help"));
         autoScan.Click+=(_,_)=>{if(!refreshing)Run(new(NativeGameCommandKind.SetAutoScan,Value:(autoScan.IsChecked==true).ToString().ToLowerInvariant()));};
         Grid.SetRowSpan(autoScan,2);discoveryGrid.Children.Add(autoScan);
         var discText=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
@@ -488,7 +490,13 @@ internal sealed partial class NativeGamesView:UserControl
         estateTitle.TextAlignment=TextAlignment.Center;estateText.TextAlignment=TextAlignment.Center;estateText.MaxWidth=440;estateText.Margin=new Thickness(0,10,0,0);
         estate.Children.Add(estateTitle);estate.Children.Add(estateText);estate.Visibility=Visibility.Collapsed;
         AutomationProperties.SetAutomationId(estate,"GameEmptyState");AutomationProperties.SetLiveSetting(estate,AutomationLiveSetting.Polite);
-        tableHost.Children.Add(estate);left.Children.Add(tableHost);body.Children.Add(left);
+        // The way out of an empty list sits under the message; the message itself stays click-through.
+        emptyAdd=Btn("Add game…","GameEmptyAdd",()=>ShowAddMenu(emptyAdd),"StandardButton","Add game","plus");
+        emptyClear=Btn(InterfaceText.Get("games.empty.clear"),"GameEmptyShowAll",ShowAllGames,"StandardButton");
+        foreach(var action in new[]{emptyAdd,emptyClear})
+        {action.HorizontalAlignment=HorizontalAlignment.Center;action.Margin=new Thickness(0,16,0,0);action.Visibility=Visibility.Collapsed;}
+        emptyPanel.Children.Add(estate);emptyPanel.Children.Add(emptyAdd);emptyPanel.Children.Add(emptyClear);
+        tableHost.Children.Add(emptyPanel);left.Children.Add(tableHost);body.Children.Add(left);
 
         // Detail (.gm-detail.panel-c): fixed identity header (artwork, name, source, close) over a scrolling body.
         AutomationProperties.SetAutomationId(details,"GameDetailsPanel");AutomationProperties.SetName(details,"Game details");
@@ -609,7 +617,7 @@ internal sealed partial class NativeGamesView:UserControl
         {
             foreach(var row in rowCache.Values)row.CanRecord=bindings!=null&&!busy&&!disposed;
             scan.IsEnabled=!scanning&&!busy;pause.IsEnabled=scanning&&!busy;refresh.IsEnabled=!busy;
-            add.IsEnabled=bindings!=null&&!busy;addFolder.IsEnabled=bindings!=null&&!busy;autoScan.IsEnabled=bindings!=null&&!busy;
+            add.IsEnabled=emptyAdd.IsEnabled=bindings!=null&&!busy;addFolder.IsEnabled=bindings!=null&&!busy;autoScan.IsEnabled=bindings!=null&&!busy;
             var auto=bindings?.AutoScan()??false;if(autoScan.IsChecked!=auto)autoScan.IsChecked=auto;
             discordToggle.IsEnabled=bindings!=null&&!busy;discordSettings.IsEnabled=openDiscordSettings!=null&&!busy;utilitySettings.IsEnabled=openUtilitySettings!=null&&!busy;RefreshAppStatus();
             var sources=bindings?.Sources()??[];
@@ -660,10 +668,21 @@ internal sealed partial class NativeGamesView:UserControl
             if(bindings==null){add.ToolTip="Game management is unavailable.";autoScan.ToolTip=add.ToolTip;addFolder.ToolTip=add.ToolTip;}
         }finally{refreshing=false;}
     }
-    private void ShowAddMenu()
+    private void ShowAddMenu()=>ShowAddMenu(add);
+    private void ShowAddMenu(Button from)
     {
         if(busy||bindings==null||disposed)return;
-        BuildAddMenu().IsOpen=true;
+        var menu=BuildAddMenu();menu.PlacementTarget=from;menu.IsOpen=true;
+    }
+    /// <summary>Clears the search, the status filter and the source filter together. Discovery is not touched.</summary>
+    private void ShowAllGames()
+    {
+        if(disposed)return;
+        filter="all";refreshing=true;
+        try{if(providers.Items.Count>0)providers.SelectedIndex=0;}
+        finally{refreshing=false;}
+        if(search.Text.Length>0)search.Clear();else Filter();
+        search.Focus();
     }
     internal ContextMenu BuildAddMenu()
     {
@@ -717,7 +736,7 @@ internal sealed partial class NativeGamesView:UserControl
                 var meta=new DockPanel{Margin=new Thickness(36,0,8,4)};
                 var refreshRoot=Btn("Scan","GameRootScan:"+root.Key,()=>Run(new(NativeGameCommandKind.RefreshRoot,root.Key)),"SmallGhostButton","Scan "+root.Path);
                 var remove=Btn("Remove","GameRootRemove:"+root.Key,()=>Run(new(NativeGameCommandKind.RemoveRoot,root.Key)),"SmallGhostButton","Remove "+root.Path);
-                remove.Margin=new Thickness(4,0,0,0);remove.ToolTip="Remove discovery access to this folder. Game files are unchanged.";
+                remove.Margin=new Thickness(4,0,0,0);remove.ToolTip=InterfaceText.Get("games.folder.remove");
                 var rootActions=new StackPanel{Orientation=Orientation.Horizontal};rootActions.Children.Add(refreshRoot);rootActions.Children.Add(remove);
                 DockPanel.SetDock(rootActions,Dock.Right);meta.Children.Add(rootActions);
                 var kind=Txt("",11,"Fg3",false,16,TextWrapping.NoWrap);
@@ -888,11 +907,14 @@ internal sealed partial class NativeGamesView:UserControl
         string heading,text;
         if(initialLoad&&rows.Length==0){heading="Loading games…";text="";}
         else if(rows.Length==0){heading="No games yet";text="Turn on a store, add a folder, or use Add game.";}
-        else{heading="No games match";text=query.Length>0?"Try another name, or add it with Add game.":"No games in this view. Choose another filter or source.";}
+        else{heading="No games match";text=query.Length>0?"Try another name, or add it with Add game.":InterfaceText.Get("games.empty.filtered");}
         var visibility=visible?Visibility.Visible:Visibility.Collapsed;
         bool changed=estate.Visibility!=visibility||estateTitle.Text!=heading||estateText.Text!=text;
         estate.Visibility=visibility;SetText(estateTitle,heading);SetText(estateText,text);
         estateText.Visibility=text.Length==0?Visibility.Collapsed:Visibility.Visible;
+        bool none=visible&&rows.Length==0&&!initialLoad;
+        emptyAdd.Visibility=none?Visibility.Visible:Visibility.Collapsed;emptyAdd.IsEnabled=add.IsEnabled;
+        emptyClear.Visibility=visible&&rows.Length>0?Visibility.Visible:Visibility.Collapsed;
         if(changed&&visible)Announce(estate);
     }
     private void ApplyLayout()
@@ -1062,7 +1084,7 @@ internal sealed partial class NativeGamesView:UserControl
         record.SetBinding(AutomationProperties.AutomationIdProperty,new Binding(nameof(Row.RecordId)));
         record.SetBinding(AutomationProperties.NameProperty,new Binding(nameof(Row.RecordLabel)));
         record.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Left);
-        record.SetValue(FrameworkElement.ToolTipProperty,"Include this game in automatic recording when replay and display permission allow it.");
+        record.SetValue(FrameworkElement.ToolTipProperty,InterfaceText.Get("games.record.tip"));
         record.AddHandler(Button.ClickEvent,new RoutedEventHandler(RowRecordClicked));
         cells.AppendChild(record);
         var chevron=new FrameworkElementFactory(typeof(System.Windows.Shapes.Path));
@@ -1262,7 +1284,7 @@ internal sealed partial class NativeGamesView:UserControl
         // Record this game: the existing automatic-targeting inclusion command (ToggleCapture), shown as the canonical switch.
         var record=new SwitchButton{IsOn=game.CaptureEnabled,HorizontalAlignment=HorizontalAlignment.Right};
         AutomationProperties.SetAutomationId(record,NativeGameCommandKind.ToggleCapture.ToString());AutomationProperties.SetName(record,"Record "+row.Name);
-        AutomationProperties.SetHelpText(record,game.CaptureEnabled?"On. Automatic targeting includes this game when it is ready.":"Off. Automatic targeting ignores this game.");
+        AutomationProperties.SetHelpText(record,game.CaptureEnabled?InterfaceText.Get("games.record.on"):InterfaceText.Get("games.record.off"));
         record.ToolTip=game.CaptureEnabled?"Stop automatically recording this game":"Automatically record this game when it is ready";
         record.Click+=(_,_)=>Run(new(NativeGameCommandKind.ToggleCapture,id));detailActions.Add(record);
         AddDetail(FieldRow("Record this game",record,"Fg1"));
@@ -1356,7 +1378,7 @@ internal sealed partial class NativeGamesView:UserControl
         var id=row.Id;
         var head=new DockPanel();
         var attach=Btn("Attach\u2026",NativeGameCommandKind.Attach.ToString(),()=>Run(new(NativeGameCommandKind.Attach,id)),"SmallGhostButton","Attach executable");
-        attach.ToolTip="Attach another exact gameplay executable to this game";DockPanel.SetDock(attach,Dock.Right);head.Children.Add(attach);detailActions.Add(attach);
+        attach.ToolTip=InterfaceText.Get("games.attach.tip");DockPanel.SetDock(attach,Dock.Right);head.Children.Add(attach);detailActions.Add(attach);
         var title=Txt("Executables",13,"Fg1",true,18,TextWrapping.NoWrap);title.VerticalAlignment=VerticalAlignment.Center;head.Children.Add(title);
         stack.Children.Add(head);
         if(data.Executables.Length==0)stack.Children.Add(Txt("No executable reported.",12,"Fg3",false,18));

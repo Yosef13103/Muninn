@@ -235,7 +235,7 @@ public partial class NativeWindow
             DockPanel.SetDock(close,Dock.Right);header.Children.Add(close);
             var titles=new StackPanel();header.Children.Add(titles);
             titles.Children.Add(T("Combine overlapping clips",18,"Fg1",true));
-            var help=Wrapped("These saves came from the same recording buffer. Their recorded packet proofs place them on one capture clock. Combining checks every shared packet byte for byte first; if any differ, nothing changes.",13,"Fg2");
+            var help=Wrapped(InterfaceText.Get("overlap.proof.help"),13,"Fg2");
             help.Margin=new Thickness(0,4,12,0);Auto(help,"OverlapExplanation",help.Text);titles.Children.Add(help);
             overlay.FixedHeader=header;
 
@@ -288,7 +288,7 @@ public partial class NativeWindow
             var callout=Surface("Raised",10);callout.Padding=new Thickness(12,9,12,9);callout.Margin=new Thickness(0,12,0,0);
             var calloutRow=new DockPanel();var info=Glyph("info",16,"AccentFg");info.VerticalAlignment=VerticalAlignment.Top;
             DockPanel.SetDock(info,Dock.Left);calloutRow.Children.Add(info);
-            var carried=Wrapped("Favorites, tags and bookmarks carry over, and the new clip is titled after the earliest one. Saved edits stay with their originals, which are never altered.",12,"Fg2");
+            var carried=Wrapped(InterfaceText.Get("overlap.carry.help"),12,"Fg2");
             carried.Margin=new Thickness(8,0,0,0);calloutRow.Children.Add(carried);callout.Child=calloutRow;main.Children.Add(callout);
 
             var limitRow=new WrapPanel{Margin=new Thickness(0,12,0,0)};
@@ -409,7 +409,7 @@ public partial class NativeWindow
             Res(card,Border.BorderBrushProperty,"AccentFg");
             var stack=new StackPanel();card.Child=stack;
             stack.Children.Add(T("Originals are kept for Undo",13,"Fg1",true));
-            var detail=Wrapped("They stay on disk, hidden behind the combined clip, so combining frees no space. Undo brings them back. Moving originals to Recently deleted is not available because Undo depends on them.",12,"Fg2");
+            var detail=Wrapped(InterfaceText.Get("overlap.originals.help"),12,"Fg2");
             detail.Margin=new Thickness(0,2,0,0);stack.Children.Add(detail);
             Auto(card,"OverlapRetention","Originals are kept for Undo. "+detail.Text);
             return card;

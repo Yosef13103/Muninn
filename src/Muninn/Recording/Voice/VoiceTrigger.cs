@@ -32,6 +32,7 @@ public sealed class VoiceTrigger : IDisposable
     public const int MaxQueuedSamples = 4 * 48000;
 
     readonly string _modelsDir, _dataDir;
+    readonly bool _templatesOnly;
     readonly Action<string>? _diagnostic;
     readonly object _gate = new();
     readonly Queue<float[]> _queue = new();
@@ -100,12 +101,23 @@ public sealed class VoiceTrigger : IDisposable
     public event Action<int>? TriggeredInAuthorization;
 
     public VoiceTrigger(string modelsDir, string dataDir, Action<string>? diagnostic = null)
+        : this(modelsDir, dataDir, diagnostic, templatesOnly: false) { }
+
+    // The WAV-based fixture runner stays separate. Labs never reads or writes enrollment audio.
+    internal static VoiceTrigger ForLab(string modelsDir, string dataDir) =>
+        new(modelsDir, dataDir, null, templatesOnly: true);
+
+    private VoiceTrigger(string modelsDir, string dataDir, Action<string>? diagnostic, bool templatesOnly)
     {
         _modelsDir = modelsDir;
         _dataDir = dataDir;
         _diagnostic = diagnostic;
-        _phraseOnDisk = VoicePhrase.HasSamples(dataDir);
+        _templatesOnly = templatesOnly;
+        if (templatesOnly) _phrase = VoicePhraseProfile.Load(dataDir).Phrase;
+        _phraseOnDisk = HasSavedPhrase();
     }
+
+    private bool HasSavedPhrase() => _templatesOnly ? _phrase != null : VoicePhrase.HasSamples(_dataDir);
 
     /// <summary>Whether microphone audio is wanted right now.</summary>
     public bool Listening
@@ -121,14 +133,15 @@ public sealed class VoiceTrigger : IDisposable
     {
         if (_mode == "testing" && DateTime.UtcNow - _testStarted > TestTimeout)
             _mode = "idle";
-        return !_disposed && _micAuthorized && (_mode != "idle" || (_enabled && _phraseOnDisk));
+        return !_disposed && _micAuthorized && (!_templatesOnly || _modelProblem == null)
+            && (_mode != "idle" || (_enabled && _phraseOnDisk));
     }
 
     public void Configure(bool enabled, VoiceSensitivity sensitivity)
     {
         lock (_gate)
         {
-            _phraseOnDisk = VoicePhrase.HasSamples(_dataDir);
+            _phraseOnDisk = HasSavedPhrase();
             _enabled = enabled;
             _sensitivity = sensitivity;
             EnsureWorkerLocked();
@@ -201,7 +214,7 @@ public sealed class VoiceTrigger : IDisposable
     {
         lock (_gate)
         {
-            _phraseOnDisk = VoicePhrase.HasSamples(_dataDir);
+            _phraseOnDisk = HasSavedPhrase();
             if (_disposed || !_micAuthorized || !_phraseOnDisk)
                 return false;
             _testStarted = DateTime.UtcNow;
@@ -223,7 +236,8 @@ public sealed class VoiceTrigger : IDisposable
     {
         lock (_gate)
         {
-            VoicePhrase.DeleteSamples(_dataDir);
+            if (_templatesOnly) VoicePhraseProfile.Delete(_dataDir);
+            else VoicePhrase.DeleteSamples(_dataDir);
             _phrase = null;
             _phraseOnDisk = false;
             ResetLocked("idle", clearSamples: true);
@@ -237,7 +251,7 @@ public sealed class VoiceTrigger : IDisposable
         {
             ListeningLocked();                          // expires a test past its timeout
             if (_mode != "enrolling")
-                _phraseOnDisk = VoicePhrase.HasSamples(_dataDir);
+                _phraseOnDisk = HasSavedPhrase();
             return new VoiceStatus(_micAuthorized && _modelProblem == null, _phraseOnDisk, _mode, _samples.Count, _message,
                 _lastScore, _lastMatch, _lastThreshold ?? Threshold(_phrase), _modelProblem);
         }
@@ -346,6 +360,14 @@ public sealed class VoiceTrigger : IDisposable
                     }
                     catch (Exception e)
                     {
+                        if (_templatesOnly)
+                        {
+                            lock (_gate)
+                            {
+                                _modelProblem = "voice.processing.failed";
+                                ResetLocked("idle", clearSamples: true);
+                            }
+                        }
                         Diagnose($"voice clip: {e.GetType().Name}");
                     }
                 }
@@ -435,7 +457,8 @@ public sealed class VoiceTrigger : IDisposable
                 }
                 else
                 {
-                    VoicePhrase.SaveSamples(_dataDir, _samples);
+                    if (_templatesOnly) VoicePhraseProfile.Save(_dataDir, built);
+                    else VoicePhrase.SaveSamples(_dataDir, _samples);
                     _phrase = built;
                     _phraseOnDisk = true;
                     note = PhraseNote(built);
@@ -503,10 +526,8 @@ public sealed class VoiceTrigger : IDisposable
     {
         lock (_gate)
         {
-            if (!_phraseOnDisk)
-                return null;
-            if (_phrase is { } cached)
-                return cached;
+            if (!_phraseOnDisk) return null;
+            if (_templatesOnly || _phrase != null) return _phrase;
         }
         var samples = VoicePhrase.LoadSamples(_dataDir);
         var built = samples.Count == 3 ? VoicePhrase.Build(models, samples) : null;

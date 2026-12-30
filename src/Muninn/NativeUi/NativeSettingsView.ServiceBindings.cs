@@ -61,7 +61,10 @@ internal sealed partial class NativeSettingsView
         bool busy = false, syncingStartup = false;
 
         var register = SwitchControl("Start with Windows", "StartwithWindows", false, out var registered);
+        register.Margin = new Thickness(0, 0, 16, 0);
+        register.VerticalAlignment = VerticalAlignment.Center;
         var refresh = ActionButton("Refresh", "RefreshWindowsStartup");
+        refresh.Margin = new Thickness(0, 4, 0, 4);
         var registrationStatus = RecordingStatus("WindowsStartupStatus");
         var registrationControls = new StackPanel();
         var actions = new WrapPanel();
@@ -69,9 +72,9 @@ internal sealed partial class NativeSettingsView
         actions.Children.Add(refresh);
         registrationControls.Children.Add(actions);
         registrationControls.Children.Add(registrationStatus);
-        Row(startup, "Start with Windows", "Registration for this installed copy. Windows controls whether it runs at sign-in.", registrationControls);
+        Row(startup, "Start with Windows", InterfaceText.Get("startup.windows.help"), registrationControls);
 
-        const string replayHelp = "Applies when Windows starts Muninn. The profile default preserves existing startup behavior.";
+        string replayHelp = InterfaceText.Get("startup.replay.help");
         var replay = RecordingPicker("ReplayAtWindowsStartup", "Replay at Windows startup");
         Row(startup, "Replay at Windows startup", replayHelp, replay);
         var tray = SwitchControl("Start in tray", "Startintray", saved.StartInTray, out var startInTray);

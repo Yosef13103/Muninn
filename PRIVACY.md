@@ -19,13 +19,17 @@ An absolute `MUNINN_DATA_DIR` selects a separate profile with `settings`, `local
 
 Recording diagnostics default to off. The source preview launcher enables development diagnostics unless you pass `-NoDevelopmentDiagnostics`. The development log directory is `diagnostics` under local application data for the active profile. Inspect logs for paths, device information and other personal details before sharing. Keep personal recordings and unredacted diagnostics out of public bug reports.
 
+## Optional clip compression
+
+Idle compression is off by default. If enabled, Muninn stores a local queue of new clip paths, file identities and retry times. It checks idle time, power and full-screen status to decide when to process files locally. It does not record keystrokes or upload clips. Turning the option off clears pending work. Originals of compressed clips stay available for undo until you explicitly remove them.
+
 ## Updates and network requests
 
-Automatic update checks are on by default for installed copies using the standard Muninn profile. About 20 seconds after startup (or an hour after the last successful check, if Muninn was restarted sooner) and about every 3 hours while Muninn is running, the app asks GitHub for public release information. If GitHub cannot be reached, it retries after 2 minutes, then less often, never more than every 6 hours. Muninn keeps GitHub's last answer in its local updates folder so it can show a known update while offline and avoid repeating unchanged requests. Checking never downloads or installs an update; installing always needs your approval. To stop these checks, turn off **Check automatically** under **Settings → General → Updates**. You can still choose **Check for updates** there.
+Automatic update checks are on by default for installed copies using the standard Muninn profile. About 20 seconds after startup (or an hour after the last successful check, if Muninn was restarted sooner) and about every 3 hours while Muninn is running, the app asks GitHub for public release information. If GitHub cannot be reached, it retries after 2 minutes, then less often, up to a 6-hour delay. Muninn keeps GitHub's last answer in its local updates folder so it can show a known update while offline. Turn off **Check automatically** under **Settings → General → Updates** to disable automatic checking, downloads and installation. You can still choose **Check for updates**.
 
 GitHub receives your IP address and a request that identifies Muninn and its version. Update checks do not send your recordings, library, settings or diagnostic logs. See the [GitHub General Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
-A check can notify you about a newer stable version. Choosing **Download and install** requests the installer from GitHub. Muninn checks its size and SHA-256 against the release information before running it. The portable launcher and isolated data profiles disable the built-in updater. Update those copies manually from [GitHub Releases](https://github.com/Yosef13103/Muninn/releases). Building from source also downloads dependencies.
+**Download automatically** and **Install when I quit** are separate opt-ins, both off by default. Downloads use GitHub release assets. Muninn may request a version-specific patch and reuse a cached package. It verifies the size and SHA-256 of the final installer against release information from GitHub, including after patching. A patch failure can require a full download. The local package cache can hold the running version and the next update. Opting into installation lets Muninn apply a verified update at normal quit without asking again. The portable launcher and isolated data profiles disable the built-in updater. Update those copies manually from [GitHub Releases](https://github.com/Yosef13103/Muninn/releases). Building from source also downloads dependencies.
 
 ## Sharing
 

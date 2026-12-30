@@ -1,5 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
 using Muninn.Gallery;
 using Muninn.Library;
@@ -11,7 +13,11 @@ public partial class NativeWindow
 {
     private static ComboBox OrganizationColorPicker(string id,string label)
     {
-        var picker=new ComboBox{ItemsSource=TagPalette.Choices,DisplayMemberPath="Label",SelectedIndex=0,Margin=new Thickness(0,0,0,6),ToolTip=label};
+        // Show the color itself next to its name; the choice converts to its label for type-ahead and readers.
+        var row=new FrameworkElementFactory(typeof(DockPanel));
+        row.AppendChild(OrganizationSwatch(new Binding(nameof(TagColorChoice.Hex)){TargetNullValue=Brushes.Transparent}));
+        var text=new FrameworkElementFactory(typeof(TextBlock));text.SetBinding(TextBlock.TextProperty,new Binding(nameof(TagColorChoice.Label)));row.AppendChild(text);
+        var picker=new ComboBox{ItemsSource=TagPalette.Choices,ItemTemplate=new DataTemplate{VisualTree=row},SelectedIndex=0,MinHeight=34,ToolTip=label};
         Auto(picker,id,label);return picker;
     }
     private static void SelectOrganizationColor(ComboBox picker,string? hex)=>
@@ -50,8 +56,8 @@ public partial class NativeWindow
         button.ToolTip=galleryTagDefinitions.Length==0?OrganizeText.Get("filter.button.tip"):string.Join(", ",galleryTagDefinitions.Select(FilterTagLabel));
         button.IsEnabled=libraryReady&&!libraryMutation&&!session.MutationActive;
     }
-    private static string FilterTagLabel(LibraryTagDefinition tag)=>
-        tag.GameId==null?OrganizeText.Format("tags.row.global",tag.Name):OrganizeText.Format("tags.row.game",tag.Name,tag.GameId);
+    private string FilterTagLabel(LibraryTagDefinition tag)=>
+        tag.GameId==null?OrganizeText.Format("tags.row.global",tag.Name):OrganizeText.Format("tags.row.game",tag.Name,OrganizationGameName(tag.GameId));
 
     private async Task ShowGalleryTagFilterAsync()
     {
@@ -71,53 +77,93 @@ public partial class NativeWindow
         var byId=all.ToDictionary(t=>t.Id);
         var chosen=galleryTagDefinitions.Where(t=>byId.ContainsKey(t.Id)).Select(t=>byId[t.Id]).ToDictionary(t=>t.Id);
         bool matchAll=galleryMatchAllTags;
-        var options=available.Concat(chosen.Values).DistinctBy(t=>t.Id).OrderBy(FilterTagLabel,StringComparer.CurrentCultureIgnoreCase).ThenBy(t=>t.Id).ToArray();
+        var scopes=OrganizationScopes(new(0,[],0),all.Select(t=>t.GameId),null,OrganizeText.Get("tags.kind.global"));
+        // Active tags open first, then shared ones, then each game together.
+        var options=available.Concat(chosen.Values).DistinctBy(t=>t.Id).OrderByDescending(t=>chosen.ContainsKey(t.Id)).ThenBy(t=>t.GameId!=null)
+            .ThenBy(t=>ScopeLabel(scopes,t.GameId),StringComparer.CurrentCultureIgnoreCase).ThenBy(t=>t.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(t=>t.Id).ToArray();
+        // Library totals only describe the unrestricted view; elsewhere they would mislead.
+        string text=Search.Text;bool favorite=favoritesOnly||filter=="favorites";
+        var totals=baseFilter=="all"&&!favorite&&string.IsNullOrWhiteSpace(text)&&summary.Available
+            ?summary.NativeTags.ToDictionary(t=>t.Id,t=>t.Count):null;
+        using var counting=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        var counted=Task.CompletedTask;
         var accepted=await ShowInWindowOverlayAsync(OrganizeText.Get("filter.title"),560,overlay=>{
             var layout=new LibraryDialogLayout("GalleryTagFilter");
-            layout.Header.Children.Add(T(OrganizeText.Get("filter.title"),20,"Fg1",true));
-            var description=T(OrganizeText.Get("filter.intro"),13,"Fg2");
-            description.TextWrapping=TextWrapping.Wrap;layout.Header.Children.Add(description);
-            var behavior=FolderSection(layout.Body,OrganizeText.Get("filter.match"),OrganizeText.Get("filter.match.hint"),"GalleryTagMatchCard");
-            var mode=new CheckBox{IsChecked=matchAll,MinHeight=32,Margin=new Thickness(0,0,0,6)};
-            var modeLabel=T(OrganizeText.Get("filter.matchall"),13,"Fg1");modeLabel.TextWrapping=TextWrapping.Wrap;mode.Content=modeLabel;
-            Auto(mode,"GalleryTagMatchAll",OrganizeText.Get("filter.matchall"));behavior.Children.Add(mode);
-            var meaning=T("",12,"Fg2");meaning.TextWrapping=TextWrapping.Wrap;
-            System.Windows.Automation.AutomationProperties.SetAutomationId(meaning,"GalleryTagMatchMeaning");behavior.Children.Add(meaning);
-            void UpdateMeaning()=>meaning.Text=OrganizeText.Get(matchAll?"filter.meaning.all":"filter.meaning.any");
-            mode.Click+=(_,_)=>{matchAll=mode.IsChecked==true;UpdateMeaning();};
-            var labels=FolderSection(layout.Body,OrganizeText.Get("filter.available"),OrganizeText.Get("filter.available.hint"),"GalleryTagChoicesCard");
-            var search=new TextBox{MinHeight=34,Margin=new Thickness(0,0,0,8)};
-            Auto(search,"GalleryTagSearch",OrganizeText.Get("filter.search.name"));FolderField(labels,OrganizeText.Get("filter.search"),search);
+            OrganizationHeading(layout,"filter",OrganizeText.Get("filter.title"),OrganizeText.Get("filter.intro"));
+            var labels=FolderSection(layout.Body,OrganizeText.Get("filter.available"),"","GalleryTagChoicesCard");
             var choices=new StackPanel();
+            var search=OrganizationSearch(labels,"GalleryTagSearch",OrganizeText.Get("filter.search"));
             labels.Children.Add(choices);
-            var count=T("",12,"Fg2");count.TextWrapping=TextWrapping.Wrap;
-            System.Windows.Automation.AutomationProperties.SetAutomationId(count,"GalleryTagSelectedCount");layout.Finish(count);
-            System.Windows.Automation.AutomationProperties.SetLiveSetting(count,System.Windows.Automation.AutomationLiveSetting.Polite);
-            void UpdateCount()=>count.Text=chosen.Count==0?OrganizeText.Get("filter.count.none"):OrganizeText.Plural("filter.count",chosen.Count);
+            var behavior=FolderSection(layout.Body,OrganizeText.Get("filter.match"),"","GalleryTagMatchCard");
+            var mode=new CheckBox{IsChecked=matchAll,MinHeight=32,Content=OrganizationHint(OrganizeText.Get("filter.matchall"),13,"Fg1")};
+            Auto(mode,"GalleryTagMatchAll",OrganizeText.Get("filter.matchall"));behavior.Children.Add(mode);
+            var meaning=OrganizationHint("");
+            System.Windows.Automation.AutomationProperties.SetAutomationId(meaning,"GalleryTagMatchMeaning");behavior.Children.Add(meaning);
+            var count=OrganizationStatus("GalleryTagSelectedCount");
+            var result=OrganizationStatus("GalleryTagMatchCount");
+            var summaryLine=new WrapPanel();Append(summaryLine,count);Append(summaryLine,result,10);layout.Finish(summaryLine);
+            CancellationTokenSource? pending=null;
+            // The same query Gallery will run, so the preview matches what Apply shows.
+            async Task CountAsync(Task prior,CancellationTokenSource mine)
+            {
+                try
+                {
+                    await prior;await Task.Delay(200,mine.Token);
+                    var tags=chosen.Values.OrderBy(t=>t.Id).Select(t=>new GalleryTagFilter(t.Id,t.Name)).ToArray();
+                    int matching=await session.MatchCountAsync(text,favorite,baseFilter,baseValue,tags,matchAll,mine.Token);
+                    if(mine.IsCancellationRequested)return;
+                    result.Text=OrganizeText.Plural("filter.result",matching);
+                }
+                catch(OperationCanceledException){}
+                catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Tag filter preview unavailable",ex);}
+                finally{if(ReferenceEquals(pending,mine))pending=null;mine.Dispose();}
+            }
+            void Changed()
+            {
+                count.Text=chosen.Count==0?OrganizeText.Get("filter.count.none"):OrganizeText.Plural("filter.count",chosen.Count);
+                meaning.Text=OrganizeText.Get(matchAll?"filter.meaning.all":"filter.meaning.any");
+                pending?.Cancel();result.Text="";
+                if(chosen.Count==0)return;
+                var mine=pending=CancellationTokenSource.CreateLinkedTokenSource(counting.Token);counted=CountAsync(counted,mine);
+            }
+            CheckBox Choice(LibraryTagDefinition tag)
+            {
+                string kind=ScopeLabel(scopes,tag.GameId),total=totals==null?"":OrganizeText.Plural("organize.clips",totals.GetValueOrDefault(tag.Id));
+                var row=new DockPanel();
+                var dot=new Border{Width=10,Height=10,CornerRadius=new CornerRadius(5),BorderThickness=new Thickness(1),Margin=new Thickness(2,0,10,0),
+                    VerticalAlignment=VerticalAlignment.Center,Background=tag.Color is {} hex&&TagPalette.Valid(hex)?B(hex):Brushes.Transparent};
+                Res(dot,Border.BorderBrushProperty,"Fg3");DockPanel.SetDock(dot,Dock.Left);row.Children.Add(dot);
+                var clipCount=T(total,12,"Fg2");clipCount.Margin=new Thickness(10,0,0,0);DockPanel.SetDock(clipCount,Dock.Right);row.Children.Add(clipCount);
+                var lines=new StackPanel();lines.Children.Add(OrganizationHint(tag.Name,13,"Fg1"));lines.Children.Add(OrganizationHint(kind));row.Children.Add(lines);
+                var check=new CheckBox{Content=row,IsChecked=chosen.ContainsKey(tag.Id),MinHeight=40,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Center,Margin=new Thickness(0,2,0,2)};
+                Auto(check,"GalleryTagChoice:"+tag.Id,string.Join(", ",new[]{tag.Name,kind,total}.Where(part=>part.Length>0)));
+                check.Click+=(_,_)=>{if(check.IsChecked==true)chosen[tag.Id]=tag;else chosen.Remove(tag.Id);Changed();};
+                return check;
+            }
             void Populate()
             {
                 choices.Children.Clear();
-                foreach(var tag in options.Where(t=>FilterTagLabel(t).Contains(search.Text.Trim(),StringComparison.OrdinalIgnoreCase)))
-                {
-                    var label=T(FilterTagLabel(tag),13,"Fg1");label.TextWrapping=TextWrapping.Wrap;
-                    var check=new CheckBox{Content=label,IsChecked=chosen.ContainsKey(tag.Id),MinHeight=32,HorizontalContentAlignment=HorizontalAlignment.Stretch,Margin=new Thickness(0,3,0,3)};
-                    Auto(check,"GalleryTagChoice:"+tag.Id,FilterTagLabel(tag));
-                    check.Click+=(_,_)=>{if(check.IsChecked==true)chosen[tag.Id]=tag;else chosen.Remove(tag.Id);UpdateCount();};
-                    choices.Children.Add(check);
-                }
-                if(choices.Children.Count==0)
-                {
-                    var empty=T(OrganizeText.Get(options.Length==0?"filter.empty":"filter.nomatch"),12,"Fg2");
-                    empty.TextWrapping=TextWrapping.Wrap;choices.Children.Add(empty);
-                }
-                UpdateCount();
+                foreach(var tag in options.Where(t=>OrganizationMatches(search.Text,t.Name,ScopeLabel(scopes,t.GameId))))choices.Children.Add(Choice(tag));
+                if(choices.Children.Count==0)choices.Children.Add(OrganizationHint(OrganizeText.Get(options.Length==0?"filter.empty":"filter.nomatch")));
             }
+            mode.Click+=(_,_)=>{matchAll=mode.IsChecked==true;Changed();};
             search.TextChanged+=(_,_)=>Populate();
-            Append(layout.Actions,Btn(OrganizeText.Get("filter.clear"),()=>{chosen.Clear();Populate();},null,"GhostButton",32,"GalleryClearTags"));
+            search.PreviewKeyDown+=(_,e)=>{
+                if(e.Key is not (Key.Down or Key.Enter))return;
+                var visible=choices.Children.OfType<CheckBox>().ToArray();
+                if(e.Key==Key.Down&&visible.Length>0){e.Handled=true;visible[0].Focus();}
+                // Enter picks an unambiguous result, so typing a full name is enough.
+                else if(e.Key==Key.Enter&&visible.Length==1)
+                {
+                    e.Handled=true;visible[0].IsChecked=visible[0].IsChecked!=true;visible[0].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                }
+            };
+            Append(layout.Actions,Btn(OrganizeText.Get("filter.clear"),()=>{chosen.Clear();Populate();Changed();},null,"GhostButton",32,"GalleryClearTags"));
             Append(layout.Actions,Btn(OrganizeText.Get("organize.cancel"),()=>overlay.RequestDismiss(false),null,"GhostButton",32,"GalleryCancelTags"),6);
             Append(layout.Actions,Btn(OrganizeText.Get("filter.apply"),overlay.Complete,null,"PrimaryButton",32,"GalleryApplyTags"),6);
-            Populate();UpdateMeaning();overlay.InitialFocus=search;overlay.AllowOutsideDismiss=()=>true;return layout.Root;
+            Populate();Changed();overlay.InitialFocus=search;overlay.AllowOutsideDismiss=()=>true;return layout.Root;
         },galleryTagFilterButton,contentOwnsScroll:true);
+        counting.Cancel();await counted;
         if(accepted!=true||closed||!IsGallery)return;
         galleryTagDefinitions=chosen.Values.OrderBy(t=>t.Id).ToArray();galleryMatchAllTags=matchAll;
         offset=0;selection.Clear();UpdateGalleryTagFilterButton();
@@ -151,7 +197,7 @@ public partial class NativeWindow
             else Append(panel,text,panel.Children.Count==0?0:6);
         }
         if(clip.FolderDefinition is {} folder)
-            Badge(folder.Name,folder.Color,folder.GameId==null?OrganizeText.Format("badge.folder.global",folder.Name):OrganizeText.Format("tags.row.game",folder.Name,folder.GameId));
+            Badge(folder.Name,folder.Color,folder.GameId==null?OrganizeText.Format("badge.folder.global",folder.Name):OrganizeText.Format("tags.row.game",folder.Name,OrganizationGameName(folder.GameId)));
         foreach(var tag in clip.TagDefinitions.Take(12))
             Badge("#"+tag.Name,tag.Color,FilterTagLabel(tag));
         foreach(var tag in clip.Tags.Where(name=>!clip.TagDefinitions.Any(t=>string.Equals(t.Name,name,StringComparison.OrdinalIgnoreCase))).Take(Math.Max(0,12-clip.TagDefinitions.Count)))

@@ -246,7 +246,7 @@ internal sealed partial class NativeSettingsView
 
         panel.Children.Add(status);
         Refresh(0);
-        AddRow(group,panel,"Recordable applications","Eligible games and deliberate desktop capture take precedence. No automatic display fallback.");
+        AddRow(group,panel,"Recordable applications",InterfaceText.Get("utility.priority.help"));
     }
     // Resolve catalogue identity by exact normalized executable path and the same
     // classification logic as Games. Display names never participate.

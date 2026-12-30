@@ -365,6 +365,9 @@ internal sealed class AppSettings
     }
 
     public bool CheckForUpdates { get; set; } = true;
+    public bool AutoDownloadUpdates { get; set; }
+    public bool AutoInstallUpdates { get; set; }
+    public bool AutoCompressClips { get; set; }
     public string? UpdateChannel { get; set; }
     public string? SeenVersion { get; set; }                      // the version whose "what's new" was last shown
 

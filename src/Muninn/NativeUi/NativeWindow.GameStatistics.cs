@@ -86,19 +86,19 @@ public partial class NativeWindow
     {
         if(StatisticsScope() is not {} scope||gameStatistics is not {} s||!MatchesStatistics(s,scope))return null;
         var prefix=(!ReferenceEquals(gameStatisticsSummary,summary)?"Last verified (updating):\n":"")+(s.Partial?"Verified subset: ":"");
-        return $"{s.Count:N0} indexed clips\n{prefix}Logical: {Bytes(s.LogicalBytes)} referenced file lengths\nUnique: {Bytes(s.UniqueBytes)} backing bytes within this {(scope.FolderKind!=null?"folder":"game")}\n"+
+        return InterfaceText.Format("gamestats.tooltip",s.Count,prefix,Bytes(s.LogicalBytes),Bytes(s.UniqueBytes))+"\n"+
             $"This month: {s.ThisMonth:N0} / this year: {s.ThisYear:N0}\n"+
             (s.TopDay!=null?$"Top day: {s.TopDay} ({s.TopDayCount:N0})\nTop month: {s.TopMonth} ({s.TopMonthCount:N0})\n":"")+
             (s.Partial?$"{s.UnverifiedClips:N0} unavailable or changed; {(s.Truncated?"bounded scan incomplete":"partial measurement")}\n":"")+
-            (scope.FolderKind!=null?"Counts cover the selected folder and its descendants, not current search or tag filters. ":
-                s.ByGameId?"Counts cover this exact game identity, not the current page. ":s.LegacyOnly?"Counts cover unassociated recordings with this display name only. ":"Counts cover this game display name (may include multiple identities), not the current page. ")+
-            "Full backing-file lengths; shared sources can appear in several folders or games. Not reclaimable disk space.";
+            (scope.FolderKind!=null?InterfaceText.Get("gamestats.scope.folder"):
+                s.ByGameId?InterfaceText.Get("gamestats.scope.game"):s.LegacyOnly?InterfaceText.Get("gamestats.scope.unlinked"):InterfaceText.Get("gamestats.scope.name"))+"\n"+
+            InterfaceText.Get("gamestats.note");
     }
     internal static string CompactGameStatistics(LibraryGameStatistics s,bool updating)
     {
         string state=s.Partial?" • partial":"";
         if(updating)state+=" • updating";
-        return $"{s.Count:N0} indexed clips{state}\nLogical: {Bytes(s.LogicalBytes)}  •  Unique: {Bytes(s.UniqueBytes)}";
+        return InterfaceText.Format("gamestats.compact",s.Count,state,Bytes(s.LogicalBytes),Bytes(s.UniqueBytes));
     }
     private string? CompactGameStatisticsText()
     {
@@ -108,16 +108,16 @@ public partial class NativeWindow
     private string FolderBackingText()
     {
         if(StatisticsScope() is not {} scope||scope.FolderKind==null||!MatchesStatistics(gameStatistics,scope))
-            return gameStatisticsCancellation!=null?"Measuring verified backing media...":"Verified backing size unavailable.";
+            return gameStatisticsCancellation!=null?InterfaceText.Get("gamestats.folder.measuring"):InterfaceText.Get("gamestats.folder.unavailable");
         var stats=gameStatistics!;
         string state=stats.Partial?" · partial":"";
         if(!ReferenceEquals(gameStatisticsSummary,summary))state+=" · updating";
-        return $"{Bytes(stats.UniqueBytes)} unique backing bytes{state}  ·  includes shared media";
+        return InterfaceText.Format("gamestats.folder.size",Bytes(stats.UniqueBytes),state);
     }
     private void PresentFolderBacking(StackPanel body)
     {
         var text=T(FolderBackingText(),12,"Fg2");gameStatisticsText=text;
-        text.ToolTip=GameStatisticsText()??"Unique verified backing-file lengths, not reclaimable space.";
+        text.ToolTip=GameStatisticsText()??InterfaceText.Get("gamestats.folder.tip");
         text.TextWrapping=TextWrapping.Wrap;text.TextTrimming=TextTrimming.None;
         text.Margin=new Thickness(0,0,0,3);Auto(text,"FolderLibraryStatistics","Folder backing storage");
         body.Children.Add(text);

@@ -3,6 +3,8 @@ using Muninn.Library;
 
 namespace Muninn.NativeUi;
 
+internal enum TrashOrder { Newest, Oldest, Largest, Expiring }
+
 internal static class BetaLibraryPresentation
 {
     internal static bool MontageAvailable=>false; // Standalone gallery montage is intentionally unreleased; Projects has its own entry point.
@@ -31,7 +33,7 @@ internal static class BetaLibraryPresentation
     }
 
     internal static NativeTrashJournal.Entry[] FilterTrash(IEnumerable<NativeTrashJournal.Entry> entries,
-        string query,string? game,string date,bool newest,bool favorite,DateTime today)
+        string query,string? game,string date,TrashOrder sort,bool favorite,DateTime today)
     {
         query=query.Trim();
         var matches=entries.Where(e=>
@@ -48,7 +50,14 @@ internal static class BetaLibraryPresentation
                 "Last 30 days"=>e.TrashedAt.LocalDateTime.Date>=today.Date.AddDays(-29)&&e.TrashedAt.LocalDateTime.Date<=today.Date,
                 _=>true
             }));
-        return (newest?matches.OrderByDescending(e=>e.TrashedAt):matches.OrderBy(e=>e.TrashedAt)).ThenBy(e=>e.Id).ToArray();
+        var ordered=sort switch
+        {
+            TrashOrder.Largest=>matches.OrderByDescending(e=>e.RetainedBytes).ThenByDescending(e=>e.TrashedAt),
+            TrashOrder.Expiring=>matches.OrderBy(e=>e.ExpiresAt??DateTimeOffset.MaxValue).ThenBy(e=>e.TrashedAt),
+            TrashOrder.Oldest=>matches.OrderBy(e=>e.TrashedAt),
+            _=>matches.OrderByDescending(e=>e.TrashedAt)
+        };
+        return ordered.ThenBy(e=>e.Id).ToArray();
     }
 }
 

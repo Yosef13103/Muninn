@@ -214,11 +214,11 @@ internal sealed class FullRecordingService
     internal FullRecordingStatus Start() => RequestStart() is { } intent ? Start(intent) : Status;
 
     /// <summary>Runs the Start a click claimed. A claim that was cancelled by <see cref="Close"/> starts nothing.</summary>
-    internal FullRecordingStatus Start(FullRecordingIntent intent)
+    internal FullRecordingStatus Start(FullRecordingIntent intent, Func<bool>? stillAuthorized = null)
     {
         lock (command)
         {
-            try { return Pending(intent) && !Status.Active ? Begin(intent) : Status; }
+            try { return Pending(intent) && !Status.Active ? Begin(intent, stillAuthorized) : Status; }
             finally { lock (gate) if (pendingStart == intent.Token) pendingStart = 0; }
         }
     }
@@ -229,7 +229,7 @@ internal sealed class FullRecordingService
     }
 
     // Runs under `command` only: the native start and the file system are never reached while holding `gate`.
-    private FullRecordingStatus Begin(FullRecordingIntent intent)
+    private FullRecordingStatus Begin(FullRecordingIntent intent, Func<bool>? stillAuthorized)
     {
         long attempt = ++attempts;
         FullRecordingStatus Refused(string key) => Set(new() { BlockedReasonKey = key, End = FullRecordingEnd.Refused, Attempt = attempt });
@@ -241,7 +241,8 @@ internal sealed class FullRecordingService
             if (!admitted.Allowed) return Refused(admitted.ReasonKey ?? "recording.blocked.notready");
             if (!backend.Available) return Refused("recording.blocked.engine");
             // The click named one ready epoch. Another one that became ready since is a different source: never retarget.
-            if (intent.ReadyEpoch is not { } wanted || readyEpoch() != wanted) return Refused("recording.blocked.notready");
+            if (intent.ReadyEpoch is not { } wanted || readyEpoch() != wanted || stillAuthorized?.Invoke() == false)
+                return Refused("recording.blocked.notready");
             if (backend.CurrentEpoch() is not { } epoch || epoch.Session <= 0 || epoch.Source <= 0) return Refused("recording.blocked.notready");
             if (storage.FreeBytes() is not long free || free < FullRecordingStorage.MinimumFreeBytes) return Refused("recording.blocked.disk");
             string path;
@@ -262,7 +263,7 @@ internal sealed class FullRecordingService
                 return Status;
             }
             var recheck = admission();
-            if (!recheck.Allowed || readyEpoch() != wanted ||
+            if (!recheck.Allowed || readyEpoch() != wanted || stillAuthorized?.Invoke() == false ||
                 backend.CurrentEpoch() is not { } again || again.Session != epoch.Session || again.Source != epoch.Source)
             {
                 storage.DeleteJournal(path);

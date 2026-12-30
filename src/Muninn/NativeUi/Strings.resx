@@ -27,13 +27,13 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
-  <data name="trash.confirm.batch" xml:space="preserve"><value>Permanently delete {0} ({1}; {2} logical)? This cannot be undone and does not use the Windows Recycle Bin.{3}</value><comment>{0}=what is deleted, {1}=scope, {2}=logical size, {3}=optional skipped sentence (starts with a space).</comment></data>
+  <data name="trash.confirm.batch" xml:space="preserve"><value>Permanently delete {0} ({2}) {1}? This skips the Recycle Bin and cannot be undone.{3}</value><comment>{0}=what is deleted, {1}=scope, {2}=logical size, {3}=optional skipped sentence (starts with a space).</comment></data>
   <data name="trash.target.title" xml:space="preserve"><value>“{0}”</value><comment>One clip, by title, in a confirmation. {0}=title.</comment></data>
   <data name="trash.target.clips.one" xml:space="preserve"><value>{0:N0} clip</value><comment>Clip count in a confirmation. {0}=count.</comment></data>
   <data name="trash.target.clips.other" xml:space="preserve"><value>{0:N0} clips</value><comment>Clip count in a confirmation. {0}=count.</comment></data>
-  <data name="trash.scope.selected" xml:space="preserve"><value>selected</value><comment>Scope of a batch deletion: the selected clips.</comment></data>
-  <data name="trash.scope.all" xml:space="preserve"><value>all retained</value><comment>Scope: every retained clip.</comment></data>
-  <data name="trash.scope.filtered" xml:space="preserve"><value>all {0} shown by the current filters ({1} retained in total)</value><comment>Scope: only what the filters show.</comment></data>
+  <data name="trash.scope.selected" xml:space="preserve"><value>from the selected clips</value><comment>Scope of a batch deletion: the selected clips.</comment></data>
+  <data name="trash.scope.all" xml:space="preserve"><value>from all retained clips</value><comment>Scope: every retained clip.</comment></data>
+  <data name="trash.scope.filtered" xml:space="preserve"><value>from the {0} shown by the current filters ({1} retained in total)</value><comment>Scope: only what the filters show.</comment></data>
   <data name="trash.skipped.one" xml:space="preserve"><value> {0:N0} blocked clip is skipped.</value><comment>Appended to a confirmation.</comment></data>
   <data name="trash.skipped.other" xml:space="preserve"><value> {0:N0} blocked clips are skipped.</value><comment>Appended to a confirmation.</comment></data>
   <data name="trash.confirm.button.one" xml:space="preserve"><value>Delete permanently</value><comment>Confirm button for one clip.</comment></data>
@@ -102,7 +102,7 @@
   <data name="appaudio.section" xml:space="preserve"><value>Choose all playback, exact Windows devices or individual applications.</value></data>
   <data name="appaudio.tile" xml:space="preserve"><value>App audio</value></data>
   <data name="appaudio.tile.hint" xml:space="preserve"><value>Mix all apps into groups or choose specific apps</value></data>
-  <data name="appaudio.route.help" xml:space="preserve"><value>Each route keeps its own settings. Changes save automatically.</value></data>
+  <data name="appaudio.route.help" xml:space="preserve"><value>Changes save automatically. Switching track layouts resets the replay buffer.</value></data>
   <data name="appaudio.apply" xml:space="preserve"><value>Choose a route above to change what gets recorded.</value></data>
   <data name="appaudio.silent" xml:space="preserve"><value>No apps or microphone selected. Recording is silent.</value></data>
   <data name="appaudio.only.mic" xml:space="preserve"><value>Microphone only. App audio is off.</value></data>
@@ -114,8 +114,8 @@
   <data name="appaudio.stale" xml:space="preserve"><value>Routing changed elsewhere. Current settings were reloaded.</value></data>
   <data name="appaudio.retry" xml:space="preserve"><value>Retry save</value></data>
   <data name="appaudio.saved.title" xml:space="preserve"><value>Saved routing</value></data>
-  <data name="appaudio.layout.muted" xml:space="preserve"><value>Video continues without audio. Switch back to a compatible route or start a new capture for the selected audio.</value></data>
-  <data name="appaudio.layout.pending" xml:space="preserve"><value>Replay and recording continue. Unavailable tracks stay silent until the next capture.</value></data>
+  <data name="appaudio.layout.muted" xml:space="preserve"><value>Video continues without audio. Replay will restart automatically after any active recording or clip save finishes.</value></data>
+  <data name="appaudio.layout.pending" xml:space="preserve"><value>Replay will restart automatically for the new audio tracks after any active recording or clip save finishes.</value></data>
   <data name="appaudio.draft" xml:space="preserve"><value>Choose an app, select a microphone or turn on the mixer. Your saved route stays active until then.</value></data>
   <data name="appaudio.list" xml:space="preserve"><value>List running apps</value></data>
   <data name="appaudio.refresh" xml:space="preserve"><value>Refresh apps</value></data>
@@ -181,7 +181,12 @@
   <data name="lab.ready" xml:space="preserve"><value>Saves MKV video under Clips / Recordings.</value></data>
   <data name="lab.none" xml:space="preserve"><value>No approved displays found. Check display permissions.</value></data>
   <data name="lab.stopping" xml:space="preserve"><value>Finishing recording…</value></data>
-  <data name="lab.choose" xml:space="preserve"><value>Enable recording and desktop capture. Check one or two allowed displays and try a supported layout.</value></data>
+  <data name="lab.choose" xml:space="preserve"><value>Select one or two allowed displays.</value></data>
+  <data name="lab.disabled" xml:space="preserve"><value>Turn on Instant Replay to use Labs. Desktop replay can stay off.</value></data>
+  <data name="desktop.replay.label" xml:space="preserve"><value>Desktop replay</value></data>
+  <data name="desktop.replay.help" xml:space="preserve"><value>Buffer your selected display when Instant Replay is on and no game is recording. Record works separately.</value></data>
+  <data name="lab.unavailable" xml:space="preserve"><value>Recording is unavailable in this session.</value></data>
+  <data name="lab.layout" xml:space="preserve"><value>Try a single display or separate files. This layout is unsupported.</value></data>
   <data name="lab.move" xml:space="preserve"><value>At Start, move the pointer to a checked display within 3 seconds.</value></data>
   <data name="lab.starting" xml:space="preserve"><value>Opening displays…</value></data>
   <data name="lab.active" xml:space="preserve"><value>Recording selected displays</value></data>
@@ -233,7 +238,7 @@
   <data name="appaudio.scope" xml:space="preserve"><value>New audio sessions join within a few seconds. Rules match executable names, including after updates. Windows includes child processes. For sensitive audio, use selected apps only.</value></data>
   <data name="appaudio.grouped" xml:space="preserve"><value>App mixer · Tracks: {0} · Microphone off</value></data>
   <data name="appaudio.grouped.mic" xml:space="preserve"><value>App mixer · Tracks: {0} · Microphone included</value></data>
-  <data name="appaudio.os" xml:space="preserve"><value>App capture needs Windows build 20348 or newer. On this PC, use Simple or Exact endpoints before starting capture.</value></data>
+  <data name="appaudio.os" xml:space="preserve"><value>App audio requires Windows build 20348 or later. In Audio settings, choose Simple for all playback or Exact endpoints for specific devices.</value></data>
   <data name="settings.categories.open" xml:space="preserve"><value>Settings categories</value></data>
   <data name="transfer.pending" xml:space="preserve"><value>Saved on SSD · Transfer pending</value></data>
   <data name="transfer.watch" xml:space="preserve"><value>Watch</value></data>

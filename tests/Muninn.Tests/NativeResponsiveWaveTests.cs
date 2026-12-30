@@ -9,7 +9,7 @@ using Muninn.Themes;
 
 namespace Muninn.Tests;
 
-[Collection("WPF controls")]
+[Collection("Exclusive routing settings file")]
 public sealed class NativeResponsiveWaveTests
 {
     private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;

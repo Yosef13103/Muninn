@@ -53,7 +53,7 @@ public partial class NativeWindow
     }
     private void AttachGalleryAge(TextBlock text,ClipDto clip)
     {
-        text.ToolTip=clip.FileCreatedAtUtc==default?$"Footage captured: {LocalDate(clip):F}":$"Footage captured: {LocalDate(clip):F}\nFile created: {clip.FileCreatedAtUtc.ToLocalTime():F}\nRelative age uses the capture timestamp.";
+        text.ToolTip=clip.FileCreatedAtUtc==default?InterfaceText.Format("gallery.age.recorded",LocalDate(clip)):InterfaceText.Format("gallery.age.both",LocalDate(clip),clip.FileCreatedAtUtc.ToLocalTime());
         TrackGalleryAge(text,now=>{var value=$"{clip.Game} \u00b7 {GalleryAge(clip,now)} \u00b7 {ClipSize(clip)}";if(text.Text!=value)text.Text=value;});
     }
     private void AttachNewBadge(Border badge,ClipDto clip)=>TrackGalleryAge(badge,now=>badge.Visibility=GalleryIsNew(clip,now)&&!(clip.IndexId is {} id&&seenThisWindow.Contains(id))?Visibility.Visible:Visibility.Collapsed);
@@ -136,16 +136,22 @@ public partial class NativeWindow
 
     private FrameworkElement RenderGalleryEmpty(NativeGalleryRow row)
     {
-        var panel=new StackPanel{MinHeight=210,HorizontalAlignment=HorizontalAlignment.Stretch,Margin=new Thickness(20,90,20,40)};
+        var panel=new StackPanel{MinHeight=210,HorizontalAlignment=HorizontalAlignment.Stretch,Margin=new Thickness(20,56,20,24)};
         var icon=Surface(error.Length>0?"Raised2":"Raised",16);icon.Width=icon.Height=56;icon.HorizontalAlignment=HorizontalAlignment.Center;
         icon.Child=Glyph(error.Length>0?"x":HasGalleryFilters?"search":"grid",24,error.Length>0?"Err":"Fg2");panel.Children.Add(icon);
         var title=T(row.Label,18,"Fg1",true);title.HorizontalAlignment=HorizontalAlignment.Center;title.Margin=new Thickness(0,16,0,0);panel.Children.Add(title);
         var body=T(row.Meta,13,"Fg2");body.MaxWidth=440;body.TextWrapping=TextWrapping.Wrap;body.TextAlignment=TextAlignment.Center;body.HorizontalAlignment=HorizontalAlignment.Center;body.Margin=new Thickness(0,10,0,0);panel.Children.Add(body);
-        var actions=H();actions.HorizontalAlignment=HorizontalAlignment.Center;actions.Margin=new Thickness(0,18,0,0);panel.Children.Add(actions);
-        if(Search.Text.Length>0)Append(actions,Btn("Clear search",()=>Search.Clear(),"x","PrimaryButton",32,"GalleryClearSearch"));
-        if(HasGalleryFilters)Append(actions,Btn("Clear filters",async()=>await ClearGalleryFiltersAsync(),"x","GhostButton",32,"GalleryClearFilters"),actions.Children.Count==0?0:8);
-        else if(error.Length==0){var import=Btn("Import clip",async()=>await ImportAsync(),"plus","PrimaryButton",32,"GalleryEmptyImport");import.IsEnabled=libraryReady&&!libraryMutation;Append(actions,import);}
-        Append(actions,Btn("Refresh",async()=>await ReloadLibraryAsync(),"refresh","GhostButton",32,"GalleryRefresh"),actions.Children.Count==0?0:8);
+        // Wrap instead of clipping at large interface scales. The most useful action leads: retry after an
+        // error, otherwise clear what hides the clips, otherwise add one.
+        var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,14,0,0)};panel.Children.Add(actions);
+        void Offer(Button action){action.Margin=new Thickness(4);actions.Children.Add(action);}
+        bool failed=error.Length>0;
+        if(failed)Offer(Refresh("PrimaryButton"));
+        if(Search.Text.Length>0)Offer(Btn("Clear search",()=>Search.Clear(),"x",failed?"GhostButton":"PrimaryButton",32,"GalleryClearSearch"));
+        if(HasGalleryFilters)Offer(Btn("Clear filters",async()=>await ClearGalleryFiltersAsync(),"x",failed||Search.Text.Length>0?"GhostButton":"PrimaryButton",32,"GalleryClearFilters"));
+        else if(!failed){var import=Btn("Import clip",async()=>await ImportAsync(),"plus","PrimaryButton",32,"GalleryEmptyImport");import.IsEnabled=libraryReady&&!libraryMutation;Offer(import);}
+        if(!failed)Offer(Refresh("GhostButton"));
+        Button Refresh(string style)=>Btn("Refresh",async()=>await ReloadLibraryAsync(),"refresh",style,32,"GalleryRefresh");
         return panel;
     }
 

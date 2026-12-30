@@ -32,9 +32,21 @@ public sealed class NativeJobsPageTests
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
     {
-        foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>()) { yield return child; foreach (var d in Descendants(child)) yield return d; }
-        int count = root is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetChildrenCount(root) : 0;
-        for (int i = 0; i < count; i++) { var child = VisualTreeHelper.GetChild(root, i); yield return child; foreach (var d in Descendants(child)) yield return d; }
+        // WPF often exposes the same control in both trees. Visit each instance once.
+        var seen = new HashSet<DependencyObject>(ReferenceEqualityComparer.Instance) { root };
+        var queue = new Queue<DependencyObject>();
+        queue.Enqueue(root);
+        while (queue.TryDequeue(out var parent))
+        {
+            foreach (var child in LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>())
+                if (seen.Add(child)) { queue.Enqueue(child); yield return child; }
+            if (parent is not (Visual or System.Windows.Media.Media3D.Visual3D)) continue;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            {
+                var child = VisualTreeHelper.GetChild(parent, i);
+                if (seen.Add(child)) { queue.Enqueue(child); yield return child; }
+            }
+        }
     }
 
     private static T? TryFind<T>(DependencyObject root, string id) where T : DependencyObject =>
@@ -326,6 +338,58 @@ public sealed class NativeJobsPageTests
             Assert.False(window.JobsPageOpen);
         }
         finally { typeof(NativeWindow).GetMethod("DisposeWindow", Private)!.Invoke(window, null); }
+    });
+
+    [Fact]
+    public Task Title_warning_opens_the_full_message_and_links_to_audio_routing() => NativeOverlayTests.Sta(async () =>
+    {
+        var window = Shown(1366, out _, out var other, out _, out _, out _);
+        try
+        {
+            await Settle(window);
+            var model = new NativeSettingsModel("Dark", false, 1, "Watch", 60,
+                RecordingPresets.FrameRates.ToArray(), "Separate", ["Separate"]);
+            var settings = new NativeSettingsView(model, _ => {}, _ => {}, _ => {}, _ => {}, _ => {}, _ => {});
+            other.Content = settings;
+            await Settle(window);
+            typeof(NativeWindow).GetField("activityRecordingWarning", Private)!.SetValue(window, AudioRouting.AppAudioUnsupportedMessage);
+            Click(Field<Button>(window, "titleJobsButton"));
+            Assert.True(window.JobsPopoutOpen);
+            var popup = window.JobsPopoutForTest!;
+            var detail = Find<TextBlock>(popup, "JobsPopoutRecordingWarning");
+            Assert.Equal(AudioRouting.AppAudioUnsupportedMessage, detail.Text);
+            Assert.Equal(TextWrapping.Wrap, detail.TextWrapping);
+            Assert.Equal(detail.Text, AutomationProperties.GetName(detail));
+            Assert.DoesNotContain(popup.Body.Children.OfType<TextBlock>(), t => t.Text == RecordingText.Get("jobs.popout.empty"));
+            var action = Find<Button>(popup, "JobsPopoutAudioSettings");
+            Assert.Same(action, popup.InitialFocus);
+            Click(action);
+            await Settle(window);
+            Assert.False(window.JobsPopoutOpen);
+            Assert.True(Find<RadioButton>(settings, "SettingsCategory:audio").IsChecked);
+        }
+        finally { typeof(NativeWindow).GetMethod("DisposeWindow", Private)!.Invoke(window, null); }
+    });
+
+    [Fact]
+    public Task Popout_keeps_current_jobs_and_clears_a_resolved_warning() => NativeOverlayTests.Sta(async () =>
+    {
+        string? warning = "The selected monitor is unavailable. Choose a connected display to start recording.";
+        var running = Job("Trim", MediaJobState.Running);
+        var popup = new NativeJobsPopout(() => [running], _ => Task.FromResult(false), _ => false, _ => false,
+            () => true, () => {}, () => {}, () => {}, () => warning, () => throw new InvalidOperationException());
+        var detail = Find<TextBlock>(popup, "JobsPopoutRecordingWarning");
+        Assert.Equal(warning, detail.Text);
+        Assert.Null(TryFind<Button>(popup, "JobsPopoutAudioSettings"));
+        Assert.NotNull(TryFind<FrameworkElement>(popup, "JobsPopoutJob" + running.Id.ToString("N")));
+        popup.Refresh();
+        Assert.Same(detail, Find<TextBlock>(popup, "JobsPopoutRecordingWarning"));
+        warning = null;
+        popup.Refresh();
+        Assert.Null(TryFind<TextBlock>(popup, "JobsPopoutRecordingWarning"));
+        Assert.NotNull(TryFind<FrameworkElement>(popup, "JobsPopoutJob" + running.Id.ToString("N")));
+        Assert.Same(popup.HistoryButton, popup.InitialFocus);
+        await Task.CompletedTask;
     });
 
     [Fact]

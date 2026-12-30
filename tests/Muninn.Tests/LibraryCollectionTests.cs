@@ -64,6 +64,44 @@ public sealed class LibraryCollectionTests
     }
 
     [Fact]
+    public async Task Creating_with_clips_rolls_back_the_collection_and_all_links_on_a_stale_revision()
+    {
+        using var f=new Fixture();
+        await f.InitializeAsync();
+        var first=await f.TargetAsync(f.First);
+        var second=await f.TargetAsync(f.Second);
+        await f.Index.AssignCollectionsAsync([second],null,null);
+        await Assert.ThrowsAsync<LibraryConflictException>(()=>f.Index.CreateWithClipsAsync("Highlights",[first,second]));
+        Assert.Empty(await f.Index.ReadReferenceCollectionsAsync());
+        var item=await f.Index.CreateWithClipsAsync("Highlights",[first,await f.TargetAsync(f.Second)]);
+        Assert.Equal(0,await f.Index.AssignCollectionsAsync([first],null,null,referenceCollection:item));
+        Assert.Equal(1,await f.Index.AssignCollectionsAsync([first],null,null,referenceCollection:item,addReference:false));
+        Assert.Equal(0,await f.Index.AssignCollectionsAsync([first],null,null,referenceCollection:item,addReference:false));
+        await Assert.ThrowsAsync<LibraryConflictException>(()=>f.Index.CreateWithClipsAsync("highlights",[first]));
+        Assert.Single(await f.Index.ReadReferenceCollectionsAsync());
+    }
+
+    [Fact]
+    public async Task Create_tag_with_clips_is_atomic_across_games_and_preserves_scope()
+    {
+        using var f=new Fixture();
+        f.WriteMetadata(f.First,"steam:220","First");
+        f.WriteMetadata(f.Second,"steam:400","Second");
+        await f.InitializeAsync();
+        var a=await f.TargetAsync(f.First);
+        var b=await f.TargetAsync(f.Second);
+        var gameTag=new LibraryTagDefinition(0,"Turning point","steam:220",null);
+        await Assert.ThrowsAsync<LibraryConflictException>(()=>f.Index.CreateTagWithClipsAsync(gameTag,[a,b]));
+        var saved=await f.Index.CreateTagWithClipsAsync(gameTag,[a]);
+        Assert.True(saved.Id>0);
+        Assert.Equal(gameTag.GameId,saved.GameId);
+        var shared=new LibraryTagDefinition(0,"Highlight",null,null);
+        await Assert.ThrowsAsync<LibraryConflictException>(()=>f.Index.CreateTagWithClipsAsync(shared,[b,a]));
+        var tag=await f.Index.CreateTagWithClipsAsync(shared,[b,await f.TargetAsync(f.First)]);
+        Assert.Equal(0,await f.Index.ApplyTagDeltaAsync([await f.TargetAsync(f.First),await f.TargetAsync(f.Second)],[],[],addDefinitions:[tag]));
+    }
+
+    [Fact]
     public async Task Exact_game_tag_and_folder_filters_survive_reopen_with_duplicate_names()
     {
         using var f=new Fixture();
@@ -116,6 +154,11 @@ public sealed class LibraryCollectionTests
         Assert.Empty(await Page("game-id","steam:unknown"));
         var baseGroup=Muninn.NativeUi.NativeLibrarySession.CreatePageQuery(0,"never matches",true,true,"game","Same display name");
         Assert.Equal(new[]{"steam:220","steam:400"},await service.NativeTagGameScopesAsync(baseGroup,default));
+        Assert.Equal(0,await service.NativeMatchCountAsync(baseGroup,default));
+        var preview=Muninn.NativeUi.NativeLibrarySession.CreatePageQuery(0,"Preserve title",true,true,"reference",
+            reference.Id.ToString("D"),[new(aTag.Id,aTag.Name)],true);
+        Assert.Equal(1,await service.NativeMatchCountAsync(preview,default));
+        Assert.Equal((await service.PageAsync(preview,1,default)).Total,await service.NativeMatchCountAsync(preview,default));
         Assert.Equal(new[]{"steam:220"},await service.NativeTagGameScopesAsync(baseGroup with{Filter="game-id",FilterValue="steam:220"},default));
         Assert.Empty(await service.NativeTagGameScopesAsync(baseGroup with{Filter="game-id",FilterValue="steam:unknown"},default));
 

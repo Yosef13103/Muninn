@@ -118,12 +118,6 @@ public partial class NativeWindow
     }
     private async Task UndoTrashAsync()=>await RunGalleryRecoveryAsync("Restoring last batch",async ct=>{var result=await session.UndoLastTrashAsync(ct);Notify(TrashResult(result,"restored"));return result.Completed>0;});
 
-    private async Task ShowTrashAsync()
-    {
-        if(!RecoveryAvailable)return;
-        if(AppSettings.Current.TrashRetentionDays==0){Notify("Recently Deleted is disabled. Enable retention in Settings.");return;}
-        await ShowNativeWorkspaceAsync("Recently Deleted");
-    }
     private NativeTrashWorkspace BuildTrashWorkspace()=>new(session.TrashInventoryAsync,session.RestoreTrashAsync,
         session.PurgeTrashAsync,RunTrashWorkspaceAsync,()=>Navigate("Clips"),()=>trashWorkspaceCancellation?.Cancel(),lifetime.Token,
         session.TrashThumbnailAsync,(id,publish,ct,controls)=>session.PlayTrashAsync(id,publish,ct,controls),
@@ -198,7 +192,7 @@ public partial class NativeWindow
     {
         if(!RecoveryAvailable)return;
         if(!await ConfirmLibraryOverlayAsync("Delete retained originals permanently",
-            "Keep the combined clip, but permanently remove its redundant retained originals and earlier combined versions. Undo combination will no longer be available. Referenced or locked files are protected.",
+            InterfaceText.Get("recovery.originals.confirm"),
             "Delete originals permanently"))return;
         await RunGalleryRecoveryAsync("Deleting redundant originals",async ct=>{
             var result=await session.PurgeCombinedOriginalsAsync(id,ct);

@@ -21,6 +21,7 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
         OrganizationChangedAsync(_index.Value.MarkNewSeenAsync(ids,token));
 
     private readonly SemaphoreSlim _scanGate = new(1);
+    private string? _recoveredCompressionPolicy;
     private readonly Lazy<LibraryIndex> _index = new(() => LibraryIndex.ForCurrentProfile(
         () => GalleryReadScope.ForSettings(AppSettings.Current, () => AppSettings.Current)));
     internal Task<LibraryIndex.RemuxPlan> PlanRemuxAsync(IReadOnlyCollection<Guid>? selection, CancellationToken token) =>
@@ -59,7 +60,25 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
             Media.MediaJobs.Current, token, beginAutomaticCommit).ConfigureAwait(false);
         if (result?.IndexChanged == true)
             Interlocked.Increment(ref _organizationRevision);
+        // The clip has reached its final file. Ignored unless automatic compression is on.
+        if (result?.VerifiedReplacement is { } replaced) Media.AutomaticCompression.Current.Offer(replaced.Output);
         return result;
+    }
+
+    internal async Task<LibraryIndex.CompressionResult> CompressRecordingAsync(Media.MediaSource source,
+        Media.EditorReplacement replacement, bool lastAttempt, Func<bool> mustStop, CancellationToken token,
+        Func<Media.MediaJobRequest, (Guid Id, Task<Media.MediaJobView> Completion)> submit)
+    {
+        var result = await _index.Value.CompressRecordingAsync(source, () => AppSettings.Current, replacement,
+            Media.MediaJobs.Current, lastAttempt, mustStop, token, submit).ConfigureAwait(false);
+        if (result.Output != null) Interlocked.Increment(ref _organizationRevision);
+        return result;
+    }
+
+    internal async Task RebindReplacedMediaAsync(string path, FileStamp before, FileStamp after, CancellationToken token)
+    {
+        if (Enabled && await _index.Value.RebindReplacedMediaAsync(path, before, after, token).ConfigureAwait(false))
+            Interlocked.Increment(ref _organizationRevision);
     }
 
     internal bool IsReplayPathReserved(string path) => _index.Value.IsReplayPathReserved(path);
@@ -98,6 +117,18 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
         {
             await ReplayDiskAdmission.Current.WaitForBackgroundAsync(root, "library indexing", token).ConfigureAwait(false);
             if (current?.Invoke() == false) throw new LibraryConflictException("Library sources changed during publication.");
+            string policy = GalleryReadScope.PolicyKey(AppSettings.Current);
+            if (_recoveredCompressionPolicy != policy)
+            {
+                var scope = GalleryReadScope.ForSettings(AppSettings.Current, () => AppSettings.Current);
+                await Task.Run(() => Media.AutomaticCompression.Current.RebindBeforeScanAsync(path =>
+                {
+                    scope.RequireCurrent();
+                    return scope.AllowsPublic(path) && !ClipLibrary.IsSourcePoolPath(path);
+                }, token), token).ConfigureAwait(false);
+                scope.RequireCurrent();
+                _recoveredCompressionPolicy = policy;
+            }
             id = await index.RegisterRootAsync(root, exclusions: exclusions, cancellationToken: token, updateExclusions: true);
             if (current?.Invoke() == false) throw new LibraryConflictException("Library sources changed during publication.");
             progress?.Invoke("Indexing Gallery", null);
@@ -391,10 +422,13 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
 
     internal Task<LibraryTagDefinition[]> ReadTagDefinitionsAsync(CancellationToken token) =>
         Enabled ? _index.Value.ReadTagDefinitionsAsync(token) : Task.FromResult(Array.Empty<LibraryTagDefinition>());
-    internal Task<LibraryTagDefinition> CreateTagDefinitionAsync(LibraryTagDefinition definition, CancellationToken token)
+    internal Task<LibraryTagDefinition> CreateTagDefinitionAsync(LibraryTagDefinition definition, CancellationToken token,
+        IReadOnlyCollection<ClipAnnotationTarget>? targets=null)
     {
         if (!Enabled) throw new LibraryConflictException("Tags require the library index.");
-        return OrganizationChangedAsync(_index.Value.CreateTagDefinitionAsync(definition, token));
+        if(targets==null)return OrganizationChangedAsync(_index.Value.CreateTagDefinitionAsync(definition, token));
+        if(targets.Any(t=>!WithinConfiguredRoot(t.Path)))throw new LibraryConflictException("Choose indexed clips within the library.");
+        return OrganizationChangedAsync(_index.Value.CreateTagWithClipsAsync(definition,targets,token));
     }
     internal Task<int> UpdateTagDefinitionAsync(LibraryTagDefinition expected, LibraryTagDefinition replacement, CancellationToken token)
     {
@@ -416,10 +450,13 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
     // Read-only snapshot projection; do not create discovered folders on app.snapshot.
     internal Task<LibraryReferenceCollection[]> ReadReferenceCollectionsAsync(CancellationToken token) =>
         Enabled ? _index.Value.ReadReferenceCollectionsAsync(token) : Task.FromResult(Array.Empty<LibraryReferenceCollection>());
-    internal Task<LibraryReferenceCollection> CreateReferenceCollectionAsync(string name,CancellationToken token)
+    internal Task<LibraryReferenceCollection> CreateReferenceCollectionAsync(string name,CancellationToken token,
+        IReadOnlyCollection<ClipAnnotationTarget>? targets=null)
     {
         if(!Enabled)throw new LibraryConflictException("Collections require the library index.");
-        return OrganizationChangedAsync(_index.Value.CreateReferenceCollectionAsync(name,token));
+        if(targets==null)return OrganizationChangedAsync(_index.Value.CreateReferenceCollectionAsync(name,token));
+        if(targets.Any(t=>!WithinConfiguredRoot(t.Path)))throw new LibraryConflictException("Choose indexed clips within the library.");
+        return OrganizationChangedAsync(_index.Value.CreateWithClipsAsync(name,targets,token));
     }
     internal Task<int> EditReferenceCollectionAsync(LibraryReferenceCollection expected,string? name,CancellationToken token)
     {

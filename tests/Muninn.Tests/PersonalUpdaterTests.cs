@@ -463,6 +463,52 @@ public sealed class PersonalUpdaterTests : IDisposable
             """);
     }
 
+    [Fact]
+    public async Task Exit_install_requires_approval_and_does_not_reopen_the_app() =>
+        await RunWorkerFixtureAsync("""
+            $fixtureExe = Join-Path $Scratch 'Muninn.exe'
+            $fixtureWork = Join-Path $Scratch 'updates\fixture'
+            [void][IO.Directory]::CreateDirectory($fixtureWork)
+            Copy-Item -LiteralPath (Join-Path $Scratch 'worker.ps1') -Destination $fixtureWork
+            . (Join-Path $fixtureWork 'worker.ps1')
+            # Keep registry, executable launch, and installer writes outside this worker test.
+            function Get-ItemProperty { return @{Executable=$fixtureExe} }
+            function Assert-Version {}
+            function Read-OwnedFiles { return @() }
+            function Save-UninstallRegistration {}
+            function Wait-ForMuninnExit { return 0 }
+            function Invoke-InstallTransaction { $script:applied++ }
+            function Start-Process {
+                $script:started++
+                $stub = [pscustomobject]@{}
+                $stub | Add-Member ScriptMethod WaitForExit { return $false }
+                $stub | Add-Member ScriptMethod Dispose {}
+                return $stub
+            }
+            $script:applied = $script:started = 0
+            $package = 'Muninn-2.0.0-setup.exe'
+            $file = Join-Path $fixtureWork $package
+            $plan = @{ Package=$package; Version='2.0.0'; CurrentVersion='1.0.0'; Executable=$fixtureExe;
+                       ParentId=1; ParentStart='100'; OnExit=$true; Size=3 }
+            foreach ($mode in 'cancel','automatic','legacy') {
+                [IO.File]::WriteAllBytes($file, [byte[]](1,2,3))
+                $plan.Sha256 = '039058C6F2C0CB492C533B0A4D14EF77CC0F78ABCCCED5287D84A1A2011CFB81'
+                if ($mode -eq 'legacy') { $plan.Remove('OnExit') }
+                $plan | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $fixtureWork 'plan.json')
+                if ($mode -ne 'cancel') { [IO.File]::WriteAllText((Join-Path $fixtureWork 'commit'), '') }
+                Invoke-PersonalInstall
+                $errorFile = Join-Path $fixtureWork 'error.txt'
+                if ([IO.File]::Exists($errorFile)) {
+                    $failure = [IO.File]::ReadAllText($errorFile)
+                    if ($mode -ne 'cancel' -or $failure -notlike '*approved shutdown*') { throw $failure }
+                    [IO.File]::Delete($errorFile)
+                }
+                if ($mode -eq 'cancel' -and ($script:applied -or $script:started)) { throw 'Unapproved exit applied an update' }
+                if ($mode -eq 'automatic' -and ($script:applied -ne 1 -or $script:started)) { throw 'Automatic install did not stay closed' }
+                if ($mode -eq 'legacy' -and ($script:applied -ne 2 -or $script:started -ne 1)) { throw 'Manual restart changed' }
+            }
+            """);
+
     private async Task RunWorkerFixtureAsync(string fixture)
     {
         string worker = Path.Combine(_scratch, "worker.ps1");

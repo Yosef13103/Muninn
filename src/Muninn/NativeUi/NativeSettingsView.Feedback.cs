@@ -508,13 +508,13 @@ internal sealed partial class NativeSettingsView
         {
             var (group, body) = Card("Clip notifications", 10, new Thickness(12, 10, 12, 10), "Raised", "Line2");
             var enabled = Switch("Clip notifications", "Clipnotifications",
-                "Master for visual feedback (banner, image, Windows). Sound and status icons are independent.",
+                InterfaceText.Get("feedback.master.help"),
                 () => settings.ClipNotificationsEnabled,
                 v => SetFlag("Clip notifications", () => settings.ClipNotificationsEnabled, x => settings.ClipNotificationsEnabled = x, v));
             var preview = LiveButton("Preview configured save feedback", "PreviewConfiguredSaveFeedback", FeedbackIcons.Open,
                 () => host.Preview.ConfiguredSave(), "NtButtonSmall");
             var words = Words("Clip notifications",
-                "Master for visual feedback (banner, image, Windows). Sound and status icons are independent.", FontWeights.SemiBold);
+                InterfaceText.Get("feedback.master.help"), FontWeights.SemiBold);
             var bell = Glyph(FeedbackIcons.Bell, "Fg1", 16);
             bell.Margin = new Thickness(0, 0, 12, 0);
 
@@ -758,7 +758,7 @@ internal sealed partial class NativeSettingsView
             buttons.Children.Add(undo);
             buttons.Children.Add(reset);
             Line(group, parent, "Reset appearance",
-                "Resets placement, size, opacity, duration, animation and details for banner and image. Channels and chosen assets are kept.",
+                InterfaceText.Get("feedback.reset.help"),
                 buttons, last: true);
         }
 
@@ -1022,7 +1022,7 @@ internal sealed partial class NativeSettingsView
             }
             var layout = new StackPanel();
             layout.Children.Add(table);
-            layout.Children.Add(Sub("The file picker accepting a format is not proof that it plays. All files: 16 MiB maximum."));
+            layout.Children.Add(Sub(InterfaceText.Get("feedback.files.help")));
             return layout;
         }
 
@@ -1104,7 +1104,7 @@ internal sealed partial class NativeSettingsView
                 custom.IsEnabled = allowed && !string.IsNullOrWhiteSpace(settings.ClipSoundFilePath);
                 string reason = !host.Preview.Available ? "Audio audition requires the admitted live host. This sample is silent."
                     : settings.ClipSoundVolume == 0 ? "Volume is 0%."
-                    : "Explicit audio audition using configured volume/output; does not alter your choice.";
+                    : InterfaceText.Get("feedback.audition.help");
                 foreach (var button in new[] { bundled, custom }) Explain(button, reason);
             }
             async Task Audition(string? path)
@@ -1206,7 +1206,7 @@ internal sealed partial class NativeSettingsView
             exampleRow.Children.Add(Surface(examples, 9, "Sunken", "Line2", new Thickness(2)));
             Put(group, left, exampleRow, "HUD examples Healthy Mic waiting Mic not heard Missed frames Camera live Camera unavailable", false);
 
-            const string consent = "Explicit consent: the icons are drawn on the recorded display and will be visible in recordings of it.";
+            string consent = InterfaceText.Get("feedback.hud.consent");
             Line(group, right, "Show recording status icons", consent, Switch("Show recording status icons", "Showrecordingstatusicons",
                 consent, () => RecordingIndicator.IsEnabled(settings), SetStatusIcons));
             Line(group, right, "Show microphone status", "Adds the microphone signal to the icons.", Switch("Show microphone status",
@@ -1250,7 +1250,7 @@ internal sealed partial class NativeSettingsView
             status.IsVisibleChanged += (_, _) => RefreshLiveStatusTimer();
             var line = new DockPanel();
             var info = new NativeSettingsInfoButton("RecordingIconStatus:Help", "About recording icon status",
-                "Current status comes from the recorder HUD service. Local sample icons are illustrations; use explicit live previews to see the actual overlay.");
+                InterfaceText.Get("feedback.hud.help"));
             info.Margin = new Thickness(0, 1, 10, 0);
             info.VerticalAlignment = VerticalAlignment.Top;
             line.Children.Add(info);

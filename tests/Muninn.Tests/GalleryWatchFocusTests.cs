@@ -146,6 +146,8 @@ public sealed partial class GalleryWatchFocusTests(MediaFixture media, Xunit.Abs
         var back = FindButton(window, "Backtolibrary");
         var full = FindButton(window, "Playbackfullscreen");
         var trim = FindButton(window, "Playbackquick");
+        // Opening the workspace can finish before the decoder enables playback controls.
+        await Until(() => full.IsEnabled);
         var initial = AutomationProperties.GetName(full);
         Assert.Equal(initial, full.ToolTip);
         FocusManager.SetFocusedElement(window, back);
@@ -162,6 +164,7 @@ public sealed partial class GalleryWatchFocusTests(MediaFixture media, Xunit.Abs
         Assert.Equal(initial, full.ToolTip);
         Assert.Same(back, FocusManager.GetFocusedElement(window));
         FocusManager.SetFocusedElement(window, full);
+        Assert.Same(full, FocusManager.GetFocusedElement(window));
         KeyDown(full, Key.F11);
         Assert.Same(full, FocusManager.GetFocusedElement(window));
         KeyDown(full, Key.Escape);

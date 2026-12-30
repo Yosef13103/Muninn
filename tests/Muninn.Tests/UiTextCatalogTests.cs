@@ -106,7 +106,7 @@ public sealed class UiTextCatalogTests
             foreach (var culture in new[] { "en-US", "fr-FR", "ja-JP", "ar-SA", "" })
             {
                 UiText.Culture = CultureInfo.GetCultureInfo(culture);
-                Assert.Equal("selected", UiText.Get("trash.scope.selected"));
+                Assert.Equal("from the selected clips", UiText.Get("trash.scope.selected"));
             }
             UiText.Culture = CultureInfo.GetCultureInfo("en-US");
             Assert.Equal("no.such.key", UiText.Get("no.such.key"));
@@ -141,14 +141,17 @@ public sealed class UiTextCatalogTests
     }
 
     [Fact]
-    public void Migrated_confirmation_reads_exactly_as_before_in_english()
+    public void Permanent_deletion_names_the_scope_size_and_irreversible_effect_in_english()
     {
         var before = UiText.Culture;
         try
         {
             UiText.Culture = CultureInfo.GetCultureInfo("en-US");
-            Assert.Equal("Permanently delete 2 clips (selected; 300 bytes logical)? This cannot be undone and does not use the Windows Recycle Bin.",
+            Assert.Equal("Permanently delete 2 clips (300 bytes) from the selected clips? This skips the Recycle Bin and cannot be undone.",
                 UiText.Format("trash.confirm.batch", UiText.Plural("trash.target.clips", 2), UiText.Get("trash.scope.selected"), "300 bytes", ""));
+            Assert.Equal("Permanently delete 2 clips (300 bytes) from the 5 shown by the current filters (9 retained in total)? This skips the Recycle Bin and cannot be undone. 3 blocked clips are skipped.",
+                UiText.Format("trash.confirm.batch", UiText.Plural("trash.target.clips", 2),
+                    UiText.Format("trash.scope.filtered", "5", "9"), "300 bytes", UiText.Plural("trash.skipped", 3)));
             Assert.Equal(" 3 blocked clips are skipped.", UiText.Plural("trash.skipped", 3));
             Assert.Equal("Delete 4 clips permanently", UiText.Plural("trash.confirm.button", 4));
             Assert.Equal("Delete permanently", UiText.Plural("trash.confirm.button", 1));

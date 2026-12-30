@@ -7,7 +7,7 @@ using Muninn.NativeUi;
 
 namespace Muninn.Tests;
 
-[Collection("WPF controls")]
+[Collection("Exclusive routing settings file")]
 public sealed class NativeTrashWorkspaceTests
 {
 
@@ -211,15 +211,21 @@ public sealed class NativeTrashWorkspaceTests
         var fav=Fixture("Fav",favorite:true,game:"G1",minutesAgo:3);var plain=Fixture("Plain",game:"G2",minutesAgo:2);var blocked=Fixture("Shared",canPurge:false,minutesAgo:1);
         var h=new Harness([fav,plain,blocked]);
         var all=h.Button("TrashDeleteAll");
-        Assert.Equal("Delete all (2)",all.Content);Assert.DoesNotContain("shown",all.Content.ToString());
+        Assert.Equal("Review cleanup",all.Content);
         h.Click("TrashDeleteAll");
         Assert.Contains("all retained",h.Warning.Text);Assert.Contains("1 blocked clip is skipped",h.Warning.Text);
+        Assert.Contains("Plain",h.Warning.Text);
+        Assert.False(Find<CheckBox>(h.View,"TrashIncludeFavorites").IsChecked);
         h.Click("TrashKeepFiles");Assert.Empty(h.Purges);
         // Filtering narrows what "all" means, and the button and the confirmation both say so.
         Find<CheckBox>(h.View,"TrashFavorites").IsChecked=true;
         Dispatch(h.View);Arrange(h.View);
-        Assert.Equal("Delete all shown (1)",h.Button("TrashDeleteAll").Content);
+        Assert.Equal("Review shown clips",h.Button("TrashDeleteAll").Content);
         h.Click("TrashDeleteAll");
+        Assert.False(h.Button("TrashConfirmPermanent").IsEnabled);
+        h.Click("TrashConfirmPermanent");Assert.Empty(h.Purges);
+        h.Click("TrashDeleteAll");
+        Find<CheckBox>(h.View,"TrashIncludeFavorites").IsChecked=true;
         Assert.Contains("shown by the current filters",h.Warning.Text);Assert.Contains("3 retained in total",h.Warning.Text);
         h.Click("TrashConfirmPermanent");
         var call=Assert.Single(h.Purges);
@@ -317,6 +323,58 @@ public sealed class NativeTrashWorkspaceTests
     });
 
     [Fact]
+    public Task Cleanup_preserves_favorites_by_default_and_filter_changes_revoke_confirmation()=>OnSta(()=>
+    {
+        var keep=Fixture("Highlight",favorite:true);
+        var remove=Fixture("Other");
+        var h=new Harness([keep,remove]);
+        h.Click("TrashDeleteAll");
+        Find<CheckBox>(h.View,"TrashIncludeFavorites").IsChecked=true;
+        Find<TextBox>(h.View,"TrashSearch").Text="Highlight";
+        h.Click("TrashConfirmPermanent");
+        Assert.Empty(h.Purges);
+        h.Click("TrashResetFilters");
+        h.Click("TrashDeleteAll");
+        Assert.False(Find<CheckBox>(h.View,"TrashIncludeFavorites").IsChecked);
+        h.Click("TrashConfirmPermanent");
+        Assert.Equal([remove.Id],Assert.Single(h.Purges).Ids);
+        Assert.Equal(keep.Id,Assert.Single(h.Entries).Id);
+    });
+
+    [Fact]
+    public Task Sort_by_size_or_deadline_and_reset_without_touching_the_inventory()=>OnSta(()=>
+    {
+        var largest=Fixture("Big",12_000_000,minutesAgo:2) with { ExpiresAt=null };
+        var next=Fixture("Soon",minutesAgo:3) with { ExpiresAt=DateTimeOffset.UtcNow.AddHours(2) };
+        var h=new Harness([largest,next,Fixture("Recent")]);
+        var sort=Find<ComboBox>(h.View,"TrashSort");
+        string First()=>AutomationProperties.GetName((Border)h.List.Items[0]);
+        sort.SelectedIndex=2;Assert.StartsWith("Big,",First());
+        sort.SelectedIndex=3;Assert.StartsWith("Soon,",First());
+        Find<TextBox>(h.View,"TrashSearch").Text="absent";
+        Assert.Empty(h.List.Items);
+        h.Click("TrashResetFilters");
+        Assert.StartsWith("Recent,",First());Assert.Equal(3,h.List.Items.Count);
+        Assert.Empty(h.Purges);
+    });
+
+    [Fact]
+    public Task Rapid_search_keeps_focusable_input_and_applies_the_last_query()=>NativeOverlayTests.Sta(async()=>
+    {
+        var h=new Harness(Enumerable.Range(1,90).Select(i=>Fixture($"Take {i}")).ToArray(),deferLoad:true);
+        await h.View.LoadAsync();
+        Arrange(h.View);
+        var box=Find<TextBox>(h.View,"TrashSearch");
+        box.Text="Take";
+        Assert.True(box.IsEnabled);
+        box.Text="Take 8";
+        box.Text="Take 83";
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while(!h.Button("TrashRefresh").IsEnabled)await Task.Delay(10,timeout.Token);
+        Assert.StartsWith("Take 83,",AutomationProperties.GetName((Border)Assert.Single(h.List.Items.Cast<object>())));
+    });
+
+    [Fact]
     public Task Bulk_clear_keeps_filter_hidden_records_and_chunks_visible_stale_ids()=>NativeOverlayTests.Sta(async()=>
     {
         var hidden=Stale("Hidden");
@@ -329,6 +387,11 @@ public sealed class NativeTrashWorkspaceTests
         while(!h.Button("TrashClearStale").IsEnabled||
             !Equals("Clear stale entries shown (257)",h.Button("TrashClearStale").Content))
             await Task.Delay(10,deadline.Token);
+        Assert.Equal(InterfaceText.Get("trash.select.first"),h.Button("TrashSelectAll").Content);
+        h.Click("TrashSelectAll");
+        Assert.Equal(h.List.Items.Cast<object>().Take(256),h.List.SelectedItems.Cast<object>());
+        Assert.False(h.Button("TrashRestoreSelected").IsEnabled);
+        h.Click("TrashClearSelection");
         h.Click("TrashClearStale");
         while(h.Forgets.Count<2)await Task.Delay(10,deadline.Token);
         Assert.Equal(new[]{256,1},h.Forgets.Select(batch=>batch.Length));

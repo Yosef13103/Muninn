@@ -862,7 +862,7 @@ public partial class NativeWindow
         if(!view.CanResetEdits)return;
         var before=view.Selection;
         if(!await ConfirmOperationOverlayAsync("Reset to Original",
-            "Restore the entire recording as one part, remove all Part crops, zoom and added sound, and restore original audio tracks and gains. This changes the saved edit draft, not the original media. Timeline zoom, playback-scope choice and export preferences stay unchanged. Removing a crop restores original video framing. Undo is available until you leave this editor.",
+            InterfaceText.Get("editor.reset.confirm"),
             "Reset edits",warning:true,confirmId:"ConfirmResetEdits"))return;
         if(closed||transition||!ReferenceEquals(edit,view)||activeClip?.Id!=clip.Id||!ReferenceEquals(view.Selection,before))return;
         FinishVideoCrop(false);

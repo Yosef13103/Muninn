@@ -110,7 +110,22 @@ internal static class PersonalInstaller
             (version.Major, version.Minor, version.Patch, 0);
     }
 
-    internal static async Task<Handoff> PrepareAsync(ReleaseInfo release, string package, CancellationToken ct)
+    // Never start a network request during shutdown. The worker verifies and locks
+    // this separate copy again before it permits the parent to commit an exit.
+    internal static async Task<Handoff> PrepareCachedAsync(AutomaticUpdates.Download ready, string cache, CancellationToken ct)
+    {
+        string name = MuninnReleaseFeed.Name(ready.Release.Version, true);
+        string source = Path.Combine(cache, name);
+        if (!ready.Setup || !string.Equals(ready.Path, source, StringComparison.OrdinalIgnoreCase) ||
+            !MuninnReleaseFeed.Pinned(ready.Release, true)) throw new InvalidDataException("Unexpected cached installer.");
+        RequireOrdinaryPath(source);
+        string package = Path.Combine(CreateStagingDirectory(), name);
+        if (!await PackageCache.TryReuseAsync(source, package, ready.Release.Setup!, ct))
+            throw new InvalidDataException("Cached package failed verification.");
+        return await PrepareAsync(ready.Release, package, ct, onExit: true);
+    }
+
+    internal static async Task<Handoff> PrepareAsync(ReleaseInfo release, string package, CancellationToken ct, bool onExit = false)
     {
         if (!CanApply || release.Setup is not { Sha256: { } hash } asset || !SupportsHandoff(package, release.Version) ||
             !MuninnReleaseFeed.TryVersion(release.Tag, out var version) || version != release.Version ||
@@ -132,7 +147,7 @@ internal static class PersonalInstaller
 
         var plan = new
         {
-            Executable = exe, Package = Path.GetFileName(package), asset.Size, Sha256 = hash,
+            Executable = exe, Package = Path.GetFileName(package), asset.Size, Sha256 = hash, OnExit = onExit,
             CurrentVersion = AppVersion.Current.ToString(), Version = version.ToString(), ParentId = current.Id,
             ParentStart = current.StartTime.ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture)
         };

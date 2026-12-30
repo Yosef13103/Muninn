@@ -503,8 +503,6 @@ public partial class WatchView : UserControl
         trimButton.Visibility=value?Visibility.Collapsed:Visibility.Visible;
         Apply(false);
     }
-    /// <summary>Finishes any running workspace transition at its target (teardown, fullscreen).</summary>
-    internal void CompleteMotion()=>motion.Complete();
     internal void ReleaseMediaSession()
     {
         motion.Complete();

@@ -22,7 +22,8 @@ internal static class NativeThemeCardLayout
 
     internal static void ApplyColors(FrameworkElement host, string? theme, string? savedJson = null)
     {
-        // The inspector retains legible chrome even when the draft contains unreadable colors.
+        // The inspector retains legible chrome even when the draft contains unreadable colors. Built-in themes use the
+        // shell's own tokens: its accent differs from the palette a custom document would be generated from.
         (string Key, string Token)[] roles = [
             ("Panel", "Panel"), ("Input", "Sunken"), ("Control", "Raised"), ("Press", "Press"),
             ("Line", "Line"), ("Strong", "Line2"), ("Ink", "Fg1"), ("Muted", "Fg2"),
@@ -40,10 +41,17 @@ internal static class NativeThemeCardLayout
                 SystemColors.HighlightBrush, SystemColors.HighlightBrush, SystemColors.HighlightTextBrush,
                 SystemColors.WindowBrush, SystemColors.WindowTextBrush, SystemColors.WindowTextBrush]
             : null;
+        bool shell = choice is ThemeChoice.Dark or ThemeChoice.Light or ThemeChoice.Amoled;
         for (int i = 0; i < roles.Length; i++)
             host.Resources["ThemeCard" + roles[i].Key] = highContrast?[i] ??
-                brushes[roles[i].Token];
+                (shell ? ShellBrush(host, roles[i].Token) : null) ?? brushes[roles[i].Token];
     }
+
+    // Dialog content is styled before it joins the window, so fall back to the open shell.
+    private static Brush? ShellBrush(FrameworkElement host, string token) =>
+        host.TryFindResource(token) as Brush ??
+        (System.Windows.Application.Current is { } app && app.CheckAccess()
+            ? app.Windows.OfType<NativeWindow>().FirstOrDefault()?.TryFindResource(token) as Brush : null);
 
     internal static T Style<T>(T control, string style) where T : FrameworkElement
     {

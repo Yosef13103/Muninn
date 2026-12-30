@@ -58,12 +58,12 @@ internal sealed partial class NativeSettingsView
         AutomationProperties.SetAutomationId(body, "SettingsMicrophoneCheck");
         var heading = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
         var help = new NativeSettingsInfoButton("SettingsMicHelp", "About microphone testing",
-            "Activity shows audio already received by the recorder. Testing explicitly opens only the chosen microphone, records up to five seconds and plays it on the Windows default output. Nothing is saved. Testing is available while no recording graph is active, even with Instant Replay armed. A new recording cancels the test.");
+            InterfaceText.Get("audio.miccheck.help"));
         DockPanel.SetDock(help, Dock.Right);
         heading.Children.Add(help);
         heading.Children.Add(Text("Microphone check", "Fg1", 14, FontWeights.SemiBold));
         body.Children.Add(heading);
-        body.Children.Add(SubText("Check input activity or explicitly record and play a five-second sample. Nothing is saved."));
+        body.Children.Add(SubText(InterfaceText.Get("audio.miccheck.intro")));
         var deviceLabel = Text("Microphone", "Fg2", 12, FontWeights.Medium);
         deviceLabel.Margin = new Thickness(0, 12, 0, 4);
         body.Children.Add(deviceLabel);

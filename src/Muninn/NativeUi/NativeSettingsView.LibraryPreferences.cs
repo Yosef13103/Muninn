@@ -335,9 +335,72 @@ internal sealed partial class NativeSettingsView
 
     }
 
+    private void BuildCompression(SectionUi section)
+    {
+        string name = InterfaceText.Get("compression.toggle");
+        string help = InterfaceText.Get("compression.help");
+        string removeLabel = InterfaceText.Get("compression.remove");
+        var compression = AutomaticCompression.Current;
+        var status = SubText("");
+        status.TextWrapping = TextWrapping.Wrap;
+        AutomationProperties.SetAutomationId(status, "CompressionResult");
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        var remove = ActionButton(removeLabel, "RemoveCompressedOriginals");
+        remove.HorizontalAlignment = HorizontalAlignment.Left;
+        remove.Visibility = Visibility.Collapsed;
+        var kept = EditorReplacement.KeptOriginals.None;
+        async Task RefreshAsync()
+        {
+            try { kept = await Task.Run(() => compression.KeptOriginals()); }
+            catch (Exception ex)
+            {
+                Log.Failure(DiagnosticCategory.Library, "Compressed clip status unavailable", ex);
+                kept = EditorReplacement.KeptOriginals.None;
+                remove.Visibility = Visibility.Collapsed;
+                status.Text = InterfaceText.Get("compression.unavailable");
+                return;
+            }
+            remove.Visibility = kept.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            status.Text = kept.Count == 0 ? "" : InterfaceText.Format(
+                kept.Count == 1 ? "compression.retained.one" : "compression.retained.many",
+                kept.Count, Fmt.Size(kept.Saved), Fmt.Size(kept.Bytes));
+        }
+        remove.Click += async (_, _) =>
+        {
+            remove.IsEnabled = false;
+            // Accept exactly what the prompt describes. More clips can be compressed while it is open.
+            var shown = kept;
+            try
+            {
+                if (shown.Count == 0 || Window.GetWindow(this) is not NativeWindow owner ||
+                    !await owner.ConfirmLibraryOverlayAsync(InterfaceText.Get("compression.confirm"),
+                        InterfaceText.Format("compression.prompt", shown.Count, Fmt.Size(shown.Bytes)),
+                        InterfaceText.Get("compression.accept"))) return;
+                int removed = await Task.Run(() => compression.RemoveKeptOriginals(shown));
+                Report(removeLabel, removed == shown.Count);
+            }
+            catch (Exception ex)
+            {
+                Log.Failure(DiagnosticCategory.Library, "Compressed originals could not be removed", ex);
+                Report(removeLabel, false);
+            }
+            finally
+            {
+                await RefreshAsync();
+                remove.IsEnabled = true;
+            }
+        };
+        status.IsVisibleChanged += async (_, _) => { if (status.IsVisible) await RefreshAsync(); };
+        HeadedRow(Group(section, InterfaceText.Get("compression.title")), name, help, BoundSwitch(name, help, () => AppSettings.Current.AutoCompressClips, value =>
+        {
+            AppSettings.Current.AutoCompressClips = value;
+            compression.SettingChanged();
+        }), status, remove);
+    }
+
     private void BuildThumbnailChoice(GroupUi group)
     {
-        const string description="Gallery presets or the current custom zoom. Use Ctrl+mouse wheel in Gallery for continuous sizing.";
+        string description=InterfaceText.Get("library.thumbnails.help");
         var combo=new ComboBox{MinWidth=170};
         AutomationProperties.SetName(combo,"Thumbnail size");
         AutomationProperties.SetAutomationId(combo,"Thumbnailsize");
