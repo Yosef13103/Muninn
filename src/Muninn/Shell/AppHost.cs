@@ -943,9 +943,9 @@ internal sealed partial class AppHost : IDisposable
             () => RunRecordingCommand(RecordingCommand.SaveClip), enabled: recorder.IsRunning));
         if (AppProfile.IsPersonal && FullRecording is { } fullRecording)
         {
-            bool recording = fullRecording.Status.Active;
+            bool recording = FullRecordingStatusNow.Active;
             menu.Items.Add(Item(RecordingText.Get(recording ? "recording.tray.stop" : "recording.tray.start"),
-                ToggleFullRecording, enabled: recording || fullRecording.Admission.Allowed));
+                ToggleFullRecording, enabled: recording || fullRecording.Admission.Allowed || OffersPrimaryRecording));
         }
         menu.Items.Add(new Separator());
         menu.Items.Add(Item(s.RecordingEnabled ? "Turn recording off" : "Turn recording on",
@@ -1022,6 +1022,7 @@ internal sealed partial class AppHost : IDisposable
     internal async Task CancelRecorderReconfigureAsync()
     {
         _recorderCommandsClosing = true;
+        _voiceLab?.Dispose();
         _captureHotkey = null;
         _nativeReconfigureTimer?.Stop();
         await FinishFullRecordingForShutdownAsync();
@@ -1643,6 +1644,8 @@ internal sealed partial class AppHost : IDisposable
     public void Dispose()
     {
         _recorderCommandsClosing=true;
+        _voiceLab?.Dispose();
+        _desktopStart?.Cancel();
         StopAutomaticRemux();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnManualDefaultTopologyChanged;
         _trayOpen?.Abort();

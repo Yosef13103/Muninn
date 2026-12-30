@@ -43,7 +43,7 @@ public partial class NativeWindow
                 Auto(network, "PhoneNetwork", "Private network interface"); body.Children.Add(network);
                 var consent = new CheckBox { Content = "I trust this local network. HTTP is not encrypted.", Margin = new Thickness(0, 12, 0, 8) };
                 Auto(consent, "PhoneConsent", "Confirm trusted network and unencrypted HTTP"); body.Children.Add(consent);
-                var warning = T("Anyone on this network who obtains the QR link can access these selected files until expiry or close. No cloud upload or firewall changes. If Windows blocks the connection, use another transfer method.", 12, "Fg2");
+                var warning = T(InterfaceText.Get("phone.access.help"), 12, "Fg2");
                 warning.TextWrapping = TextWrapping.Wrap; body.Children.Add(warning);
                 var status = T("", 12, "Fg2"); status.TextWrapping = TextWrapping.Wrap; status.Margin = new Thickness(0, 12, 0, 8); body.Children.Add(status);
                 var qr = new Image { Width = 230, Height = 230, Stretch = System.Windows.Media.Stretch.Uniform, Visibility = Visibility.Collapsed };

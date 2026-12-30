@@ -147,6 +147,21 @@ internal sealed partial class LibraryIndex
                 ("$original", originalId?.ToString("N")), ("$session", sessionId?.ToString("N")), ("$id", id));
         });
 
+    private static IDisposable OpenAnnotationSource(string path, out FileStamp stamp)
+    {
+        var handle = LibraryFiles.OpenMedia(path);
+        try
+        {
+            stamp = LibraryFiles.ReadStamp(handle);
+            return handle;
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
+    }
+
     private Task<long> Mutate(Guid clipId, long? expectedRevision, CancellationToken cancellationToken,
         Action<SqliteConnection, SqliteTransaction, string> edit, Func<IDisposable>? leaseSource = null) =>
         Run(cancellationToken, token =>

@@ -219,7 +219,7 @@ internal sealed partial class NativeSettingsView
             Legend(legend, "AccentFg", "Verified sets: indexed and pool files can be the same files");
             Legend(legend, "Warn", "Kept separately, not in the unique total");
             Children.Add(legend);
-            Children.Add(SubText("Library-wide logical lengths are separate from the recording-volume allocation estimate. Retained files are not promised reclaimable."));
+            Children.Add(SubText(InterfaceText.Get("storage.breakdown.help")));
             Reset();
         }
 

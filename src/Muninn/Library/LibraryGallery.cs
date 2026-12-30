@@ -152,20 +152,7 @@ internal sealed partial class LibraryIndex
             WriteGalleryAnnotations(connection, transaction, id, draft.Normalize(), ticks as long?, preserveExisting: true,
                 writeTags: !draft.Tags.SequenceEqual(target.Details.Tags),
                 writeBookmarks: !draft.Bookmarks.SequenceEqual(target.Details.Bookmarks));
-        }, leaseSource: () =>
-        {
-            var handle = LibraryFiles.OpenMedia(target.Path);
-            try
-            {
-                stamp = LibraryFiles.ReadStamp(handle);
-                return handle;
-            }
-            catch
-            {
-                handle.Dispose();
-                throw;
-            }
-        });
+        }, leaseSource: () => OpenAnnotationSource(target.Path, out stamp));
     }
 
     private static void WriteGalleryAnnotations(SqliteConnection connection, SqliteTransaction transaction,

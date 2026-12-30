@@ -181,7 +181,12 @@
   <data name="lab.ready" xml:space="preserve"><value>Saves MKV video under Clips / Recordings.</value></data>
   <data name="lab.none" xml:space="preserve"><value>No approved displays found. Check display permissions.</value></data>
   <data name="lab.stopping" xml:space="preserve"><value>Finishing recording…</value></data>
-  <data name="lab.choose" xml:space="preserve"><value>Enable recording and desktop capture. Check one or two allowed displays and try a supported layout.</value></data>
+  <data name="lab.choose" xml:space="preserve"><value>Select one or two allowed displays.</value></data>
+  <data name="lab.disabled" xml:space="preserve"><value>Turn on Instant Replay to use Labs. Desktop replay can stay off.</value></data>
+  <data name="desktop.replay.label" xml:space="preserve"><value>Desktop replay</value></data>
+  <data name="desktop.replay.help" xml:space="preserve"><value>Buffer your selected display when Instant Replay is on and no game is recording. Record works separately.</value></data>
+  <data name="lab.unavailable" xml:space="preserve"><value>Recording is unavailable in this session.</value></data>
+  <data name="lab.layout" xml:space="preserve"><value>Try a single display or separate files. This layout is unsupported.</value></data>
   <data name="lab.move" xml:space="preserve"><value>At Start, move the pointer to a checked display within 3 seconds.</value></data>
   <data name="lab.starting" xml:space="preserve"><value>Opening displays…</value></data>
   <data name="lab.active" xml:space="preserve"><value>Recording selected displays</value></data>

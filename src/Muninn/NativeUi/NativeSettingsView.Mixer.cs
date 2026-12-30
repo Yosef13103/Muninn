@@ -18,7 +18,8 @@ namespace Muninn.NativeUi;
 internal sealed partial class NativeSettingsView
 {
     /// <summary>
-    /// Compact app mixer for Settings › Audio. Reads the current config through <paramref name="read"/> and hands every
+    /// App mixer for Settings › Audio: the shared groups sit side by side as channel strips, with Own tracks and Off as
+    /// destinations below, and everything stacks when narrow. Reads the current config through <paramref name="read"/> and hands every
     /// change to <paramref name="write"/> as a new immutable <see cref="MixerConfig"/>; the parent owns saving and the
     /// microphone. <paramref name="list"/> is a user-visible snapshot of audible apps, refreshed on demand.
     /// </summary>
@@ -30,7 +31,7 @@ internal sealed partial class NativeSettingsView
     private sealed class MixerBoardUi
     {
         private const string DragFormat = "Muninn.MixerAppKey";
-        private const double NarrowWidth = 440, WideLevelWidth = 176;
+        private const double ScrollEdge = 40, ScrollStep = 16;
 
         private sealed record Section(string Channel, Border Frame, FrameworkElement? Gain, TextBlock Count, TextBlock Hint,
             StackPanel Panel, List<Card> Cards);
@@ -39,26 +40,32 @@ internal sealed partial class NativeSettingsView
         {
             internal Mx.MixerRow Row { get; } = row;
             internal Border Frame { get; } = new();
-            internal FrameworkElement? Level { get; set; }
         }
 
         private readonly Func<MixerConfig> read;
         private readonly Action<MixerConfig> write;
         private readonly Func<Task<IReadOnlyList<MixerApp>>> list;
         private readonly StackPanel root = new();
-        private readonly StackPanel board = new() { Margin = new Thickness(0, 10, 0, 0) };
+        private readonly StackPanel board = new() { Margin = new Thickness(0, 12, 0, 0), AllowDrop = true };
         private readonly StackPanel groups = new();
+        // Equal strips per row; the panel reflows by width without rebuilding or reparenting a card.
+        private readonly NativeSettingsColumnsPanel strips = new() { MinColumnWidth = 180, MaxColumns = 4, ColumnGap = 8, RowGap = 8 };
+        private readonly NativeSettingsColumnsPanel destinations = new()
+        {
+            MinColumnWidth = 180, MaxColumns = 2, ColumnGap = 8, RowGap = 8, Margin = new Thickness(0, 8, 0, 0),
+        };
         private readonly TextBox search = new() { VerticalContentAlignment = VerticalAlignment.Center };
         private readonly ToggleButton background;
         private readonly Button refresh;
         private readonly TextBlock summary, status;
         private readonly List<Section> sections = [];
         private MixerApp[] apps = [];
-        private bool listed, listing, narrow;
+        private bool listed, listing;
         private string? focusKey, dropChannel;
         private Mx.MixerRow? dragRow;
         private MixerConfig? dragConfig;
         private Point? pressed;
+        private ScrollViewer? dragScroller;
 
         internal FrameworkElement Root => root;
 
@@ -106,18 +113,31 @@ internal sealed partial class NativeSettingsView
             Grid.SetColumn(refresh, 1);
             tools.Children.Add(refresh);
             board.Children.Add(tools);
-            board.Children.Add(SourceSwitch(MixerText.Get("mixer.background"), "MixerBackground", false, out background));
+            // One line of context: how to move apps and what is listed, beside the background filter.
+            var backgroundPanel = SwitchControl(MixerText.Get("mixer.background"), "MixerBackground", false, out background);
+            var backgroundLabel = Text(MixerText.Get("mixer.background"), "Fg2", 12, FontWeights.Normal);
+            backgroundLabel.VerticalAlignment = VerticalAlignment.Center;
+            backgroundLabel.Margin = new Thickness(0, 0, 10, 0);
+            backgroundPanel.Children.Insert(0, backgroundLabel);
+            var context = new NativeReflowRow { Margin = new Thickness(0, 10, 0, 10), Gap = 16 };
             summary = Text("", "Fg3", 12, FontWeights.Normal);
             AutomationProperties.SetAutomationId(summary, "MixerSummary");
-            board.Children.Add(summary);
+            var notes = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            notes.Children.Add(Text(MixerText.Get("mixer.hint"), "Fg2", 12, FontWeights.Normal));
+            notes.Children.Add(summary);
+            context.Children.Add(notes);
+            context.Children.Add(backgroundPanel);
+            board.Children.Add(context);
             status = Text("", "Fg2", 12, FontWeights.Normal);
-            status.Margin = new Thickness(0, 4, 0, 0);
+            status.Margin = new Thickness(0, 0, 0, 8);
             status.Visibility = Visibility.Collapsed;
             AutomationProperties.SetAutomationId(status, "MixerStatus");
             AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
             board.Children.Add(status);
             AutomationProperties.SetName(groups, MixerText.Get("mixer.board.name"));
             AutomationProperties.SetAutomationId(groups, "MixerGroups");
+            groups.Children.Add(strips);
+            groups.Children.Add(destinations);
             board.Children.Add(groups);
             board.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
             root.Children.Add(board);
@@ -138,7 +158,9 @@ internal sealed partial class NativeSettingsView
             background.Checked += (_, _) => ApplyFilter();
             background.Unchecked += (_, _) => ApplyFilter();
             refresh.Click += (_, _) => _ = RefreshAsync();
-            root.SizeChanged += (_, e) => { if (e.WidthChanged) Reflow(e.NewSize.Width < NarrowWidth); };
+            board.PreviewDragOver += (_, e) => ScrollWhileDragging(e);
+            // The gaps between strips are not drop targets.
+            board.DragOver += (_, e) => { e.Effects = DragDropEffects.None; e.Handled = true; };
             root.Loaded += (_, _) => { if (!listed && board.Visibility == Visibility.Visible) _ = RefreshAsync(); };
             Rebuild();
         }
@@ -194,7 +216,8 @@ internal sealed partial class NativeSettingsView
             var config = read();
             int solo = Mx.SoloCount(config);
             var rows = Mx.Merge(config, apps);
-            groups.Children.Clear();
+            strips.Children.Clear();
+            destinations.Children.Clear();
             sections.Clear();
             foreach (string channel in Mx.Channels)
             {
@@ -207,7 +230,7 @@ internal sealed partial class NativeSettingsView
                     section.Panel.Children.Add(card.Frame);
                 }
                 sections.Add(section);
-                groups.Children.Add(section.Frame);
+                (Mx.IsGroup(channel) ? strips : destinations).Children.Add(section.Frame);
             }
             ApplyFilter();
             RestoreFocus();
@@ -253,8 +276,6 @@ internal sealed partial class NativeSettingsView
                 section.Hint.Visibility = section.Hint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
                 section.Panel.Visibility = visible > 0 ? Visibility.Visible : Visibility.Collapsed;
                 if (section.Gain is not null) section.Gain.Visibility = total > 0 ? Visibility.Visible : Visibility.Collapsed;
-                // Empty groups collapse to one compact line that still accepts drops.
-                section.Frame.Padding = total > 0 ? new Thickness(10, 8, 10, 10) : new Thickness(10, 5, 10, 6);
                 AutomationProperties.SetItemStatus(section.Frame, section.Count.Text);
             }
             summary.Text = hiddenBackground > 0
@@ -268,13 +289,14 @@ internal sealed partial class NativeSettingsView
             Mx.Chat => "CaptureSourceDiscord",
             Mx.Media => "CaptureSourceDesktop",
             Mx.Aux => "CaptureSourceOther",
-            Mx.Solo => "LaneSolo",
+            Mx.Solo => "AccentFg",
             _ => "Fg3",
         };
 
         private Section BuildSection(string channel, MixerConfig config, int solo)
         {
-            var frame = new Border { BorderThickness = new Thickness(1), Margin = new Thickness(0, 8, 0, 0), AllowDrop = true };
+            // Strips in a row share its height, so an empty group is still a full-size drop target.
+            var frame = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(10, 9, 10, 10), AllowDrop = true };
             Highlight(frame, false);
             frame.SetResourceReference(Border.CornerRadiusProperty, "Radius8");
             AutomationProperties.SetAutomationId(frame, "MixerGroup:" + channel);
@@ -282,19 +304,22 @@ internal sealed partial class NativeSettingsView
             var stack = new StackPanel();
             frame.Child = stack;
 
-            var head = new WrapPanel { Orientation = Orientation.Horizontal };
+            var head = new DockPanel();
             var dot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
             dot.SetResourceReference(Shape.FillProperty, ChannelBrush(channel));
+            DockPanel.SetDock(dot, Dock.Left);
             head.Children.Add(dot);
-            var name = Text(MixerText.Channel(channel), "Fg1", 13, FontWeights.SemiBold);
-            name.TextWrapping = TextWrapping.NoWrap;
-            head.Children.Add(name);
             var count = Text("", "Fg3", 12, FontWeights.Normal);
             count.TextWrapping = TextWrapping.NoWrap;
             count.VerticalAlignment = VerticalAlignment.Center;
             count.Margin = new Thickness(8, 0, 0, 0);
             AutomationProperties.SetAutomationId(count, "MixerGroupCount:" + channel);
+            DockPanel.SetDock(count, Dock.Right);
             head.Children.Add(count);
+            var name = Text(MixerText.Channel(channel), "Fg1", 13, FontWeights.SemiBold);
+            name.TextWrapping = TextWrapping.NoWrap;
+            name.TextTrimming = TextTrimming.CharacterEllipsis;
+            head.Children.Add(name);
             stack.Children.Add(head);
 
             string? help = channel switch
@@ -308,10 +333,10 @@ internal sealed partial class NativeSettingsView
             FrameworkElement? gain = null;
             if (Mx.IsGroup(channel))
             {
-                gain = Level(MixerText.Get("mixer.group.level"),
-                    MixerText.Format("mixer.group.level.name", MixerText.Channel(channel)),
+                gain = Level(MixerText.Format("mixer.group.level.name", MixerText.Channel(channel)),
                     "MixerGroupLevel:" + channel, Mx.GroupLevel(config, channel), v => Commit(c => Mx.SetGroup(c, channel, v)));
-                gain.Margin = new Thickness(0, 6, 0, 0);
+                gain.ToolTip = MixerText.Get("mixer.group.level");
+                gain.Margin = new Thickness(0, 6, 0, 2);
                 stack.Children.Add(gain);
             }
             var panel = new StackPanel();
@@ -347,8 +372,8 @@ internal sealed partial class NativeSettingsView
                 : MixerText.Format("mixer.app.name.state", row.Name, MixerText.Channel(row.Channel), state));
 
             var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 80 });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            // Name and menu above, level below: the same card fits a strip or a full-width stack.
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -371,11 +396,13 @@ internal sealed partial class NativeSettingsView
             handle.Children.Add(names);
             grid.Children.Add(handle);
 
-            FrameworkElement? level = null;
             if (row.Channel != Mx.Off)
             {
-                level = Level(null, MixerText.Format("mixer.level.name", row.Name), "MixerAppLevel:" + row.Key, row.Volume,
+                var level = Level(MixerText.Format("mixer.level.name", row.Name), "MixerAppLevel:" + row.Key, row.Volume,
                     v => Commit(c => Mx.SetLevel(c, row.Key, row.Name, v)));
+                level.Margin = new Thickness(0, 2, 4, 2);
+                Grid.SetRow(level, 1);
+                Grid.SetColumnSpan(level, 2);
                 grid.Children.Add(level);
             }
 
@@ -386,52 +413,21 @@ internal sealed partial class NativeSettingsView
             AutomationProperties.SetHelpText(menu, MixerText.Get("mixer.menu.tooltip"));
             menu.ToolTip = MixerText.Get("mixer.menu.tooltip");
             menu.Click += (_, _) => OpenMenu(menu, row, PlacementMode.Bottom);
-            Grid.SetColumn(menu, 2);
+            Grid.SetColumn(menu, 1);
             grid.Children.Add(menu);
 
             frame.MouseRightButtonUp += (_, e) => { e.Handled = true; OpenMenu(frame, row, PlacementMode.MousePoint); };
             handle.MouseLeftButtonDown += (_, e) => pressed = e.GetPosition(root);
             handle.MouseLeftButtonUp += (_, _) => pressed = null;
             handle.MouseMove += (_, e) => StartDrag(frame, row, e);
-
-            card.Level = level;
-            Place(card);
-        }
-
-        private void Place(Card card)
-        {
-            if (card.Level is not { } level) return;
-            Grid.SetRow(level, narrow ? 1 : 0);
-            Grid.SetColumn(level, narrow ? 0 : 1);
-            Grid.SetColumnSpan(level, narrow ? 3 : 1);
-            level.Width = narrow ? double.NaN : WideLevelWidth;
-            level.Margin = narrow ? new Thickness(22, 2, 0, 2) : new Thickness(8, 0, 0, 0);
-        }
-
-        private void Reflow(bool value)
-        {
-            if (value == narrow) return;
-            narrow = value;
-            foreach (var card in sections.SelectMany(s => s.Cards)) Place(card);
         }
 
         // Shared group and app level: slider plus value. The value updates live; the config is written once per drag.
-        private static FrameworkElement Level(string? label, string name, string id, int value, Action<int> commit)
+        private static FrameworkElement Level(string name, string id, int value, Action<int> commit)
         {
             var grid = new Grid();
-            if (label is not null) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 72 });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            int column = 0;
-            if (label is not null)
-            {
-                var caption = Text(label, "Fg2", 12, FontWeights.Normal);
-                caption.TextWrapping = TextWrapping.NoWrap;
-                caption.VerticalAlignment = VerticalAlignment.Center;
-                caption.Margin = new Thickness(0, 0, 10, 0);
-                grid.Children.Add(caption);
-                column = 1;
-            }
             var slider = new Slider
             {
                 Minimum = Mx.MinLevel, Maximum = Mx.MaxLevel, SmallChange = 1, LargeChange = 10, Value = value,
@@ -441,7 +437,6 @@ internal sealed partial class NativeSettingsView
             AutomationProperties.SetName(slider, name);
             AutomationProperties.SetAutomationId(slider, id);
             AutomationProperties.SetHelpText(slider, MixerText.Get("mixer.level.help"));
-            Grid.SetColumn(slider, column);
             grid.Children.Add(slider);
             var shown = Text(MixerText.Level(value), "Fg2", 12, FontWeights.Normal);
             shown.TextWrapping = TextWrapping.NoWrap;
@@ -449,7 +444,7 @@ internal sealed partial class NativeSettingsView
             shown.MinWidth = 40;
             shown.VerticalAlignment = VerticalAlignment.Center;
             shown.Margin = new Thickness(8, 0, 0, 0);
-            Grid.SetColumn(shown, column + 1);
+            Grid.SetColumn(shown, 1);
             grid.Children.Add(shown);
 
             bool dragging = false;
@@ -550,6 +545,7 @@ internal sealed partial class NativeSettingsView
             dragRow = row;
             dragConfig = read();
             dropChannel = null;
+            dragScroller = Scroller(root);
             frame.Opacity = 0.55;
             try
             {
@@ -560,6 +556,7 @@ internal sealed partial class NativeSettingsView
                 frame.Opacity = 1;
                 dragRow = null;
                 dragConfig = null;
+                dragScroller = null;
                 foreach (var section in sections) Highlight(section.Frame, false);
             }
             // Rebuild after the drag loop has released its source element.
@@ -568,6 +565,22 @@ internal sealed partial class NativeSettingsView
                 dropChannel = null;
                 Move(row, channel);
             }
+        }
+
+        private static ScrollViewer? Scroller(DependencyObject element)
+        {
+            for (DependencyObject? parent = element; parent is not null; parent = VisualTreeHelper.GetParent(parent))
+                if (parent is ScrollViewer viewer) return viewer;
+            return null;
+        }
+
+        // Wheel input stops during a drag, so holding near an edge brings strips outside the page into reach.
+        private void ScrollWhileDragging(DragEventArgs e)
+        {
+            if (dragRow is null || dragScroller is not { } viewer) return;
+            double y = e.GetPosition(viewer).Y;
+            double step = y < ScrollEdge ? -ScrollStep : y > viewer.ViewportHeight - ScrollEdge ? ScrollStep : 0;
+            if (step != 0) viewer.ScrollToVerticalOffset(viewer.VerticalOffset + step);
         }
 
         private bool Accepts(string channel, DragEventArgs e) =>

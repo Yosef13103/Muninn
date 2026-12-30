@@ -32,6 +32,20 @@ public sealed class FullRecordingServiceTests : IDisposable
 
     private Action? duringFileWork;
 
+    [Fact]
+    public void Losing_primary_ownership_during_allocation_never_starts_another_source()
+    {
+        var service = Service();
+        var intent = service.RequestStart()!.Value;
+        bool current = true;
+        duringFileWork = () => current = false;
+        var refused = service.Start(intent, () => current);
+        Assert.Equal(FullRecordingEnd.Refused, refused.End);
+        Assert.Equal(0, backend.StartCalls);
+        Assert.True(JournalEmpty());
+        Assert.NotNull(service.RequestStart());
+    }
+
     private bool JournalEmpty() =>
         !Directory.Exists(Path.Combine(root, "journal")) || !Directory.EnumerateFiles(Path.Combine(root, "journal")).Any();
 

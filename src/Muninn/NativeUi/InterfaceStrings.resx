@@ -1,0 +1,224 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <!-- English source catalog for native interface copy that is being moved out of code. Keys are stable identifiers: dotted lowercase, area.thing. Placeholders are positional ({0}); sentences are whole strings. Translations live in InterfaceStrings.<culture>.resx with the same keys and placeholders. -->
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="audio.desktop.help" xml:space="preserve"><value>All system audio in one track. On Windows builds before 20348, or without process loopback, this records the default playback device, including Muninn previews.</value></data>
+  <data name="audio.exact.count" xml:space="preserve"><value>{0} of {1} devices configured. Disabled devices keep their settings.</value></data>
+  <data name="audio.exact.help" xml:space="preserve"><value>Only enabled devices are recorded; no other desktop or microphone audio is added. With none enabled, recordings are video only.</value></data>
+  <data name="audio.mic.help" xml:space="preserve"><value>Optional. Use the Windows default, specific microphones, or both. Each device is recorded only once.</value></data>
+  <data name="audio.miccheck.help" xml:space="preserve"><value>Activity shows audio the recorder already receives. Testing opens only the chosen microphone, records up to five seconds and plays it on the Windows default output. Nothing is saved. You can test while nothing is recording, even with Instant Replay armed. A new recording cancels the test.</value></data>
+  <data name="audio.miccheck.intro" xml:space="preserve"><value>See input activity, or record and play back a five-second sample. Nothing is saved.</value></data>
+  <data name="audio.simple.alias" xml:space="preserve"><value> Windows default matched a microphone you selected, so that device is recorded only once. If the default changes, it is added when recording reactivates.</value></data>
+  <data name="audio.simple.unchecked" xml:space="preserve"><value> Devices are not checked yet.</value></data>
+  <data name="camera.lock.help" xml:space="preserve"><value>Keeps the frame shape when you pick a preset or type a size. Corners drag proportionally; hold Shift to free them.</value></data>
+  <data name="camera.preview.help" xml:space="preserve"><value>Video only, from the selected device. Stops when you leave this page, and nothing is saved. A display recording may include this preview.</value></data>
+  <data name="camera.ratio.help" xml:space="preserve"><value>Preview the layout at another ratio. The overlay keeps its pixel size where it fits. Your recording ratio is unchanged.</value></data>
+  <data name="details.help" xml:space="preserve"><value>Edit the title, game, tags and bookmarks. The recording itself does not change.</value></data>
+  <data name="diagnostics.events.help" xml:space="preserve"><value>This session only: summaries and status codes. Turning off detailed logging clears this list; retained session history stays until replaced or you exit. Copy and export use the current filters. Review before sharing.</value></data>
+  <data name="diagnostics.history.automatic" xml:space="preserve"><value>Starts on the next launch of this profile, with 64 MiB of in-memory history and no resource counters. Stop sampling ends the current session. Export before closing Muninn.</value></data>
+  <data name="diagnostics.history.help" xml:space="preserve"><value>Turn on before playing. Samples once a second, even with Settings closed: frame drops, replay picture, Discord window eligibility, audio activity and detailed events. Does not start capture. For native timing and audio clock details, also enable timing sampling above before recording.</value></data>
+  <data name="diagnostics.history.limits" xml:space="preserve"><value>Keeps up to 8 hours in memory, within the size and event limits, and reports busy, missing or expired samples. Uses extra memory and CPU. Export before exiting; a new session replaces history. Samples are not written to disk or uploaded; an existing development event log can still update.</value></data>
+  <data name="discord.apply.help" xml:space="preserve"><value>Applying during Discord recording ends its replay session and discards unsaved footage. Save any clip first; saved clips are kept. Cancel discards unapplied changes.</value></data>
+  <data name="discord.composition.help" xml:space="preserve"><value>Records hidden copies of your selected Discord windows as one clip, which usually keeps the Windows capture outline off the originals. Turn off to capture the windows directly.</value></data>
+  <data name="discord.manual.help" xml:space="preserve"><value>For Manual, apply first, then use Start/Stop Discord capture here. There is no dedicated shortcut. Game and manual desktop recording come first.</value></data>
+  <data name="discord.popouts.help" xml:space="preserve"><value>Up to three pop-outs beside the main window, or four when it is minimized. Windows keep their proportions.</value></data>
+  <data name="discord.privacy" xml:space="preserve"><value>Clips can show private messages, profiles and video calls. Playback tracks record all sound on the devices you select, including calls. Your voice is included only if you add a microphone in Audio settings.</value></data>
+  <data name="editor.aspect.help" xml:space="preserve"><value>An aspect ratio only shapes the crop. Choose Done cropping on the video to finish. The crop applies to the selected part; copy it to other parts if needed. The recording itself is never cropped.</value></data>
+  <data name="editor.aspect.tip" xml:space="preserve"><value>Shapes the crop to this width:height. Choose Done cropping on the video to finish.</value></data>
+  <data name="editor.parts.help" xml:space="preserve"><value>Parts are independent and can overlap. One combined file repeats overlapping footage in part order; separate files keep their own crop.</value></data>
+  <data name="editor.reset.confirm" xml:space="preserve"><value>Restores the whole recording as one part, with its original framing, audio tracks and gains. Removes all part crops, zoom and added sound. This changes the saved edit draft, not the original media. Timeline zoom, playback scope and export preferences stay the same. Undo is available until you leave this editor.</value></data>
+  <data name="editor.reset.help" xml:space="preserve"><value>Restores the full recording and its original audio, and removes part crops and added sound. Confirmation required; Undo is available. Timeline zoom is unchanged.</value></data>
+  <data name="editor.snap.help" xml:space="preserve"><value>While you move or trim a part, its edges snap to the playhead, other parts and the ends of the recording.</value></data>
+  <data name="editor.sounds.help" xml:space="preserve"><value>Sounds follow source time, so overlapping parts repeat them. Export separate parts or one combined clip; Share prepares a combined copy. Replace is unavailable while sounds are attached. Original files are not modified.</value></data>
+  <data name="editor.tracks.help" xml:space="preserve"><value>Exports and shares mix the enabled tracks into one. Solo affects the preview only. Original tracks never change.</value></data>
+  <data name="feedback.audition.help" xml:space="preserve"><value>Plays the sound at your chosen volume and output. Your choice does not change.</value></data>
+  <data name="feedback.files.help" xml:space="preserve"><value>16 MiB maximum. A format the file picker accepts may still not play.</value></data>
+  <data name="feedback.hud.consent" xml:space="preserve"><value>The icons are drawn on the recorded display and will be visible in recordings of it.</value></data>
+  <data name="feedback.hud.help" xml:space="preserve"><value>Status comes from the recorder. These icons are samples; use a live preview to see the actual overlay.</value></data>
+  <data name="feedback.master.help" xml:space="preserve"><value>Turns the banner, image and Windows notification on or off together. Sound and status icons are separate.</value></data>
+  <data name="feedback.reset.help" xml:space="preserve"><value>Restores the banner and image placement, size, opacity, duration, animation and details. Channels and chosen files are kept.</value></data>
+  <data name="foldertags.path.help" xml:space="preserve"><value>Replaces the folder tag under each clip’s remembered base folder. Other tags and the game stay unchanged.</value></data>
+  <data name="hotkeys.intro" xml:space="preserve"><value>Select a shortcut to change it. Shortcuts are registered with Windows.</value></data>
+  <data name="hotkeys.intro.preview" xml:space="preserve"><value>Select a shortcut to change it. Preview changes are session-only and never register global shortcuts.</value></data>
+  <data name="layout.sizing.help" xml:space="preserve"><value>Adjusts text and ordinary controls separately from Interface scale. The player, timeline, window frame and feedback keep their own sizes.</value></data>
+  <data name="library.autoplay.help" xml:space="preserve"><value>Plays a newly opened clip in Quick Edit or Advanced. Returning to an open editor keeps it playing or paused as you left it.</value></data>
+  <data name="library.editor.help" xml:space="preserve"><value>Where new edits start, whatever Open mode is set to.</value></data>
+  <data name="library.export.help" xml:space="preserve"><value>The action selected first. Replacing the original still uses the editor’s reversible replacement flow.</value></data>
+  <data name="library.thumbnails.help" xml:space="preserve"><value>Pick a preset, or use Ctrl+mouse wheel in Gallery for any size.</value></data>
+  <data name="overlap.carry.help" xml:space="preserve"><value>Favorites, tags and bookmarks carry over, and the new clip takes the earliest title. Saved edits stay with their originals, which are never altered.</value></data>
+  <data name="overlap.originals.help" xml:space="preserve"><value>They stay on disk, hidden behind the combined clip, so combining frees no space. Undo brings them back, so they cannot be moved to Recently deleted.</value></data>
+  <data name="overlap.proof.help" xml:space="preserve"><value>These saves came from the same recording buffer. Combining checks every shared packet byte for byte first; if any differ, nothing changes.</value></data>
+  <data name="phone.access.help" xml:space="preserve"><value>Anyone on this network with the QR link can open these files until it expires or you close it. Nothing is uploaded and your firewall is not changed. If Windows blocks the connection, use another transfer method.</value></data>
+  <data name="player.browse" xml:space="preserve"><value>Browse…</value></data>
+  <data name="player.browse.name" xml:space="preserve"><value>Browse for an external player</value></data>
+  <data name="player.cancelled" xml:space="preserve"><value>Player selection cancelled.</value></data>
+  <data name="player.default" xml:space="preserve"><value>Windows default</value></data>
+  <data name="player.default.name" xml:space="preserve"><value>Use the Windows default player</value></data>
+  <data name="player.failed" xml:space="preserve"><value>Could not change the player. Previous selection retained.</value></data>
+  <data name="player.help" xml:space="preserve"><value>Opens a saved clip outside Muninn when you ask. Windows file associations are not changed.</value></data>
+  <data name="player.invalid" xml:space="preserve"><value>Choose an existing player executable other than Muninn.</value></data>
+  <data name="player.picker.title" xml:space="preserve"><value>Choose external player</value></data>
+  <data name="player.preview" xml:space="preserve"><value>Read-only in protected preview. No player or installed applications are accessed.</value></data>
+  <data name="player.save.failed" xml:space="preserve"><value>Could not save the player. Previous selection retained.</value></data>
+  <data name="player.saved" xml:space="preserve"><value>Player saved. Nothing was opened.</value></data>
+  <data name="player.vlc" xml:space="preserve"><value>Use VLC</value></data>
+  <data name="player.vlc.missing" xml:space="preserve"><value>VLC was not found in the standard installation locations.</value></data>
+  <data name="player.vlc.name" xml:space="preserve"><value>Use installed VLC</value></data>
+  <data name="quality.intro" xml:space="preserve"><value>Resolution, frame rate and detail. Bigger files are not always smoother.</value></data>
+  <data name="quality.intro.preview" xml:space="preserve"><value>Resolution, frame rate and detail. These choices apply to this session only.</value></data>
+  <data name="recording.length.help" xml:space="preserve"><value>Custom length: 10–300 seconds or 1–5 whole minutes. Longer buffers use more RAM; the figure is an estimate. Changing an active buffer may restart replay.</value></data>
+  <data name="recording.minimized.help" xml:space="preserve"><value>Holds the last frame and keeps recording audio until the timeout. Then game capture stops and unsaved replay is discarded. Applications and Discord are not affected.</value></data>
+  <data name="recording.overlap.help" xml:space="preserve"><value>Keep saves separate, or combine verified overlaps after recording ends. Discord clips can combine sooner. Originals stay recoverable.</value></data>
+  <data name="recording.replay.help" xml:space="preserve"><value>Keeps recent moments ready to save. Capture permissions still apply.</value></data>
+  <data name="recovery.originals.confirm" xml:space="preserve"><value>Keeps the combined clip and permanently removes its redundant retained originals and earlier combined versions. Undo combination will no longer be available. Referenced or locked files are protected.</value></data>
+  <data name="remux.detail" xml:space="preserve"><value>Each clip is checked for duration, streams and packet counts, then replaced in place. The MKV is kept for recovery, with no duplicate in your library. Titles, tags and bookmarks stay. Cancelling keeps completed changes.</value></data>
+  <data name="remux.tip" xml:space="preserve"><value>Check {0} for lossless MP4 conversion. The count shows indexed MKV clips; each is verified before you confirm. Originals are retained internally.</value></data>
+  <data name="sharing.after.help" xml:space="preserve"><value>Runs once all new files are saved and verified. Copy puts the files on the clipboard, not a link. Share and Replace are not affected.</value></data>
+  <data name="sharing.blur.help" xml:space="preserve"><value>Blends frames when supported high-frame-rate footage is reduced to 60 fps. Turn off for sharper frames. The original is unchanged.</value></data>
+  <data name="sharing.mix.help" xml:space="preserve"><value>For new exports, since most players play only one track. Turn off to keep separate tracks in supported formats. Share always mixes; replacing a clip keeps its tracks editable.</value></data>
+  <data name="startup.replay.help" xml:space="preserve"><value>Used when Windows starts Muninn. Profile default keeps the existing behavior.</value></data>
+  <data name="startup.windows.help" xml:space="preserve"><value>Registers this installed copy. Windows controls whether it runs at sign-in.</value></data>
+  <data name="storage.breakdown.help" xml:space="preserve"><value>Library sizes are file lengths; the volume figure estimates disk allocation. Deleting retained files may not free that space.</value></data>
+  <data name="storage.deleted.help" xml:space="preserve"><value>Disabled hides Deleted and stops new retained deletions. Turn it back on to recover existing files. Expiry follows this setting; nothing is deleted automatically.</value></data>
+  <data name="storage.lengths.help" xml:space="preserve"><value>Shared files count once. This is file size, not disk space you can reclaim. Recovery is not included in the total.</value></data>
+  <data name="storage.limit.help" xml:space="preserve"><value>New saves, including pending transfers, must fit within this size. Counts visible videos in the Clips folder. 0 means unlimited.</value></data>
+  <data name="storage.originals.confirm" xml:space="preserve"><value>Redundant originals of new combinations are permanently removed after the interval you chose, counted from when they were combined. During a live recording, originals stay until it stops. Existing combinations are not affected. Undo becomes unavailable once cleanup starts.</value></data>
+  <data name="storage.originals.help" xml:space="preserve"><value>“Never” keeps originals for Undo. Other choices apply to new combinations only. Referenced media is protected.</value></data>
+  <data name="theme.readability.fixed" xml:space="preserve"><value>Fixes are shown in the draft preview. Undo fixes restores the original colors.</value></data>
+  <data name="theme.readability.help" xml:space="preserve"><value>How clearly text and controls stand out. Fixes adjust text first, then surfaces if needed.</value></data>
+  <data name="trash.intro.help" xml:space="preserve"><value>You can restore clips from here. Delete permanently cannot be undone and does not use the Windows Recycle Bin. Sizes are file sizes, not guaranteed reclaimed space. Clips are not removed automatically when retention ends.</value></data>
+  <data name="updates.automatic" xml:space="preserve"><value>Check automatically</value></data>
+  <data name="updates.automatic.failed" xml:space="preserve"><value>Automatic checks could not be changed. Previous choice retained.</value></data>
+  <data name="updates.automatic.help" xml:space="preserve"><value>Checking does not install or restart Muninn.</value></data>
+  <data name="updates.available" xml:space="preserve"><value>Update available: {0}</value></data>
+  <data name="updates.available.cached" xml:space="preserve"><value>Update available: {0} (last known; not checked this session)</value></data>
+  <data name="updates.available.stale" xml:space="preserve"><value>Update available: {0} (last known; could not refresh: {1})</value></data>
+  <data name="updates.check" xml:space="preserve"><value>Check for updates</value></data>
+  <data name="updates.checked" xml:space="preserve"><value>Last checked: {0:g}</value></data>
+  <data name="updates.checking" xml:space="preserve"><value>Checking for updates…</value></data>
+  <data name="updates.downloading" xml:space="preserve"><value>Downloading verified update…</value></data>
+  <data name="updates.downloading.progress" xml:space="preserve"><value>Downloading verified update: {0:P0}</value></data>
+  <data name="updates.failed" xml:space="preserve"><value>Could not check for updates.</value></data>
+  <data name="updates.failed.reason" xml:space="preserve"><value>Could not check for updates: {0}</value></data>
+  <data name="updates.install" xml:space="preserve"><value>Download and install</value></data>
+  <data name="updates.isolated" xml:space="preserve"><value>Update checks are unavailable in this isolated profile. Your automatic-check preference is retained.</value></data>
+  <data name="updates.none" xml:space="preserve"><value>No newer release found.</value></data>
+  <data name="updates.preview" xml:space="preserve"><value>Protected preview: no update service access.</value></data>
+  <data name="updates.unchecked" xml:space="preserve"><value>Not checked yet.</value></data>
+  <data name="utility.priority.help" xml:space="preserve"><value>Games and manual desktop recording come first. Never falls back to recording a display.</value></data>
+  <data name="gallery.age.recorded" xml:space="preserve"><value>Recorded: {0:F}</value></data>
+  <data name="gallery.age.both" xml:space="preserve"><value>Recorded: {0:F}
+File created: {1:F}
+Age counts from the recording time.</value></data>
+  <data name="collections.intro" xml:space="preserve"><value>Group clips from any game. Files, game folders and tags don't change.</value></data>
+  <data name="collections.example" xml:space="preserve"><value>A clip can be in several collections.</value></data>
+  <data name="collections.empty" xml:space="preserve"><value>No collections yet. Type a name and choose Create.</value></data>
+  <data name="collections.details" xml:space="preserve"><value>Create or rename a collection. Removing one never deletes its clips.</value></data>
+  <data name="collections.remove.confirm" xml:space="preserve"><value>Remove this collection? Its clips are not deleted.</value></data>
+  <data name="collections.unsaved" xml:space="preserve"><value>Create, rename or discard the typed name before switching collection.</value></data>
+  <data name="collections.unsaved.remove" xml:space="preserve"><value>Rename the collection or discard the typed name first.</value></data>
+  <data name="collections.removed" xml:space="preserve"><value>Collection removed. Its clips are kept.</value></data>
+  <data name="collections.updated" xml:space="preserve"><value>Selected clips updated: {0:N0}. Files and game folders are unchanged.</value></data>
+  <data name="collections.selected" xml:space="preserve"><value>{0:N0} selected. Adding or removing them here doesn't move files.</value></data>
+  <data name="collections.members.remove" xml:space="preserve"><value>Remove from collection</value></data>
+  <data name="savelocation.intro" xml:space="preserve"><value>New recordings of {0} are saved here. Existing recordings don't move.</value></data>
+  <data name="savelocation.choice" xml:space="preserve"><value>Use the game's default folder, or any folder inside Clips.</value></data>
+  <data name="savelocation.hint" xml:space="preserve"><value>Example: Terraria\tModLoader\Calamity. Folders are created when a recording is saved.</value></data>
+  <data name="savelocation.preview" xml:space="preserve"><value>Where new recordings will go.</value></data>
+  <data name="savelocation.scope" xml:space="preserve"><value>Applies to new recordings only.</value></data>
+  <data name="gamestats.tooltip" xml:space="preserve"><value>{0:N0} indexed clips
+{1}Total: {2}, every clip added up
+Unique files: {3}, shared files counted once</value></data>
+  <data name="gamestats.scope.folder" xml:space="preserve"><value>Includes subfolders. Ignores search and tag filters.</value></data>
+  <data name="gamestats.scope.game" xml:space="preserve"><value>Covers this game on every page.</value></data>
+  <data name="gamestats.scope.unlinked" xml:space="preserve"><value>Covers only clips saved under this name without a linked game.</value></data>
+  <data name="gamestats.scope.name" xml:space="preserve"><value>Covers every game with this name, on every page.</value></data>
+  <data name="gamestats.note" xml:space="preserve"><value>Shared files can appear in several folders or games, so this is not space you can free.</value></data>
+  <data name="gamestats.compact" xml:space="preserve"><value>{0:N0} indexed clips{1}
+Total: {2}  •  Unique files: {3}</value></data>
+  <data name="gamestats.folder.measuring" xml:space="preserve"><value>Measuring folder size…</value></data>
+  <data name="gamestats.folder.unavailable" xml:space="preserve"><value>Folder size unavailable.</value></data>
+  <data name="gamestats.folder.size" xml:space="preserve"><value>{0} in unique files{1}  ·  includes shared files</value></data>
+  <data name="gamestats.folder.tip" xml:space="preserve"><value>Each file is counted once. This is not space you can free.</value></data>
+  <data name="newclips.scope" xml:space="preserve"><value>Clears New from every clip in the library now, across all games and pages. Later clips still show New.</value></data>
+  <data name="newclips.none" xml:space="preserve"><value>No new clips to mark as seen.</value></data>
+  <data name="newclips.done" xml:space="preserve"><value>Clips marked as seen: {0:N0}.</value></data>
+  <data name="newclips.failed" xml:space="preserve"><value>Couldn't mark clips as seen. Try again.</value></data>
+  <data name="chooser.help" xml:space="preserve"><value>Ctrl+click or Space picks a clip; Shift+click picks a range. Add this page's clips before changing page.</value></data>
+  <data name="montage.intro" xml:space="preserve"><value>Plays the clips below in order as one new video. Originals stay unchanged.</value></data>
+  <data name="montage.position" xml:space="preserve"><value>Estimated position in the montage.</value></data>
+  <data name="montage.length.unknown" xml:space="preserve"><value>Length is checked when the montage is created.</value></data>
+  <data name="montage.summary.unknown" xml:space="preserve"><value>{0:N0} clips · Length checked during export</value></data>
+  <data name="montage.output" xml:space="preserve"><value>MP4 with the first clip's folder, dimensions and frame rate. Audio tracks are matched. Overlapping footage repeats.</value></data>
+  <data name="montage.limit" xml:space="preserve"><value>A montage can be up to one hour. Choose fewer or shorter clips.</value></data>
+  <data name="replace.combined" xml:space="preserve"><value>Replace this clip with all parts joined in order? Overlapping footage repeats.</value></data>
+  <data name="replace.undo" xml:space="preserve"><value>Muninn keeps the original so you can undo this in Jobs. The clip closes and you return to the Gallery.</value></data>
+  <data name="replace.queued" xml:space="preserve"><value>Replacement queued. The original will be kept for Undo.</value></data>
+  <data name="retained.restore.confirm" xml:space="preserve"><value>Restore the original? The edited version is kept for recovery.</value></data>
+  <data name="retained.restore.help" xml:space="preserve"><value>Close any open clip and finish jobs first. Only a verified original is restored.</value></data>
+  <data name="retained.rechecked" xml:space="preserve"><value>Recovery rechecked. Anything unresolved stays listed.</value></data>
+  <data name="retained.empty" xml:space="preserve"><value>No retained originals. Originals kept after replacing a clip or converting an MKV appear here.</value></data>
+  <data name="retained.remux.confirm" xml:space="preserve"><value>Restore the original MKV? The MP4 is kept in recovery storage.</value></data>
+  <data name="shareformat.intro" xml:space="preserve"><value>Choose a shape for this copy. Your clip and draft don't change.</value></data>
+  <data name="shareformat.crop" xml:space="preserve"><value>Cuts off footage outside the vertical frame. Check the prepared copy before posting.</value></data>
+  <data name="shareformat.fit" xml:space="preserve"><value>Keeps the whole picture and adds black bars where needed.</value></data>
+  <data name="shareformat.original" xml:space="preserve"><value>Keeps the original shape. If the destination can't use it, you'll be asked to pick another format.</value></data>
+  <data name="editor.preview.tip" xml:space="preserve"><value>Hear your audio levels and see the selected part's framing. Playback scope stays as you set it.</value></data>
+  <data name="editor.export.tip" xml:space="preserve"><value>Format, quality and estimated file size</value></data>
+  <data name="editor.sounds.tip" xml:space="preserve"><value>Add audio files, or the first audio track of a video. They start at the playhead.</value></data>
+  <data name="editor.quality.standard" xml:space="preserve"><value>Uses your format, codec and resolution. Keeps the source frame rate where it can.</value></data>
+  <data name="games.folder.add" xml:space="preserve"><value>Add one game's folder, or a folder that holds several games</value></data>
+  <data name="games.utilities.tip" xml:space="preserve"><value>Open utility priority in Recording settings. This does not start a recording.</value></data>
+  <data name="games.discord" xml:space="preserve"><value>Records the Discord windows you allow. Eligible games come first.</value></data>
+  <data name="games.stores.tip" xml:space="preserve"><value>Show or hide the stores. Discovery stays the same.</value></data>
+  <data name="games.stores.enable" xml:space="preserve"><value>Look for games in every supported store.</value></data>
+  <data name="games.stores.disable" xml:space="preserve"><value>Stop looking for games in every store. Games already listed stay.</value></data>
+  <data name="games.sources.all" xml:space="preserve"><value>Show games from every source. Discovery stays the same.</value></data>
+  <data name="games.discover.help" xml:space="preserve"><value>Checks the stores you turned on and the folders you added.</value></data>
+  <data name="games.folder.remove" xml:space="preserve"><value>Stop looking for games in this folder. Game files don't change.</value></data>
+  <data name="games.record.tip" xml:space="preserve"><value>Record this game automatically when replay is on and its display is allowed.</value></data>
+  <data name="games.record.on" xml:space="preserve"><value>On. This game records automatically when it is ready.</value></data>
+  <data name="games.record.off" xml:space="preserve"><value>Off. Automatic recording skips this game.</value></data>
+  <data name="games.attach.tip" xml:space="preserve"><value>Attach another program file that runs this game</value></data>
+  <data name="games.empty.filtered" xml:space="preserve"><value>The current filter or source hides every game.</value></data>
+  <data name="games.empty.clear" xml:space="preserve"><value>Show all games</value></data>
+  <data name="gameactions.folder.confirm" xml:space="preserve"><value>Stop looking for games in this folder? Game files don't change.</value></data>
+  <data name="gameactions.folder.removed" xml:space="preserve"><value>Folder removed. Your other folders and added games stay.</value></data>
+  <data name="gameactions.folder.off" xml:space="preserve"><value>Discovery is off for this folder. Your other folders and added games stay.</value></data>
+  <data name="gameactions.approve.rejected" xml:space="preserve"><value>This file can't be approved. It must exist, match only this game, and not be blocked or marked as a launcher.</value></data>
+  <data name="gameactions.approve.saved" xml:space="preserve"><value>File approved. Your capture permissions still apply.</value></data>
+  <data name="gameactions.detach.manual" xml:space="preserve"><value>File detached. Game files are unchanged. Discovery and your blocks still apply.</value></data>
+  <data name="gameactions.detach.rejected" xml:space="preserve"><value>This file was not attached by hand, so it cannot be detached.</value></data>
+  <data name="gameactions.detach.saved" xml:space="preserve"><value>File detached. Discovery and your blocks still apply.</value></data>
+  <data name="gameactions.discord.failed" xml:space="preserve"><value>Couldn't confirm the Discord setting. Your previous setting is kept.</value></data>
+  <data name="gameactions.desktop.failed" xml:space="preserve"><value>Couldn't confirm the desktop recording setting. Your previous setting is kept.</value></data>
+  <data name="gameactions.profile.unchanged" xml:space="preserve"><value>The profile file is invalid or unavailable. It was not changed.</value></data>
+  <data name="gameactions.profile.shared" xml:space="preserve"><value>This profile is shared with another game or its match is unclear.</value></data>
+  <data name="gameactions.launcher.warning" xml:space="preserve"><value>Some of these files look like launchers or other apps. Add them only if the window to record belongs to that exact file.</value></data>
+  <data name="gameactions.owned.manual" xml:space="preserve"><value>One of these files already belongs to another game you set up.</value></data>
+  <data name="gameactions.owned.catalogue" xml:space="preserve"><value>These files belong to a game already in the list. Open that game and attach them there.</value></data>
+  <data name="gameactions.attached" xml:space="preserve"><value>File attached. Your blocks still apply.</value></data>
+  <data name="gameactions.added" xml:space="preserve"><value>Game added. Your blocks still apply.</value></data>
+</root>

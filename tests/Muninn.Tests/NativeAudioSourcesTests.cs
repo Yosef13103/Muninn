@@ -105,7 +105,7 @@ public sealed class NativeAudioSourcesTests
                 Assert.Equal(-1, picker.SelectedIndex);
                 Assert.DoesNotContain(Walk(panel).OfType<Button>(), b => AutomationProperties.GetAutomationId(b).EndsWith(":Add", StringComparison.Ordinal));
                 picker.SelectedIndex = 0; // explicit mic-a aliases default.
-                const string collisionNote = "In the last device list, Windows default matched an explicitly selected microphone. Capture uses that device only once. The default slot remains available if it resolves to a different device on reactivation.";
+                const string collisionNote = "Windows default matched a microphone you selected, so that device is recorded only once. If the default changes, it is added when recording reactivates.";
                 Assert.Equal("Selected: Simple: Desktop + 1 planned microphone track(s), 2 reserved microphone input slot(s). " + collisionNote, Summary(panel));
                 picker = Find<ComboBox>(panel, "AudioMicrophonePicker");
                 Assert.Equal(-1, picker.SelectedIndex);

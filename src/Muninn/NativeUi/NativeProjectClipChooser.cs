@@ -56,7 +56,7 @@ internal sealed class NativeProjectClipChooser : Expander
         ScrollViewer.SetVerticalScrollBarVisibility(list,ScrollBarVisibility.Auto);
         AutomationProperties.SetAutomationId(list,"ProjectClipChoices");AutomationProperties.SetName(list,"Select library clips to add");
         body.Children.Add(list);
-        body.Children.Add(Text("Ctrl+click or Space toggles a clip; Shift+click selects a range. Add this page's selection before browsing another page.","Fg2"));
+        body.Children.Add(Text(InterfaceText.Get("chooser.help"),"Fg2"));
         var selections=new WrapPanel();body.Children.Add(selections);
         selectPage=Button("Select page","ProjectClipSelectPage",()=>{list.SelectAll();return Task.CompletedTask;});
         clearSelection=Button("Clear selection","ProjectClipClearSelection",()=>{list.UnselectAll();return Task.CompletedTask;});

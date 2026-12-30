@@ -68,7 +68,7 @@ public partial class NativeWindow
         UpdateMarkAllSeenAction();
     }
     private string MarkAllSeenLabel=>summary.Available?$"Mark all as seen ({summary.NewBadgeIds.Where(id=>!seenThisWindow.Contains(id)).Distinct().Count():N0})":"Mark all as seen";
-    private const string MarkAllSeenScope="Clear New from all currently indexed new clips, across all games and pages. Future arrivals stay New.";
+    private static string MarkAllSeenScope=>InterfaceText.Get("newclips.scope");
     private void UpdateMarkAllSeenAction()
     {
         if(markAllSeenButton==null)return;
@@ -100,10 +100,10 @@ public partial class NativeWindow
             var snapshot=await session.SummaryAsync(lifetime.Token);
             if(!snapshot.Available){Notify("Library unavailable; no New badges changed.");return;}
             var ids=snapshot.NewBadgeIds.Where(id=>!seenThisWindow.Contains(id)).Distinct().ToArray();
-            if(ids.Length==0){Notify("No new indexed clips to mark as seen.");return;}
+            if(ids.Length==0){Notify(InterfaceText.Get("newclips.none"));return;}
             var count=await AcknowledgeNewAsync(ids);
-            if(count is int n&&!closed)Notify($"{n:N0} indexed clips marked as seen.");
-            else if(!closed)Notify("Could not save New acknowledgements. Try again.");
+            if(count is int n&&!closed)Notify(InterfaceText.Format("newclips.done",n));
+            else if(!closed)Notify(InterfaceText.Get("newclips.failed"));
         }
         catch(OperationCanceledException)when(lifetime.IsCancellationRequested){}
         catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Mark all as seen failed",ex);if(!closed)Notify("Could not read indexed New clips.");}

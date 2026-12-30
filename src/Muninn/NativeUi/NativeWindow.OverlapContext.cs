@@ -174,21 +174,21 @@ public partial class NativeWindow
         var grid=new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
         grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
-        grid.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
         var tile=new Border{Width=32,Height=32,CornerRadius=new CornerRadius(9),VerticalAlignment=VerticalAlignment.Center};
         if(warning)tile.Background=ThemeColor("Warn",0x29);else Res(tile,Border.BackgroundProperty,"AccentTint");
         var glyph=Glyph(icon,16,warning?"Warn":"AccentFg");glyph.HorizontalAlignment=HorizontalAlignment.Center;glyph.VerticalAlignment=VerticalAlignment.Center;
         tile.Child=glyph;grid.Children.Add(tile);
         int split=text.IndexOf(". ",StringComparison.Ordinal)+1;
-        var message=T("",13,"Fg2");message.TextWrapping=TextWrapping.Wrap;message.TextTrimming=TextTrimming.CharacterEllipsis;message.LineHeight=18;message.LineStackingStrategy=LineStackingStrategy.BlockLineHeight;message.Height=36;message.VerticalAlignment=VerticalAlignment.Center;message.ToolTip=text;message.Margin=new Thickness(12,0,12,0);
+        var message=T("",13,"Fg2");message.TextWrapping=TextWrapping.Wrap;message.TextTrimming=TextTrimming.CharacterEllipsis;message.LineHeight=18;message.LineStackingStrategy=LineStackingStrategy.BlockLineHeight;message.Height=36;message.VerticalAlignment=VerticalAlignment.Center;message.ToolTip=text;
         if(split>0)
         {
             var lead=new Run(text[..split]){FontWeight=FontWeights.SemiBold};lead.SetResourceReference(TextElement.ForegroundProperty,"Fg1");
             message.Inlines.Add(lead);message.Inlines.Add(new Run(text[split..]));
         }
         else message.Text=text;
-        Auto(message,id+"Text",text);Grid.SetColumn(message,1);grid.Children.Add(message);
-        Grid.SetColumn(actions,2);grid.Children.Add(actions);
+        Auto(message,id+"Text",text);
+        var line=new NativeReflowRow{MinLead=260,Margin=new Thickness(12,0,0,0),VerticalAlignment=VerticalAlignment.Center};
+        line.Children.Add(message);line.Children.Add(actions);Grid.SetColumn(line,1);grid.Children.Add(line);
         banner.Child=grid;Auto(banner,id,text);
         return banner;
     }

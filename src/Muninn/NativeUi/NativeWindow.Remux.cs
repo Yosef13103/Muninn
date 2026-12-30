@@ -69,7 +69,7 @@ public partial class NativeWindow
         galleryRemux.IsEnabled = manualRemuxWork==null && RecoveryAvailable && !loading && PersonalLibrary.Enabled &&
             (selectMode ? clips.Any(SelectedMkv) : count != 0);
         string scope = selectMode ? "selected indexed MKV clips" : "all available indexed clips in configured library folders";
-        galleryRemux.ToolTip = "Check " + scope + " for lossless MP4 conversion. Count shows indexed MKV candidates. Conversion eligibility is verified before confirmation. Originals are retained internally.";
+        galleryRemux.ToolTip = InterfaceText.Format("remux.tip", scope);
         ToolTipService.SetShowOnDisabled(galleryRemux, true);
         AutomationProperties.SetHelpText(galleryRemux, galleryRemux.ToolTip.ToString()!);
     }
@@ -92,7 +92,7 @@ public partial class NativeWindow
             foreach(var rejected in plan.Rejected)
                 list.Items.Add(Row(System.IO.Path.GetFileName(rejected.Path),rejected.Path+"\n"+rejected.Reason,"Skipped","Fg3"));
             body.Children.Add(list);
-            var detail=T("Copy streams \u2192 validate duration, streams and packet counts \u2192 replace in place \u2192 retain the MKV for recovery. Titles, tags and bookmarks stay attached. No duplicate public files. Cancelling preserves completed changes.",12,"Fg2");
+            var detail=T(InterfaceText.Get("remux.detail"),12,"Fg2");
             detail.TextWrapping=TextWrapping.Wrap;detail.Margin=new Thickness(0,4,0,12);body.Children.Add(detail);
             var footer=new StackPanel();
             var note=T("New saves prefer MP4 when verified conversion is possible; otherwise the MKV is kept.",12,"Fg3");

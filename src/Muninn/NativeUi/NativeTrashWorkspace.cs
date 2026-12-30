@@ -128,7 +128,7 @@ internal sealed class NativeTrashWorkspace:UserControl
         order.SelectionChanged+=async(_,_)=>await ChangeFiltersAsync();
         favorite.Checked+=async(_,_)=>await ChangeFiltersAsync();
         favorite.Unchecked+=async(_,_)=>await ChangeFiltersAsync();
-        header.Children.Add(Text("Retained clips can be restored. Delete permanently is irreversible; it does not use the Windows Recycle Bin. Retained sizes are logical file sizes, not guaranteed reclaimed space. Clips are not removed automatically when retention elapses.","Fg2"));
+        header.Children.Add(Text(InterfaceText.Get("trash.intro.help"),"Fg2"));
         totals.Margin=new Thickness(0,4,0,0);AutomationProperties.SetAutomationId(totals,"TrashTotals");header.Children.Add(totals);
         // Selection summary, bulk actions and the one batch confirmation: one grouped bar.
         var bar=new Border{Margin=new Thickness(0,8,0,0),Padding=new Thickness(12,8,12,8),CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(1)};

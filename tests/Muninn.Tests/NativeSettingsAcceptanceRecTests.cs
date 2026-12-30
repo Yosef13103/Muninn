@@ -220,7 +220,7 @@ public sealed class NativeSettingsAcceptanceRecTests
                 var reopened = view.CreateExternalPlayerPanel(Load(), null, null, null);
                 Assert.Equal("VLC media player", Find<TextBlock>(reopened, "CurrentExternalPlayer").Text);
                 Assert.Equal("Selected", AutomationProperties.GetItemStatus(Find<Button>(reopened, "ChooseExternalVlc")));
-                Assert.Contains("(selected)", Find<Button>(reopened, "ChooseExternalVlc").Content?.ToString());
+                Assert.Equal(System.Windows.Visibility.Collapsed, Find<Button>(reopened, "ChooseExternalVlc").Visibility);
                 Assert.Equal("", AutomationProperties.GetItemStatus(Find<Button>(reopened, "ChooseExternalPlayer")));
                 Assert.False(Find<Button>(reopened, "ResetExternalPlayer").IsEnabled);
                 Assert.Throws<IOException>(() => ExternalPlayer.BuildStartInfo(clip, Load().ExternalPlayerPath));

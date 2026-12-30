@@ -685,7 +685,6 @@ namespace qc
                 retryUs_ = std::min<int64_t>(retryUs_ * 4, 300'000'000);
             }
 
-            int64_t RetryUs() const { return retryUs_; }
 
         private:
             static constexpr int64_t FirstRetryUs = 5'000'000;

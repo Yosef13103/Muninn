@@ -234,7 +234,7 @@ internal sealed partial class NativeCustomThemeCard : StackPanel
             Content = validation, MaxHeight = 120, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false,
         };
-        var guide = Card.Text("Legibility depends on how clearly labels and controls stand out from the paint behind them. Fixes adjust ink first, then surfaces when necessary.", 11);
+        var guide = Card.Text(InterfaceText.Get("theme.readability.help"), 11);
         var preview = Card.Stack(Card.Trailing(Card.Heading("Preview"), compare), previewHost, note, draftState,
             Card.Divider(10, 10), Card.Trailing(Card.Heading("Readability"), validity), guide, validationScroll, readabilityActions);
         var left = new NativeThemeWidthCap(345, preview);
@@ -261,7 +261,7 @@ internal sealed partial class NativeCustomThemeCard : StackPanel
         repairRevision = draft.Revision;
         compare.IsChecked = false;
         SyncDraft();
-        Feedback("Readability fixes are shown in the draft preview. Use Undo fixes to restore the original colors.");
+        Feedback(InterfaceText.Get("theme.readability.fixed"));
     }
 
     private async Task ToggleReadabilityOverride()

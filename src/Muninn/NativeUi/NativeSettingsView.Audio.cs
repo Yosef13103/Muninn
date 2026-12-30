@@ -135,7 +135,8 @@ internal sealed partial class NativeSettingsView
         panel.Children.Add(routeSurface);
 
         var refresh = ActionButton("Refresh devices", "AudioRefreshDevices");
-        var rows = new StackPanel();
+        // The header action and the first switch below it are separate targets.
+        var rows = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
         var deviceCard = new StackPanel();
         deviceCard.Children.Add(CardHeader("Devices", "", refresh));
         deviceCard.Children.Add(rows);
@@ -209,8 +210,8 @@ internal sealed partial class NativeSettingsView
             bool defaultMatchesExplicit = defaultMic != null && mics.Any(m => m.DeviceId == "")
                 && mics.Any(m => string.Equals(m.DeviceId, defaultMic.Id, StringComparison.OrdinalIgnoreCase));
             return $"Simple: Desktop + {tracks} planned microphone track(s), {mics.Count} reserved microphone input slot(s)." +
-                (defaultMatchesExplicit ? " In the last device list, Windows default matched an explicitly selected microphone. Capture uses that device only once. The default slot remains available if it resolves to a different device on reactivation." : "") +
-                (!checkedDevices ? " Device availability and default alias are not checked." : "");
+                (defaultMatchesExplicit ? InterfaceText.Get("audio.simple.alias") : "") +
+                (!checkedDevices ? InterfaceText.Get("audio.simple.unchecked") : "");
         }
 
         void UpdateSummary()
@@ -296,7 +297,7 @@ internal sealed partial class NativeSettingsView
             }
             else if (draft.Exact)
             {
-                rows.Children.Add(SubText("Only enabled endpoints are recorded. No additional desktop or microphone capture is added. An empty enabled list records video only."));
+                rows.Children.Add(SubText(InterfaceText.Get("audio.exact.help")));
                 rows.Children.Add(SubText("Levels set the initial editor mix. Captured audio is unchanged."));
                 var pickers = new NativeSettingsColumnsPanel { MinColumnWidth = 280, MaxColumns = 2, ColumnGap = 12, RowGap = 8 };
                 foreach (var flow in new[] { EndpointFlow.Playback, EndpointFlow.Microphone })
@@ -433,19 +434,19 @@ internal sealed partial class NativeSettingsView
                 }
                 pickers.Margin = new Thickness(0, 12, 0, 4);
                 rows.Children.Add(pickers);
-                rows.Children.Add(SubText($"{draft.Tracks.Count} / {EndpointAudio.MaxTracks} configured endpoints. Disabled sources retain their settings."));
+                rows.Children.Add(SubText(InterfaceText.Format("audio.exact.count", draft.Tracks.Count, EndpointAudio.MaxTracks)));
             }
             else
             {
                 var desktop = new StackPanel();
                 desktop.Children.Add(DeviceLine(IconData("audio"), Words("Desktop (all desktop audio)",
-                    "Mixed system audio. On Windows builds before 20348 or without process loopback, the default playback device is recorded, including Muninn previews. No separate Chat or Media tracks.")));
+                    InterfaceText.Get("audio.desktop.help"))));
                 AddCard(rows, desktop);
                 var micCard = new StackPanel();
                 var micSwitch = SwitchControl("Record microphone", "RecordMicrophone", draft.RecordMic, out var mic);
                 micSwitch.Margin = new Thickness(16, 0, 0, 0);
                 micCard.Children.Add(DeviceLine(MicrophoneIcon, Words("Microphone",
-                    "Optional inputs. Choose the Windows default, specific microphones, or both. Each resolved device is captured at most once."), micSwitch));
+                    InterfaceText.Get("audio.mic.help")), micSwitch));
                 var inputs = new StackPanel { IsEnabled = draft.RecordMic, Margin = new Thickness(46, 6, 0, 0) };
                 var separateSwitch = SourceSwitch("Separate microphone tracks", "SeparateMicrophoneTracks", draft.SeparateMic, out var separate);
                 AutomationProperties.SetAutomationId(separate, "SeparateMicrophoneTracks");

@@ -361,11 +361,11 @@ internal sealed partial class NativeEditView : IDisposable
         var add=AddPartButton(addQuick,"Add part");add.Margin=new Thickness(10,0,0,0);DockPanel.SetDock(add,Dock.Left);row2.Children.Add(add);
         var parts=PartNavigator("Quick",withRemove:true);parts.Margin=new Thickness(8,0,0,0);DockPanel.SetDock(parts,Dock.Left);row2.Children.Add(parts);
         multiNote.Margin=new Thickness(10,0,0,0);multiNote.FontSize=12;multiNote.SetResourceReference(TextBlock.ForegroundProperty,"Fg3");DockPanel.SetDock(multiNote,Dock.Left);row2.Children.Add(multiNote);
-        quickPreviewToggle.Content="Preview edits";quickPreviewToggle.ToolTip="Hear edited stems and see the selected Part’s framing. Playback scope is independent.";
+        quickPreviewToggle.Content="Preview edits";quickPreviewToggle.ToolTip=InterfaceText.Get("editor.preview.tip");
         quickPreviewToggle.SetResourceReference(FrameworkElement.StyleProperty,"EdSmallToggle");AutomationProperties.SetAutomationId(quickPreviewToggle,"QuickPreviewEdits");AutomationProperties.SetName(quickPreviewToggle,"Preview edits");
         quickPreviewToggle.Checked+=(_,_)=>{if(!syncing)SetPreview(true);};quickPreviewToggle.Unchecked+=(_,_)=>{if(!syncing)SetPreview(false);};
         DockPanel.SetDock(quickPreviewToggle,Dock.Right);row2.Children.Add(quickPreviewToggle);
-        var reset=Action(null,"Reset to Original",()=>ResetRequested?.Invoke(),"ResetRanges",tip:"Restore the full recording, remove all part crops and added sound, and restore original audio tracks and gains. Confirmation required; Undo is available. Timeline zoom is unchanged.");reset.Margin=new Thickness(0,0,10,0);DockPanel.SetDock(reset,Dock.Right);row2.Children.Add(reset);
+        var reset=Action(null,"Reset to Original",()=>ResetRequested?.Invoke(),"ResetRanges",tip:InterfaceText.Get("editor.reset.help"));reset.Margin=new Thickness(0,0,10,0);DockPanel.SetDock(reset,Dock.Right);row2.Children.Add(reset);
         syncControls.Add(()=>reset.IsEnabled=CanResetEdits);
         root.Children.Add(row2);
         return root;
@@ -602,12 +602,12 @@ internal sealed partial class NativeEditView : IDisposable
         DockPanel.SetDock(advancedParts,Dock.Left);header.Children.Add(advancedParts);
         var zoomBadge=ZoomBadge();zoomBadge.Margin=new Thickness(10,0,0,0);DockPanel.SetDock(zoomBadge,Dock.Left);header.Children.Add(zoomBadge);
         snapToggle.SetResourceReference(FrameworkElement.StyleProperty,"EdSmallToggle");snapToggle.Width=26;snapToggle.Padding=new Thickness(0);snapToggle.IsChecked=true;snapToggle.Content=Ink(new VIcon("magnet",16));
-        snapToggle.ToolTip="When moving or trimming a part, nearby edges snap to the playhead, other parts, or the start/end of the recording.";AutomationProperties.SetAutomationId(snapToggle,"Snapping");AutomationProperties.SetName(snapToggle,"Snapping");
+        snapToggle.ToolTip=InterfaceText.Get("editor.snap.help");AutomationProperties.SetAutomationId(snapToggle,"Snapping");AutomationProperties.SetName(snapToggle,"Snapping");
         snapToggle.Checked+=(_,_)=>model.Snap=true;snapToggle.Unchecked+=(_,_)=>model.Snap=false;
         snapToggle.Margin=new Thickness(6,0,0,0);DockPanel.SetDock(snapToggle,Dock.Right);header.Children.Add(snapToggle);
         previewToggle.SetResourceReference(FrameworkElement.StyleProperty,"EdSmallToggle");previewToggle.MinWidth=0;
         var previewLabel=new TextBlock{Text="Preview edits",Margin=new Thickness(5,0,0,0),VerticalAlignment=VerticalAlignment.Center};
-        previewToggle.Content=Row(Ink(new VIcon("play",12)),previewLabel);previewToggle.ToolTip="Apply selected Part framing and stem levels; playback scope is independent.";
+        previewToggle.Content=Row(Ink(new VIcon("play",12)),previewLabel);previewToggle.ToolTip=InterfaceText.Get("editor.preview.tip");
         AutomationProperties.SetAutomationId(previewToggle,"PreviewEdits");AutomationProperties.SetName(previewToggle,"Preview edits");
         previewToggle.Checked+=(_,_)=>{if(!syncing)SetPreview(true);};previewToggle.Unchecked+=(_,_)=>{if(!syncing)SetPreview(false);};
         previewToggle.Margin=new Thickness(6,0,0,0);DockPanel.SetDock(previewToggle,Dock.Right);header.Children.Add(previewToggle);
@@ -875,7 +875,7 @@ internal sealed partial class NativeEditView : IDisposable
         {
             var body=build();
             var label=new TextBlock{Text=TabLabel(name),Margin=new Thickness(5,0,0,0),VerticalAlignment=VerticalAlignment.Center};
-            var tab=new RadioButton{GroupName="InspectorTabs"+GetHashCode(),Content=Row(Ink(new VIcon(icon,14)),label),ToolTip=name=="Export"?"File size: format, quality and estimated file size":name};tab.SetResourceReference(FrameworkElement.StyleProperty,"MuninnInspectorTab");
+            var tab=new RadioButton{GroupName="InspectorTabs"+GetHashCode(),Content=Row(Ink(new VIcon(icon,14)),label),ToolTip=name=="Export"?InterfaceText.Get("editor.export.tip"):name};tab.SetResourceReference(FrameworkElement.StyleProperty,"MuninnInspectorTab");
             AutomationProperties.SetAutomationId(tab,"InspectorTab"+name);AutomationProperties.SetName(tab,TabLabel(name)+" inspector");
             tab.Checked+=(_,_)=>tabBody.Content=body;
             tabs[name]=tab;tabGrid.ColumnDefinitions.Add(new ColumnDefinition());Grid.SetColumn(tab,tabList.Count);tabGrid.Children.Add(tab);tabList.Add((tab,label));
@@ -945,7 +945,7 @@ internal sealed partial class NativeEditView : IDisposable
         AutomationProperties.SetAutomationId(removePart,"RemoveRange");
         removePart.Foreground=new SolidColorBrush(EditorPalette.Hex("#FF6B6B"));
         return Stack(12,Stack(8,GroupTitle("Kept parts"),partList),
-            Callout("Each coloured part is independent and may overlap. Combined export repeats overlapping footage in part order; separate files retain their own crop."),removePart);
+            Callout(InterfaceText.Get("editor.parts.help")),removePart);
     }
     private FrameworkElement AudioTab()
     {
@@ -972,7 +972,7 @@ internal sealed partial class NativeEditView : IDisposable
         var import=Stack(6,choose,Callout(UiText.Get("editor.audio.import.help")));
         var controls=SoundControls(choose);
         if(source.Tracks.Length==0)return Stack(12,import,controls);
-        return Stack(12,import,list,Callout("Original stems are never changed. Exports and shares mix the enabled stems into one compatible audio track; solo only affects preview."),controls);
+        return Stack(12,import,list,Callout(InterfaceText.Get("editor.tracks.help")),controls);
     }
     private FrameworkElement SoundControls(Button choose)
     {
@@ -1022,7 +1022,7 @@ internal sealed partial class NativeEditView : IDisposable
             picker.SelectedIndex=sounds.Count==0?-1:selectedSound;picker.Visibility=sounds.Count>0?Visibility.Visible:Visibility.Collapsed;
             var sound=CurrentSound();
             choose.IsEnabled=source.Duration<=EditorSound.MaxDuration&&sounds.Count<EditorSound.MaxCount;
-            choose.ToolTip=choose.IsEnabled?"Choose local audio files or the first audio stream of videos; start at the playhead.":"Up to eight sounds on a clip up to one hour.";
+            choose.ToolTip=choose.IsEnabled?InterfaceText.Get("editor.sounds.tip"):"Up to eight sounds on a clip up to one hour.";
             fields.Visibility=sound!=null?Visibility.Visible:Visibility.Collapsed;
             name.Text=sound!=null?Path.GetFileName(sound.Source.Path)+" · "+Number(sound.SourceDuration)+" s":"No added sound";
             if(sound!=null){offset.Text=Number(sound.Offset);start.Text=Number(sound.TrimStart);length.Text=Number(sound.TrimLength);gain.Text=Number(sound.Gain*100);muted.IsChecked=sound.Muted;solo.IsChecked=soloSounds.Contains(selectedSound);}
@@ -1035,7 +1035,7 @@ internal sealed partial class NativeEditView : IDisposable
         solo.Unchecked+=(_,_)=>{if(!updatingSound)ToggleSoundSolo(selectedSound,false);};
         syncControls.Add(SyncSound);
         return Stack(8,GroupTitle("Added sounds"),picker,name,fields,soundStatus,
-            Callout("Sounds are placed on source time. Export separate parts or one combined clip; overlaps repeat their sound. Share prepares a combined copy. Replace is unavailable while sounds are attached. Original files are not modified."));
+            Callout(InterfaceText.Get("editor.sounds.help")));
     }
     internal void SetSoundPreviewStatus(string text)=>soundStatus.Text=text;
     internal bool SetSound(EditorSound? sound)
@@ -1083,7 +1083,7 @@ internal sealed partial class NativeEditView : IDisposable
         var position=FieldRow("Position",Segment(positionChoices["left"],positionChoices["center"],positionChoices["right"]));
         AutomationProperties.SetAutomationId(customRatio,"CustomCropAspect");customRatio.SetResourceReference(FrameworkElement.StyleProperty,"MuninnInspectorNumber");customRatio.Width=72;customRatio.ToolTip="Custom width:height";ThemeBox(customRatio);
         var applyRatio=Action(null,"Apply aspect ratio",()=>{if(TryAspect(customRatio.Text,out double ratio))CropAspect(ratio,CurrentPosition());else Report?.Invoke("Enter a positive width:height aspect.");},"ApplyCustomCropAspect","EdSmallButton");
-        applyRatio.HorizontalAlignment=HorizontalAlignment.Left;applyRatio.ToolTip="Shapes the crop to this width:height. It does not finish cropping; choose Done cropping on the video for that.";
+        applyRatio.HorizontalAlignment=HorizontalAlignment.Left;applyRatio.ToolTip=InterfaceText.Get("editor.aspect.tip");
         var custom=FieldRow("Custom ratio",customRatio);
         var clear=Action(null,"Clear crop",()=>SetCrop(null),"ClearCrop");clear.HorizontalAlignment=HorizontalAlignment.Left;
         var scope=Label("",12,"Fg1",FontWeights.SemiBold);AutomationProperties.SetAutomationId(scope,"CropPartScope");
@@ -1091,7 +1091,7 @@ internal sealed partial class NativeEditView : IDisposable
         copy.SetResourceReference(FrameworkElement.StyleProperty,"EdSmallButton");AutomationProperties.SetAutomationId(copy,"CopyPartCrop");
         copy.Click+=(_,_)=>{var menu=new ContextMenu{PlacementTarget=copy,Placement=PlacementMode.Bottom};var choices=BuildCopyCropMenu();while(choices.Items.Count>0){var item=choices.Items[0];choices.Items.RemoveAt(0);menu.Items.Add(item);}copy.ContextMenu=menu;menu.Closed+=(_,_)=>{if(ReferenceEquals(copy.ContextMenu,menu))copy.ContextMenu=null;};menu.IsOpen=true;};
         syncControls.Add(()=>{scope.Text=$"Selected part {SelectedPart+1} only";copy.IsEnabled=Parts.Parts.Length>1&&selection.Crop!=null;});
-        var note=Label("Applying an aspect ratio only shapes the crop. Choose Done cropping on the video to finish cropping and return to the edited preview. Crop applies to the selected part only; copy it explicitly to other parts. The recording itself is never cropped.",12,"Fg3");note.TextWrapping=TextWrapping.Wrap;note.TextTrimming=TextTrimming.None;
+        var note=Label(InterfaceText.Get("editor.aspect.help"),12,"Fg3");note.TextWrapping=TextWrapping.Wrap;note.TextTrimming=TextTrimming.None;
         var live=Action("crop","Edit crop on video…",()=>EditVideoCrop?.Invoke(),"AdvancedVideoCrop","EdSmallButton");
         var automatic=automaticCrop=Action("crop","Auto Frame",ShowFrameChoices,"AdvancedAutoCrop","EdSmallButton");
         return Stack(12,scope,automatic,GroupTitle("Aspect ratio"),grid,position,custom,applyRatio,live,clear,copy,note);
@@ -1146,7 +1146,7 @@ internal sealed partial class NativeEditView : IDisposable
         separate.IsChecked=true;separate.Checked+=(_,_)=>OutputChanged();combined.Checked+=(_,_)=>OutputChanged();
         void OutputChanged(){SyncAll();if(previewEdits)Preview?.Invoke(true);}
         scopeHost=FullSegment(separate,combined);
-        qualityHigh.Content=OptionContent("Standard quality","Selected format, codec and resolution at the source frame rate where applicable.");
+        qualityHigh.Content=OptionContent("Standard quality",InterfaceText.Get("editor.quality.standard"));
         qualitySize.Content=OptionContent("Fit an upload limit","For chat apps. Re-encodes to stay under the chosen size.");
         foreach(var q in new[]{qualityHigh,qualitySize}){q.GroupName="Quality"+GetHashCode();q.SetResourceReference(FrameworkElement.StyleProperty,"MuninnInspectorOption");}
         AutomationProperties.SetAutomationId(qualityHigh,"ExportQualityStandard");AutomationProperties.SetName(qualityHigh,"Standard quality");

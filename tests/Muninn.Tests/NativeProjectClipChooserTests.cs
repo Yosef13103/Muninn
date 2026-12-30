@@ -271,7 +271,9 @@ public sealed class NativeProjectClipChooserTests
         var stats=new LibraryGameStatistics("steam:220",12,3*1048576L,2*1048576L,0,"2026-11-30",4,"2026-11",12,12,12,false);
         var display=NativeWindow.CompactGameStatistics(stats,false);
         Assert.Equal(2,display.Split('\n').Length);
-        Assert.Contains("12 indexed clips",display);Assert.Contains("Logical: 3 MB",display);Assert.Contains("Unique: 2 MB",display);
+        Assert.Contains("12 indexed clips",display);
+        Assert.Contains("Total: 3 MB",display);
+        Assert.Contains("Unique files: 2 MB",display);
         Assert.Contains("partial",NativeWindow.CompactGameStatistics(stats with{UnverifiedClips=1},true));
         Assert.Contains("updating",NativeWindow.CompactGameStatistics(stats,true));
     }

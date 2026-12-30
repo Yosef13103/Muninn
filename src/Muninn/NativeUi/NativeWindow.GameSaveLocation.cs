@@ -18,9 +18,9 @@ public partial class NativeWindow
         {
             var layout = new LibraryDialogLayout("GameSaveLocation");
             layout.Header.Children.Add(T(title, 18, "Fg1", true));
-            var description = T($"Choose where future recordings for {gameName} are saved. Existing recordings stay where they are.", 13, "Fg2");
+            var description = T(InterfaceText.Format("savelocation.intro",gameName), 13, "Fg2");
             description.TextWrapping = TextWrapping.Wrap; layout.Header.Children.Add(description);
-            var location = FolderSection(layout.Body, "Save location", "Use the default game folder or a custom path inside Clips. Nested folders are supported.", "GameSaveLocationCard");
+            var location = FolderSection(layout.Body, "Save location", InterfaceText.Get("savelocation.choice"), "GameSaveLocationCard");
             var choices = new WrapPanel { Margin = new(0, 0, 0, 8) };
             var defaultChoice = new RadioButton { Content = "Default game folder", GroupName = "GameSaveLocationMode", IsChecked = string.IsNullOrWhiteSpace(initial), MinHeight = 34 };
             var customChoice = new RadioButton { Content = "Custom folder", GroupName = "GameSaveLocationMode", IsChecked = !string.IsNullOrWhiteSpace(initial), MinHeight = 34, Margin = new(12, 0, 0, 0) };
@@ -32,13 +32,13 @@ public partial class NativeWindow
             var input = new TextBox { Text = initial, MaxLength = 240, MinHeight = 34 };
             Auto(input, "GameSaveSubfolder", "Relative save folder");
             FolderField(location, "Path relative to Clips", input);
-            var hint = T(@"For example Terraria\tModLoader\Calamity. No folders are created until a future recording is saved.", 12, "Fg2");
+            var hint = T(InterfaceText.Get("savelocation.hint"), 12, "Fg2");
             hint.TextWrapping = TextWrapping.Wrap; hint.Margin = new(0, 6, 0, 8); location.Children.Add(hint);
             var tools = new WrapPanel(); location.Children.Add(tools);
             var feedback = T("", 12, "Err");
             feedback.TextWrapping = TextWrapping.Wrap; feedback.Margin = new(0, 6, 0, 0);
             Auto(feedback, "GameSaveLocationError", "Save location validation error"); location.Children.Add(feedback);
-            var destination = FolderSection(layout.Body, "Destination", "Preview of the folder used for new recordings only.", "GameSaveDestinationCard");
+            var destination = FolderSection(layout.Body, "Destination", InterfaceText.Get("savelocation.preview"), "GameSaveDestinationCard");
             var breadcrumb = T("", 12, "Fg2"); breadcrumb.TextWrapping = TextWrapping.Wrap;
             Auto(breadcrumb, "GameSaveLocationBreadcrumb", "Destination breadcrumb"); destination.Children.Add(breadcrumb);
             var preview = T("", 13, "Fg1");
@@ -46,7 +46,7 @@ public partial class NativeWindow
             Auto(preview, "GameSaveLocationPreview", "Destination preview");
             FolderField(destination, "Full destination", preview);
 
-            var status = T("Changes apply to future saves. Existing recordings are not moved.", 12, "Fg2");
+            var status = T(InterfaceText.Get("savelocation.scope"), 12, "Fg2");
             status.TextWrapping = TextWrapping.Wrap; layout.Finish(status);
             layout.Actions.Children.Add(Btn("Cancel", () => overlay.RequestDismiss(false), null, "StandardButton", 32, "CancelGameSaveLocation"));
             var save = Btn("Save", () => {}, null, "PrimaryButton", 32, "SaveGameSaveLocation");

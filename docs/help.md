@@ -46,13 +46,25 @@ Player Auto-fit adjusts the view while you watch. To include that framing in an 
 
 ## Try display recording in Labs
 
-Enable recording and desktop capture, then approve the displays in **Capture & displays**. Open **Settings → Labs**, choose **Show allowed displays** and check one or two screens. Everything visible on the selected screens can appear in the recording.
+Turn on recording and approve the displays in **Capture & displays**. Open **Settings → Labs** and check one or two screens. Use **Show allowed displays** to refresh the list. Everything visible on the selected screens can appear in the recording. Desktop replay can stay off.
 
 Choose a single canvas or separate files. Pointer mode gives you three seconds to move to a checked display. It locks onto that display for the recording. Click **Start recording**, keep Labs open and click **Stop recording** when finished.
 
 This experimental recorder targets 30 fps, video only, on unrotated SDR displays. It can use significant CPU and memory. Look in **Recordings** under your clips folder for MKV files. A display or permission change can interrupt recording. Files ending in `.part` are unfinished.
 
-### Optional Hrimthur add-on for Windows 11
+## Record the primary display
+
+When Muninn is waiting for a source, **Record** starts a recording of the entire primary display using your configured audio. Allow that display in **Capture & displays** first. **Stop** ends the temporary capture. Your desktop replay setting stays unchanged. During a ready game or window session, **Record** uses that session instead.
+
+## Clip by voice in Labs
+
+Download `melspectrogram.onnx`, `embedding_model.onnx` and `silero_vad.onnx` from [openWakeWord v0.5.1](https://github.com/dscripka/openWakeWord/releases/tag/v0.5.1) into one folder. In **Settings → Labs → Clip with voice**, select that folder. Muninn verifies all three files. These optional models aren't included in the installer.
+
+Choose a microphone for recording, give the separate voice permission, and repeat a short phrase three times. Test it before arming. Testing never saves clips. Once armed, a match requests a clip through the usual replay checks.
+
+Muninn stores a local phrase template. Stop listening to disarm, or forget the phrase to remove the template. You must arm voice clipping again after restarting Muninn.
+
+## Optional Hrimthur add-on for Windows 11
 
 Hrimthur lets the installed copy of Muninn ask Windows to hide the capture border for Window only (WGC). Leave it unchecked to use Automatic capture with OBS and Desktop Duplication. The portable edition cannot install Hrimthur.
 

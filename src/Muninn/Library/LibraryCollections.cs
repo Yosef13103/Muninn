@@ -126,17 +126,7 @@ internal sealed partial class LibraryIndex
         {
             if (LibraryFiles.InspectPath(target.Path, false) != ClipAvailability.Available)
                 throw new LibraryConflictException("The clip is unavailable.");
-            var handle = LibraryFiles.OpenMedia(target.Path);
-            try
-            {
-                stamp = LibraryFiles.ReadStamp(handle);
-                return handle;
-            }
-            catch
-            {
-                handle.Dispose();
-                throw;
-            }
+            return OpenAnnotationSource(target.Path, out stamp);
         });
     }
 }

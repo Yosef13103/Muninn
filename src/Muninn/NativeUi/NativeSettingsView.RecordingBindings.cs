@@ -430,7 +430,7 @@ internal sealed partial class NativeSettingsView
         previewActions.Children.Add(choosePicture);
         previewActions.Children.Add(removePicture);
         previewActions.Children.Add(CameraInfo("CameraInfo:Preview", "About live preview",
-            "Explicit video-only preview of the selected device. Leaving this page stops it. No preview media is saved. A display recording may include this preview."));
+            InterfaceText.Get("camera.preview.help")));
         var previewStatus = new NativeCameraNotice("RecordingCameraPreviewStatus");
         var pictureStatus = new NativeCameraNotice("CameraSamplePictureStatus");
         long previewToken = 0;
@@ -461,7 +461,7 @@ internal sealed partial class NativeSettingsView
         var canvasSize = SubText("");
         AutomationProperties.SetAutomationId(canvasSize, "CameraCanvasSize");
         var ratio = new StackPanel();
-        ratio.Children.Add(CameraWords("Recording ratio", "Edit on any preview ratio. Overlay pixel size is preserved where it fits; placement follows available space. Recording ratio is unchanged.", null));
+        ratio.Children.Add(CameraWords("Recording ratio", InterfaceText.Get("camera.ratio.help"), null));
         ratioHost.Margin = new Thickness(0, 6, 0, 0);
         ratioHost.HorizontalAlignment = HorizontalAlignment.Left;
         ratio.Children.Add(ratioHost);
@@ -516,7 +516,7 @@ internal sealed partial class NativeSettingsView
         var size = new StackPanel();
         size.Children.Add(CameraLine(sizeWords, sizeHost));
         size.Children.Add(customFields.Panel);
-        var aspectLock = Toggle("Lock camera aspect ratio for size fields", "CameraAspectLock", "Preserve the frame shape for presets and numeric size edits. Drag corners proportionally by default; Shift frees them.", false);
+        var aspectLock = Toggle("Lock camera aspect ratio for size fields", "CameraAspectLock", InterfaceText.Get("camera.lock.help"), false);
         previewColumn.Children.Add(CameraLine(CameraWords("Lock aspect for sizes", null, null), aspectLock));
         aspectLock.Checked += (_, _) => composition.LockAspect = true;
         aspectLock.Unchecked += (_, _) => composition.LockAspect = false;

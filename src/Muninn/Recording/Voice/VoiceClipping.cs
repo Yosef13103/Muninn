@@ -19,7 +19,15 @@ internal interface IVoiceMicSource
 /// <summary>The native recording's selected microphone stem (see <c>VoiceTap.h</c>).</summary>
 internal sealed class NativeVoiceMicSource : IVoiceMicSource
 {
-    public bool Available() => CaptureEngine.VoiceTapAvailable();
+    public bool Available()
+    {
+        // A capture binary without the optional tap must still be able to record.
+        try { return CaptureEngine.VoiceTapAvailable(); }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        {
+            return false;
+        }
+    }
     public long Open() => CaptureEngine.OpenVoiceTap();
     public int Read(long token, float[] buffer, out long dropped) => CaptureEngine.ReadVoiceTap(token, buffer, out dropped);
     public void Close(long token) => CaptureEngine.CloseVoiceTap(token);
@@ -183,7 +191,7 @@ internal sealed class VoiceClipping : IDisposable
             _stop = null;
             if (wasConnected) _trigger.SetMicAuthorized(false);
         }
-        if (token != 0) _source.Close(token);
+        if (token != 0) Close(token);
         stop?.Set();
     }
 
@@ -278,17 +286,22 @@ internal sealed class VoiceClipping : IDisposable
     /// <summary>The listener heard the phrase under <paramref name="authorization"/>; saves only if that is still this connection's.</summary>
     internal void OnTriggered(int authorization)
     {
-        lock (_gate)
+        bool Current()
         {
-            if (_disposed || !_optedIn || !_connected || authorization == 0 || authorization != _authorization)
+            lock (_gate)
             {
+                if (!_disposed && _optedIn && _connected && authorization != 0 && authorization == _authorization)
+                    return true;
                 Interlocked.Increment(ref _suppressed);
-                return;
+                return false;
             }
-            Interlocked.Increment(ref _saves);
         }
+        if (!Current()) return;
         _ = Task.Run(async () =>
         {
+            // A queued match may outlive the connection that heard it.
+            if (!Current()) return;
+            Interlocked.Increment(ref _saves);
             try
             {
                 await _save().ConfigureAwait(false);

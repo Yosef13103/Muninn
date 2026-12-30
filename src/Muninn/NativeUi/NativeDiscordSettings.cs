@@ -80,7 +80,7 @@ internal static class NativeDiscordSettings
         var heading=Word("Discord clips", "Fg1", 20, true);
         if(overlay==null)root.Children.Add(heading);else overlay.FixedHeader=heading;
         root.Children.Add(Word("Record selected Discord windows together. Game and desktop recording take priority.", "Fg2"));
-        root.Children.Add(Word("Clips can show private messages, profiles and video calls. Playback tracks record all sound on the devices you select, including call audio. Add a microphone in Audio settings only if you want your voice included.", "Fg2"));
+        root.Children.Add(Word(InterfaceText.Get("discord.privacy"), "Fg2"));
         if (commit == null) root.Children.Add(Word("Protected preview: synthetic composition only. No preferences, devices, images or recording are changed.", "Warn"));
 
         var policy = Card(root, "Capture policy");
@@ -95,11 +95,11 @@ internal static class NativeDiscordSettings
         policy.Children.Add(status);
         var manualButton = Action("Start Discord capture", "ManualDiscordCapture");
         policy.Children.Add(manualButton);
-        policy.Children.Add(Word("For Manual, apply the policy first, then use Start/Stop Discord capture here. There is no dedicated Discord shortcut. Game and manual desktop recording retain priority.", "Fg2"));
+        policy.Children.Add(Word(InterfaceText.Get("discord.manual.help"), "Fg2"));
 
         var mirrorCard = Card(root, "Capture appearance");
         var mirror = Switch(mirrorCard, "Mirror Discord windows", "DiscordCloakedMirror");
-        mirrorCard.Children.Add(Word("Muninn records hidden copies of your selected Discord windows and combines them into one clip. The Windows capture outline usually stays off the original windows. Turn this off to capture the windows directly.", "Fg2"));
+        mirrorCard.Children.Add(Word(InterfaceText.Get("discord.composition.help"), "Fg2"));
 
         var border = Card(root, "Capture border");
         var showCaptureBorder = Switch(border, "Show capture border", "DiscordShowCaptureBorder");
@@ -122,7 +122,7 @@ internal static class NativeDiscordSettings
         var layout = Card(root, "Windows and layout");
         var main = Switch(layout, "Capture main window", "DiscordIncludeMainWindow");
         var popouts = Switch(layout, "Capture pop-outs", "DiscordIncludePopouts");
-        layout.Children.Add(Word("Up to three pop-outs beside the main window, or four when the main window is minimized. Windows retain their proportions.", "Fg2"));
+        layout.Children.Add(Word(InterfaceText.Get("discord.popouts.help"), "Fg2"));
         var aspect = Choice(layout, "Maximum canvas aspect ratio", "DiscordMaxLayoutAspectRatio", ["16:9", "Up to 21:9"]);
         var widthLabel = Word("", "Fg1", 13, true);
         layout.Children.Add(widthLabel);
@@ -188,7 +188,7 @@ internal static class NativeDiscordSettings
         if(done!=null)actions.Children.Add(done);
         var footer=new StackPanel();
         footer.Children.Add(feedback);
-        footer.Children.Add(Word("Applying changes during Discord recording ends its current replay session and discards unsaved buffer footage. Save any clip first. Already saved clips are kept. Cancel discards unapplied changes.", "Fg2"));
+        footer.Children.Add(Word(InterfaceText.Get("discord.apply.help"), "Fg2"));
         footer.Children.Add(actions);
         if(overlay==null)root.Children.Add(footer);else overlay.FixedActions=footer;
 

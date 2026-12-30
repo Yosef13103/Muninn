@@ -19,9 +19,9 @@ public partial class NativeWindow
                 var body=layout.Body;
                 var heading=H();Append(heading,Glyph("layers",23,"AccentFg"));Append(heading,T("Cross-game collections",20,"Fg1",true),10);
                 layout.Header.Children.Add(heading);
-                var description=T("Playlists for your clips · any game, no copies",13,"Fg2");
+                var description=T(InterfaceText.Get("collections.intro"),13,"Fg2");
                 description.TextWrapping=TextWrapping.Wrap;description.Margin=new Thickness(0,5,0,0);layout.Header.Children.Add(description);
-                var example=FolderSection(body,"One collection, many games","A clip can appear in several collections. Its original file, game folder and tags stay unchanged.","ReferenceCollectionExample");
+                var example=FolderSection(body,"One collection, many games",InterfaceText.Get("collections.example"),"ReferenceCollectionExample");
                 var examples=new WrapPanel();example.Children.Add(examples);
                 foreach(var game in new[]{"Terraria","Marvel Rivals","Discord"})
                 {
@@ -39,18 +39,27 @@ public partial class NativeWindow
                     split.ColumnDefinitions[1].Width=narrow?new GridLength(0):new GridLength(1.35,GridUnitType.Star);
                     right.Margin=narrow?new Thickness(0):new Thickness(12,0,0,0);
                 };
-                var library=FolderSection(left,"Collections",definitions.Length==0?"No collections yet. Create one to group your favorite moments.":"Choose a collection to manage.","ReferenceCollectionListCard");
+                var library=FolderSection(left,"Collections","Choose a collection to manage.","ReferenceCollectionListCard");
                 var list=new ListBox{MaxHeight=280,MinHeight=100,DisplayMemberPath="Name",Margin=new Thickness(0,0,0,8),ItemsSource=definitions,
                     Background=System.Windows.Media.Brushes.Transparent,BorderThickness=new Thickness(0)};
                 if(TryFindResource("MuninnGameRow") is Style rowStyle)list.ItemContainerStyle=rowStyle;
                 Auto(list,"ReferenceCollectionList","Cross-game collections");library.Children.Add(list);
-                var details=FolderSection(right,"Collection details","Create or rename a playlist. Removing a playlist never deletes its clips.","ReferenceCollectionDetailsCard");
+                var none=T(InterfaceText.Get("collections.empty"),13,"Fg2");none.TextWrapping=TextWrapping.Wrap;
+                Auto(none,"ReferenceCollectionEmpty",none.Text);library.Children.Add(none);
+                // The example explains the idea to someone without a collection; it gives way to the list afterwards.
+                void ShowEmpty(bool empty)
+                {
+                    none.Visibility=empty?Visibility.Visible:Visibility.Collapsed;list.Visibility=empty?Visibility.Collapsed:Visibility.Visible;
+                    if(example.Parent is UIElement card)card.Visibility=none.Visibility;
+                }
+                ShowEmpty(definitions.Length==0);
+                var details=FolderSection(right,"Collection details",InterfaceText.Get("collections.details"),"ReferenceCollectionDetailsCard");
                 var name=new TextBox{MaxLength=64,MinHeight=34,Margin=new Thickness(0,0,0,6)};
                 Auto(name,"ReferenceCollectionName","Collection name");FolderField(details,"Collection name",name);
                 var feedback=T("",12,"Fg2");feedback.TextWrapping=TextWrapping.Wrap;layout.Finish(feedback);
                 var actions=new WrapPanel();details.Children.Add(actions);
                 var deleteConfirm=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,10,0,0)};details.Children.Add(deleteConfirm);
-                var warning=T("Remove this collection and its references? No media will be deleted.",13,"Fg2");warning.TextWrapping=TextWrapping.Wrap;deleteConfirm.Children.Add(warning);
+                var warning=T(InterfaceText.Get("collections.remove.confirm"),13,"Fg2");warning.TextWrapping=TextWrapping.Wrap;deleteConfirm.Children.Add(warning);
                 var deleteActions=new WrapPanel();deleteConfirm.Children.Add(deleteActions);
                 LibraryReferenceCollection? Current()=>list.SelectedItem as LibraryReferenceCollection;
                 LibraryReferenceCollection? armed=null;
@@ -67,7 +76,7 @@ public partial class NativeWindow
                         reloading=true;
                         try{list.SelectedItem=e.RemovedItems.Count>0?e.RemovedItems[0]:null;}
                         finally{reloading=false;}
-                        feedback.Text="Create or rename, or discard the unapplied name before changing selection.";
+                        feedback.Text=InterfaceText.Get("collections.unsaved");
                         return;
                     }
                     LoadDraft();
@@ -77,7 +86,7 @@ public partial class NativeWindow
                 {
                     var all=await session.ReferenceCollectionsAsync(lifetime.Token);
                     reloading=true;
-                    try{list.ItemsSource=all;list.SelectedItem=all.FirstOrDefault(c=>c.Id==id);LoadDraft();}
+                    try{ShowEmpty(!all.Any());list.ItemsSource=all;list.SelectedItem=all.FirstOrDefault(c=>c.Id==id);LoadDraft();}
                     finally{reloading=false;}
                 }
                 async Task Perform(Func<Task> operation)
@@ -96,26 +105,26 @@ public partial class NativeWindow
                     if(Current() is not {} current)return;
                     await session.EditReferenceCollectionAsync(current,name.Text,lifetime.Token);changed=true;await Reload(current.Id);feedback.Text="Renamed.";
                 }),null,"GhostButton",32,"RenameReferenceCollection"),6);
-                Append(actions,Btn("Remove collection",()=>{if(Dirty()){feedback.Text="Rename or discard the unapplied name first.";return;}if(Current() is {} current){armed=current;deleteConfirm.Visibility=Visibility.Visible;}},null,"GhostButton",32,"DeleteReferenceCollection"),6);
+                Append(actions,Btn("Remove collection",()=>{if(Dirty()){feedback.Text=InterfaceText.Get("collections.unsaved.remove");return;}if(Current() is {} current){armed=current;deleteConfirm.Visibility=Visibility.Visible;}},null,"GhostButton",32,"DeleteReferenceCollection"),6);
                 Append(deleteActions,Btn("Keep collection",Disarm));
                 Append(deleteActions,Btn("Confirm removal",async()=>await Perform(async()=>{
                     if(armed is not {} expected||Current()!=expected||Dirty())return;
-                    Disarm();await session.EditReferenceCollectionAsync(expected,null,lifetime.Token);changed=true;await Reload();feedback.Text="References removed; media retained.";
+                    Disarm();await session.EditReferenceCollectionAsync(expected,null,lifetime.Token);changed=true;await Reload();feedback.Text=InterfaceText.Get("collections.removed");
                 }),null,"PrimaryButton",32,"ConfirmReferenceRemoval"),8);
                 async Task Assign(bool add)
                 {
                     if(Current() is not {} current||selected.Length==0){feedback.Text="Choose a collection and selected clips.";return;}
                     await Perform(async()=>{
                         int count=await session.AssignReferenceCollectionAsync(selected,current,add,lifetime.Token);changed=true;
-                        feedback.Text=$"{count} selected clip reference(s) processed. Game folders unchanged.";
+                        feedback.Text=InterfaceText.Format("collections.updated",count);
                     });
                 }
                 if(selected.Length is >0 and <=256)
                 {
-                    var members=FolderSection(right,"Selected clips",$"{selected.Length} selected · add or remove references only","ReferenceCollectionMembershipCard");
+                    var members=FolderSection(right,"Selected clips",InterfaceText.Format("collections.selected",selected.Length),"ReferenceCollectionMembershipCard");
                     var membershipActions=new WrapPanel();members.Children.Add(membershipActions);
                     Append(membershipActions,Btn($"Add {selected.Length} clips",async()=>await Assign(true),null,"PrimaryButton",34,"AddReferenceMembership"));
-                    Append(membershipActions,Btn("Remove references",async()=>await Assign(false),null,"GhostButton",32,"RemoveReferenceMembership"),6);
+                    Append(membershipActions,Btn(InterfaceText.Get("collections.members.remove"),async()=>await Assign(false),null,"GhostButton",32,"RemoveReferenceMembership"),6);
                     // The operation guard also rejects any reentrant click while busy.
                 }
                 updateDismiss=BindLibraryDialogDismiss(overlay,layout,Dirty,ResetDraft,"CloseReferenceCollections",()=>armed!=null);

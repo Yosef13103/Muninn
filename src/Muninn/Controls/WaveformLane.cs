@@ -26,7 +26,6 @@ public sealed class WaveformLane : FrameworkElement
     private static readonly Brush LabelBackBrush = Freeze(new SolidColorBrush(Color.FromArgb(0x99, 0x10, 0x10, 0x10)));
     private static readonly Pen CenterPen = Freeze(new Pen(new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)), 1));
     private static readonly Pen PlayheadPen = Freeze(new Pen(TimelineBar.PlayheadBrush, 1.5));
-    private static readonly Pen HandlePen = Freeze(new Pen(TimelineBar.HandleBrush, 2));
     private static readonly Typeface LabelFace = new("Segoe UI");
     private static DependencyProperty ThemeBrush(string name, Brush fallback) =>
         DependencyProperty.Register(name, typeof(Brush), typeof(WaveformLane),

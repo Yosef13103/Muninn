@@ -158,7 +158,6 @@ namespace qc
 
         // Cheap: lifetime + window monitor equals the monitor proven by a full
         // verification at most FreshnessMs ago. No display enumeration.
-        bool DisplayCached() const { return Current() && display_.Cached(window.handle, GetTickCount64()); }
 
         bool DisplayTransientExpired() const { return display_.TransientExpired(GetTickCount64()); }
 

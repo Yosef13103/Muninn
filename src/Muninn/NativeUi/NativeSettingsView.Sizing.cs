@@ -37,7 +37,7 @@ internal sealed partial class NativeSettingsView
         var host = new StackPanel();
         var heading=Text("Workspace text and controls","Fg1",14,FontWeights.SemiBold);
         host.Children.Add(heading);
-        host.Children.Add(SubText("Fine-tune shared workspace text and ordinary controls independently of whole-window scale. Fixed player, timeline, window chrome and feedback geometry keep their own sizes."));
+        host.Children.Add(SubText(InterfaceText.Get("layout.sizing.help")));
         var row=new WrapPanel{Margin=new Thickness(0,8,0,0)};
         host.Children.Add(row);
         ComboBox Picker(string label,string id)

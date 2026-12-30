@@ -27,7 +27,7 @@ public partial class NativeWindow
                 var input=new TextBox{Text=value,MaxLength=max,MinHeight=32,VerticalContentAlignment=VerticalAlignment.Center};Auto(input,"Annotation"+name,name);body.Children.Add(input);return input;
             }
             body.Children.Add(T("Clip details",18,"Fg1",true));
-            var help=T("Change the library title, game, tags and bookmarks. The recorded media and its identity stay unchanged.",13,"Fg2");help.TextWrapping=TextWrapping.Wrap;body.Children.Add(help);
+            var help=T(InterfaceText.Get("details.help"),13,"Fg2");help.TextWrapping=TextWrapping.Wrap;body.Children.Add(help);
             var title=Field("Title",current.Title??"",256);var game=Field("Game",current.Game,256);
             var originalTags=string.Join("\n",current.Tags);
             var tags=Field("Tags",originalTags,4096);tags.AcceptsReturn=true;tags.Height=86;tags.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;

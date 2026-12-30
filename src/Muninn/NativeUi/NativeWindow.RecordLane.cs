@@ -76,8 +76,17 @@ public partial class NativeWindow
         var service = LiveRecorderAllowed && AppProfile.IsPersonal ? App.Host?.FullRecording : null;
         recordLane.Visibility = service != null && page != "Setup" ? Visibility.Visible : Visibility.Collapsed;
         if (service == null) { UpdateRecordLabelVisibility(); return; }
-        var admission = service.Admission;
-        ApplyRecordLane(FullRecordingPresenter.Present(service.Status, admission), admission);
+        var host = App.Host!;
+        var primary = host.OffersPrimaryRecording;
+        var admission = primary ? FullRecordingAdmission.Yes : service.Admission;
+        var view = FullRecordingPresenter.Present(host.FullRecordingStatusNow, admission);
+        ApplyRecordLane(view, admission);
+        if (primary && view.CanStart)
+        {
+            var detail = RecordingText.Get("recording.primary.action");
+            recordButton.ToolTip = detail;
+            AutomationProperties.SetName(recordButton, detail);
+        }
     }
 
     // Production reads the presenter above; the test hook shows the same lane without a live recorder or capture.

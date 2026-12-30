@@ -20,7 +20,7 @@ public partial class NativeWindow
         await ShowInWindowOverlayAsync("Share format",460,overlay=>{
             var panel=new StackPanel();
             overlay.FixedHeader=T("Prepare for "+ShareDestinations.Label(profile.Destination),18,"Fg1",true);
-            var help=T("Choose the aspect ratio for this copy. Your clip and draft stay unchanged.",13,"Fg2");
+            var help=T(InterfaceText.Get("shareformat.intro"),13,"Fg2");
             help.TextWrapping=TextWrapping.Wrap;panel.Children.Add(help);
             var choices=new ComboBox{Margin=new Thickness(0,12,0,8),ItemsSource=new[]{"Original aspect","9:16 center crop","9:16 fit with padding"},SelectedIndex=0};
             Auto(choices,"DestinationFraming","Aspect ratio");panel.Children.Add(choices);
@@ -37,12 +37,12 @@ public partial class NativeWindow
                 background.Width=Math.Min(210,118*ratio);background.Height=Math.Min(118,210/ratio);
                 frame.Width=i==0?background.Width:66;frame.Height=i==0?background.Height:118;
                 if(i==2){background.Width=Math.Min(66,118*ratio);background.Height=Math.Min(118,66/ratio);}
-                detail.Text=i switch{1=>"Framing diagram: center crop removes footage outside the vertical frame. Preview the prepared copy before posting.",2=>"Framing diagram: fit keeps the entire picture and adds black padding as needed.",_=>"Original keeps the aspect ratio; incompatible destinations will ask you to choose a different format."};
+                detail.Text=i switch{1=>InterfaceText.Get("shareformat.crop"),2=>InterfaceText.Get("shareformat.fit"),_=>InterfaceText.Get("shareformat.original")};
             }
             choices.SelectionChanged+=(_,_)=>Refresh();Refresh();
             var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
             actions.Children.Add(Btn("Cancel",()=>overlay.RequestDismiss(false),null,"StandardButton",32,"CancelDestinationFraming"));
-            actions.Children.Add(Btn("Prepare copy",()=>{selected=profile with{Framing=(ShareFraming)choices.SelectedIndex};overlay.Complete();},null,"PrimaryButton",32,"ConfirmDestinationFraming"));
+            Append(actions,Btn("Prepare copy",()=>{selected=profile with{Framing=(ShareFraming)choices.SelectedIndex};overlay.Complete();},null,"PrimaryButton",32,"ConfirmDestinationFraming"),8);
             overlay.FixedActions=actions;overlay.InitialFocus=choices;return panel;
         });
         return selected;

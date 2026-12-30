@@ -337,7 +337,7 @@ internal sealed partial class NativeSettingsView
 
     private void BuildThumbnailChoice(GroupUi group)
     {
-        const string description="Gallery presets or the current custom zoom. Use Ctrl+mouse wheel in Gallery for continuous sizing.";
+        string description=InterfaceText.Get("library.thumbnails.help");
         var combo=new ComboBox{MinWidth=170};
         AutomationProperties.SetName(combo,"Thumbnail size");
         AutomationProperties.SetAutomationId(combo,"Thumbnailsize");
