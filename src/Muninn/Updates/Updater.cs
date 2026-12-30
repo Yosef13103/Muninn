@@ -9,6 +9,7 @@ namespace Muninn.Updates;
 public sealed record ReleaseAsset(string Url, long Size, string? Sha256)
 {
     internal string? ApiUrl { get; init; }
+    internal ReleaseAsset? Delta { get; init; }
 }
 
 /// <summary>A GitHub release: <paramref name="Setup"/> updates installed copies, <paramref name="Portable"/> unzipped ones.</summary>
@@ -76,6 +77,23 @@ internal static class Updater
     /// <summary>Raised (on any thread) when a check starts or finishes.</summary>
     public static event Action? Changed;
 
+    internal static string PackageCache => Path.Combine(AppProfile.LocalDirectory, "updates", "packages");
+    internal static readonly AutomaticUpdates Automatic = new(async (release, setup, ct) =>
+    {
+        using var feed = new MuninnReleaseFeed();
+        return await feed.CacheAsync(release, AppVersion.Current, setup, null, PackageCache, new Progress<double>(), ct);
+    }, () => Changed?.Invoke());
+
+    // Called on the UI dispatcher after a check, a preference change or a retry tick.
+    internal static void RefreshAutomation(bool retry = false)
+    {
+        if (!AppProfile.IsPersonal || !IsEnabled) return;
+        var settings = AppSettings.Current;
+        if (IsChecking && settings.CheckForUpdates && settings.AutoDownloadUpdates) return;
+        var offer = AutomaticUpdates.CanFetch(settings, AvailableIsCached, LastError) ? Available : null;
+        Automatic.Refresh(offer, offer != null && IsPersonalInstalledCopy, DateTime.UtcNow, retry);
+    }
+
     /// <summary>Offer the previous session's answer, then arm the automatic schedule. Call once at startup.</summary>
     internal static void RestoreCached()
     {
@@ -116,7 +134,12 @@ internal static class Updater
     public static async Task<ReleaseInfo?> CheckAsync(UpdateTrigger trigger = UpdateTrigger.Manual)
     {
         if (!IsEnabled) return null;
-        if (AppProfile.IsPersonal) return await Engine.Value.CheckAsync(trigger);
+        if (AppProfile.IsPersonal)
+        {
+            var release = await Engine.Value.CheckAsync(trigger);
+            RefreshAutomation();
+            return release;
+        }
         if (legacyChecking) return legacyAvailable;
         legacyChecking = true;
         Changed?.Invoke();
@@ -258,7 +281,7 @@ internal static class Updater
         string work = PersonalInstaller.CreateStagingDirectory();
         using var feed = new MuninnReleaseFeed();
         return await feed.StageAsync(release, AppVersion.Current, installed, accessToken,
-            Path.Combine(work, MuninnReleaseFeed.Name(release.Version, installed)), progress, ct);
+            Path.Combine(work, MuninnReleaseFeed.Name(release.Version, installed)), progress, ct, PackageCache);
     }
 
     internal static async Task<string> StagePersonalDownloadAsync(HttpClient client, ReleaseAsset asset, string complete,

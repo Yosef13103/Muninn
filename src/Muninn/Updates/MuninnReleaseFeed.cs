@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -35,6 +34,8 @@ internal sealed class MuninnReleaseFeed : IDisposable
     internal static string Page(string tag) => $"https://github.com/{Repository}/releases/tag/{tag}";
     internal static string Name(AppVersion version,bool setup) =>
         $"Muninn-{version}" + (setup ? "-setup.exe" : "-win-x64.zip");
+    private static string DeltaName(AppVersion version,bool setup,AppVersion current) =>
+        $"{Name(version,setup)}.from-{current}.delta";
 
     private static string? String(JsonElement obj,string name) =>
         obj.TryGetProperty(name,out var property) && property.ValueKind == JsonValueKind.String ? property.GetString() : null;
@@ -43,10 +44,14 @@ internal sealed class MuninnReleaseFeed : IDisposable
 
     internal static bool Pinned(ReleaseInfo release, bool setup)
     {
-        var asset=setup?release.Setup:release.Portable;
-        if (!TryVersion(release.Tag,out var v) || v!=release.Version || release.PageUrl!=Page(release.Tag) ||
-            asset==null || !Updater.HasPersonalPackagePin(asset.Size,asset.Sha256) ||
-            asset.Url!=$"https://github.com/{Repository}/releases/download/{release.Tag}/{Name(v,setup)}" ||
+        return TryVersion(release.Tag,out var v) && v==release.Version && release.PageUrl==Page(release.Tag) &&
+            PinnedAsset(setup?release.Setup:release.Portable,release.Tag,Name(v,setup));
+    }
+
+    private static bool PinnedAsset(ReleaseAsset? asset,string tag,string name)
+    {
+        if (asset==null || !Updater.HasPersonalPackagePin(asset.Size,asset.Sha256) ||
+            asset.Url!=$"https://github.com/{Repository}/releases/download/{tag}/{name}" ||
             asset.ApiUrl is not { } api || !api.StartsWith(Api+"/releases/assets/",StringComparison.Ordinal)) return false;
         string id=api[(Api.Length+"/releases/assets/".Length)..];
         return long.TryParse(id,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out long value)
@@ -68,12 +73,15 @@ internal sealed class MuninnReleaseFeed : IDisposable
                 assets.ValueKind!=JsonValueKind.Array) { reject?.Invoke(tag); continue; }
             if(!seen.Add(tag)) throw new InvalidDataException("Duplicate Muninn release tag.");
             ReleaseAsset? setup=null,portable=null;
+            string setupDelta=DeltaName(version,true,current), portableDelta=DeltaName(version,false,current);
+            var deltas=new Dictionary<string,ReleaseAsset?>(StringComparer.Ordinal);
             foreach(var asset in assets.EnumerateArray())
             {
                 if(asset.ValueKind!=JsonValueKind.Object)continue;
                 string? name=String(asset,"name");
                 bool installer=name==Name(version,true);
-                if(!installer && name!=Name(version,false))continue;
+                bool delta=!current.IsPrerelease && (name==setupDelta || name==portableDelta);
+                if(!installer && name!=Name(version,false) && !delta)continue;
                 if(String(asset,"state")!="uploaded" || !asset.TryGetProperty("id",out var idField) ||
                     idField.ValueKind!=JsonValueKind.Number || !idField.TryGetInt64(out long id) || id<=0 ||
                     !asset.TryGetProperty("size",out var sizeField) || sizeField.ValueKind!=JsonValueKind.Number ||
@@ -84,7 +92,12 @@ internal sealed class MuninnReleaseFeed : IDisposable
                     String(asset,"browser_download_url")!=$"https://github.com/{Repository}/releases/download/{tag}/{name}")
                     continue;
                 var found=new ReleaseAsset(String(asset,"browser_download_url")!,size,digest[7..]) { ApiUrl=String(asset,"url") };
-                if(installer)
+                if(delta)
+                {
+                    // Ambiguous optional assets must never invalidate a usable full release.
+                    if(!deltas.TryAdd(name!,found))deltas[name!]=null;
+                }
+                else if(installer)
                 {
                     if(setup!=null)throw new InvalidDataException("Duplicate Muninn setup asset.");
                     setup=found;
@@ -96,7 +109,11 @@ internal sealed class MuninnReleaseFeed : IDisposable
                 }
             }
             if(setup==null && portable==null){reject?.Invoke(tag);continue;}
-            var candidate=new ReleaseInfo(version,tag,$"Muninn {version}",Page(tag),setup,portable);
+            ReleaseAsset? WithDelta(ReleaseAsset? full,string name) =>
+                full!=null && deltas.GetValueOrDefault(name) is { } delta && delta.Size<full.Size &&
+                delta.ApiUrl!=full.ApiUrl ? full with { Delta=delta } : full;
+            var candidate=new ReleaseInfo(version,tag,$"Muninn {version}",Page(tag),
+                WithDelta(setup,setupDelta),WithDelta(portable,portableDelta));
             if(best==null || version>best.Version)best=candidate;
         }
         return best;
@@ -166,17 +183,73 @@ internal sealed class MuninnReleaseFeed : IDisposable
         uri.Scheme==Uri.UriSchemeHttps &&
         uri.Host is "release-assets.githubusercontent.com" or "objects.githubusercontent.com" or "github-releases.githubusercontent.com";
 
-    internal async Task<string> StageAsync(ReleaseInfo release,AppVersion current,bool setup,string? token,string complete,
-        IProgress<double> progress,CancellationToken ct)
+    internal Task<string> CacheAsync(ReleaseInfo release,AppVersion current,bool setup,string? token,
+        string cacheDirectory,IProgress<double> progress,CancellationToken ct) =>
+        PrepareAsync(release,current,setup,token,Path.Combine(cacheDirectory,Name(release.Version,setup)),
+            progress,ct,cacheDirectory,cacheOnly:true);
+
+    internal Task<string> StageAsync(ReleaseInfo release,AppVersion current,bool setup,string? token,string complete,
+        IProgress<double> progress,CancellationToken ct,string? cacheDirectory=null) =>
+        PrepareAsync(release,current,setup,token,complete,progress,ct,cacheDirectory,cacheOnly:false);
+
+    private async Task<string> PrepareAsync(ReleaseInfo release,AppVersion current,bool setup,string? token,string complete,
+        IProgress<double> progress,CancellationToken ct,string? cacheDirectory,bool cacheOnly)
     {
         if(!(release.Version>current) || !Pinned(release,setup) || Path.GetFileName(complete)!=Name(release.Version,setup))
             throw new InvalidOperationException("No verified Muninn package is available.");
+        ct.ThrowIfCancellationRequested();
         PersonalInstaller.RequireOrdinaryPath(complete);
         var asset=(setup?release.Setup:release.Portable)!;
+        string? cached=cacheDirectory==null ? null : Path.Combine(cacheDirectory,Name(release.Version,setup));
+        if(cacheOnly) Directory.CreateDirectory(cacheDirectory!);
+        if(cached!=null && await PackageCache.TryReuseAsync(cached,cacheOnly?null:complete,asset,ct))
+        {
+            progress.Report(1);
+            return complete;
+        }
+
+        bool stored=cacheOnly;
+        await PackageCache.WriteAsync(complete,cacheOnly,async output =>
+        {
+            if(cacheDirectory==null || !await TryDeltaAsync(release,current,setup,asset,token,cacheDirectory,output,progress,ct))
+                await DownloadAsync(asset,token,output,progress,ct);
+            if(!cacheOnly && cached!=null)
+                stored=await PackageCache.TryRememberAsync(output,cached,ct);
+        },ct);
+        if(stored) PackageCache.Trim(cacheDirectory!,current,release.Version,setup);
+        return complete;
+    }
+
+    private async Task<bool> TryDeltaAsync(ReleaseInfo release,AppVersion current,bool setup,ReleaseAsset asset,
+        string? token,string directory,FileStream output,IProgress<double> progress,CancellationToken ct)
+    {
+        if(current.IsPrerelease || asset.Delta is not { } delta || delta.Size>=asset.Size || delta.ApiUrl==asset.ApiUrl ||
+            !PinnedAsset(delta,release.Tag,DeltaName(release.Version,setup,current))) return false;
+        string basis=Path.Combine(directory,Name(current,setup));
+        try
+        {
+            PersonalInstaller.RequireOrdinaryPath(basis);
+            if(!File.Exists(basis))return false;
+            await using var patch=PackageCache.Temporary(output.Name,deleteOnClose:true);
+            await DownloadAsync(delta,token,patch,progress,ct);
+            await PackageDelta.ApplyAsync(basis,patch,output,asset,ct);
+            return true;
+        }
+        catch(Exception ex) when(PackageCache.Recoverable(ex))
+        {
+            ct.ThrowIfCancellationRequested();
+            output.SetLength(0);
+            output.Position=0;
+            progress.Report(0);
+            return false;
+        }
+    }
+
+    private async Task DownloadAsync(ReleaseAsset asset,string? token,FileStream output,IProgress<double> progress,CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
         using var api=await SendApiAsync(token == null ? asset.Url : asset.ApiUrl!,"application/octet-stream",token,ct);
         HttpResponseMessage? redirected=null;
-        string partial=complete+".part";
-        bool created=false;
         try
         {
             var response=api;
@@ -193,30 +266,19 @@ internal sealed class MuninnReleaseFeed : IDisposable
             if(response.StatusCode!=HttpStatusCode.OK)throw new InvalidOperationException("Muninn asset download was refused.");
             if(response.Content.Headers.ContentLength is long length && length!=asset.Size)
                 throw new InvalidOperationException("Unexpected Muninn package length.");
-            await using(var input=await response.Content.ReadAsStreamAsync(ct))
-            await using(var output=new FileStream(partial,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            await using var input=await response.Content.ReadAsStreamAsync(ct);
+            byte[] buffer=new byte[65536];long done=0;int n;
+            while((n=await input.ReadAsync(buffer,ct))!=0)
             {
-                created=true;
-                using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                byte[] buffer=new byte[65536];long done=0;int n;
-                while((n=await input.ReadAsync(buffer,ct))!=0)
-                {
-                    if(done+n>asset.Size)throw new InvalidOperationException("Muninn package exceeds expected size.");
-                    hash.AppendData(buffer,0,n);
-                    await output.WriteAsync(buffer.AsMemory(0,n),ct);
-                    done+=n;progress.Report(done/(double)asset.Size);
-                }
-                if(done!=asset.Size || !Convert.ToHexString(hash.GetHashAndReset()).Equals(asset.Sha256,StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("Muninn package failed length or SHA-256 verification.");
-                await output.FlushAsync(ct);output.Flush(flushToDisk:true);
+                if(done+n>asset.Size)throw new InvalidOperationException("Muninn package exceeds expected size.");
+                await output.WriteAsync(buffer.AsMemory(0,n),ct);
+                done+=n;progress.Report(done/(double)asset.Size);
             }
-            File.Move(partial,complete);created=false;
-            return complete;
+            await PackageCache.VerifyAsync(output,asset,ct);
         }
         finally
         {
             redirected?.Dispose();
-            if(created)try{File.Delete(partial);}catch(IOException){}catch(UnauthorizedAccessException){}
         }
     }
 

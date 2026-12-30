@@ -166,7 +166,7 @@ internal sealed class UpdateChecker(Func<string?, CancellationToken, Task<FeedRe
                 return Available;
             }
             string? json = response.Status == HttpStatusCode.OK ? response.Json
-                : response.Status == HttpStatusCode.NotModified ? state.Feed : null;
+                : response.Status == HttpStatusCode.NotModified && etag != null ? state.Feed : null;
             if (json == null)
             {
                 var (kind, text) = response.Status switch
@@ -266,6 +266,9 @@ internal sealed class UpdateChecker(Func<string?, CancellationToken, Task<FeedRe
             if (!File.Exists(statePath) || new FileInfo(statePath).Length > StateLimit) return;
             PersonalInstaller.RequireOrdinaryPath(statePath);
             state = JsonSerializer.Deserialize<State>(File.ReadAllText(statePath)) is { Format: 1 } read ? read : new State();
+            // A saved answer can display a last-known update. Only a fresh response
+            // may supply the package pins for this session's automatic installation.
+            state.ETag = null;
             state.FirstSeen ??= [];
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)

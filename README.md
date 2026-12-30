@@ -105,7 +105,7 @@ Muninn includes discovery providers for Steam, Epic Games, GOG, Xbox, EA, Riot, 
 | Run setup for your Windows account. Launch **Muninn** from Start. | Extract the entire ZIP to a writable folder. Run **Launch-Muninn-Portable.cmd**. |
 | Installs to `%LOCALAPPDATA%\Programs\Muninn` by default. | Settings, cache and default recordings live under `Data` beside the app. Back it up before replacing the folder. |
 
-Installed copies can check for and install updates in **Settings → General → Updates**. Portable copies are updated manually.
+Installed copies offer **Check automatically**, **Download automatically** and **Install when I quit** in **Settings → General → Updates**. Only checking is on by default. Turn it off to update manually. Portable copies use manual installation.
 
 Windows 11 Setup includes [Hrimthur](docs/help.md#optional-hrimthur-add-on-for-windows-11), an optional add-on for requesting borderless window capture. It is off by default. Installing it requires administrator approval to trust a self-signed certificate for all users. Windows asks separately about border permission.
 

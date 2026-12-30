@@ -402,6 +402,7 @@ function Invoke-PersonalInstall {
     $packageLock = $null
     $recoveryMutex = $null
     $restart = $false
+    $onExit = $false
     $failure = $null
 
     try {
@@ -439,6 +440,7 @@ function Invoke-PersonalInstall {
             $plan.Version -notmatch '^\d+\.\d+\.\d+$' -or $plan.CurrentVersion -notmatch '^\d+\.\d+\.\d+$' -or
             [version]$plan.Version -le [version]$plan.CurrentVersion) { throw 'Invalid Personal upgrade version.' }
         $setup = Join-Path $work $plan.Package
+        $onExit = $null -ne $plan.PSObject.Properties['OnExit'] -and $plan.OnExit -eq $true
         Assert-Version $setup $plan.Version 'Muninn setup (in-place update v1)'
         $packageLock = [IO.File]::Open($setup, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
         $sha = [Security.Cryptography.SHA256]::Create()
@@ -467,7 +469,7 @@ function Invoke-PersonalInstall {
         if ($packageLock) { $packageLock.Dispose() }
         if ($recoveryMutex) { $recoveryMutex.Dispose() }
         if ($lease) { $lease.Dispose() }
-        if ($restart) {
+        if ($restart -and !$onExit) {
             try {
                 $application = Start-Process -FilePath $installed -WorkingDirectory $root -PassThru
                 try {

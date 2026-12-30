@@ -15,12 +15,19 @@ namespace Muninn.Media;
 // SHA-256 verified copy whose target identity is journaled before its first byte;
 // the user's file is retired only after its verified copy is durable, and a retained
 // original is never deleted. Legacy receipts (Store null) keep their sibling layout.
+// The one exception is AcceptAutomatic: the user gives up Undo for clips that automatic
+// compression replaced, and only then are those retained originals deleted.
 internal sealed class EditorReplacement(string journal, Func<string, string>? storage = null)
 {
     internal const string StorageFolder = "Replacements";
     // Test seam: simulate power loss at a named phase. The halt bypasses every rollback handler.
     internal sealed class HaltedException(string phase) : Exception(phase);
     internal Func<string, bool>? Halt { get; init; }
+    // Several instances share one journal. Recovery must not settle a receipt that another one is still executing.
+    private static readonly object Transactions = new();
+    /// <summary>Moves a library row (path, replaced stamp, new stamp) with an automatic replacement or its undo.
+    /// A scan would index the changed file identity as a new clip.</summary>
+    internal Func<string, FileStamp, FileStamp, CancellationToken, Task>? Rebind { get; init; }
     private void Checkpoint(string phase) { if (Halt?.Invoke(phase) == true) throw new HaltedException(phase); }
     internal sealed record Receipt(Guid Id, string Original, string Output, string Stage,
         FileStamp Before, FileStamp After, ClipDetails OriginalDetails, ClipDetails OutputDetails,
@@ -277,7 +284,7 @@ internal sealed class EditorReplacement(string journal, Func<string, string>? st
     }
 
     private bool CanUndo(Receipt r) =>
-        Holds(r, r.Backup, true) != null && Marked(r,"committed") && !Marked(r,"done") && !Marked(r,"undo") && !Marked(r,"rollback") &&
+        Holds(r, r.Backup, true) != null && Marked(r,"committed") && !Marked(r,"done") && !Marked(r,"undo") && !Marked(r,"rollback") && !Marked(r,"accepted") &&
         Holds(r, r.Output, false) != null && (Paths.Equals(r.Original,r.Output) || Missing(r.Original)) && Missing(r.Parked);
 
     internal Retained[] Inventory(Func<string,bool> allowed)
@@ -312,8 +319,27 @@ internal sealed class EditorReplacement(string journal, Func<string, string>? st
         var expected = restored ? r.Before : r.After;
         var stamp = Holds(r,path,restored) ?? throw new ExportException("Replacement index recovery needs attention.");
         using var held = new MediaSource(path,stamp).OpenVerified();
+        if (Rebind != null && Marked(r,"automatic")) await Rebind(path,restored ? r.After : r.Before,stamp,ct);
         await sync(path,restored ? expected : null,ct);
         Mark(r,phase);
+    }
+
+    // A tray-only startup can index clips before the window recovers the journal.
+    // Bind the file already at the public path first. Leave all filesystem recovery
+    // and completion markers to the normal recovery pass.
+    internal async Task RebindBeforeScanAsync(Func<string, bool> allowed, CancellationToken ct)
+    {
+        if (Rebind == null) return;
+        foreach (var receipt in Receipts(allowed))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!Paths.Equals(receipt.Original, receipt.Output) || !Marked(receipt, "automatic") ||
+                Marked(receipt, "restored-indexed") || Marked(receipt, "accepted")) continue;
+            bool restoring = Marked(receipt, "done") || Marked(receipt, "undo") || Marked(receipt, "rollback");
+            if (!restoring && Marked(receipt, "indexed")) continue;
+            if (Holds(receipt, receipt.Output, restoring) is { } stamp)
+                await Rebind(receipt.Output, restoring ? receipt.After : receipt.Before, stamp, ct).ConfigureAwait(false);
+        }
     }
 
     internal async Task RecoverIndexAsync(Func<string,bool> allowed, Func<string,FileStamp?,CancellationToken,Task> sync, CancellationToken ct)
@@ -333,8 +359,58 @@ internal sealed class EditorReplacement(string journal, Func<string, string>? st
         return Receipts(_ => true).Where(r=>allowed(r.Output) && CanUndo(r)).ToArray();
     }
 
+    /// <summary>Exact receipts of the originals still kept for clips that automatic compression replaced.</summary>
+    internal sealed record KeptOriginals(Guid[] Receipts, long Bytes, long Saved)
+    {
+        internal static KeptOriginals None { get; } = new([], 0, 0);
+        internal int Count => Receipts.Length;
+    }
+    // The original may only go while the exact compressed file that replaced it is in place. An interrupted
+    // acceptance stays listed until it is finished.
+    private bool CanAccept(Receipt r) => Marked(r, "automatic") && Marked(r, "indexed") && (Marked(r, "accepted")
+        ? Missing(r.Backup) || Holds(r, r.Backup, true) != null && Holds(r, r.Output, false) != null : CanUndo(r));
+    internal KeptOriginals AutomaticOriginals()
+    {
+        var kept = Receipts(_ => true).Where(CanAccept).ToArray();
+        return new(kept.Select(r => r.Id).ToArray(), kept.Sum(r => Missing(r.Backup) ? 0 : r.Before.Bytes), kept.Sum(r => r.Before.Bytes - r.After.Bytes));
+    }
+
+    /// <summary>Delete the retained originals of exactly these automatic replacements, the ones the user was shown and
+    /// accepted. Later arrivals and editor originals are never touched.</summary>
+    internal int AcceptAutomatic(IReadOnlyCollection<Guid> accepted)
+    {
+        int removed = 0;
+        lock (Transactions)
+            foreach (var id in accepted.Distinct())
+                try
+                {
+                    if (Read(id) is not { } r || !CanAccept(r)) continue;
+                    if (!Missing(r.Backup))
+                    {
+                        // Hold the compressed file, so it cannot change or disappear while its original is deleted.
+                        if (Holds(r, r.Output, false) is not { } current || Holds(r, r.Backup, true) is not { } original) continue;
+                        using var compressed = new MediaSource(r.Output, current).OpenVerified();
+                        // Durable first: from here Undo is no longer offered, even if the delete is interrupted.
+                        Mark(r, "accepted");
+                        if (!LibraryFiles.TryDeleteVerified(r.Backup, original, requireSingleLink: true)) continue;
+                    }
+                    File.Delete(ReceiptPath(id));
+                    foreach (string marker in Directory.EnumerateFiles(journal, id.ToString("N") + ".*")) File.Delete(marker);
+                    removed++;
+                }
+                catch (Exception ex) when (LibraryFiles.IsAccessError(ex) || ex is ExportException)
+                { Log.Failure(DiagnosticCategory.Editor, "Accepted original could not be removed", ex); }
+        return removed;
+    }
+
     internal Receipt Commit(MediaSource original, string output, string stage, ClipDetails originalDetails,
-        ClipDetails outputDetails, CancellationToken ct, Action? afterOriginalMoved = null)
+        ClipDetails outputDetails, CancellationToken ct, Action? afterOriginalMoved = null, bool automatic = false)
+    {
+        lock (Transactions) return CommitCore(original, output, stage, originalDetails, outputDetails, ct, afterOriginalMoved, automatic);
+    }
+
+    private Receipt CommitCore(MediaSource original, string output, string stage, ClipDetails originalDetails,
+        ClipDetails outputDetails, CancellationToken ct, Action? afterOriginalMoved, bool automatic)
     {
         var produced = MediaSource.Capture(stage);
         string? store = null, beforeHash = null, afterHash = null;
@@ -362,6 +438,7 @@ internal sealed class EditorReplacement(string journal, Func<string, string>? st
         SharedReplaySourceProtection.RequireStableDestructivePath(r.Stage);
         ct.ThrowIfCancellationRequested();
         Write(r);
+        if (automatic) Mark(r, "automatic");
         Checkpoint("receipt");
         bool retained = false;
         try
@@ -408,6 +485,11 @@ internal sealed class EditorReplacement(string journal, Func<string, string>? st
 
     internal void Undo(Receipt r, CancellationToken ct)
     {
+        lock (Transactions) UndoCore(r, ct);
+    }
+
+    private void UndoCore(Receipt r, CancellationToken ct)
+    {
         Validate(r);
         using var directory = LibraryFiles.OpenSafeDirectory(Path.GetDirectoryName(r.Original)!);
         using var storeDirectory = r.Managed ? LibraryFiles.OpenSafeDirectory(r.Store!) : null;
@@ -434,7 +516,7 @@ internal sealed class EditorReplacement(string journal, Func<string, string>? st
         if (!Directory.Exists(journal) || LibraryFiles.InspectPath(journal,true)!=ClipAvailability.Available) return;
         foreach (string p in Directory.EnumerateFiles(journal,"*.json"))
             if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(p),"N",out var id) && Read(id) is { } r)
-                try { Recover(r,allowed); }
+                try { lock (Transactions) Recover(r,allowed); }
                 catch(Exception ex) when (LibraryFiles.IsAccessError(ex) || ex is ExportException)
                 { Log.Event(DiagnosticCategory.Editor,"Replacement recovery needs manual attention; retained all files.",DiagnosticSeverity.Warning); }
     }

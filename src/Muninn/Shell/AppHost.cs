@@ -129,6 +129,8 @@ internal sealed partial class AppHost : IDisposable
                     if (receipt.ArchiveJobId != null) ReplayAutoConsolidation.Current.NotifyViewerReleased();
                     if (!TryQueueRecordingCrop(receipt)) QueueAutomaticRemux(receipt);
                 }));
+                Media.AutomaticCompression.Current.Compressed += OnClipCompressed;
+                Media.AutomaticCompression.Current.Start();
                 Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnManualDefaultTopologyChanged;
                 _ = RefreshManualDefaultAsync();
                 GameCatalogRuntime.Discovery.Start();
@@ -149,6 +151,7 @@ internal sealed partial class AppHost : IDisposable
         {
             _updateTimer!.Interval = UpdateSchedule.TickInterval;
             if (AppSettings.Current.CheckForUpdates && Updater.DueAutomatic() is { } trigger) await CheckForUpdateAsync(trigger);
+            else if (Updater.Automatic.RetryPending) Updater.RefreshAutomation(retry: true);
         }, _dispatcher);
     }
 
@@ -530,6 +533,14 @@ internal sealed partial class AppHost : IDisposable
             _autoRemux.Finish(retry && RecorderCommandsAllowed);
         }
     }
+
+    private void OnClipCompressed(Media.MediaSource original, Media.MediaSource output) => _dispatcher.BeginInvoke(() =>
+    {
+        if (_window == null || _recorderCommandsClosing) return;
+        Copies.Remux(original, output);
+        if (Application.Current.MainWindow is NativeUi.NativeWindow native)
+            native.QueueRecordedLibraryPublication(output.Path);
+    });
 
     private void StopAutomaticRemux()
     {
@@ -1030,6 +1041,7 @@ internal sealed partial class AppHost : IDisposable
         _autoRemuxStop.Cancel();
         await _nativeReconfigureTask;
         await _autoRemuxTail;
+        await Media.AutomaticCompression.Current.StopAsync();
         await _cropWork;
         await _combinedCleanupTail;
     }
@@ -1647,11 +1659,14 @@ internal sealed partial class AppHost : IDisposable
         _voiceLab?.Dispose();
         _desktopStart?.Cancel();
         StopAutomaticRemux();
+        Media.AutomaticCompression.Current.Compressed -= OnClipCompressed;
+        Media.AutomaticCompression.Current.Stop();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnManualDefaultTopologyChanged;
         _trayOpen?.Abort();
         _trayOpen = null;
         if (AppProfile.IsPersonal) GameCatalogRuntime.Discovery.Dispose();
         _updateTimer?.Stop();
+        Updater.Automatic.Stop();
         _shareCleanupTimer?.Stop();
         _captureAlertTimer?.Stop();
         _fullRecordingTimer?.Stop();

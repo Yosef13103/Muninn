@@ -146,7 +146,8 @@ internal sealed class WebHostWindow : Window, IWebHostWindow, IBridgeTransport, 
             }
             // Retained originals, parked edits and export stages live in the clips folder's Muninn folder.
             var replacements = new Muninn.Media.EditorReplacement(Path.Combine(AppProfile.LocalDirectory,"editor-replacements"),
-                _ => Muninn.Media.EditorReplacement.PrepareStorage(AppSettings.Current.ClipsFolder));
+                _ => Muninn.Media.EditorReplacement.PrepareStorage(AppSettings.Current.ClipsFolder))
+                { Rebind = Muninn.Library.PersonalLibrary.Current.RebindReplacedMediaAsync };
             bool RecoveryAllowed(string path) =>
                 LibraryPageService.EligibleRoots(AppSettings.Current) is { Length: > 0 } roots &&
                 roots.Any(root => LibraryPageService.IsUnderRoot(path,[root]) &&

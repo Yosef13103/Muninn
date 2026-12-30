@@ -109,9 +109,29 @@
   <data name="theme.readability.fixed" xml:space="preserve"><value>Fixes are shown in the draft preview. Undo fixes restores the original colors.</value></data>
   <data name="theme.readability.help" xml:space="preserve"><value>How clearly text and controls stand out. Fixes adjust text first, then surfaces if needed.</value></data>
   <data name="trash.intro.help" xml:space="preserve"><value>You can restore clips from here. Delete permanently cannot be undone and does not use the Windows Recycle Bin. Sizes are file sizes, not guaranteed reclaimed space. Clips are not removed automatically when retention ends.</value></data>
+  <data name="compression.title" xml:space="preserve"><value>Compression</value></data>
+  <data name="compression.toggle" xml:space="preserve"><value>Compress new clips when idle</value></data>
+  <data name="compression.help" xml:space="preserve"><value>After 5 idle minutes on AC power, shrink eligible replays by at least 20%. Video may lose some detail. Audio stays intact. Originals use extra space until you remove them.</value></data>
+  <data name="compression.remove" xml:space="preserve"><value>Remove kept originals</value></data>
+  <data name="compression.unavailable" xml:space="preserve"><value>Couldn’t check retained originals. Reopen this page to try again.</value></data>
+  <data name="compression.retained.one" xml:space="preserve"><value>{0:N0} clip compressed by {1}. Its original uses {2}.</value></data>
+  <data name="compression.retained.many" xml:space="preserve"><value>{0:N0} clips compressed by {1} in total. Originals use {2}.</value></data>
+  <data name="compression.confirm" xml:space="preserve"><value>Remove kept originals?</value></data>
+  <data name="compression.prompt" xml:space="preserve"><value>Permanently remove {0:N0} original files to free {1}? Compressed clips will stay. You can’t undo their compression afterward.</value></data>
+  <data name="compression.accept" xml:space="preserve"><value>Remove originals</value></data>
   <data name="updates.automatic" xml:space="preserve"><value>Check automatically</value></data>
   <data name="updates.automatic.failed" xml:space="preserve"><value>Automatic checks could not be changed. Previous choice retained.</value></data>
-  <data name="updates.automatic.help" xml:space="preserve"><value>Checking does not install or restart Muninn.</value></data>
+  <data name="updates.automatic.help" xml:space="preserve"><value>Checking alone does not install or restart Muninn. Turn off for manual updates only.</value></data>
+  <data name="updates.fetch" xml:space="preserve"><value>Download automatically</value></data>
+  <data name="updates.fetch.help" xml:space="preserve"><value>Get stable updates in the background. Use a smaller download when available.</value></data>
+  <data name="updates.exit" xml:space="preserve"><value>Install when I quit</value></data>
+  <data name="updates.exit.help" xml:space="preserve"><value>Apply verified updates after saves finish. Closing to tray keeps Muninn running.</value></data>
+  <data name="updates.exit.manual" xml:space="preserve"><value>Automatic installation requires a registered Muninn installation.</value></data>
+  <data name="updates.apply" xml:space="preserve"><value>Install now</value></data>
+  <data name="updates.zip" xml:space="preserve"><value>Get portable ZIP</value></data>
+  <data name="updates.ready" xml:space="preserve"><value>Update {0} downloaded</value></data>
+  <data name="updates.queued" xml:space="preserve"><value>Update {0} will install when you quit</value></data>
+  <data name="updates.retry" xml:space="preserve"><value>Download interrupted. Muninn will retry.</value></data>
   <data name="updates.available" xml:space="preserve"><value>Update available: {0}</value></data>
   <data name="updates.available.cached" xml:space="preserve"><value>Update available: {0} (last known; not checked this session)</value></data>
   <data name="updates.available.stale" xml:space="preserve"><value>Update available: {0} (last known; could not refresh: {1})</value></data>

@@ -193,6 +193,21 @@ public sealed class UpdateCheckerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_response_without_a_body_cannot_authorize_a_persisted_offer_on_restart()
+    {
+        await Checker((_, _) => Ok(Feed())).CheckAsync(UpdateTrigger.Manual);
+        var restarted = Checker((etag, _) =>
+        {
+            Assert.Null(etag);
+            return Task.FromResult(new FeedResponse(HttpStatusCode.NotModified));
+        });
+        restarted.RestoreCached();
+        await restarted.CheckAsync(UpdateTrigger.Manual);
+        Assert.True(restarted.AvailableIsCached);
+        Assert.NotNull(restarted.LastError);
+    }
+
+    [Fact]
     public async Task A_cached_update_disappears_once_it_is_installed_and_its_first_seen_time_is_pruned()
     {
         var checker = Checker((_, _) => Ok(Feed()));

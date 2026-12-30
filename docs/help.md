@@ -15,6 +15,14 @@ When Muninn saves a replay to an SSD first, open **Clips** and choose **Watch** 
 
 The transfer card disappears when the clip reaches the library. If a transfer is interrupted, leave the SSD and library drive connected so Muninn can verify and resume the copy.
 
+## Compress new clips when idle
+
+In **Settings → Library**, turn on **Compress new clips when idle**. Muninn queues new replay clips as it finishes converting them to MP4. It leaves your existing library alone. Work starts after five minutes without input while plugged in, with recording stopped and no competing media jobs. Using the PC interrupts the job. Muninn can try again later.
+
+Compression re-encodes the picture, which can lose detail, and copies the audio. Muninn checks frame timing, picture similarity and decoded audio before accepting a file at least 20% smaller. It considers SDR H.264 and HEVC clips from 20 MiB up to 20 minutes. It skips edited, overlapping and combined clips.
+
+**Disk usage increases while Muninn keeps both versions.** Use **Jobs → Retained originals** to undo compression. After reviewing the results, choose **Remove kept originals** in Library settings to free space. Removing an original permanently gives up Undo for that clip.
+
 ## Estimate a clip's size
 
 In Settings, the recorded area example shows the estimated total MB for your selected replay length. Mbps is the video rate per second. The size includes planned audio at the target bitrate. More motion, a different encoder or a per-game override can change the result.
@@ -73,6 +81,14 @@ Hrimthur lets the installed copy of Muninn ask Windows to hide the capture borde
 3. After Muninn restarts, open **Capture & displays** and request Windows permission separately. Installing the add-on alone does not hide the border.
 
 To undo this, use **Uninstall Hrimthur** from the same Windows account. Approve removal of its certificate and registration. Uninstalling Muninn also requests cleanup. If you delete Muninn manually, the sign-in check requests cleanup at your next sign-in.
+
+## Choose when to update
+
+In **Settings → General → Updates**, leave **Check automatically** on to hear about new stable releases. Turn it off to stop automatic downloads and installs too. **Check for updates** still works.
+
+Enable **Download automatically** to prepare the package in the background. If Muninn has the matching previous package and a smaller patch is available, it rebuilds and verifies the new package locally. Otherwise it downloads the full package.
+
+Enable **Install when I quit** to apply a verified update after your saves finish. Closing to the tray keeps Muninn running. Choose **Quit** from the tray to exit. The next launch uses the new version. If the download is unfinished, installation waits for a later quit.
 
 ## Troubleshooting
 

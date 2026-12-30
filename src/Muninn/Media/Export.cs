@@ -452,7 +452,8 @@ internal static class ExportBuilder
     }
 
     /// <summary>Encoder and rate-control arguments for a quality setting ("size" and "original" leave the bitrate to the caller).</summary>
-    public static void AddEncoder(List<string> outArgs, VideoEncoder enc, string quality, bool appleTag)
+    public static void AddEncoder(List<string> outArgs, VideoEncoder enc, string quality, bool appleTag,
+        string softwarePreset = "medium")
     {
         int q = quality switch { "best" => 16, "good" => 24, "small" => 28, _ => 20 };
         bool size = quality is "size" or "original"; // the caller sets the bitrate
@@ -460,11 +461,11 @@ internal static class ExportBuilder
         switch (enc.Id)
         {
             case "libx264":
-                outArgs.AddRange(["-preset", "medium"]);
+                outArgs.AddRange(["-preset", softwarePreset]);
                 if (!size) outArgs.AddRange(["-crf", $"{q}"]);
                 break;
             case "libx265":
-                outArgs.AddRange(["-preset", "medium", "-x265-params", "log-level=error:pools=2:frame-threads=2"]);
+                outArgs.AddRange(["-preset", softwarePreset, "-x265-params", "log-level=error:pools=2:frame-threads=2"]);
                 if (!size) outArgs.AddRange(["-crf", $"{q + 4}"]);
                 break;
             case "h264_nvenc":

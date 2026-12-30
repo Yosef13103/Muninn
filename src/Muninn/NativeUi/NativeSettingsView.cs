@@ -625,6 +625,8 @@ internal sealed partial class NativeSettingsView : UserControl
         Row(group, "Exports", "New exports save beside the original. Use Save As to choose another folder.", null);
         if (NativeWindow.LiveRecorderAllowed) BuildExcludedFolders(group);
 
+        if (AppProfile.IsPersonal && NativeWindow.LiveRecorderAllowed) BuildCompression(section);
+
         var retention=Group(section,"Retention");
         var retentionDays=new[]{0}.Concat(Enumerable.Range(7,24)).ToArray();
         static string RetentionLabel(int days)=>days==0?"Disabled":$"{days} days";

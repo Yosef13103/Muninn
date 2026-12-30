@@ -9,6 +9,28 @@ public partial class App
     internal static bool IsQuittingForUpdate => Current is App { _quittingForUpdate: true };
     private bool _quittingForUpdate;
 
+    private async Task<PersonalInstaller.Handoff?> PrepareExitUpdateAsync()
+    {
+        if (!_nativeProduction || _quittingForUpdate || !Updater.IsEnabled ||
+            Updater.Automatic.Ready is not { Setup: true } ready) return null;
+        bool Eligible() => AutomaticUpdates.CanApply(AppSettings.Current, ready, Updater.Available,
+            Updater.IsPersonalInstalledCopy, Updater.AvailableIsCached, Updater.LastError, Updater.IsChecking)
+            && Updater.Automatic.Ready == ready && UpdateShutdownBlock == null;
+        try
+        {
+            if (!Eligible() || !PersonalInstaller.CanApply || PersonalInstaller.PendingRecoveryScript() != null) return null;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var handoff = await Task.Run(() => PersonalInstaller.PrepareCachedAsync(ready, Updater.PackageCache, timeout.Token));
+            if (Eligible()) return handoff;
+            handoff.Dispose();
+        }
+        catch (Exception ex)
+        {
+            Log.Failure(DiagnosticCategory.Updater, "Automatic install deferred", ex);
+        }
+        return null;
+    }
+
     private bool CanOpenDuringUpdate(string[] args)
     {
         if (!Updater.IsEnabled || !Updater.IsPersonalInstalledCopy) return true;

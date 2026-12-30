@@ -11,7 +11,8 @@ internal sealed partial class NativeLibrarySession : IDisposable
 {
     private readonly SessionMediaRegistry registry = new();
     private readonly EditorReplacement replacement = new(Path.Combine(AppProfile.LocalDirectory,"editor-replacements"),
-        _ => EditorReplacement.PrepareStorage(AppSettings.Current.ClipsFolder));
+        _ => EditorReplacement.PrepareStorage(AppSettings.Current.ClipsFolder))
+        { Rebind = PersonalLibrary.Current.RebindReplacedMediaAsync };
     private readonly NativeTrashJournal trash = new(Path.Combine(AppProfile.LocalDirectory,"native-trash"),
         path=>SavedRecordingFolders.RootFor(AppSettings.Current,path));
     private readonly SemaphoreSlim readAdmission=new(1,1),readSlots=new(4,4);
