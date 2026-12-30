@@ -1,10 +1,10 @@
-name: Verify Windows 0.6.0 packages
+name: Verify Windows 0.7.0 packages
 on:
   push:
-    branches: [release/v0.6.0]
+    branches: [release/v0.7.0]
     paths:
-      - .github/workflows/verify-060.yml
-      - scripts/verify-060.ps1
+      - .github/workflows/verify-070.yml
+      - scripts/verify-070.ps1
       - src/**
       - installer/**
 env:
@@ -35,14 +35,14 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Build and verify the packages on disposable Windows
-        run: ./scripts/verify-060.ps1
+        run: ./scripts/verify-070.ps1
       - id: candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: verified-packages
           path: |
-            Muninn-Lab/publish-personal/Muninn-0.6.0-setup.exe
-            Muninn-Lab/publish-personal/Muninn-0.6.0-win-x64.zip
+            Muninn-Lab/publish-personal/Muninn-0.7.0-setup.exe
+            Muninn-Lab/publish-personal/Muninn-0.7.0-win-x64.zip
             Muninn-Lab/publish-personal/verification.json
           if-no-files-found: error
           retention-days: 3
@@ -80,23 +80,23 @@ jobs:
           tar -xf pinned.zip
           if ($LASTEXITCODE) { throw 'Extraction failed' }
           $receipt = Get-Content verification.json -Raw | ConvertFrom-Json
-          if ($receipt.commit -ne $env:GITHUB_SHA -or $receipt.version -ne '0.6.0' -or
-              (Get-FileHash Muninn-0.6.0-setup.exe).Hash -ne $receipt.setup -or
-              (Get-FileHash Muninn-0.6.0-win-x64.zip).Hash -ne $receipt.portable) { throw 'Release asset mismatch' }
+          if ($receipt.commit -ne $env:GITHUB_SHA -or $receipt.version -ne '0.7.0' -or
+              (Get-FileHash Muninn-0.7.0-setup.exe).Hash -ne $receipt.setup -or
+              (Get-FileHash Muninn-0.7.0-win-x64.zip).Hash -ne $receipt.portable) { throw 'Release asset mismatch' }
       - name: Test both packaged runtimes without installing optional trust
         shell: pwsh
         working-directory: Muninn-Lab
         run: |
           $env:TMP=$env:TEMP=$pwd.Path
-          tar -xf Muninn-0.6.0-win-x64.zip
+          tar -xf Muninn-0.7.0-win-x64.zip
           if ($LASTEXITCODE -or !(Test-Path Muninn/Launch-Muninn-Portable.cmd)) { throw 'Portable packaging' }
           $place="$pwd\Installed"
-          $p=Start-Process .\Muninn-0.6.0-setup.exe -ArgumentList "/SP- /NORESTART /SUPPRESSMSGBOXES /VERYSILENT /DIR=`"$place`"" -Wait -PassThru
+          $p=Start-Process .\Muninn-0.7.0-setup.exe -ArgumentList "/SP- /NORESTART /SUPPRESSMSGBOXES /VERYSILENT /DIR=`"$place`"" -Wait -PassThru
           if ($p.ExitCode) { throw "Setup code $($p.ExitCode)" }
           foreach ($folder in 'Muninn','Installed') {
             $env:MUNINN_DATA_DIR="$pwd\$folder\Data"
             $exe="$pwd\$folder\Muninn.exe"
-            if ((Get-Item $exe).VersionInfo.FileVersion -ne '0.6.0.0') { throw 'Version mismatch' }
+            if ((Get-Item $exe).VersionInfo.FileVersion -ne '0.7.0.0') { throw 'Version mismatch' }
             $p=Start-Process $exe -ArgumentList '--check-personal-runtime' -PassThru -Wait
             if ($p.ExitCode) { throw "$folder runtime failed $($p.ExitCode)" }
             & "$pwd\$folder\obs-trial\host\Muninn.ObsHost.exe" --bundled-obs-preflight
