@@ -100,7 +100,7 @@
   <data name="editor.audio.import" xml:space="preserve"><value>Add audio…</value></data>
   <data name="editor.audio.picker" xml:space="preserve"><value>Choose sounds</value></data>
   <data name="editor.audio.waiting" xml:space="preserve"><value>The audio picker is already open. Use Alt+Tab to switch to it.</value></data>
-  <data name="editor.audio.pickerFailed" xml:space="preserve"><value>Could not open the file picker. Drop audio files into the editor instead.</value></data>
+  <data name="editor.audio.picker.failed" xml:space="preserve"><value>Could not open the file picker. Drop audio files into the editor instead.</value></data>
   <data name="player.queue.retry" xml:space="preserve"><value>Could not load more clips. Scroll to try again.</value></data>
   <data name="editor.audio.import.help" xml:space="preserve"><value>Choose music, sound effects or audio from a video. Up to eight sounds can start at the playhead. Adjust timing and volume below.</value></data>
   <data name="appaudio.section" xml:space="preserve"><value>Choose all playback, exact Windows devices or individual applications.</value></data>

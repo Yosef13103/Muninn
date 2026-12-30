@@ -63,7 +63,7 @@ public partial class NativeWindow
             catch(Exception ex)
             {
                 Log.Failure(DiagnosticCategory.Editor,"Audio picker failed",ex);
-                if(CurrentMedia(token))Notify(UiText.Get("editor.audio.pickerFailed"));
+                if(CurrentMedia(token))Notify(UiText.Get("editor.audio.picker.failed"));
                 return;
             }
             finally { pickingSound=false; }
