@@ -29,6 +29,7 @@
 #include <sstream>
 
 extern "C" {
+#include <libavcodec/bsf.h>
 #include <libavutil/time.h>
 }
 
@@ -413,6 +414,40 @@ namespace qc
 
     namespace
     {
+        // Some Media Foundation encoders deliver the sequence headers in the
+        // first Annex B keyframe. Matroska needs them before it writes the header.
+        // Publish a new descriptor so concurrent saves keep their original snapshot.
+        void RecoverVideoHeaders(std::shared_ptr<StreamInfo>& video, const AVPacket* key)
+        {
+            const auto* params = video->params;
+            if (params->extradata_size || (params->codec_id != AV_CODEC_ID_H264 && params->codec_id != AV_CODEC_ID_HEVC))
+                return;
+
+            const auto* extract = av_bsf_get_by_name("extract_extradata");
+            AVBSFContext* raw = nullptr;
+            if (!extract || av_bsf_alloc(extract, &raw) < 0) return;
+            std::unique_ptr<AVBSFContext, void(*)(AVBSFContext*)> filter(raw, [](auto* p) { av_bsf_free(&p); });
+            raw->time_base_in = video->timeBase;
+            if (avcodec_parameters_copy(raw->par_in, params) < 0 || av_bsf_init(raw) < 0) return;
+            std::unique_ptr<AVPacket, void(*)(AVPacket*)> copy(av_packet_clone(key), [](auto* p) { av_packet_free(&p); });
+            if (!copy || av_bsf_send_packet(raw, copy.get()) < 0 || av_bsf_receive_packet(raw, copy.get()) < 0) return;
+            size_t size = 0;
+            const auto* data = av_packet_get_side_data(copy.get(), AV_PKT_DATA_NEW_EXTRADATA, &size);
+            if (!data || !size || size > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE) return;
+            auto next = std::make_shared<StreamInfo>();
+            next->params = avcodec_parameters_alloc();
+            if (!next->params || avcodec_parameters_copy(next->params, params) < 0) return;
+            auto* bytes = static_cast<uint8_t*>(av_mallocz(size + AV_INPUT_BUFFER_PADDING_SIZE));
+            if (!bytes) return;
+            std::memcpy(bytes, data, size);
+            av_freep(&next->params->extradata);
+            next->params->extradata = bytes;
+            next->params->extradata_size = static_cast<int>(size);
+            next->timeBase = video->timeBase;
+            next->title = video->title;
+            video = std::move(next);
+        }
+
         bool SameVideoFormat(const StreamInfo& before, const StreamInfo& after)
         {
             const auto& a = *before.params;
@@ -947,6 +982,8 @@ namespace qc
                 return false;
             }
             if (!frozen) resumeKeyUs = 0;
+            if (key && video && video->params && !video->params->extradata_size && encoder.ends_with("_mf"))
+                RecoverVideoHeaders(video, packet);
             if (auto active = CurrentRecording()) active->OfferVideo(packet, timeUs, key, source);
             ring.Push(packet, 0, timeUs, key, source, std::move(frameLayout), false, heldWindowFrame);
             if (!frozen && AuthorizedVideo())
@@ -3663,6 +3700,8 @@ namespace qc
         if (avformat_open_input(&input, Narrow(inputPath).c_str(), nullptr, nullptr) < 0) return false;
         const auto demuxer = std::unique_ptr<AVFormatContext, void(*)(AVFormatContext*)>(
             input, [](AVFormatContext* p) { avformat_close_input(&p); });
+        const bool inBand = !std::strcmp(input->iformat->name, "mpegts");
+        if (inBand && avformat_find_stream_info(input, nullptr) < 0) return false;
         const int videoIndex = av_find_best_stream(input, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
         if (videoIndex < 0) return false;
         const auto* stream = input->streams[videoIndex];
@@ -3678,6 +3717,15 @@ namespace qc
         state.video->params = avcodec_parameters_alloc();
         if (!state.video->params || avcodec_parameters_copy(state.video->params, stream->codecpar) < 0) return false;
         state.video->timeBase = stream->time_base;
+        if (inBand)
+        {
+            // Keep the sequence headers only in the generated Annex B packets,
+            // matching a Windows hardware encoder that starts without extradata.
+            state.encoder = "h264_mf";
+            state.nextSource = 1;
+            av_freep(&state.video->params->extradata);
+            state.video->params->extradata_size = 0;
+        }
 
         const auto makeLayout = [](const DiscordLayoutType type, int nativeWidth, int nativeHeight) {
             auto layout = std::make_shared<DiscordFrameLayout>();
@@ -3708,7 +3756,11 @@ namespace qc
                 auto* owned = MoveEncodedPacket(packet.get());
                 if (!owned) return false;
                 const auto& layout = timeUs < 600'000 ? initial : timeUs < 800'000 ? hidden : restored;
-                state.ring.Push(owned, 0, timeUs, key, 1, layout);
+                if (inBand)
+                {
+                    if (!state.PushVideoLocked(owned, timeUs, key, 0, 1, NowUs(), layout)) return false;
+                }
+                else state.ring.Push(owned, 0, timeUs, key, 1, layout);
                 state.hasVideoOutput = true;
             }
             av_packet_unref(packet.get());

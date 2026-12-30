@@ -113,8 +113,10 @@ public sealed class DiscordReplayLayoutTests
         }
     }
 
-    [Fact]
-    public async Task Replay_mkv_rebases_layout_transitions_to_the_retained_video_packets()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Replay_mkv_rebases_layout_transitions_to_the_retained_video_packets(bool inBandHeaders)
     {
         if (Environment.GetEnvironmentVariable("MUNINN_CI") == "1") Assert.True(CaptureEngine.IsAvailable);
         if (!CaptureEngine.IsAvailable) return;
@@ -124,14 +126,17 @@ public sealed class DiscordReplayLayoutTests
         var scratch = Directory.CreateTempSubdirectory("qc-layout-");
         try
         {
-            string input = Path.Combine(scratch.FullName, "generated.mkv");
+            string input = Path.Combine(scratch.FullName, inBandHeaders ? "generated.ts" : "generated.mkv");
             string output = Path.Combine(scratch.FullName, "replay.mkv");
             var generated = await Proc.RunAsync(ffmpeg,
                 ["-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
                     "testsrc2=size=320x180:rate=10:duration=1.2", "-c:v", "libx264", "-threads", "2",
-                    "-preset", "ultrafast", "-g", "2", "-keyint_min", "2", "-sc_threshold", "0", "-bf", "0", input]);
+                    "-preset", "ultrafast", "-g", "2", "-keyint_min", "2", "-sc_threshold", "0", "-bf", "0",
+                    "-muxdelay", "0", input]);
             Assert.True(generated.ExitCode == 0, generated.StdErr);
             Assert.Equal(1, qc_test_discord_replay_layout(input, output));
+            var decoded = await Proc.RunAsync(ffmpeg, ["-v", "error", "-xerror", "-i", output, "-map", "0", "-f", "null", "-"]);
+            Assert.True(decoded.ExitCode == 0, decoded.StdErr);
             var probe = await Proc.RunAsync(ffprobe,
                 ["-v", "error", "-select_streams", "v:0", "-show_entries",
                     "format_tags=QUICKCLIP_DISCORD_LAYOUT:packet=pts_time", "-of", "json", output]);
@@ -143,9 +148,11 @@ public sealed class DiscordReplayLayoutTests
             var data = timeline.RootElement;
             Assert.Equal(1, data.GetProperty("version").GetInt32());
             Assert.Equal(new[] { 320, 180 }, Integers(data.GetProperty("canvas")));
-            Assert.Equal(new[] { 1, 1000 }, Integers(data.GetProperty("timeBase")));
+            int ticksPerSecond = inBandHeaders ? 90_000 : 1_000;
+            Assert.Equal(new[] { 1, ticksPerSecond }, Integers(data.GetProperty("timeBase")));
             var events = data.GetProperty("events").EnumerateArray().ToArray();
-            Assert.Equal(new[] { 0, 200, 400 }, events.Select(e => e.GetProperty("pts").GetInt32()));
+            Assert.Equal(new[] { 0, ticksPerSecond / 5, ticksPerSecond * 2 / 5 },
+                events.Select(e => e.GetProperty("pts").GetInt32()));
             Assert.Equal(new[] { "main", "placeholder", "main" }, events.Select(e => e.GetProperty("type").GetString()));
             var packetPts = root.GetProperty("packets").EnumerateArray().Select(p =>
                 decimal.Parse(p.GetProperty("pts_time").GetString()!, CultureInfo.InvariantCulture) * 1000).ToArray();
