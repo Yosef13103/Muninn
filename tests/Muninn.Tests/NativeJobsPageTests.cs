@@ -32,9 +32,21 @@ public sealed class NativeJobsPageTests
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
     {
-        foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>()) { yield return child; foreach (var d in Descendants(child)) yield return d; }
-        int count = root is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetChildrenCount(root) : 0;
-        for (int i = 0; i < count; i++) { var child = VisualTreeHelper.GetChild(root, i); yield return child; foreach (var d in Descendants(child)) yield return d; }
+        // WPF often exposes the same control in both trees. Visit each instance once.
+        var seen = new HashSet<DependencyObject>(ReferenceEqualityComparer.Instance) { root };
+        var queue = new Queue<DependencyObject>();
+        queue.Enqueue(root);
+        while (queue.TryDequeue(out var parent))
+        {
+            foreach (var child in LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>())
+                if (seen.Add(child)) { queue.Enqueue(child); yield return child; }
+            if (parent is not (Visual or System.Windows.Media.Media3D.Visual3D)) continue;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            {
+                var child = VisualTreeHelper.GetChild(parent, i);
+                if (seen.Add(child)) { queue.Enqueue(child); yield return child; }
+            }
+        }
     }
 
     private static T? TryFind<T>(DependencyObject root, string id) where T : DependencyObject =>
