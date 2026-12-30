@@ -126,9 +126,9 @@ public sealed partial class GalleryWatchFocusTests(MediaFixture media, Xunit.Abs
         else await window.OpenClipAsync(clip, "Watch");
         var watch = (WatchView)Field("watch").GetValue(window)!;
         var back = FindButton(window, "Backtolibrary");
-        var other = watch.Queue.Items.OfType<ListBoxItem>().Single(item => item.Tag is ClipDto c && c.Id != clip.Id);
+        var other = watch.Queue.Items.Cast<WatchView.QueueEntry>().Single(item => item.Clip.Id != clip.Id);
         watch.Queue.SelectedItem = other;
-        await Until(() => !(bool)Field("transition").GetValue(window)! && ((ClipDto?)Field("activeClip").GetValue(window))?.Id == ((ClipDto)other.Tag).Id);
+        await Until(() => !(bool)Field("transition").GetValue(window)! && ((ClipDto?)Field("activeClip").GetValue(window))?.Id == other.Clip.Id);
         Assert.Same(watch, Field("watch").GetValue(window));
         Assert.Same(back, FindButton(window, "Backtolibrary"));
         Click(back);
@@ -176,9 +176,90 @@ public sealed partial class GalleryWatchFocusTests(MediaFixture media, Xunit.Abs
         Assert.Same(full, FocusManager.GetFocusedElement(window));
     });
 
-    private async Task WithGallery(Func<NativeWindow, ClipDto, Task> run, string? mixerSource = null, Func<IntPtr, IPlaybackEngine>? engine = null, int timeoutSeconds = 25)
+    [Fact]
+    public Task Add_audio_keeps_editor_responsive_and_imports_selected_sound() => WithGallery(async (window, clip) =>
+    {
+        await window.OpenClipAsync(clip, "Advanced");
+        var edit = Assert.IsType<NativeEditView>(Field("edit").GetValue(window));
+        var tab = Visuals(window).OfType<RadioButton>().Single(b => AutomationProperties.GetAutomationId(b)=="InspectorTabAudio");
+        tab.IsChecked = true;
+        window.UpdateLayout();
+        var button = FindButton(window,"AddExternalSound");
+        using var release = new ManualResetEventSlim();
+        int opened = 0;
+        window.SoundPicker = () =>
+        {
+            Interlocked.Increment(ref opened);
+            if (!release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+            return [media.TwoTracks];
+        };
+        Click(button);
+        await Until(() => Volatile.Read(ref opened)==1);
+        try
+        {
+            Click(button);
+            await window.Dispatcher.InvokeAsync(() => Assert.False((bool)Field("transition").GetValue(window)!));
+            Assert.Empty(edit.Selection.ExternalSounds);
+        }
+        finally { release.Set(); }
+        await Until(() => !(bool)Field("pickingSound").GetValue(window)! && !(bool)Field("transition").GetValue(window)!);
+        Assert.Equal(1,opened);
+        Assert.Single(edit.Selection.ExternalSounds);
+    });
+
+    [Fact]
+    public Task Up_next_scrolls_across_pages_without_changing_playback() => WithGallery(async (window, clip) =>
+    {
+        await window.OpenClipAsync(clip, "Watch");
+        var queue = ((WatchView)Field("watch").GetValue(window)!).Queue;
+        window.UpdateLayout();
+        var scroll = Visuals(queue).OfType<ScrollViewer>().First();
+        Assert.True(queue.Items.Count >= 100);
+        scroll.ScrollToBottom();
+        await Until(() => queue.Items.Count == 115);
+        scroll.ScrollToBottom();
+        await Until(() => queue.ItemContainerGenerator.ContainerFromIndex(114) is ListBoxItem {Content: Grid});
+        Assert.True(Visuals(queue).OfType<ListBoxItem>().Count() < 50);
+        Assert.Equal(clip.Id, ((WatchView.QueueEntry)queue.SelectedItem).Clip.Id);
+        scroll.ScrollToTop();
+        await Until(() => queue.ItemContainerGenerator.ContainerFromIndex(0) is ListBoxItem {Content: Grid});
+        Assert.Equal(clip.Id, ((ClipDto)Field("activeClip").GetValue(window)!).Id);
+    }, extra: 113, timeoutSeconds: 60);
+
+    [Fact]
+    public Task Up_next_autoplays_until_explicit_pause_then_follows_resume() => WithGallery(async (window, clip) =>
+    {
+        await window.OpenClipAsync(clip, "Watch");
+        var queue = ((WatchView)Field("watch").GetValue(window)!).Queue;
+        var first = queue.SelectedIndex;
+        PlaybackStateDto? State() => (PlaybackStateDto?)Field("playback").GetValue(window);
+        async Task Switch(int index, bool paused)
+        {
+            queue.SelectedIndex = index;
+            string id = ((WatchView.QueueEntry)queue.Items[index]).Clip.Id;
+            await Until(() => !(bool)Field("transition").GetValue(window)! &&
+                State() is { Status: PlaybackStateDto.Ready } state && state.Id == id && state.Paused == paused &&
+                (paused || state.PositionSeconds > 0));
+        }
+        await Switch(1-first, false);
+        KeyDown(FindButton(window,"Backtolibrary"), Key.Space);
+        await Until(() => State()?.Paused == true);
+        await Switch(first, true);
+        await Switch(1-first, true);
+        KeyDown(FindButton(window,"Backtolibrary"), Key.Space);
+        await Until(() => State()?.Paused == false);
+        await Switch(first, false);
+    }, timeoutSeconds: 60);
+
+    private async Task WithGallery(Func<NativeWindow, ClipDto, Task> run, string? mixerSource = null, Func<IntPtr, IPlaybackEngine>? engine = null, int timeoutSeconds = 25, int extra = 0)
     {
         var dir = Directory.CreateDirectory(Path.Combine(media.Dir, "focus-" + Guid.NewGuid().ToString("N")));
+        for(int i=0;i<extra;i++)
+        {
+            var path=Path.Combine(dir.FullName,$"older-{i}.mp4");
+            File.Copy(media.TwoTracks,path);
+            File.SetLastWriteTimeUtc(path,DateTime.UtcNow.AddDays(-i-1));
+        }
         string retained = mixerSource ?? media.TwoTracks;
         File.Copy(retained, Path.Combine(dir.FullName, "retain" + Path.GetExtension(retained)));
         if (mixerSource == null) File.Copy(media.TwoTracks, Path.Combine(dir.FullName, "remove.mp4"));

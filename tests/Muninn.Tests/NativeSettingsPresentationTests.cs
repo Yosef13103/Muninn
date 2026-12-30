@@ -618,12 +618,18 @@ public sealed partial class NativeSettingsPresentationTests
     });
 
     [Fact]
-    public Task Hrimthur_stays_visible_in_capture_when_installation_is_unavailable() => WithSettings(_ =>
+    public Task Hrimthur_only_appears_on_supported_Windows_builds() => WithSettings(_ =>
     {
         if (!AppProfile.IsPersonal) return;
         var view = View();
         view.SelectFromShell("capture");
         Arrange(view, 640);
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+        {
+            Assert.DoesNotContain(Walk(view), x => AutomationProperties.GetAutomationId(x)?.StartsWith("Hrimthur") == true);
+            Assert.DoesNotContain(Walk(view).OfType<TextBlock>(), x => x.Text == UiText.Get("border.title"));
+            return;
+        }
         var install = Find<Button>(view, "HrimthurInstall");
         Assert.True(VisibleLayout(install));
         Assert.False(install.IsEnabled);

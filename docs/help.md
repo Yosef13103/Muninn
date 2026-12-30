@@ -68,7 +68,7 @@ When Muninn is waiting for a source, **Record** starts a recording of the entire
 
 ## Clip by voice in Labs
 
-Download `melspectrogram.onnx`, `embedding_model.onnx` and `silero_vad.onnx` from [openWakeWord v0.5.1](https://github.com/dscripka/openWakeWord/releases/tag/v0.5.1) into one folder. In **Settings → Labs → Clip with voice**, select that folder. Muninn verifies all three files. These optional models aren't included in the installer.
+In **Settings → Labs → Clip with voice**, select **Download models (4.2 MB)**. Muninn verifies all three files and keeps them locally across restarts. This does not activate your microphone. For offline setup, use **Choose model folder** each session with `melspectrogram.onnx`, `embedding_model.onnx` and `silero_vad.onnx` from [openWakeWord v0.5.1](https://github.com/dscripka/openWakeWord/releases/tag/v0.5.1).
 
 Choose a microphone for recording, give the separate voice permission, and repeat a short phrase three times. Test it before arming. Testing never saves clips. Once armed, a match requests a clip through the usual replay checks.
 

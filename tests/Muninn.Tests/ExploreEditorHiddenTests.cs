@@ -462,9 +462,10 @@ public sealed class ExploreEditorHiddenTests
                     Call("ApplyAnnotation",second,updated);Layout();
                     Assert.Same(rows[1],queue.SelectedItem);
                     Assert.Equal(rows,queue.Items.Cast<object>().ToArray());
-                    Assert.Equal("Renamed clip",((ClipDto)((ListBoxItem)rows[1]).Tag).Title);
-                    Assert.Equal("Renamed clip",AutomationProperties.GetName((ListBoxItem)rows[1]));
-                    Assert.Contains(Descendants<TextBlock>((ListBoxItem)rows[1]),t=>t.Text=="Renamed clip");
+                    Assert.Equal("Renamed clip",((WatchView.QueueEntry)rows[1]).Clip.Title);
+                    var renamed=Assert.IsType<ListBoxItem>(queue.ItemContainerGenerator.ContainerFromIndex(1));
+                    Assert.Equal("Renamed clip",AutomationProperties.GetName(renamed));
+                    Assert.Contains(Descendants<TextBlock>(renamed),t=>t.Text=="Renamed clip");
                     Assert.Equal("Updated game",((TextBlock)details.Children[1]).Text);
                     Assert.Equal(queueTop,queue.TransformToAncestor(view).Transform(new Point(0,0)).Y,1);
                 }

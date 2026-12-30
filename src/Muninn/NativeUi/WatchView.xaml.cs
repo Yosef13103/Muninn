@@ -56,7 +56,22 @@ public partial class WatchView : UserControl
     internal bool EntireSource{get;private set;}
     private readonly Dictionary<double,RadioButton> speeds=new(),quickSpeeds=new();
     private readonly TextBlock queueDay=new();
-    internal ListBox Queue{get;}=new();
+    internal sealed class QueueEntry(Muninn.Web.ClipDto clip)
+    {
+        internal Muninn.Web.ClipDto Clip { get; set; } = clip;
+    }
+
+    // Only realized rows own controls, thumbnails and their cancellation handlers.
+    internal sealed class QueueList : ListBox
+    {
+        internal Action<ListBoxItem, Muninn.Web.ClipDto>? Render;
+        protected override void PrepareContainerForItemOverride(DependencyObject element, object item)
+        {
+            base.PrepareContainerForItemOverride(element, item);
+            if (element is ListBoxItem row && item is QueueEntry entry) Render?.Invoke(row, entry.Clip);
+        }
+    }
+    internal QueueList Queue{get;}=new();
     internal Grid Details{get;}=new();
     internal event Action? VideoRectChanged;
     /// <summary>

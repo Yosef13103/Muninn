@@ -129,16 +129,22 @@ public sealed class GameDiscoveryCoordinatorTests : IDisposable
             File.WriteAllText(Path.Combine(apps, $"appmanifest_{id}.acf"),
                 $$""" "AppState" { "appid" "{{id}}" "name" "{{game}}" "installdir" "{{game}}" } """);
         }
-        var scan = GameCatalogService.CreateScan(new() { SteamLibraryRoots = [steam] });
-        var manifestBatch = await scan.ContinueAsync(1, TimeSpan.FromSeconds(1), default);
+        using var scan = GameCatalogService.CreateScan(new() { SteamLibraryRoots = [steam] });
+        // Force a yield inside the manifest walk. Then bound each resume by
+        // one completed segment so a busy machine cannot change the checkpoint.
+        await scan.ContinueAsync(1, TimeSpan.Zero, default);
+        Assert.True(scan.HasMore);
+        var manifestBatch = await scan.ContinueAsync(1, TimeSpan.MaxValue, default);
+        Assert.Equal(2, manifestBatch.Entries.Length);
         Assert.All(manifestBatch.Entries, entry => Assert.Empty(entry.Executables));
-        var first = await scan.ContinueAsync(1, TimeSpan.FromSeconds(1), default);
+        var first = await scan.ContinueAsync(1, TimeSpan.MaxValue, default);
         var completed = Assert.Single(first.Entries.Where(entry => !entry.Executables.IsEmpty));
         Directory.Move(completed.InstallDirectories[0], completed.InstallDirectories[0] + "-gone");
         File.Delete(Path.Combine(apps, "appmanifest_1.acf"));
         File.Delete(Path.Combine(apps, "appmanifest_2.acf"));
-        var final = await scan.ContinueAsync(1, TimeSpan.FromSeconds(1), default);
+        var final = await scan.ContinueAsync(1, TimeSpan.MaxValue, default);
         Assert.False(scan.HasMore);
+        Assert.Equal(2, final.Entries.Length);
         Assert.All(final.Entries, entry => Assert.Single(entry.Executables));
         Assert.Empty(final.Issues);
         Assert.Equal(4, final.VisitedEntries);

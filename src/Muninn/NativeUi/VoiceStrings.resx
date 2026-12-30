@@ -6,7 +6,11 @@
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="title" xml:space="preserve"><value>Clip with voice</value></data>
   <data name="models" xml:space="preserve"><value>Offline voice models</value></data>
-  <data name="files" xml:space="preserve"><value>Choose the folder containing the pinned openWakeWord 0.5.1 files melspectrogram.onnx, embedding_model.onnx and silero_vad.onnx. Muninn checks each file locally. The folder choice lasts until exit.</value></data>
+  <data name="files" xml:space="preserve"><value>Download openWakeWord 0.5.1 from GitHub once, or choose a local folder for this session. Muninn verifies all three files.</value></data>
+  <data name="download" xml:space="preserve"><value>Download models (4.2 MB)</value></data>
+  <data name="cancelDownload" xml:space="preserve"><value>Cancel download</value></data>
+  <data name="downloading" xml:space="preserve"><value>Downloading and verifying models…</value></data>
+  <data name="downloadStopped" xml:space="preserve"><value>Download did not finish. Try again or choose a model folder.</value></data>
   <data name="choose" xml:space="preserve"><value>Choose model folder</value></data>
   <data name="preview" xml:space="preserve"><value>Open the live app to set up voice clips.</value></data>
   <data name="localProfile" xml:space="preserve"><value>Voice clips require a local Muninn profile.</value></data>

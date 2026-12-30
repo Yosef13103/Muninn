@@ -4,14 +4,14 @@ Muninn targets Windows x64 with .NET 10, WPF, native C++, D3D11, FFmpeg, libmpv 
 
 ## Optional smaller update downloads
 
-Keep both full packages on every release. To offer smaller downloads, use Python 3.10 or later with the exact previous release assets and the final target files after any signing. For example, to prepare updates from 0.6.0 to 0.7.0, run
+Keep both full packages on every release. To offer smaller downloads, use Python 3.10 or later with the exact previous release assets and the final target files after any signing. For example, to prepare updates from 0.7.0 to 0.7.1, run
 
 ```powershell
-python scripts/make-update-delta.py previous/Muninn-0.6.0-setup.exe dist/Muninn-0.7.0-setup.exe
-python scripts/make-update-delta.py previous/Muninn-0.6.0-win-x64.zip dist/Muninn-0.7.0-win-x64.zip
+python scripts/make-update-delta.py previous/Muninn-0.7.0-setup.exe dist/Muninn-0.7.1-setup.exe
+python scripts/make-update-delta.py previous/Muninn-0.7.0-win-x64.zip dist/Muninn-0.7.1-win-x64.zip
 ```
 
-The script writes each optional `.from-0.6.0.delta` beside its target and skips savings below 5%. Attach generated files to the same release as their full packages. Repeat for other supported source versions. The updater needs a matching cached package. It verifies the reconstructed package against the full asset's size and SHA-256 and falls back to a full download when necessary.
+The script writes each optional `.from-0.7.0.delta` beside its target and skips savings below 5%. Attach generated files to the same release as their full packages. Repeat for other supported source versions. The updater needs a matching cached package. It verifies the reconstructed package against the full asset's size and SHA-256 and falls back to a full download when necessary.
 
 ## Windows build
 
