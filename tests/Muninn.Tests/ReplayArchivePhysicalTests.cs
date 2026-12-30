@@ -6,6 +6,9 @@ using Muninn.Gallery;
 using Muninn.Library;
 using Muninn.Media;
 using Muninn.Recording;
+using Muninn.Mpv;
+using Muninn.NativeUi;
+using Muninn.Web;
 
 namespace Muninn.Tests;
 
@@ -19,6 +22,112 @@ public sealed partial class ReplayOverlapMediaTests
     private const int MasterSeconds = 80;
     private const long ClipUs = 59_983_333;
     private static readonly ReplayVideoOutput FullHd = new(1920, 1080, 60);
+
+    private sealed class HeadlessGeometry : ISurfaceGeometry
+    {
+        public bool TryMap(PlaybackLayoutRequest layout, out DeviceRect rect) { rect = default; return false; }
+    }
+
+    [OptInFact("MUNINN_TEST_PENDING_PLAYBACK")]
+    public async Task First_pending_playback_and_editor_open_during_archive()
+    {
+        Assert.False(AppProfile.UsesDefaultDataRoot);
+        bool physical = Environment.GetEnvironmentVariable("MUNINN_TEST_PENDING_HDD") == "1";
+        string root = physical ? PhysicalRoot("pending") : Directory.CreateDirectory(media.Out("pending-gallery")).FullName;
+        string master = await PhysicalMasterAsync(media.Out("pending-master.mp4"));
+        var state = media.Out("pending-state");
+        var fixture = new PhysicalStore(state, root);
+        if (physical)
+        {
+            await ProbeMediaAsync(fixture.Store.MediaDirectory, RecordingDestinationMedia.BackingMedia.Ssd);
+            await ProbeMediaAsync(root, RecordingDestinationMedia.BackingMedia.Hdd);
+            Assert.NotEqual(LibraryFiles.RootVolume(fixture.Store.MediaDirectory), LibraryFiles.RootVolume(root));
+        }
+        var registry = new PendingReplays();
+        var settings = new AppSettings { ClipsFolder = root };
+        fixture.Store = new ReplayArchiveStore(fixture.Store.Root, fixture.Catalog, () => settings, _ => false)
+            { Pending = registry };
+        List<object> rows = [];
+        List<string> warnings = [];
+        var worker = new ReplayStagingRuntime(fixture.Store, _ => {}, warnings.Add);
+        try
+        {
+            for (int n = 0; n < 4; n++)
+            {
+                var clock = Stopwatch.StartNew();
+                long start = n * 2_000_000L;
+                var clip = fixture.Snapshot(master, start, start + ClipUs);
+                var job = fixture.Stage(clip, $"pending-{n}", (_, install) => install());
+                double durable = clock.Elapsed.TotalMilliseconds;
+                using var lease = Assert.IsType<PendingReplayLease>(registry.TryAcquire(job.Id));
+                worker.Wake();
+                var view = NativeLibrarySession.OpenPendingMedia(lease);
+                var posts = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+                using (var playerHost = new PlaybackController(
+                    () => new MpvPlaybackEngine(new MpvPlayer(IntPtr.Zero, new Dictionary<string, string>
+                    {
+                        ["vo"] = "null", ["hwdec"] = "no", ["force-window"] = "no", ["ao"] = "null", ["mute"] = "yes"
+                    })),
+                    (id, token) => Task.Run(() => view.Library.OpenPlaybackAsync(id, token), token),
+                    new NativeSurfaceState(), new HeadlessGeometry(), posts.Enqueue))
+                {
+                    bool ready = false;
+                    playerHost.NativeReady += () => ready = true;
+                    bool parallel = Environment.GetEnvironmentVariable("MUNINN_SERIAL_PROBE") != "1";
+                    var initialState = await playerHost.OpenAsync(view.Clip.Id, default, prepareDuringProbe: parallel);
+                    Assert.NotEqual(PlaybackStateDto.Failed, initialState.Status);
+                    while (!ready && clock.Elapsed.TotalSeconds < 15)
+                    {
+                        while (posts.TryDequeue(out var apply)) apply();
+                        if (!ready) await Task.Delay(1);
+                    }
+                    Assert.True(ready);
+                    Assert.Equal(PlaybackStateDto.Ready, playerHost.State(view.Clip.Id).Status);
+                    double player = clock.Elapsed.TotalMilliseconds - durable;
+                    var editor = await view.Editor.InspectAsync(view.Clip.Id, default);
+                    Assert.NotEmpty(editor.Tracks);
+                    double edit = clock.Elapsed.TotalMilliseconds - durable;
+                    bool editingDuringTransfer = !lease.Placement.IsCompleted;
+                    var requests = new List<WebExportJob>();
+                    if (physical && n == 0)
+                    {
+                        foreach (int part in new[] { 1, 2 })
+                        {
+                            var selection = new EditSelection([new(part, part + 1)], null,
+                                [new(editor.Tracks.First().Index, .8)], "mp4", "high", null);
+                            requests.Add(await view.Editor.SubmitAsync(view.Clip.Id, selection, default, partNumber: part));
+                        }
+                        requests.Add(await view.Editor.SubmitSavedShareAsync(view.Clip.Id,
+                            new SharingProfile(Guid.NewGuid(), "Fixture", 100), default));
+                    }
+                    bool submittedDuringTransfer = requests.Count != 0 && !lease.Placement.IsCompleted;
+                    var final = await lease.Placement.WaitAsync(TimeSpan.FromMinutes(5));
+                    Assert.NotNull(final);
+                    double placementObserved = clock.Elapsed.TotalMilliseconds - durable;
+                    var outputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var request in requests)
+                    {
+                        var done = await MediaJobs.Current.CompletionFor(Guid.ParseExact(request.Id, "N"))!
+                            .WaitAsync(TimeSpan.FromMinutes(5));
+                        Assert.True(done.State == MediaJobState.Completed, done.Message);
+                        Assert.True(outputs.Add(Assert.IsType<string>(done.Output)));
+                        var probe = await MediaInfo.ProbeAsync(done.Output!, localOnly: true);
+                        Assert.NotNull(probe.Video);
+                        Assert.NotEmpty(probe.Audio);
+                        Assert.True(File.Exists(job.Original.Path));
+                    }
+                    rows.Add(new { n, parallel, clip.Bytes, durable, player, edit, editingDuringTransfer,
+                        submittedDuringTransfer, completedOutputs = outputs.Count, placementObserved });
+                }
+                lease.Dispose();
+                await worker.WhenIdle().WaitAsync(TimeSpan.FromMinutes(1));
+                Assert.False(File.Exists(job.Original.Path));
+                Assert.Empty(warnings);
+            }
+        }
+        finally { await worker.StopAsync(); }
+        WriteMetrics(".playback.json", [JsonSerializer.Serialize(rows)]);
+    }
 
     [OptInFact("MUNINN_TEST_PHYSICAL_ARCHIVE")]
     public async Task Physical_saves_reach_the_gallery_only_after_exact_placement()

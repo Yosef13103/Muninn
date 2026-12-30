@@ -61,6 +61,55 @@ public sealed class ReplayStagingSelectionTests(MediaFixture media)
     }
 
     [Fact]
+    public async Task A_failed_same_volume_recheck_retires_a_previously_verified_route()
+    {
+        string folder = Directory.CreateDirectory(media.Out("selection-recheck-ssd")).FullName;
+        var s = Create("recheck", () => folder);
+        string area = ReplayArchiveStore.SelectedStagingRoot(folder)!;
+        s.Store.For(area).EnsureDirectories();
+        s.Runtime.AssumeRoute(s.Root, ReplayArchiveStore.Physical(s.Root), LibraryFiles.RootVolume(folder)!, area);
+        try
+        {
+            Assert.NotNull(s.Runtime.Plan(Boundary(s.Root), out _));
+            Assert.True(await s.Runtime.WarmUpAsync(s.Root));
+            Assert.Null(s.Runtime.Plan(Boundary(s.Root), out _));
+        }
+        finally { await s.Runtime.StopAsync(); }
+    }
+
+    [Fact]
+    public async Task A_new_library_inside_a_previously_verified_staging_area_blocks_the_next_save()
+    {
+        string folder = Directory.CreateDirectory(media.Out("selection-later-ssd")).FullName;
+        var roots = new List<string>();
+        var s = Create("later", () => folder, roots);
+        string area = ReplayArchiveStore.SelectedStagingRoot(folder)!;
+        s.Store.For(area).EnsureDirectories();
+        s.Runtime.AssumeRoute(s.Root, ReplayArchiveStore.Physical(s.Root), LibraryFiles.RootVolume(folder)!, area);
+        try
+        {
+            Assert.NotNull(s.Runtime.Plan(Boundary(s.Root), out _));
+            roots.Add(Path.Combine(area, "media"));
+            Assert.Null(s.Runtime.Plan(Boundary(s.Root), out string? physical));
+            Assert.Null(physical);
+        }
+        finally { await s.Runtime.StopAsync(); }
+    }
+
+    [Fact]
+    public async Task An_invalid_custom_folder_never_matches_a_cached_default_route()
+    {
+        var s = Create("invalid", () => @"\\invalid\share");
+        s.Runtime.AssumeRoute(s.Root, ReplayArchiveStore.Physical(s.Root), LibraryFiles.RootVolume(s.Root)!);
+        try
+        {
+            Assert.Null(s.Runtime.Plan(Boundary(s.Root), out string? physical));
+            Assert.Null(physical);
+        }
+        finally { await s.Runtime.StopAsync(); }
+    }
+
+    [Fact]
     public async Task A_changed_or_cleared_selection_never_reuses_the_old_route()
     {
         string folder = Directory.CreateDirectory(media.Out("selection-changed-ssd")).FullName;

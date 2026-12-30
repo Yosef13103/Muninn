@@ -2172,6 +2172,8 @@ internal sealed partial class Recorder
             long publicationQueued = Stopwatch.GetTimestamp();
             Log.Structured(DiagnosticCategory.Capture, "save", new { stage = "snapshot-complete",
                 saveId = request.Admission.DiagnosticId, bytes = stagedBytes, firstUs = span.FirstUs, lastUs = span.LastUs,
+                route = store != null ? "ssd" : requestedSeconds != null ? "direct-api" :
+                    discordCapture || utilityWindowSource ? "direct-companion" : "direct",
                 request.SaveGateWaitMs, requestToSnapshotMs = requestedAtTick is long requestStart
                     ? Stopwatch.GetElapsedTime(requestStart, nativeFinished).TotalMilliseconds : (double?)null });
             Task turn = lease.BeginPublicationAsync(stagedBytes);
@@ -2185,9 +2187,13 @@ internal sealed partial class Recorder
             long? clipBytes = null;
             if (AppProfile.IsPersonal && s.ClipStorageLimitGB > 0)
             {
+                long quotaStarted = Stopwatch.GetTimestamp();
                 var limit = new Library.ClipStorageLimit(s.ClipStorageLimitGB, s.ClipStorageWarningPercent);
                 clipBytes = limit.CheckSave(request.Admission.Root, [.. s.LibraryExclusions ?? []], stagedBytes,
-                    archive?.PendingBytes(request.Admission.Root) ?? 0, cancellationToken);
+                    archive?.PendingBytes(request.Admission.Root) ?? 0, cancellationToken,
+                    archive == null ? null : () => archive.PendingBytes(request.Admission.Root));
+                Log.Structured(DiagnosticCategory.Capture, "save", new { stage = "quota-checked",
+                    saveId = request.Admission.DiagnosticId, elapsedMs = Stopwatch.GetElapsedTime(quotaStarted).TotalMilliseconds });
             }
             bool MayPublish()
             {

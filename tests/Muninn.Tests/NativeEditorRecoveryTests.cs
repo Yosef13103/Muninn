@@ -110,8 +110,8 @@ public sealed class NativeEditorRecoveryTests
         internal object? Get(string name)=>typeof(NativeWindow).GetField(name,Private)!.GetValue(Window);
         internal void Set(string name,object value)=>typeof(NativeWindow).GetField(name,Private)!.SetValue(Window,value);
         internal object? Call(string name,params object?[] args)=>typeof(NativeWindow).GetMethod(name,Private)!.Invoke(Window,args);
-        internal Task Open(string mode)=>(Task)typeof(NativeWindow).GetMethods(Private)
-            .Single(m=>m.Name=="OpenClipAsync"&&m.GetParameters().Length==4).Invoke(Window,[Source.Clip,mode,null,Source])!;
+        internal Task Open(string mode, NativeLibrarySession.StandaloneMedia? selected=null)=>(Task)typeof(NativeWindow).GetMethods(Private)
+            .Single(m=>m.Name=="OpenClipAsync"&&m.GetParameters().Length==4).Invoke(Window,[(selected??Source).Clip,mode,null,selected??Source])!;
         internal NativeEditView Editor=>Assert.IsType<NativeEditView>(Get("edit"));
         internal PlaybackStateDto Playback=>Assert.IsType<PlaybackStateDto>(Get("playback"));
         internal async Task Ready()
@@ -127,6 +127,34 @@ public sealed class NativeEditorRecoveryTests
             Call("DisposeWindow");Window.Close();
         }
     }
+
+    [Theory]
+    [InlineData("play")]
+    [InlineData("toggle")]
+    [InlineData("pause")]
+    [InlineData("hide")]
+    [InlineData("seek")]
+    [InlineData("navigate")]
+    public Task Watch_play_yields_during_a_frame_read_and_respects_later_input(string action) => WithClip(async f =>
+    {
+        await f.Open("Watch");
+        await f.Ready();
+        var controller = Assert.IsType<PlaybackController>(f.Get("player"));
+        var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        typeof(PlaybackController).GetField("_autoRead", Private)!.SetValue(controller, read.Task);
+        f.Call("OnMediaRequest", "playPause", null);
+        Assert.True(f.Playback.Paused);
+        Assert.NotNull(f.Get("pendingWatchPlay"));
+        if (action == "toggle") f.Call("OnMediaRequest", "playPause", null);
+        if (action == "pause") f.Call("RunCommand", PlaybackAction.Pause, null);
+        if (action == "hide") f.Call("HideMediaLayout");
+        if (action == "seek") f.Call("BeginScrub");
+        if (action == "navigate") f.Set("page", "Clips");
+        read.SetResult();
+        await Dispatcher.Yield(DispatcherPriority.Background);
+        Assert.Null(f.Get("pendingWatchPlay"));
+        Assert.Equal(action == "play" ? "no" : "yes", f.Engine.Get("pause"));
+    });
 
     [Fact]
     public Task Empty_gallery_notifies_for_player_and_opens_editor_for_external_files() =>
@@ -175,6 +203,127 @@ public sealed class NativeEditorRecoveryTests
         }
         finally{root.Delete(true);}
     }
+
+    [Fact]
+    public Task Freshly_staged_clip_opens_from_Clips_before_archiving_and_releases_on_close() => WithClip(async f =>
+    {
+        Assert.False(AppProfile.UsesDefaultDataRoot);
+        f.Headless = true;
+        var root = Path.GetDirectoryName(f.InputPath)!;
+        var settings = new AppSettings { ClipsFolder = Directory.CreateDirectory(Path.Combine(root, "Gallery")).FullName };
+        var store = new ReplayArchiveStore(Path.Combine(root, "staged"),
+            new Muninn.Recording.ReplaySegmentCatalog(Path.Combine(root, "proof.sqlite3")), () => settings, _ => false)
+            { Pending = f.Window.PendingSource };
+        store.EnsureDirectories();
+        var target = Directory.CreateDirectory(Path.Combine(settings.ClipsFolder, "Game")).FullName;
+        var temp = ClipNaming.ReserveStagingPath(store.MediaDirectory, ".mkv");
+        File.Copy(f.InputPath, temp, true);
+        var duration = TimeSpan.FromSeconds(4);
+        var receipt = new Muninn.Recording.ReplaySaveReceipt(temp, "Game", Guid.NewGuid(), 4, duration, duration,
+            TimeSpan.Zero, duration, 1, 1, DateTimeOffset.UnixEpoch, []);
+        f.Window.ConnectPendingTransfers();
+        await Dispatcher.Yield(DispatcherPriority.Background);
+        var job = await Task.Run(() => store.Stage(receipt,
+            new ClipDetails(DateTimeOffset.UnixEpoch, "Game") { RecordingSessionId = receipt.SessionId },
+            settings.ClipsFolder, target, "New clip", null, (_, install) => install()));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var cards = Assert.IsType<System.Windows.Controls.StackPanel>(f.Get("PendingCards"));
+        while (cards.Children.Count == 0) await Task.Delay(20, timeout.Token);
+        var row = Assert.IsType<System.Windows.Controls.DockPanel>(cards.Children[0]);
+        Assert.Equal(job.Id, row.Tag);
+        row.Measure(new Size(320, 100));
+        Assert.InRange(row.DesiredSize.Width, 1, 320);
+        var actions = Assert.IsAssignableFrom<System.Windows.Controls.Panel>(row.Children[0]);
+        var watch = actions.Children.OfType<System.Windows.Controls.Button>().Single(button =>
+            System.Windows.Automation.AutomationProperties.GetAutomationId(button) == "transfer.watch" + job.Id);
+        watch.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        while (f.Get("standaloneOpen") is true || f.Playback.Status == PlaybackStateDto.Loading)
+            await Task.Delay(20, timeout.Token);
+        Assert.Equal(PlaybackStateDto.Ready, f.Playback.Status);
+        var media = Assert.IsType<NativeLibrarySession.StandaloneMedia>(f.Get("standaloneMedia"));
+        Assert.Equal(job.Original, media.Pending!.Item.Source);
+        await f.Window.OpenPendingReplayAsync(job.Id, "Quick Edit");
+        Assert.True(f.Editor.SetCrop(new(8, 8, 160, 120)));
+        var afterExport = AppSettings.Current.NativeAfterExport;
+        try
+        {
+            AppSettings.Current.NativeAfterExport = AppSettings.ExportNothing;
+            var export = Assert.IsType<System.Windows.Controls.Button>(f.Get("mediaExport"));
+            Assert.True(export.IsEnabled);
+            export.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            while (!MediaJobs.Current.Snapshot().Any(j => j.State == MediaJobState.Completed &&
+                j.Output != null && Path.GetDirectoryName(j.Output) == target))
+                await Task.Delay(30, limit.Token);
+            Assert.False(media.Pending.Placement.IsCompleted);
+            Assert.Same(media, f.Get("standaloneMedia"));
+        }
+        finally { AppSettings.Current.NativeAfterExport = afterExport; }
+        var worker = new ReplayStagingRuntime(store, _ => {}, _ => {});
+        try
+        {
+            worker.Wake();
+            Assert.NotNull(await media.Pending.Placement.WaitAsync(timeout.Token));
+            Assert.True(File.Exists(job.Original.Path));
+            await f.Cleanup();
+            await worker.WhenIdle().WaitAsync(timeout.Token);
+            Assert.False(File.Exists(job.Original.Path));
+            Assert.Empty(store.Load(out _));
+        }
+        finally { await worker.StopAsync(); }
+    });
+
+    [Fact]
+    public Task Pending_transfer_card_edits_the_playing_source_and_retains_lease_until_successful_flush()=>WithClip(async f=>{
+        f.Headless=true;
+        string path=Path.Combine(Path.GetDirectoryName(f.InputPath)!,"pending.mkv");
+        File.Copy(f.InputPath,path);
+        var media=MediaSource.Capture(path);
+        var details=new ClipDetails(DateTimeOffset.UtcNow,"Fixture");
+        var duration=TimeSpan.FromSeconds(4);
+        var receipt=new Muninn.Recording.ReplaySaveReceipt(path,"Fixture",Guid.NewGuid(),4,duration,duration,
+            TimeSpan.Zero,duration,1,120,details.CapturedAt,[]);
+        string root=Path.GetDirectoryName(path)!;
+        var item=new PendingReplay(Guid.NewGuid(),media,details,"New clip",root,root,receipt);
+        int released=0;
+        using var lease=new PendingReplayLease(item,Task.FromResult<MediaSource?>(null),media.OpenVerified(),()=>released++);
+        var source=NativeLibrarySession.OpenPendingMedia(lease);
+        var drafts=new WebEditDraftService(source.Library,source.Editor,_=>Task.FromResult(f.Stored),
+            async (_,_,draft,_)=>{
+                if(f.Write!=null)await f.Write();
+                f.Stored=draft==null?null:new(draft.Serialize(),draft);
+            });
+        await f.Open("Watch",source with {Drafts=drafts});
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        while(f.Playback.Status==PlaybackStateDto.Loading)await Task.Delay(20,timeout.Token);
+        Assert.Equal(PlaybackStateDto.Ready,f.Playback.Status);
+        Assert.True(Assert.IsType<System.Windows.Controls.Button>(f.Get("mediaShare")).IsEnabled);
+        var row=Assert.IsType<System.Windows.Controls.DockPanel>(f.Call("TransferCard",item));
+        var actions=Assert.IsAssignableFrom<System.Windows.Controls.Panel>(row.Children[0]);
+        var edit=actions.Children.OfType<System.Windows.Controls.Button>().Single(button=>
+            System.Windows.Automation.AutomationProperties.GetAutomationId(button)=="transfer.edit"+item.Id);
+        edit.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        while(f.Get("transition") is true)await Task.Delay(20,timeout.Token);
+        Assert.Equal("Quick Edit",f.Get("mode"));
+        Assert.True(Assert.IsType<System.Windows.Controls.Button>(f.Get("mediaExport")).IsEnabled);
+        var editor=f.Editor;
+        Assert.True(editor.SetCrop(new(8,8,160,120)));
+        await f.Window.OpenPendingReplayAsync(item.Id,"Advanced");
+        Assert.Equal("Advanced",f.Get("mode"));
+        Assert.Same(editor,f.Editor);
+        f.Write=()=>throw new IOException("Fixture draft failure");
+        Assert.True(editor.SetCrop(new(4,4,180,140)));
+        await f.Open("Watch");
+        Assert.Same(editor,f.Editor);
+        Assert.True(lease.IsActive);
+        Assert.Equal(0,released);
+        f.Write=null;
+        await f.Open("Watch");
+        Assert.NotNull(f.Stored);
+        Assert.Equal(1,released);
+        Assert.False(lease.IsActive);
+        Assert.True(Assert.IsType<System.Windows.Controls.Button>(f.Get("mediaShare")).IsEnabled);
+    });
 
     [Fact]
     public Task Rejected_source_reopens_through_verified_real_decoder_and_seeks()=>WithClip(async f=>{

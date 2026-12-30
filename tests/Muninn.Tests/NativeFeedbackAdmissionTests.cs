@@ -92,6 +92,7 @@ public sealed class NativeFeedbackAdmissionTests
                 view = new NativeSettingsView(model, _ => {}, _ => {}, _ => {}, _ => {}, _ => {}, _ => {});
             }
             finally { NativeSettingsView.FeedbackHostOverride = null; }
+            view.SelectFromShell("notifications");
             await test(settings, view, host);
         }
         finally

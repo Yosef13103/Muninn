@@ -4,6 +4,7 @@
 #include "Engine.h"
 #include <algorithm>
 #include <atomic>
+#include <future>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -343,11 +344,18 @@ namespace qc
             video(0);                                       // arms both before the audio thread starts
             std::atomic<bool> producing{ true };
             std::atomic<int> snapshots{ 0 }, badSnapshots{ 0 };
+            std::promise<void> firstSnapshot;
+            auto snapshotReady = firstSnapshot.get_future();
             bool switched = false;
             std::thread videoThread([&] {
                 for (int i = 1; i < frames; ++i)
                 {
-                    if (i == frames / 2) switched = Engine::TestAudioReplace(created);
+                    if (i == frames / 2)
+                    {
+                        // Keep the producer alive until the reader has run, even on a saturated test host.
+                        snapshotReady.wait();
+                        switched = Engine::TestAudioReplace(created);
+                    }
                     video(i);
                 }
             });
@@ -371,8 +379,8 @@ namespace qc
                         if (entry.stream == 0 && !video0) { video0 = true; ok = entry.key; }
                         av_packet_free(&entry.packet);
                     }
-                    ++snapshots;
-                    if (!ok) ++badSnapshots;
+                    if (!video0 || !ok) ++badSnapshots;
+                    if (++snapshots == 1) firstSnapshot.set_value();
                     std::this_thread::yield();
                 }
             });

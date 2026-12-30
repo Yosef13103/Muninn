@@ -122,6 +122,22 @@ public sealed class JobStorageBannerTests(MediaFixture media)
     }
 
     [Fact]
+    public void Staggered_placements_are_not_double_counted_on_rescan()
+    {
+        string root = Directory.CreateDirectory(media.Out("quota-staggered")).FullName;
+        File.WriteAllBytes(Path.Combine(root, "first.mp4"), new byte[120]);
+        int refreshes = 0;
+        var limit = new ClipStorageLimit(1, 10);
+        Assert.Equal(limit.Bytes, limit.CheckSave(root, [], limit.Bytes - 240, 240, default, () =>
+        {
+            if (++refreshes != 1) return 0;
+            File.WriteAllBytes(Path.Combine(root, "second.mp4"), new byte[120]);
+            return 120;
+        }));
+        Assert.Equal(2, refreshes);
+    }
+
+    [Fact]
     public void Storage_limit_counts_visible_media_and_pending_saves_but_never_the_temporary_output()
     {
         string root = Directory.CreateDirectory(media.Out("quota-root")).FullName;
@@ -142,6 +158,18 @@ public sealed class JobStorageBannerTests(MediaFixture media)
         Assert.Equal(limit.Bytes, limit.CheckSave(root, ["Excluded"], limit.Bytes - 140, 20, default));
         Assert.Throws<IOException>(() => limit.CheckSave(root, ["Excluded"], limit.Bytes - 139, 20, default));
         Assert.Throws<IOException>(() => limit.CheckSave(root, [], limit.Bytes - 140, 20, default));
+        int refreshes = 0;
+        Assert.Equal(limit.Bytes, limit.CheckSave(root, ["Excluded"], limit.Bytes - 120, 120, default,
+            () => { refreshes++; return 0; }));
+        Assert.Equal(1, refreshes);
+        Assert.Equal(500_000_000, limit.CheckSave(root, ["Excluded"], 500_000_000 - 120,
+            450_000_000, default, () => 0));
+        Assert.Throws<IOException>(() => limit.CheckSave(root, ["Excluded"], limit.Bytes - 120, 120, default, () => 120));
+        Assert.Throws<IOException>(() => limit.CheckSave(root, ["Excluded"], limit.Bytes - 120, 120, default, () =>
+        {
+            File.WriteAllBytes(Path.Combine(game, "arrived.mkv"), new byte[120]);
+            return 0;
+        }));
         Assert.Equal(120, new FileInfo(original).Length);
     }
 

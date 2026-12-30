@@ -97,13 +97,13 @@ public sealed class NativeNotificationPageTests
         }
     }
 
-    private static NativeSettingsView View(FakeHost? host)
+    private static NativeSettingsView View(FakeHost? host, NativeSettingsView.Location? location = null)
     {
         NativeSettingsView.FeedbackHostOverride = host;
         try
         {
             var model = new NativeSettingsModel("Dark", false, 1, "Watch", 60, [30, 60], "Separate", ["Separate"]);
-            return new NativeSettingsView(model, _ => {}, _ => {}, _ => {}, _ => {}, _ => {}, _ => {});
+            return new NativeSettingsView(model, _ => {}, _ => {}, _ => {}, _ => {}, _ => {}, _ => {}, location: location);
         }
         finally { NativeSettingsView.FeedbackHostOverride = null; }
     }
@@ -225,11 +225,53 @@ public sealed class NativeNotificationPageTests
     });
 
     [Fact]
+    public Task Restored_notifications_and_all_settings_build_controls_and_list_each_device_kind_once() => WithSettings(_ =>
+    {
+        foreach (var category in new[] { "notifications", "all" })
+        {
+            var host = new FakeHost();
+            var view = View(host, new(category, "", 0));
+            Assert.Equal(category, view.RememberLocation().Category);
+            Assert.NotNull(Find<ToggleButton>(view, "Clipnotifications"));
+            Assert.Single(host.Calls, c => c == "list Display");
+            Assert.Single(host.Calls, c => c == "list AudioOutput");
+        }
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Notifications_build_once_on_first_use_and_search_does_not_query_devices() => WithSettings(_ =>
+    {
+        var host = new FakeHost();
+        var view = View(host);
+        const string id = "BannerDisplayDrawer";
+        bool HasDrawer() => Walk(view).OfType<FrameworkElement>().Any(e => AutomationProperties.GetAutomationId(e) == id);
+        Assert.False(HasDrawer());
+        view.SelectFromShell("quality");
+        Assert.False(HasDrawer());
+        var search = Find<TextBox>(view, "SettingsSearch");
+        search.Text = "Banner display";
+        var drawer = Find<ToggleButton>(view, id);
+        Assert.True(drawer.IsChecked);
+        Assert.Empty(host.Calls);
+        search.Clear();
+        Assert.False(drawer.IsChecked);
+        Open(view);
+        Assert.Same(drawer, Find<ToggleButton>(view, id));
+        Assert.Contains("list Display", host.Calls);
+        view.SelectFromShell("recording");
+        Open(view);
+        Assert.Same(drawer, Find<ToggleButton>(view, id));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task Search_finds_every_label_and_opens_a_closed_drawer_or_section() => WithSettings(_ =>
     {
         var view = View(new FakeHost());
         Theme(view, "Dark");
         var search = Find<TextBox>(view, "SettingsSearch");
+        Open(view);
         Find<ToggleButton>(view, "NotificationSection:Sound").IsChecked = false;
         foreach (var (query, id) in new[]
         {

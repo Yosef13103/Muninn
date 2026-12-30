@@ -21,6 +21,7 @@ public sealed partial class NativeSettingsPresentationTests
     public Task P8_feedback_control_inventory_and_actual_validation_preserve_existing_behavior() => WithSettings(settings =>
     {
         var view = View();
+        view.SelectFromShell("notifications");
         var expected = new List<string> {
             "Clipnotifications", "Windowsnotification", "Showanoticeingame",
             "PreviewConfiguredSaveFeedback", "Playasound", "Soundvolume",

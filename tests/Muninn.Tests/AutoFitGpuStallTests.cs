@@ -149,7 +149,7 @@ public sealed class AutoFitGpuStallTests(ITestOutputHelper output)
         {
             ("1080p60 h264 SDR", await Clip(dir, "g1080.mp4", ["-f", "lavfi", "-i", scene(1920, 804), "-vf", "pad=1920:1080:0:138:black,format=yuv420p", "-t", "12", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-g", "120"])),
             ("2160p60 h264 SDR", await Clip(dir, "g2160.mp4", ["-f", "lavfi", "-i", scene(3840, 1608), "-vf", "pad=3840:2160:0:276:black,format=yuv420p", "-t", "12", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", "-g", "120"])),
-            ("2160p60 hevc main10 PQ-tagged", await Clip(dir, "g2160hdr.mkv", ["-f", "lavfi", "-i", scene(3840, 1608), "-vf", "pad=3840:2160:0:276:black,format=yuv420p10le", "-t", "12", "-c:v", "libx265", "-preset", "ultrafast", "-crf", "26", "-x265-params", "log-level=error:keyint=120", "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc", "-tag:v", "hvc1"])),
+            ("2160p60 hevc main10 PQ-tagged", await Clip(dir, "g2160pq-v2.mkv", ["-f", "lavfi", "-i", scene(3840, 1608), "-vf", "pad=3840:2160:0:276:black,format=yuv420p10le", "-t", "12", "-c:v", "libx265", "-preset", "ultrafast", "-crf", "26", "-x265-params", "log-level=error:keyint=120", "-bsf:v", "hevc_metadata=colour_primaries=9:transfer_characteristics=16:matrix_coefficients=9", "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc", "-tag:v", "hvc1"])),
         };
         var results = new Dictionary<string, object>();
         foreach (var (label, path) in clips)
@@ -159,6 +159,7 @@ public sealed class AutoFitGpuStallTests(ITestOutputHelper output)
             player.Command("loadfile", path);
             var wait = Stopwatch.StartNew();
             while ((player.GetDouble("playback-time") ?? 0) < 1.0 && wait.Elapsed.TotalSeconds < 20) await Task.Delay(50);
+            if (path.EndsWith("g2160pq-v2.mkv", StringComparison.Ordinal)) Assert.Equal("pq", player.GetString("video-params/gamma"));
             var phases = new List<Phase>
             {
                 await Run(player, "off", "off", 5, 450),
@@ -178,24 +179,26 @@ public sealed class AutoFitGpuStallTests(ITestOutputHelper output)
 
     private sealed class Geometry : Muninn.Web.ISurfaceGeometry
     {
-        public bool TryMap(Muninn.Web.PlaybackLayoutRequest layout, out Muninn.Web.DeviceRect rect) { rect = default; return false; }
+        public bool TryMap(Muninn.Web.PlaybackLayoutRequest layout, out Muninn.Web.DeviceRect rect) { rect = new(0, 0, layout.Width, layout.Height); return true; }
     }
 
     /// <summary>
-    /// The real PlaybackController on the production player: the Watch poll (State every 250 ms from the UI thread,
+    /// The real PlaybackController on the production player: the Watch poll (State every 16 ms from the UI thread,
     /// here the test thread) while the timer-driven auto-fit sampler runs at its own cadence on a 4K clip.
     /// </summary>
     [Fact]
     public async Task Production_watch_poll_latency_while_auto_fit_samples_4k()
     {
         if (Dir is not { } dir) { output.WriteLine("skipped: MUNINN_AUTOCROP_GPU not set"); return; }
-        var path = Path.Combine(dir, "g2160.mp4");
-        if (!File.Exists(path)) { output.WriteLine("skipped: run the stall profile first (clip cache)"); return; }
+        var paths = new[] { "g2160.mp4", "g2160pq-v2.mkv" }.Select(name => Path.Combine(dir, name)).Where(File.Exists).ToArray();
+        if (paths.Length == 0) { output.WriteLine("skipped: run the stall profile first (clip cache)"); return; }
         var results = new Dictionary<string, object>();
+        foreach (var path in paths)
         foreach (bool auto in new[] { false, true })
         {
-            using var host = new Host(1280, 720);
-            var player = new MpvPlayer(host.Hwnd, new Dictionary<string, string> { ["ao"] = "null", ["mute"] = "yes", ["loop-file"] = "inf" });
+            using var host = new Host(1720, 720);
+            var shaderCache = Directory.CreateTempSubdirectory("muninn-shader-");
+            var player = new MpvPlayer(host.Hwnd, new Dictionary<string, string> { ["ao"] = "null", ["mute"] = "yes", ["loop-file"] = "inf", ["gpu-shader-cache-dir"] = shaderCache.FullName });
             var engine = new Muninn.Web.MpvPlaybackEngine(player);
             var queue = new System.Collections.Concurrent.ConcurrentQueue<Action>();
             var surface = new Muninn.Web.NativeSurfaceState();
@@ -204,12 +207,25 @@ public sealed class AutoFitGpuStallTests(ITestOutputHelper output)
                 (_, _) => Task.FromResult(new Muninn.Web.PlaybackSource(path, null, null, Muninn.Web.PlaybackAudioPlan.FromMedia(info))), surface, new Geometry(), queue.Enqueue);
             try
             {
+                controller.NativeReady += () =>
+                {
+                    controller.SetAutoFit(auto);
+                    controller.SetAutoFitArea(1720, 720);
+                    controller.Layout(new("g", 0, 0, 1720, 720, 1720, 720, false));
+                };
                 await controller.OpenAsync("g", default);
                 var ready = Stopwatch.StartNew();
                 while (controller.State("g").Status != Muninn.Web.PlaybackStateDto.Ready && ready.Elapsed.TotalSeconds < 15) { while (queue.TryDequeue(out var a)) a(); await Task.Delay(15); }
-                surface.ApplyLayout(new Muninn.Web.DeviceRect(0, 0, 1720, 720), []);
+                Assert.Equal(Muninn.Web.PlaybackStateDto.Ready, controller.State("g").Status);
+                await Task.Delay(350);
+                while (queue.TryDequeue(out var draw)) draw();
+                await controller.AutoFitRead.WaitAsync(TimeSpan.FromSeconds(5));
+                long pausedSamples = controller.AutoFitCost.Samples;
+                if (auto && player.GetString("hwdec-current") == "d3d11va" && player.GetString("video-params/hw-pixelformat") == "p010")
+                    Assert.True(pausedSamples > 0, "The first P010 read should run during the opening pause.");
+                if (!auto) Assert.Equal(0, pausedSamples);
+                long before = Count(player, "frame-drop-count"), decoder = Count(player, "decoder-frame-drop-count");
                 controller.Command(new("g", Muninn.Web.PlaybackAction.Play, null));
-                controller.SetAutoFit(auto);
                 var lat = new List<double>(); var clock = Stopwatch.StartNew();
                 while (clock.Elapsed.TotalSeconds < 10)
                 {
@@ -219,17 +235,18 @@ public sealed class AutoFitGpuStallTests(ITestOutputHelper output)
                     await Task.Delay(16);
                 }
                 var cost = controller.AutoFitCost;
-                var r = new { auto, polls = lat.Count, p50 = Percentile(lat, .5), p99 = Percentile(lat, .99), max = lat.Max(), over16 = lat.Count(x => x > 16), over33 = lat.Count(x => x > 33),
+                var r = new { auto, pausedSamples, gamma = player.GetString("video-params/gamma"), polls = lat.Count, p50 = Percentile(lat, .5), p99 = Percentile(lat, .99), max = lat.Max(), over16 = lat.Count(x => x > 16), over33 = lat.Count(x => x > 33),
                     active = controller.AutoFit.Active, samples = cost.Samples, captureMeanMs = cost.CaptureMs, captureMaxMs = cost.CaptureMaxMs, analyzeMeanMs = cost.AnalyzeMs,
-                    hwdec = player.GetString("hwdec-current"), vf = player.GetString("vf"), drops = Count(player, "frame-drop-count") };
+                    hwdec = player.GetString("hwdec-current"), vf = player.GetString("vf"), drops = Count(player, "frame-drop-count") - before, decoderDrops = Count(player, "decoder-frame-drop-count") - decoder };
                 output.WriteLine(JsonSerializer.Serialize(r));
-                results[auto ? "autofit-on" : "autofit-off"] = r;
+                results[(path.EndsWith(".mkv", StringComparison.Ordinal) ? "pq-" : "") + (auto ? "autofit-on" : "autofit-off")] = r;
             }
             finally
             {
                 controller.SetAutoFit(false);
                 var detached = controller.DetachEngineForDisposal();
                 await Task.Run(() => detached?.Dispose()); // as the app does: off the UI thread, possibly while a sample is in flight
+                shaderCache.Delete(recursive: true);
             }
         }
         File.WriteAllText(Path.Combine(dir, $"watch-poll-{DateTime.Now:HHmmss}.json"), JsonSerializer.Serialize(results, new JsonSerializerOptions { WriteIndented = true }));

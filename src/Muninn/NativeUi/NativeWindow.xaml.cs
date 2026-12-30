@@ -175,6 +175,7 @@ public partial class NativeWindow : Window
         session.Published+=OnPublished;Muninn.Recording.ReplayAutoConsolidation.Current.Combined+=OnAutomaticCombination;
         Loaded += async (_, _) =>
         {
+            ConnectPendingTransfers();
             ApplyViewport();
             if (LiveRecorderAllowed && AppSettings.Current.ShouldStartSetupTour && IsGallery)
                 await StartSetupTourAsync();
@@ -705,6 +706,7 @@ public partial class NativeWindow : Window
         {
             Workspace.RowDefinitions[0].Height=IsGallery?GridLength.Auto:new GridLength(52);
             GalleryHeader.Visibility=IsGallery||page=="Recently Deleted"?Visibility.Visible:Visibility.Collapsed;
+            UpdateTransferVisibility();
         }
         // The destination, not discovery teardown, owns workspace geometry.
         if(page is "Player" or "Editor"){Grid.SetRow(OtherWorkspace,1);Grid.SetRowSpan(OtherWorkspace,1);}
@@ -726,9 +728,7 @@ public partial class NativeWindow : Window
         else{if(watch!=null&&activeClip!=null){watch.SetTier(TierFor());edit?.SetTier(TierFor());BuildMediaHeader();}UpdateMediaLayout();}
         // The media surface owns its own geometry and transitions. Do not fade or
         // translate the media workspace, even during a resize or rapid reversal.
-        if(!resizeEvent&&priorViewport is {} prior&&prior.Page!=page&&
-            (page is "Settings" or "Games" or "Recently Deleted")&&OtherWorkspace.Content is FrameworkElement content)
-            NativeShellEntrance.Apply(content,true,y:3);
+        // Keep every destination fixed. The rail indicator carries navigation motion.
         if(galleryDrawer!=null)
         {
             AutomationProperties.SetItemStatus(galleryDrawer,drawer&&width<=1100?"Expanded":"Collapsed");
@@ -1791,6 +1791,7 @@ public partial class NativeWindow : Window
     }
     private void DisposeWindow()
     {
+        PendingSource.Changed -= QueueTransferRefresh;
         if(closed)return;closed=true;CloseGalleryMenu();visibleGalleryReveals.Clear();StopRecorderView();StopTitleActivity();DisposeShellStorage();StopGalleryHover();StopGalleryZoom(false);StopGalleryWatcher();StopGalleryScroll(false);visibleAges.Clear();visibleFavoriteCards.Clear();visibleSelectionUpdates.Clear();StopDiscoveryView();searchTimer.Stop();resizeTimer.Stop();HideToast();ageTimer.Stop();queryLifetime?.Cancel();lifetime.Cancel();session.Published-=OnPublished;Muninn.Recording.ReplayAutoConsolidation.Current.Combined-=OnAutomaticCombination;System.Diagnostics.Debug.Assert(player==null&&surface==null&&edit==null,"Native close must await media release.");images.Clear();imageLru.Clear();GalleryList.ItemsSource=null;session.Dispose();lifetime.Dispose();
     }
 }

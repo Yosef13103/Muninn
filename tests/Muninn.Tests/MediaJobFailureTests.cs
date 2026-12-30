@@ -41,6 +41,63 @@ public sealed class MediaJobFailureTests
 
     private static (string, string) Pick(MediaJobFailure f) => (f.Code, f.Message);
 
+    [Theory]
+    [InlineData("release", (int)MediaJobState.Completed)]
+    [InlineData("cancel", (int)MediaJobState.Cancelled)]
+    [InlineData("replace", (int)MediaJobState.Failed)]
+    [InlineData("busy", (int)MediaJobState.Failed)]
+    public async Task Busy_source_retries_before_production_and_rechecks_identity(string action, int expected)
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.mkv");
+        File.WriteAllBytes(path, [1, 2, 3]);
+        var jobs = new MediaJobs(new MediaOwnership(), () => 1);
+        int calls = 0;
+        try
+        {
+            var original = MediaSource.Capture(path);
+            using var writer = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            var (id, completion) = jobs.Submit(new MediaJobRequest("Busy source", false, [original], Path.ChangeExtension(path, ".mp4"),
+                (_, _) => { calls++; return Task.FromResult(""); }) { PublishesOutput = false });
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!completion.IsCompleted && jobs.Snapshot().Single().State != MediaJobState.Retrying)
+                await Task.Delay(10, timeout.Token);
+            Assert.Equal(MediaJobState.Retrying, jobs.Snapshot().Single().State);
+            if (action == "cancel") jobs.Cancel(id);
+            if (action == "replace") writer.SetLength(12);
+            if (action is "replace" or "release") writer.Dispose();
+            var view = await completion.WaitAsync(timeout.Token);
+            Assert.Equal((MediaJobState)expected, view.State);
+            Assert.Equal(action == "release" ? 1 : 0, calls);
+            if (action == "busy") Assert.Equal("in-use", view.FailureCode);
+            if (action == "replace") Assert.Equal("refused", view.FailureCode);
+        }
+        finally
+        {
+            await jobs.StopAsync();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task A_busy_stage_can_retry_but_a_guard_must_stop_immediately()
+    {
+        using var hardware = new SemaphoreSlim(1);
+        var context = new MediaJobContext((_, _) => { }, hardware);
+        int calls = 0;
+        Assert.Equal(3, await context.RetryBusyFileAsync(attempt =>
+        {
+            calls++;
+            return attempt < 3 ? throw Win32(0x21) : Task.FromResult(attempt);
+        }, default));
+        Assert.Equal(3, calls);
+        await Assert.ThrowsAsync<IOException>(() => context.RetryBusyFileAsync<int>(_ =>
+        {
+            calls++;
+            throw Win32(0x70);
+        }, default));
+        Assert.Equal(4, calls);
+    }
+
     [Fact]
     public async Task Failed_job_view_carries_code_phase_and_specific_message()
     {

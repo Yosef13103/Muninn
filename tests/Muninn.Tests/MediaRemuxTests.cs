@@ -9,6 +9,48 @@ namespace Muninn.Tests;
 [Collection("media")]
 public sealed class MediaRemuxTests(MediaFixture media)
 {
+    private sealed class LargeBox(byte[] header, long length) : MemoryStream(header)
+    {
+        public override long Length => length;
+    }
+
+    [Theory]
+    [InlineData(0x80000000L)]
+    [InlineData(0xc0000000L)]
+    [InlineData(0xffffffffL)]
+    public void Large_mdat_uses_unsigned_length_without_reading_payload(long length)
+    {
+        byte[] header = [0,0,0,0,109,100,97,116];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(header, (uint)length);
+        using var valid = new LargeBox(header, length);
+        Assert.Equal("mdat", MediaRemuxAacEdits.Header(valid).Type);
+        Assert.Equal(8, valid.Position);
+        using var truncated = new LargeBox(header, length - 1);
+        Assert.Throws<ExportException>(() => MediaRemuxAacEdits.Header(truncated));
+    }
+
+    [Fact]
+    public async Task Batched_pcm_hashes_follow_map_order_and_equal_independent_decodes()
+    {
+        int[] tracks = [2, 0];
+        var hashes = await MediaRemuxVerification.DecodedAudioHashes(media.ThreeTracks, "matroska,webm", tracks, default);
+        for (int i = 0; i < tracks.Length; i++)
+        {
+            var pcm = media.Out($"independent-{i}.pcm");
+            await MediaFixture.Run(["-i", media.ThreeTracks, "-map", $"0:a:{tracks[i]}", "-c:a", "pcm_s32le", "-f", "s32le", pcm]);
+            Assert.Equal(Hash(pcm), hashes[i], ignoreCase: true);
+        }
+    }
+
+    [Fact]
+    public void Per_stream_validation_rejects_missing_duplicate_malformed_or_extra_digests()
+    {
+        var row = "0,a,SHA256=" + new string('a', 64);
+        foreach (var invalid in new[] { row, row + "\n" + row, row + "\n1,v,SHA256=" + new string('a',64),
+            row + "\n1,a,SHA256=" + new string('g',64), row + "\n1,a,SHA256=" + new string('a',64) + "\nextra" })
+            Assert.Throws<ExportException>(() => MediaRemuxVerification.ParseAudioHashes(invalid, 2));
+    }
+
     [Fact]
     public void Remux_plan_copies_all_compatible_streams_and_restores_audio_track_names()
     {
@@ -317,18 +359,30 @@ public sealed class MediaRemuxTests(MediaFixture media)
         finally { await jobs.StopAsync(); }
     }
 
-    [Fact]
-    public async Task Negative_aac_preroll_that_changes_by_sixteen_samples_is_rejected()
+    [Theory]
+    [InlineData("1", true)]
+    [InlineData("1.023", true)]
+    [InlineData("0.99", false)]
+    public async Task Negative_aac_preroll_preserves_exact_samples_or_keeps_the_original(string duration, bool repairable)
     {
-        string root = Directory.CreateDirectory(media.Out("negative-aac")).FullName;
+        string root = Directory.CreateDirectory(media.Out("negative-aac-" + duration)).FullName;
         string source = Path.Combine(root, "remux-negative-aac-preroll.mkv");
         await MediaFixture.Run(["-f", "lavfi", "-i", "testsrc2=size=96x64:rate=30",
-            "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000", "-t", "1",
-            "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-c:a", "aac",
-            "-metadata:s:a:0", "title=Mic", source]);
+            "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000",
+            "-f", "lavfi", "-i", "sine=frequency=1700:sample_rate=48000:duration=1", "-t", duration,
+            "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-c:a", "aac",
+            "-metadata:s:a:0", "title=Mic", "-metadata:s:a:1", "title=Game", source]);
         string originalHash = Hash(source);
         var plan = await MediaRemux.PlanAsync([source], default);
         var item = Assert.Single(plan.Eligible);
+        string raw = media.Out($"unrepaired-{duration}.mp4");
+        await MediaFixture.Run(["-copyts", "-start_at_zero", "-i", source, "-map", "0", "-c", "copy",
+            "-movflags", "+faststart+use_metadata_tags+write_colr", "-avoid_negative_ts", "disabled",
+            "-use_editlist", "1", "-movie_timescale", "1000000", "-metadata:s:a:0", "handler_name=Mic",
+            "-metadata:s:a:1", "handler_name=Game", raw]);
+        var rejected = await Assert.ThrowsAsync<ExportException>(() =>
+            MediaRemuxVerification.VerifyAsync(item.Info, raw, default));
+        Assert.Contains("AAC priming or decoded samples changed", rejected.Message);
         var jobs = new MediaJobs(new MediaOwnership(), () => 1);
         try
         {
@@ -337,6 +391,14 @@ public sealed class MediaRemuxTests(MediaFixture media)
                 using var stage = result.Stage;
                 // The pinned FFmpeg translates -21 ms to 1008 samples in MP4.
                 // The MKV carries a 1024-sample skip, which must survive stream copy.
+                if (repairable)
+                {
+                    Assert.True(result.State == MediaJobState.Completed, result.Message);
+                    Assert.NotNull(stage);
+                    await MediaRemuxVerification.VerifyAsync(item.Info, stage.Output.Path, default, exactProofClock: true);
+                    Assert.Equal(await DecodedFrames(source), await DecodedFrames(stage.Output.Path));
+                    continue;
+                }
                 Assert.Equal(MediaJobState.Failed, result.State);
                 Assert.Contains("AAC priming or decoded samples changed", result.Message);
                 Assert.Null(stage);
@@ -347,13 +409,19 @@ public sealed class MediaRemuxTests(MediaFixture media)
             var details = new ClipDetails(DateTimeOffset.UnixEpoch, "AAC fixture")
                 { RecordingSessionId = Guid.NewGuid(), RecordedDurationSeconds = 1 };
             ClipDetailsStore.Write(source, details);
-            string db = media.Out("negative-aac.sqlite3");
+            string db = media.Out($"negative-aac-{duration}.sqlite3");
             var index = new LibraryIndex(db, Path.Combine(AppProfile.LocalDirectory, "clip-details"));
-            var catalog = new ReplaySegmentCatalog(media.Out("negative-aac-proof.sqlite3"));
+            var catalog = new ReplaySegmentCatalog(media.Out($"negative-aac-proof-{duration}.sqlite3"));
             var settings = new AppSettings { ClipsFolder = root };
             var resultOfAutoRemux = await index.RemuxFreshRecordingAsync(item.Source, details, catalog,
                 () => settings, jobs, default);
             Assert.NotNull(resultOfAutoRemux);
+            if (repairable)
+            {
+                Assert.True(resultOfAutoRemux.Output == item.Destination, resultOfAutoRemux.Error);
+                Assert.Equal(item.Destination, Assert.Single(await new LibraryIndex(db).ReadGalleryAsync(null, null)).Path);
+                return;
+            }
             Assert.Null(resultOfAutoRemux.Output);
             Assert.Contains("AAC priming or decoded samples changed", resultOfAutoRemux.Error);
             var reopened = new LibraryIndex(db);

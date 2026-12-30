@@ -245,8 +245,17 @@ internal sealed class MpvPlayer : IDisposable
         if (_sourceReads.Remove(entry, out var sources)) sources.Dispose();
     }
 
-    private bool RunCommand(string[] args, bool async, bool logFailure = true, ulong replyUserdata = 0) =>
-        RunCommand(args, async, replyUserdata, returnPlaylistEntry: false, out _, logFailure);
+    private bool RunCommand(string[] args, bool async, bool logFailure = true, ulong replyUserdata = 0)
+    {
+        // Both Command and TryCommand save screenshots. Never inherit a Watch sample's scaler.
+        if (args is ["screenshot-to-file", ..])
+        {
+            lock (_sampleGate)
+                return RestoreScreenshotScaler() &&
+                    RunCommand(args, async, replyUserdata, returnPlaylistEntry: false, out _, logFailure);
+        }
+        return RunCommand(args, async, replyUserdata, returnPlaylistEntry: false, out _, logFailure);
+    }
 
     private bool RunCommand(string[] args, bool async, ulong replyUserdata, bool returnPlaylistEntry,
         out long entry, bool logFailure = true)
@@ -280,6 +289,17 @@ internal sealed class MpvPlayer : IDisposable
     }
 
     private readonly object _sampleGate = new();
+    private bool _restoreScreenshotScaler;
+
+    // Called under _sampleGate. If restoration failed, retry before any later
+    // sample or file screenshot, including those from a different source.
+    private bool RestoreScreenshotScaler()
+    {
+        if (!_restoreScreenshotScaler) return true;
+        if (!SetProperty("screenshot-sw", false)) return false;
+        _restoreScreenshotScaler = false;
+        return true;
+    }
 
     /// <summary>
     /// Runs <paramref name="body"/> (background sampler work: property reads and <see cref="WithVideoFrame{T}"/>) while
@@ -297,18 +317,31 @@ internal sealed class MpvPlayer : IDisposable
     /// sampling only; never part of recording or export. With vo=gpu-next mpv renders the frame on its VO thread and
     /// reads it back; property reads from other threads wait behind it (measured ~35 ms at 1080p, ~50 ms at 4K).
     /// </summary>
-    internal T? WithVideoFrame<T>(Func<AutoCropFrame, T?> use) where T : struct
+    internal T? WithVideoFrame<T>(Func<AutoCropFrame, T?> use, bool watch = false) where T : struct
     {
         lock (_sampleGate)
         {
-            if (_disposing || _ctx == IntPtr.Zero) return null;
+            if (_disposing || _ctx == IntPtr.Zero || !RestoreScreenshotScaler()) return null;
             var args = new[] { "screenshot-raw", "video" };
             var ptrs = new IntPtr[args.Length + 1];
             try
             {
                 for (int i = 0; i < args.Length; i++) ptrs[i] = Marshal.StringToCoTaskMemUTF8(args[i]);
-                if (mpv_command_ret(_ctx, ptrs, out var result) < 0) return null;
-                try { return FrameFrom(result) is { } frame ? use(frame) : null; }
+                // The first GPU screenshot can interrupt presentation. Only the measured
+                // SDR path benefits from software readback. HDR needs the normal renderer.
+                long entry = RequestedEntry;
+                _restoreScreenshotScaler = watch && entry != 0 && entry == Interlocked.Read(ref _startedEntry) &&
+                    UseSoftwareSample(GetString) && entry == RequestedEntry && SetProperty("screenshot-sw", true);
+                MpvNode result;
+                try
+                {
+                    if (mpv_command_ret(_ctx, ptrs, out result) < 0) return null;
+                }
+                finally
+                {
+                    RestoreScreenshotScaler();
+                }
+                try { return !_restoreScreenshotScaler && entry == RequestedEntry && FrameFrom(result) is { } frame ? use(frame) : null; }
                 finally { mpv_free_node_contents(ref result); }
             }
             finally
@@ -318,6 +351,11 @@ internal sealed class MpvPlayer : IDisposable
             }
         }
     }
+
+    internal static bool UseSoftwareSample(Func<string, string?> get) =>
+        get("hwdec-current") == "d3d11va" && get("video-params/hw-pixelformat") == "nv12" &&
+        get("video-params/gamma") == "bt.1886" && get("video-params/colormatrix") == "bt.709" &&
+        get("video-params/rotate") == "0" && get("screenshot-sw") == "no";
 
     private static AutoCropFrame? FrameFrom(MpvNode node)
     {

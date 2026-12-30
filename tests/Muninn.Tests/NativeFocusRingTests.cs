@@ -10,6 +10,7 @@ namespace Muninn.Tests;
 
 // Keyboard-focus visibility at component level: the shared focus ring must never be clipped by the viewport that
 // holds its control, for every in-window dialog the host builds, at several window sizes.
+[Collection("WPF controls")]
 public sealed class NativeFocusRingTests
 {
     private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject

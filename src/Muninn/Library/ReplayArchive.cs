@@ -16,7 +16,14 @@ internal sealed record ReplayArchiveJob(Guid Id, string Root, string Directory, 
     Guid CopyId = default, FileStamp? Writing = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReplayPendingLink? Pending = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unpublished = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CleanupOnly = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CleanupOnly = false)
+{
+    // Copy checkpoints can change the collision suffix, never the selected folder or source.
+    internal bool SamePendingSource(ReplayArchiveJob other) =>
+        Id == other.Id && Original == other.Original && Receipt.SessionId == other.Receipt.SessionId &&
+        Root == other.Root && Directory == other.Directory && PhysicalDirectory == other.PhysicalDirectory &&
+        Stem == other.Stem;
+}
 
 // Receipts always live in the private profile (Root\jobs). Staged media lives either in
 // Root\media or, when the owner selects a verified SSD folder, in that folder's
@@ -28,6 +35,7 @@ internal sealed class ReplayArchiveStore(string root, ReplaySegmentCatalog catal
     internal const string SelectedStagingFolder = "Muninn Replay Staging";
     internal const string StagingMarker = ".muninn-replay-staging.json";
     internal bool PreferShortcut { get; set; }
+    internal PendingReplays? Pending { get; init; }
     private const int MaxManifestBytes = 1 << 20;
     internal string Root { get; } = Path.GetFullPath(root);
     private string DefaultMediaDirectory => Path.Combine(Root, "media");
@@ -42,7 +50,8 @@ internal sealed class ReplayArchiveStore(string root, ReplaySegmentCatalog catal
 
     /// <summary>The same receipt queue with new staged media written to <paramref name="stagingRoot"/>\media.</summary>
     internal ReplayArchiveStore For(string stagingRoot) =>
-        new(Root, catalog, settings, reserved, Path.Combine(Path.GetFullPath(stagingRoot), "media")) { PreferShortcut = PreferShortcut };
+        new(Root, catalog, settings, reserved, Path.Combine(Path.GetFullPath(stagingRoot), "media"))
+        { PreferShortcut = PreferShortcut, Pending = Pending };
 
     // A receipt may name media in the default folder or in any marked selected staging area,
     // including one the owner has since deselected: pending transfers must still drain.
@@ -123,6 +132,42 @@ internal sealed class ReplayArchiveStore(string root, ReplaySegmentCatalog catal
                   job.VerifiedCopy.Value.Identity != job.Original.Stamp.Identity);
     }
 
+    internal bool CanViewPending(ReplayArchiveJob job)
+    {
+        var current = settings();
+        string area = Path.GetDirectoryName(Path.GetDirectoryName(job.Original.Path)!)!;
+        return SavedRecordingFolders.Paths.Equals(current.ClipsFolder, job.Root) &&
+            ReplayStagingRuntime.OutsideLibraries(area, [current.ClipsFolder, .. current.AdditionalClipSources ?? []]) &&
+            !LibraryFiles.IsExcluded(job.Root, Path.Combine(job.Directory, job.Stem + ".mkv"),
+                [.. current.LibraryExclusions ?? []]);
+    }
+
+    internal IDisposable? OpenPending(ReplayArchiveJob job)
+    {
+        try
+        {
+            if (!CanViewPending(job)) return null;
+            using var pin = LibraryFiles.OpenSafeDirectory(JobsDirectory);
+            // Check the immutable binding, allowing the worker to atomically
+            // replace the journal with a later copy checkpoint during the read.
+            string path = Manifest(job.Id);
+            if (LibraryFiles.InspectPath(path, false) != ClipAvailability.Available) return null;
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (stream.Length > MaxManifestBytes || !LibraryFiles.HasSingleLink(stream.SafeFileHandle) ||
+                !string.Equals(LibraryFiles.StablePath(stream.SafeFileHandle),
+                    Path.Combine(LibraryFiles.StablePath(pin), Path.GetFileName(path)), StringComparison.OrdinalIgnoreCase))
+                return null;
+            var current = JsonSerializer.Deserialize<ReplayArchiveJob>(stream);
+            if (current == null || !Authorized(current) || !job.SamePendingSource(current)) return null;
+            var held = job.Original.OpenVerified();
+            if (LibraryFiles.HasSingleLink(held)) return held;
+            held.Dispose();
+        }
+        catch (Exception ex) when (LibraryFiles.IsAccessError(ex) ||
+            ex is ExportException or ArgumentException or JsonException or InvalidOperationException) { }
+        return null;
+    }
+
     // Flush the manifest before its atomic install. The recorder gate protects only
     // the last policy check and rename, never the flush, copy or database work.
     private void Persist(ReplayArchiveJob job, Action<Action>? admit = null)
@@ -174,7 +219,7 @@ internal sealed class ReplayArchiveStore(string root, ReplaySegmentCatalog catal
                 throw new IOException("Staged replay identity changed.");
             job = job with { Original = placed };
             using var held = placed.OpenVerified();
-            Persist(job, install => admit(id, install));
+            Persist(job, install => admit(id, Pending == null ? install : () => Pending.Install(this, job, install)));
             return job;
         }
         catch
@@ -241,8 +286,25 @@ internal sealed class ReplayArchiveStore(string root, ReplaySegmentCatalog catal
     internal ReplaySaveReceipt Archive(ReplayArchiveJob job, CancellationToken token,
         Action<ReplayArchiveJob>? checkpoint = null) => ArchiveWithCleanup(job, token, checkpoint).Receipt;
 
+    internal static IDisposable OpenDestination(ReplayArchiveJob job, string physicalRoot)
+    {
+        string expectedDirectory = Path.Combine(physicalRoot, Path.GetRelativePath(job.Root, job.Directory));
+        if (!string.Equals(job.PhysicalDirectory, expectedDirectory, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("The destination volume changed.");
+        RecordingCollections.EnsureSaveDirectory(job.Root, job.Directory);
+        var destination = LibraryFiles.OpenSafeDirectory(job.Directory);
+        try
+        {
+            if (!string.Equals(LibraryFiles.StablePath(destination), job.PhysicalDirectory, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("The destination volume changed.");
+            return destination;
+        }
+        catch { destination.Dispose(); throw; }
+    }
+
     internal (ReplaySaveReceipt Receipt, bool CleanupPending) ArchiveWithCleanup(ReplayArchiveJob job,
-        CancellationToken token, Action<ReplayArchiveJob>? checkpoint = null)
+        CancellationToken token, Action<ReplayArchiveJob>? checkpoint = null,
+        Func<ReplayArchiveJob, MediaSource, bool>? deferRetirement = null)
     {
         token.ThrowIfCancellationRequested();
         if (!Authorized(job)) throw new IOException("Archive authorization changed.");
@@ -251,13 +313,7 @@ internal sealed class ReplayArchiveStore(string root, ReplaySegmentCatalog catal
         bool resumed = job.VerifiedCopy != null;
         using var sourceDirectory = LibraryFiles.OpenSafeDirectory(Path.GetDirectoryName(job.Original.Path)!);
         using var rootDirectory = LibraryFiles.OpenSafeDirectory(job.Root);
-        string expectedDirectory = Path.Combine(LibraryFiles.StablePath(rootDirectory), Path.GetRelativePath(job.Root, job.Directory));
-        if (!string.Equals(job.PhysicalDirectory, expectedDirectory, StringComparison.OrdinalIgnoreCase))
-            throw new IOException("The destination volume changed.");
-        RecordingCollections.EnsureSaveDirectory(job.Root, job.Directory);
-        using var destination = LibraryFiles.OpenSafeDirectory(job.Directory);
-        if (!string.Equals(LibraryFiles.StablePath(destination), job.PhysicalDirectory, StringComparison.OrdinalIgnoreCase))
-            throw new IOException("The destination volume changed.");
+        using var destination = OpenDestination(job, LibraryFiles.StablePath(rootDirectory));
         if (!job.Committed) job = PublishPendingAccess(job);
         // Only a journal that positively precedes rename can authorize a fresh copy.
         // Older receipts and a missing published destination are ambiguous. Keep the SSD source.
@@ -295,11 +351,13 @@ internal sealed class ReplayArchiveStore(string root, ReplaySegmentCatalog catal
             Persist(job);
             token.ThrowIfCancellationRequested();
             if (!Authorized(job)) throw new IOException("The archive destination was revoked before placement.");
+            Pending?.TrackPlacement(job.Id, new(path, copy));
             if (!LibraryFiles.TryRenameVerifiedSibling(Partial(job), copy, path))
                 throw new IOException("The verified copy cannot be placed.");
             checkpoint?.Invoke(job);
         }
-        if (job.Unpublished) throw new IOException("The verified archive partial is unavailable.");
+        else if (job.Unpublished) throw new IOException("The verified archive partial is unavailable.");
+        else Pending?.TrackPlacement(job.Id, new(path, copy));
         using var current = LibraryFiles.OpenMedia(path, sequential: true);
         var placed = LibraryFiles.ReadStamp(current);
         if (!copy.MatchesPublishedRename(placed) || !LibraryFiles.HasSingleLink(current) ||
@@ -340,8 +398,6 @@ internal sealed class ReplayArchiveStore(string root, ReplaySegmentCatalog catal
                 throw new IOException("The staged replay no longer matches the archived copy.");
         }
         token.ThrowIfCancellationRequested();
-        using var retirement = MediaOwnership.Current.TryReserveVisibility([job.Original, receipt.PublishedMedia!])
-            ?? throw new IOException("A replay reader or edit is still using the transfer.");
         if (job.Proof is { } expectedProof)
         {
             var registered = catalog.ReadStandardUnionSources([path], token);
@@ -355,18 +411,34 @@ internal sealed class ReplayArchiveStore(string root, ReplaySegmentCatalog catal
         token.ThrowIfCancellationRequested();
         if (!Authorized(job) || Recorder.VerifyAdmission(path, receipt.SessionId) != receipt.PublishedMedia)
             throw new IOException("Archive authorization or metadata changed before retirement.");
-        if (!LibraryFiles.TryUpdatePendingEntry(job, retire: true))
+        if (deferRetirement?.Invoke(job, receipt.PublishedMedia!) == true) return (receipt, true);
+        var retirement = Pending?.ReserveRetirement(job, receipt.PublishedMedia!)
+            ?? MediaOwnership.Current.TryReserveVisibility([job.Original, receipt.PublishedMedia!])
+            ?? throw new IOException("A replay reader or edit is still using the transfer.");
+        bool settled = false;
+        try
         {
-            // Placement is verified. A busy or foreign shell entry must never authorize deleting its target.
-            if (!job.CleanupOnly) Persist(job with { CleanupOnly = true });
-            return (receipt, true);
+            if (ReferenceEquals(Pending, PendingReplays.Current))
+                PendingReplayDrafts.Migrate(job, receipt.PublishedMedia!, token);
+            settled = true;
+            if (!LibraryFiles.TryUpdatePendingEntry(job, retire: true))
+            {
+                // Placement is verified. A busy or foreign shell entry must never authorize deleting its target.
+                if (!job.CleanupOnly) Persist(job with { CleanupOnly = true });
+                return (receipt, true);
+            }
+            if (LibraryFiles.InspectPath(job.Original.Path, false) != ClipAvailability.Missing &&
+                !LibraryFiles.TryDeleteVerified(job.Original.Path, job.Original.Stamp, requireSingleLink: true))
+                throw new IOException("The staged replay is still in use or changed.");
+            if (!LibraryFiles.TryDeleteVerified(manifest.Path, manifest.Stamp, requireSingleLink: true))
+                throw new IOException("Archive receipt is in use.");
+            return (receipt, false);
         }
-        if (LibraryFiles.InspectPath(job.Original.Path, false) != ClipAvailability.Missing &&
-            !LibraryFiles.TryDeleteVerified(job.Original.Path, job.Original.Stamp, requireSingleLink: true))
-            throw new IOException("The staged replay is still in use or changed.");
-        if (!LibraryFiles.TryDeleteVerified(manifest.Path, manifest.Stamp, requireSingleLink: true))
-            throw new IOException("Archive receipt is in use.");
-        return (receipt, false);
+        finally
+        {
+            retirement.Dispose();
+            Pending?.EndMigration(job.Id, settled);
+        }
     }
 
     private ReplayArchiveJob PublishPendingAccess(ReplayArchiveJob job)
@@ -426,6 +498,7 @@ internal sealed class ReplayArchiveStore(string root, ReplaySegmentCatalog catal
             throw new IOException("Archive partial is unavailable or linked.");
         using var target = new FileStream(partial, resume ? FileMode.Open : FileMode.CreateNew, FileAccess.ReadWrite,
             FileShare.None, 1 << 20, FileOptions.SequentialScan);
+        if (!resume) MediaStagingCompression.PrepareNewFile(target);
         var opened = LibraryFiles.ReadStamp(target.SafeFileHandle);
         if (opened.Identity == null || !LibraryFiles.HasSingleLink(target.SafeFileHandle) ||
             !LibraryFiles.StablePath(target.SafeFileHandle).Equals(Path.Combine(job.PhysicalDirectory, Path.GetFileName(partial)),

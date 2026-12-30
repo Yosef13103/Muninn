@@ -30,6 +30,7 @@ internal sealed record MediaJobRequest(string Name, bool Share, IReadOnlyList<Me
     internal Func<string, CancellationToken, Task<string>>? Replace { get; init; }
     internal IReadOnlyList<string> AdditionalDestinations { get; init; } = [];
     internal Action? Cleanup { get; init; }
+    internal Library.PendingReplayOutput? PendingSource { get; init; }
     internal bool Import { get; init; }
     internal string? ActivityName { get; init; }
     internal bool AllowRetry { get; init; } = true;
@@ -58,6 +59,25 @@ internal sealed class MediaJobContext(Action<MediaJobState, double?> report, Sem
         report(attempt == 1 ? MediaJobState.Running : MediaJobState.Retrying, value);
 
     internal void Validating() => report(MediaJobState.Validating, null);
+
+    // Only repeat idempotent reads or a disposable stage. A producer or
+    // replacement may already have published even if its last call failed.
+    internal Task<T> RetryBusyFileAsync<T>(Func<int, Task<T>> work, CancellationToken ct) =>
+        WithFileRetryAsync(work, ct, () => report(MediaJobState.Retrying, null));
+
+    internal static async Task<T> WithFileRetryAsync<T>(Func<int, Task<T>> work, CancellationToken ct, Action? retrying = null)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            try { return await work(attempt).ConfigureAwait(false); }
+            catch (IOException ex) when (attempt <= 3 && MediaJobFailure.IsFileBusy(ex))
+            {
+                retrying?.Invoke();
+                await Task.Delay(attempt switch { 1 => 200, 2 => 700, _ => 2000 }, ct).ConfigureAwait(false);
+            }
+        }
+    }
 
     internal async Task<T> EncodeAsync<T>(string encoder, Func<Task<T>> work, CancellationToken ct)
     {
@@ -96,6 +116,10 @@ internal sealed class MediaJobs
 
     internal bool Busy { get { lock (_gate) return _entries.Any(e => e.Active); } }
 
+    // A producer reserves its name before the file is visible. This is only
+    // a naming hint. Every candidate still requires normal exclusive admission.
+    internal bool DestinationTaken(string path) => _ownership.HasWriter(Path.GetFullPath(path)) || Path.Exists(path);
+
     internal (Guid Id, Task<MediaJobView> Completion) Submit(MediaJobRequest request)
     {
         ArgumentNullException.ThrowIfNull(request.Destination);
@@ -122,28 +146,34 @@ internal sealed class MediaJobs
         // drive, so never keep the queue lock across it (Snapshots and Cancel need it).
         string? destination = request.Destination;
         IDisposable? lease = null;
+        IDisposable? sourceHold = null;
         try
         {
+            sourceHold = request.PendingSource?.Acquire();
             if (destination != null)
             {
                 if (request.Replace == null && Path.Exists(destination))
                     throw new ExportException("The destination already exists. Choose a new filename.");
                 lease = _ownership.TryAcquire(request.Sources, [destination, .. request.AdditionalDestinations]) ??
                     throw new ExportException("A source or destination is reserved by another media operation.");
+                // Another producer could publish and release between the initial check and acquisition.
+                if (request.Replace == null && Path.Exists(destination))
+                    throw new ExportException("The destination already exists. Choose a new filename.");
             }
             lock (_gate)
             {
                 if (_stopping) throw new ExportException($"{AppProfile.Name} is closing.");
                 if (_entries.Count(e => e.Active) >= MaxPending)
                     throw new ExportException("The media queue is full. Cancel a job or wait for one to finish.");
-                var entry = new Entry(request, lease, kind, sources);
+                var entry = new Entry(request, lease, kind, sources) { SourceHold = sourceHold };
                 _entries.Add(entry);
+                sourceHold = null;
                 lease = null; // the entry owns it now
                 Pump();
                 return (entry.Id, entry.Completion.Task);
             }
         }
-        finally { lease?.Dispose(); }
+        finally { lease?.Dispose(); sourceHold?.Dispose(); }
     }
 
     internal Task<MediaJobView>? CompletionFor(Guid id)
@@ -281,11 +311,6 @@ internal sealed class MediaJobs
         string phase = "sources";
         try
         {
-            foreach (var source in entry.Request.Sources)
-            {
-                ct.ThrowIfCancellationRequested();
-                handles.Add(source.OpenVerified());
-            }
             var context = new MediaJobContext((phase, value) =>
             {
                 lock (_gate)
@@ -300,9 +325,11 @@ internal sealed class MediaJobs
                     entry.Progress = value;
                 }
                 activity.Report(phase == MediaJobState.Validating ? "Validating media" :
-                    phase == MediaJobState.Retrying ? "Retrying media encode" :
+                    phase == MediaJobState.Retrying ? "Retrying media job" :
                     activityName, value);
             }, _hardware);
+            foreach (var source in entry.Request.Sources)
+                handles.Add(await context.RetryBusyFileAsync(_ => Task.FromResult(source.OpenVerified()), ct));
             phase = "produce";
             string output = await entry.Request.Run(context, ct);
             if (entry.Request.Replace is { } replace)
@@ -379,6 +406,7 @@ internal sealed class MediaJobs
         entry.State = state;
         entry.Finished = Environment.TickCount64;
         entry.Reservation?.Dispose();
+        entry.SourceHold?.Dispose();
         entry.Cancel.Dispose();
         var terminal=entry.View();
         if (state == MediaJobState.Cancelled && entry.Deferred)
@@ -408,6 +436,7 @@ internal sealed class MediaJobs
         internal readonly Guid Id = Guid.NewGuid();
         internal readonly MediaJobRequest Request = request;
         internal readonly IDisposable? Reservation = reservation;
+        internal IDisposable? SourceHold { get; init; }
         internal readonly CancellationTokenSource Cancel = new();
         internal readonly TaskCompletionSource<MediaJobView> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal MediaJobState State;
@@ -420,7 +449,7 @@ internal sealed class MediaJobs
         internal bool RetrySubmitted, Dismissed;
         internal bool Active => State is MediaJobState.Queued or MediaJobState.Running or MediaJobState.Retrying or MediaJobState.Validating;
         internal bool CanRetry => Request.AllowRetry && !RetrySubmitted && Request.Replace == null &&
-            State is (MediaJobState.Failed or MediaJobState.Cancelled);
+            State is (MediaJobState.Failed or MediaJobState.Cancelled) && Request.PendingSource?.CanRetry != false;
 
         internal MediaJobView View()
         {

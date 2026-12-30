@@ -30,6 +30,30 @@ public sealed class NativeActivityPanelTests
     private static void Click(Button b)=>b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
 
     [Fact]
+    public Task Pending_actions_open_the_clicked_save_and_retire_after_relocation() => Sta(() =>
+    {
+        var history = new ShellActivityHistory();
+        var first = new Muninn.Recording.ReplaySaveReceipt("hidden.mkv", "Game", Guid.NewGuid(), 6,
+            TimeSpan.FromSeconds(6), TimeSpan.Zero, TimeSpan.Zero, TimeSpan.FromSeconds(6), 1, 60,
+            DateTimeOffset.UtcNow, []) { ArchiveJobId = Guid.NewGuid(), ArchivePending = true };
+        long a = history.RecordSaved(first);
+        long b = history.RecordSaved(first with { ArchiveJobId = Guid.NewGuid() });
+        var opened = new List<(Guid, string)>();
+        var panel = new NativeActivityPanel(history, _ => Assert.Fail(), () => {}, () => {},
+            openPending: (id, mode) => opened.Add((id, mode)));
+        Button? Find(string id) => Walk(panel.Feed).OfType<Button>()
+            .SingleOrDefault(button => AutomationProperties.GetAutomationId(button) == id);
+        Click(Assert.IsType<Button>(Find("ActivityWatch" + a)));
+        Click(Assert.IsType<Button>(Find("ActivityEdit" + a)));
+        Assert.Equal([(first.ArchiveJobId.Value, "Watch"), (first.ArchiveJobId.Value, "Quick Edit")], opened);
+        Assert.Equal(a, history.RecordSaved(first with { Path = "finished.mkv", ArchivePending = false }));
+        panel.Refresh();
+        Assert.Null(Find("ActivityWatch" + a));
+        Assert.Null(Find("ActivityEdit" + a));
+        Assert.NotNull(Find("ActivityEdit" + b));
+    });
+
+    [Fact]
     public Task Empty_job_feedback_does_not_reserve_space() => Sta(() =>
     {
         var notice = new JobStorageNotice("fixture", Muninn.Shell.BannerKind.ProposedJobDone, "Finished", "Fixture result", ShellActivityTarget.Jobs);

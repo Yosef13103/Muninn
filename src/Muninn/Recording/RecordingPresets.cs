@@ -127,6 +127,14 @@ internal static class RecordingPresets
     public static bool SplitChat(AppSettings s) => AudioRouting.SeparateTracks && s.SplitChatAudio;
     public static bool SplitMusic(AppSettings s) => AudioRouting.SeparateTracks && s.SplitMusicAudio;
 
+    // Estimate the encoded file at target bitrate, without RAM headroom.
+    // Engine adds a playback mix only when there are multiple separate stems.
+    internal static double ClipMegabytes(int videoKbps, int stems, int seconds)
+    {
+        int streams = stems > 1 ? stems + 1 : stems;
+        return (videoKbps + streams * AudioKbps) * (double)seconds / 8000;
+    }
+
     /// <summary>Approximate RAM held by the buffer: the encoded streams plus a couple of seconds of slack.</summary>
     public static long EstimateRamBytes(int videoKbps, int audioTracks, int bufferSeconds)
     {

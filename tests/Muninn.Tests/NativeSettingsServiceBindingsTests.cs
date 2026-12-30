@@ -90,7 +90,9 @@ public sealed partial class NativeSettingsPresentationTests
         try
         {
             settings.ClipEvents = (previous ?? new()) with { Failed = true };
-            var toggle = Find<ToggleButton>(View(), "Notifyoncapturefailure");
+            var view = View();
+            view.SelectFromShell("notifications");
+            var toggle = Find<ToggleButton>(view, "Notifyoncapturefailure");
             Assert.Equal("Notify when saving fails", AutomationProperties.GetName(toggle));
             toggle.IsChecked = false;
             Assert.False(settings.ClipEvents.Failed);

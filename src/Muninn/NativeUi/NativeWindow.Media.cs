@@ -93,6 +93,22 @@ public partial class NativeWindow
     private async Task OpenMediaAsync(ClipDto clip,string target,EditorReturn? resume,NativeLibrarySession.StandaloneMedia? standalone,GalleryAction? launchCard)
     {
         if(closed||closingPending||transition||libraryMutation||session.MutationActive||modalDepth>0||!DismissJobsPage())return;
+        // Reopening the verified HDD row before transfer cleanup must see
+        // the same SSD draft, even if only a queued export holds it open.
+        if (standalone == null && resume == null && session.Library.Registry.TryGetBinding(clip.Id, out _, out var binding)
+            && binding is MediaSource media && PendingSource.FindPlacement(media) is { } handoff)
+        {
+            await OpenPendingReplayAsync(handoff.Id, target, async () =>
+            {
+                // Only a completed draft migration can redirect this click. Reuse the
+                // original gallery binding so a replacement cannot inherit the request.
+                if (handoff.Migrated && session.Library.Registry.TryGetBinding(clip.Id, out _, out var current)
+                    && media.Equals(current))
+                    await OpenMediaAsync(clip, target, null, null, launchCard);
+                else Notify(UiText.Get("transfer.unavailable"));
+            });
+            return;
+        }
         if(activeClip?.Id==clip.Id){await ChangeModeAsync(target);return;}
         transition=true;
         try
@@ -148,8 +164,9 @@ public partial class NativeWindow
             }
             BuildMediaHeader();UpdateLayout();
             if(closingPending)return;
-            await StartPlaybackAsync(clip,ct);
-            if(target=="Watch"&&!closingPending)await InspectMediaAsync(clip,ct);
+            var inspection=target=="Watch"?new WatchInspection():null;
+            await StartPlaybackAsync(clip,ct,inspection);
+            if(target=="Watch"&&!closingPending)await InspectMediaAsync(clip,ct,inspection);
             UpdatePlayback();RestoreInitialCursor();if(watch?.VideoSlot.IsVisible==true)watch.VideoSlot.Focus();
         }
         catch(OperationCanceledException){}
@@ -182,11 +199,11 @@ public partial class NativeWindow
         {throw new TimeoutException("Media load timed out.");}
         finally{if(ReferenceEquals(mediaRead,deadline))mediaRead=null;}
     }
-    private async Task<bool> InspectMediaAsync(ClipDto clip,CancellationToken ct)
+    private async Task<bool> InspectMediaAsync(ClipDto clip,CancellationToken ct,WatchInspection? inspection=null)
     {
         if(info!=null)return true;
         var editor=MediaEditor;
-        try{info=await ReadMediaAsync(token=>Task.Run(()=>editor.InspectAsync(clip.Id,token),token),ct);}
+        try{info=await ReadMediaAsync(token=>Task.Run(()=>editor.InspectAsync(clip.Id,token,inspection),token),ct);}
         catch(Exception ex)when(CurrentMedia(ct))
         {
             if(!closingPending)Log.Failure(DiagnosticCategory.Editor,"Native media metadata unavailable",ex);
@@ -196,7 +213,7 @@ public partial class NativeWindow
         if(ReferenceEquals(OtherWorkspace.Content,watch)){UpdateClipFacts();BuildMediaHeader();}
         return true;
     }
-    private async Task StartPlaybackAsync(ClipDto clip,CancellationToken ct)
+    private async Task StartPlaybackAsync(ClipDto clip,CancellationToken ct,WatchInspection? inspection=null)
     {
         // A failed decoder can be replaced without losing the editor, undo history or standalone source.
         if(surface!=null||player!=null)await ReleasePlaybackAsync();
@@ -218,7 +235,7 @@ public partial class NativeWindow
             surface=openedSurface;
             var library=MediaLibrary;
             var openedPlayer=new PlaybackController(()=>PlaybackEngineFactory(openedSurface.Handle),
-                (id,token)=>Task.Run(()=>library.OpenPlaybackAsync(id,token),token),surfaceState,new NativeGeometry(this),a=>Dispatcher.BeginInvoke(a));
+                (id,token)=>Task.Run(()=>library.OpenPlaybackAsync(id,token,inspection),token),surfaceState,new NativeGeometry(this),a=>Dispatcher.BeginInvoke(a));
             player=openedPlayer;
             bool Current()=>CurrentMedia(ct)&&ReferenceEquals(player,openedPlayer)&&playback?.Status!=PlaybackStateDto.Failed;
             openedPlayer.NativeReady+=()=>{if(!Current())return;openedSurface.RefreshInput();UpdatePlayback();if(edit!=null)ApplyEditPreview();RestoreInitialCursor();_=MarkViewedClipAsync(clip);};
@@ -228,7 +245,8 @@ public partial class NativeWindow
             openedPlayer.NativeSeekRestarted+=()=>{if(Current())OnSeekRestarted();};
             openedPlayer.AutoFitChanged+=()=>{if(Current())UpdatePlayback();};
             playbackLoadUntil=Environment.TickCount64+(long)MediaLoadTimeout.TotalMilliseconds;
-            await ReadMediaAsync(token=>openedPlayer.OpenAsync(clip.Id,token),ct);
+            bool prepareDuringProbe = inspection != null && standaloneMedia?.Pending?.IsActive == true;
+            await ReadMediaAsync(token=>openedPlayer.OpenAsync(clip.Id,token,prepareDuringProbe),ct);
             if(Current())UpdatePlayback();
         }
         catch(Exception ex)when(CurrentMedia(ct))
@@ -374,12 +392,8 @@ public partial class NativeWindow
         titleButton.MouseEnter+=(_,_)=>pencil.Opacity=1;titleButton.MouseLeave+=(_,_)=>pencil.Opacity=0;titleButton.GotKeyboardFocus+=(_,_)=>pencil.Opacity=1;titleButton.LostKeyboardFocus+=(_,_)=>pencil.Opacity=0;
         titleButton.Click+=async(_,_)=>{if(!transition&&activeClip is {} current)await EditAnnotationsAsync(current);};
         var sub=T("",12,"Fg3");sub.Margin=new Thickness(8,0,0,0);
-        var draftLifetime=T("Session only",12,"Fg2");
+        var draftLifetime=T("",12,"Fg2");
         draftLifetime.Margin=new Thickness(8,0,0,0);
-        const string draftLifetimeHelp="Reopening this file starts a new draft. Export to keep a video copy.";
-        draftLifetime.ToolTip=draftLifetimeHelp;
-        Auto(draftLifetime,"DraftLifetime","Session-only edits");
-        AutomationProperties.SetHelpText(draftLifetime,draftLifetimeHelp);
         MediaIdentity.Children.Add(back);MediaIdentity.Children.Add(draftLifetime);MediaIdentity.Children.Add(titleButton);MediaIdentity.Children.Add(sub);
         return new(back,backLabel,titleButton,titleText,sub,draftLifetime);
     }
@@ -396,6 +410,12 @@ public partial class NativeWindow
         identity.Title.MaxWidth=Math.Max(120,Math.Min(340,width*.24));
         UpdateMediaTitle(identity,clip);
         identity.Title.IsEnabled=standaloneMedia==null;
+        bool pending = standaloneMedia?.Pending != null;
+        string help = pending ? UiText.Get("transfer.export") : "Reopening this file starts a new draft. Export to keep a video copy.";
+        identity.DraftLifetime.Text = pending ? UiText.Get("transfer.draft") : "Session only";
+        identity.DraftLifetime.ToolTip = help;
+        Auto(identity.DraftLifetime,"DraftLifetime",pending ? UiText.Get("transfer.draft.name") : "Session-only edits");
+        AutomationProperties.SetHelpText(identity.DraftLifetime,help);
         identity.DraftLifetime.Visibility=standaloneMedia!=null&&mode!="Watch"?Visibility.Visible:Visibility.Collapsed;
         identity.Subtitle.Text=clip.Game+(info==null?"":" · "+Resolution());
         identity.Subtitle.Visibility=tier==EditorTier.Wide?Visibility.Visible:Visibility.Collapsed;
@@ -432,7 +452,8 @@ public partial class NativeWindow
             mediaExport.Click+=async(_,_)=>{if(ReplaceByDefault)await RequestReplaceWithSoundGuardAsync();else await QueueExportAsync(false);};
             split.Children.Add(mediaExport);
             var chevron=HeaderButton("chevd","","PrimaryButton","ExportMenu","More export options");
-            chevron.ToolTip="Export options";chevron.Width=30;chevron.Margin=new Thickness(1,0,0,0);chevron.Template=SplitTemplate(new CornerRadius(0,8,8,0));
+            chevron.ToolTip="Export options";
+            chevron.Width=30;chevron.Margin=new Thickness(1,0,0,0);chevron.Template=SplitTemplate(new CornerRadius(0,8,8,0));
             var glyph=(VIcon)((StackPanel)chevron.Content).Children[0];glyph.Width=glyph.Height=12;
             chevron.Click+=(_,_)=>SaveMenu(chevron);split.Children.Add(chevron);
             mediaActionStrip=new NativeMediaActionStrip(share,split);
@@ -455,10 +476,12 @@ public partial class NativeWindow
             mediaExport!.Content=content;
             if(tier==EditorTier.Compact){mediaExport.Width=32;mediaExport.Padding=new Thickness(0);}
             else{mediaExport.ClearValue(WidthProperty);mediaExport.ClearValue(PaddingProperty);}
-            mediaExport.ToolTip=replace?"Replace original (Ctrl+S): confirmation required; verified original retained for Undo":"Export as new clip (Ctrl+E): keeps the original untouched";
             Auto(mediaExport,"ExportClip",label);
             mediaActionTier=tier;mediaActionReplace=replace;
         }
+        mediaShare!.ToolTip = "Share";
+        mediaExport!.ToolTip =
+            replace ? "Replace original (Ctrl+S): confirmation required; verified original retained for Undo" : "Export as new clip (Ctrl+E): keeps the original untouched";
         mediaActionStrip.SetEditor(editor,animate);UpdateUndoState();
     }
     private static ControlTemplate SplitTemplate(CornerRadius radius)
@@ -566,6 +589,7 @@ public partial class NativeWindow
         if(!Current())return;
         var profile=await PickDestinationFramingAsync(requested ?? SharingProfiles.Default(AppSettings.Current));
         if(profile==null||!Current())return;
+        using var admission = galleryClip == null ? standaloneMedia?.Pending?.Retain() : null;
         if (profile.Destination == ShareDestination.Phone)
         {
             await SendToPhoneAsync([clip.Id], profile: profile);
@@ -670,7 +694,7 @@ public partial class NativeWindow
             MenuEntry("Export to file with size options...","sliders",async()=>await ExportWithSizeAsync(false,true),"One-time cap for a chosen filename",id:"ExportFileOneOffSize"),
             MenuEntry("Replace with size options...","replace",async()=>await ExportWithSizeAsync(true),"One-time cap; confirmation and Undo still required",id:"ReplaceOneOffSize"),
             MenuEntry("Save edits now","check",async()=>await SaveEditsFromHeaderAsync(),
-                detail:standaloneMedia!=null?"Keep edits for this session":null,id:"SaveEdits"),
+                detail:standaloneMedia is {Pending:null}?"Keep edits for this session":null,id:"SaveEdits"),
             MenuEntry("Reload saved edits","refresh",async()=>await ReloadSavedEditsAsync(),id:"ReloadEdits"),
             MenuEntry("Reset to Original","undo",async()=>await RequestResetEditsAsync(),detail:"Restore all parts, crop and audio gains; keep timeline zoom",id:"ResetEdits"),
             MenuEntry("Export options…","sliders",async()=>await ShowExportOptionsAsync(),"Format, picture quality, size limit, separate parts",id:"ExportOptions"),
@@ -823,7 +847,7 @@ public partial class NativeWindow
     {
         if(closed||closingPending||transition||edit is not {} view)return;
         transition=true;view.FlushGesture();view.IsEnabled=false;
-        bool sessionOnly=standaloneMedia!=null;
+        bool sessionOnly=standaloneMedia is {Pending:null};
         try
         {
             if(await SaveDraftAsync()&&ReferenceEquals(edit,view))
@@ -987,6 +1011,9 @@ public partial class NativeWindow
             var parts=!share&&exportDestination==null&&origin.SeparateOutputs
                 ? Enumerable.Range(0,selection.Ranges.Length).Select(i=>origin.Parts.Single(selection,i)).ToArray() : null;
             var token=lifetime.Token;
+            // Navigation may release the view while separate Parts are still
+            // entering the queue. Each admitted job then owns its own reader.
+            using var admission = standaloneMedia?.Pending?.Retain();
             ReleaseEditor();
             if(share&&profile?.Destination==ShareDestination.Phone)
             {
@@ -1068,6 +1095,7 @@ public partial class NativeWindow
     }
     private void RunCommand(PlaybackAction action,double? value=null)
     {
+        if(action is PlaybackAction.Play or PlaybackAction.Pause)pendingWatchPlay=null;
         if(!Ready||activeClip==null||player==null)return;
         if((scrubbing||settleTarget!=null)&&action is PlaybackAction.Play or PlaybackAction.Pause)
         {resumeAfterSettle=action==PlaybackAction.Play;return;}
@@ -1085,13 +1113,30 @@ public partial class NativeWindow
         }
         catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Native playback command failed",ex);Notify("Playback command was rejected.");}
     }
+    private object? pendingWatchPlay;
     private async void OnMediaRequest(string action,double? value)
     {
         if(closed||activeClip==null||transition&&!(action=="scrubEnd"&&scrubbing))return;
         switch(action)
         {
             case "previous":case "next":int i=Array.FindIndex(clips,c=>c.Id==activeClip.Id)+(action=="next"?1:-1);if(i>=0&&i<clips.Length)await OpenClipAsync(clips[i],mode);break;
-            case "playPause":RunCommand(PlayingIntent?PlaybackAction.Pause:PlaybackAction.Play);break;
+            case "playPause":
+                // A second toggle cancels the pending Play. Never block the dispatcher
+                // on the renderer, or carry a click across a seek or source change.
+                if(pendingWatchPlay!=null){pendingWatchPlay=null;break;}
+                if(mode=="Watch"&&Ready&&!PlayingIntent&&!scrubbing&&settleTarget==null&&
+                   player is {} current&&current.PrepareWatchPlay(info is { Width: >=3840, Height: >=2160 }) is { IsCompleted:false } read)
+                {
+                    var request=pendingWatchPlay=new object();
+                    var clipId=activeClip.Id;
+                    await read;
+                    if(pendingWatchPlay!=request)break;
+                    pendingWatchPlay=null;
+                    if(closed||closingPending||transition||!Ready||player!=current||activeClip?.Id!=clipId||
+                       page!="Player"||mode!="Watch"||PlayingIntent||JobsPageOpen||modalDepth!=0||
+                       WindowState==WindowState.Minimized||!ReferenceEquals(OtherWorkspace.Content,watch))break;
+                }
+                RunCommand(PlayingIntent?PlaybackAction.Pause:PlaybackAction.Play);break;
             case "stepForward":RunCommand(PlaybackAction.StepForward);break;
             case "stepBackward":RunCommand(PlaybackAction.StepBackward);break;
             case "seek":if(value is double at)OnScrub(at,true);break;
@@ -1154,6 +1199,7 @@ public partial class NativeWindow
             case Key.Z when ctrl&&shift&&editing:edit!.Redo();break;
             case Key.Z when ctrl&&editing:edit!.Undo();break;
             case Key.Y when ctrl&&editing:edit!.Redo();break;
+            case Key.S when ctrl && editing && standaloneMedia?.Pending != null: _=SaveEditsFromHeaderAsync(); break;
             case Key.E when ctrl:_=ExportFromAnyModeAsync();break;
             case Key.S when ctrl&&editing:_=RequestReplaceWithSoundGuardAsync();break;
             case Key.OemPeriod when ctrl&&mode=="Advanced":watch?.ToggleInspector();break;
@@ -1205,6 +1251,7 @@ public partial class NativeWindow
     }
     private void HideMediaLayout()
     {
+        pendingWatchPlay=null;
         lastPlacementDpi=0;lastRect=null;player?.InvalidateLayout();
         RefreshVideoCropGeometry();
     }
@@ -1337,7 +1384,7 @@ public partial class NativeWindow
         try
         {
             HideToast();await DrainGalleryHoverAsync();if(!await FlushMediaAsync())return false;
-            if(rememberEditor&&activeClip is {} clip)
+            if(rememberEditor&&standaloneMedia?.Pending==null&&activeClip is {} clip)
                 editorReturn=new(clip,lastEditorMode,CurrentEditorPosition,PlayingIntent,
                     mode=="Watch"?lastEditorPreview:previewEdits,loopPart,watch?.EntireSource??false,standaloneMedia);
             if(fullscreen!=null)ToggleVideoFullscreen();await DisposeMediaAsync();return true;
@@ -1367,6 +1414,7 @@ public partial class NativeWindow
             oldWatch.Queue.SelectionChanged-=OnWatchQueueSelectionChanged;oldWatch.ReleaseMediaSession();
             if(ReferenceEquals(OtherWorkspace.Content,oldWatch))OtherWorkspace.Content=null;
         }
+        var pending=standaloneMedia?.Pending;
         edit?.Dispose();edit=null;activeClip=null;standaloneMedia=null;
         if(keepWatch)
         {
@@ -1380,8 +1428,12 @@ public partial class NativeWindow
             ShowMediaHeader(false);MediaIdentity.Children.Clear();MediaActions.Children.Clear();MediaModes.Content=null;
         }
         loopPart=false;playback=null;info=null;saveTask=null;draftRevision=null;draftDirty=false;draftWarning=null;previewEdits=false;previewIntent=true;ResetPreviewRecovery();restoreInitialDraftPosition=false;initialCursor=null;initialPlaying=false;lastEditorMode=null;lastEditorPreview=true;
-        try{await release;}
-        finally{try{soundStage?.Dispose();}finally{if(soundTask!=null)await soundTask;}}
+        try
+        {
+            try{await release;}
+            finally{try{soundStage?.Dispose();}finally{if(soundTask!=null)await soundTask;}}
+        }
+        finally { pending?.Dispose(); }
         replayViewerReleased|=hadPlayer;
     }
     private async Task ReleasePlaybackAsync()

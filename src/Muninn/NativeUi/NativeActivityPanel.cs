@@ -24,6 +24,7 @@ internal sealed class NativeActivityPanel : Border
     private readonly Func<JobStorageNotice,string,string?>? jobAction;
     private readonly Func<ArchiveRetryState>? archiveState;
     private readonly Func<ArchiveRetryOutcome>? archiveRetry;
+    private readonly Action<Guid,string>? openPending;
     private ArchiveRetryState renderedRetry;
     private MediaJobView[] jobs = [];
     private readonly ToggleButton pin;
@@ -41,10 +42,12 @@ internal sealed class NativeActivityPanel : Border
 
     internal NativeActivityPanel(ShellActivityHistory history, Action<ShellActivityTarget> navigate,
         Action close, Action changed, Func<JobStorageNotice,string,string?>? jobAction=null,
-        Func<ArchiveRetryState>? archiveState=null, Func<ArchiveRetryOutcome>? archiveRetry=null)
+        Func<ArchiveRetryState>? archiveState=null, Func<ArchiveRetryOutcome>? archiveRetry=null,
+        Action<Guid,string>? openPending=null)
     {
         this.history=history;this.navigate=navigate;this.close=close;this.changed=changed;this.jobAction=jobAction;
         this.archiveState=archiveState;this.archiveRetry=archiveRetry;
+        this.openPending=openPending;
         Width=340;MaxWidth=340;Padding=new Thickness(11);CornerRadius=new CornerRadius(14);
         BorderThickness=new Thickness(1);
         SetResourceReference(BackgroundProperty,"Raised");SetResourceReference(BorderBrushProperty,"Line");
@@ -215,12 +218,17 @@ internal sealed class NativeActivityPanel : Border
             if(primary)button.SetResourceReference(StyleProperty,"PrimaryButton");
             actions.Children.Add(button);
         }
+        if(entry.ArchivePending && entry.JobId is Guid pendingId && openPending != null)
+        {
+            Action(UiText.Get("transfer.watch"),"ActivityWatch"+entry.Id,()=>{close();openPending(pendingId,"Watch");});
+            Action(UiText.Get("transfer.edit"),"ActivityEdit"+entry.Id,()=>{close();openPending(pendingId,"Quick Edit");});
+        }
         if(entry.Target!=ShellActivityTarget.None)
             Action(entry.Pinned?"Open update settings":entry.Target==ShellActivityTarget.Storage?"Storage settings":entry.Target==ShellActivityTarget.Jobs?"Open Jobs":"Open",
                 "ActivityOpen"+entry.Id,()=>{close();navigate(entry.Target);},entry.Pinned);
-        if (Copies?.Find(entry.Id) is { } publication)
+        if (Copies is { } copies && copies.Find(entry.Id) is { } publication)
             actions.Children.Add(CopyButton(publication, source =>
-                _ = PublishedClipCopies.CopyAsync(source, PublishedClipCopies.Profile(AppSettings.Current))));
+                _ = copies.CopyAsync(publication, PublishedClipCopies.Profile(AppSettings.Current))));
         if(entry.ArchiveRetry)
         {
             if(renderedRetry==ArchiveRetryState.Retryable)
@@ -270,7 +278,7 @@ internal sealed class NativeActivityPanel : Border
     }
     internal static Button CopyButton(PublishedClipCopies.Entry publication, Action<MediaSource> copy)
     {
-        var source = publication.Source;
+        var source = publication.CopySource;
         var button = ActionButton(CopyText.Get("Copy"), "ActivityCopy" + publication.Id,
             () => { if (source != null) copy(source); }, 25);
         button.IsEnabled = source != null;

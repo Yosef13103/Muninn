@@ -28,8 +28,7 @@ internal sealed partial class NativeSettingsView
     /// <summary>Replaces the live feedback host while a view is constructed on this thread.</summary>
     [ThreadStatic] internal static IFeedbackHost? FeedbackHostOverride;
 
-    private void BuildNotifications(Panel page, AppSettings settings) =>
-        new NotificationsPage(this, page, settings, FeedbackHostOverride ?? new LiveFeedbackHost()).Build();
+    private readonly NotificationsPage notifications;
 
     /// <summary>Settings &gt; Notifications. Presentation only: every preference goes through the
     /// existing commit path, samples are drawn locally and live previews go through the host.</summary>
@@ -43,7 +42,7 @@ internal sealed partial class NativeSettingsView
         private readonly List<Action> updates = new();
         private readonly List<Action<string>> searches = new();
         private readonly ResourceDictionary styles;
-        private bool refreshing;
+        private bool refreshing, built;
 
         private FeedbackLayer layer = FeedbackLayer.Banner;
         private BannerKind kind = BannerKind.Saved;
@@ -84,6 +83,14 @@ internal sealed partial class NativeSettingsView
             section = view.Section(page, "notifications", "Notifications",
                 "What tells you a clip was saved or recording changed — and where it appears. " +
                 "Samples here are local; “On display” previews use the real feedback service.");
+            // Register before the shared filter so even the first query finds
+            // the rows and opens the matching nested drawers.
+            view.search.TextChanged += (_, _) =>
+            {
+                string query = view.search.Text.Trim();
+                if (query.Length > 0) EnsureBuilt();
+                foreach (var apply in searches) apply(query);
+            };
         }
 
         private ClipOverlayOptions Overlay() => (settings.ClipOverlay ?? new()).Migrate().Normalize();
@@ -91,8 +98,10 @@ internal sealed partial class NativeSettingsView
         private ClipEventOptions Events() => settings.ClipEvents ?? new();
         private string? SelectedImagePath() => string.IsNullOrWhiteSpace(Overlay().ImagePath) ? null : Overlay().ImagePath;
 
-        internal void Build()
+        internal void EnsureBuilt()
         {
+            if (built) return;
+            built = true;
             BuildMaster();
             BuildChannels();
             BuildStage();
@@ -102,11 +111,6 @@ internal sealed partial class NativeSettingsView
             BuildStatusIcons();
             BuildEvents();
             Sync();
-            view.search.TextChanged += (_, _) =>
-            {
-                string query = view.search.Text.Trim();
-                foreach (var apply in searches) apply(query);
-            };
             section.Root.IsVisibleChanged += (_, _) => {RunFrames();refreshSound?.Invoke();};
             view.Loaded+=(_,_)=>refreshSound?.Invoke();
             view.recordingPageChanged+=()=>refreshSound?.Invoke();
