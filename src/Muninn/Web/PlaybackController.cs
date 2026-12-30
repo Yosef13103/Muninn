@@ -64,7 +64,7 @@ internal interface IPlaybackRoutingSeek
 internal sealed class MpvPlaybackEngine : IPlaybackEngine, IPlaybackPositionSource, IPlaybackScrubEngine, IPlaybackVideoGeometrySource, IPlaybackRoutingSeek, IPlaybackLumaSource
 {
     public T? WhileAlive<T>(Func<T?> body) where T : struct => _player.WhileAlive(body);
-    public T? WithVideoFrame<T>(Func<AutoCropFrame, T?> use) where T : struct => _player.WithVideoFrame(use);
+    public T? WithVideoFrame<T>(Func<AutoCropFrame, T?> use, bool watch) where T : struct => _player.WithVideoFrame(use, watch);
     private readonly MpvPlayer _player;
     private readonly object _routingClockGate = new();
     private long _routingSeekSerial, _routingRestartSerial, _routingFileEpoch;
@@ -97,6 +97,12 @@ internal sealed class MpvPlaybackEngine : IPlaybackEngine, IPlaybackPositionSour
         }
         if (id == MpvEventId.PlaybackRestart) Restarted?.Invoke();
     }
+
+    internal enum RoutingRead { Retry, Accept, Wait }
+
+    internal static RoutingRead CheckRoutingRead(long observed, long seek, long restart, bool settled) =>
+        observed != seek || observed != restart ? RoutingRead.Retry :
+        settled ? RoutingRead.Accept : RoutingRead.Wait;
 
     public bool RestoreRoutingPosition(double seconds)
     {
@@ -142,9 +148,12 @@ internal sealed class MpvPlaybackEngine : IPlaybackEngine, IPlaybackPositionSour
                 double? actual = settled ? _player.GetDouble("time-pos") : null;
                 lock (_routingClockGate)
                 {
-                    if (_routingDisposed || epoch != _routingFileEpoch) return null;
-                    if (settled && observed == _routingRestartSerial && observed == _routingSeekSerial)
-                        return actual;
+                    if (_routingDisposed || epoch != _routingFileEpoch || _player.RequestedEntry != entry) return null;
+                    // A newer seek may already have restarted and signalled while mpv
+                    // was answering property reads. Recheck before waiting for a pulse.
+                    var decision = CheckRoutingRead(observed, _routingSeekSerial, _routingRestartSerial, settled);
+                    if (decision == RoutingRead.Retry) continue;
+                    if (decision == RoutingRead.Accept) return actual;
                     Monitor.Wait(_routingClockGate, (int)Math.Max(1, 500 - clock.ElapsedMilliseconds));
                 }
             }
@@ -260,7 +269,10 @@ internal sealed partial class PlaybackController : IDisposable
     public string? ActiveId => _activeId;
     public bool HasEngine => _engine != null; internal (int Percent,bool OffCenter) ViewportState => (VideoPreviewZoom.Percent(_zoom.Zoom),Math.Abs(_zoom.PanX)>0.0001 || Math.Abs(_zoom.PanY)>0.0001);
 
-    public async Task<PlaybackStateDto> OpenAsync(string id, CancellationToken token)
+    public Task<PlaybackStateDto> OpenAsync(string id, CancellationToken token) =>
+        OpenAsync(id, token, prepareDuringProbe: false);
+
+    internal async Task<PlaybackStateDto> OpenAsync(string id, CancellationToken token, bool prepareDuringProbe)
     {
         ThrowIfClosed();
         long generation = ++_generation;
@@ -270,7 +282,21 @@ internal sealed partial class PlaybackController : IDisposable
         using var opening = CancellationTokenSource.CreateLinkedTokenSource(token);
         _opening = opening;
         PlaybackSource source;
-        try { source = await _resolve(id, opening.Token); }
+        Exception? preparationFailure = null;
+        try
+        {
+            var resolving = _resolve(id, opening.Token);
+            // Native Watch already holds a verified pending lease. Initialize the empty
+            // player on its owning thread while the worker probes that file. Always
+            // await the worker so even failed initialization releases its read handles.
+            if (prepareDuringProbe && !resolving.IsCompleted && !opening.IsCancellationRequested &&
+                !_disposed && generation == _generation && _engine == null)
+            {
+                try { EnsureEngine(); }
+                catch (Exception ex) { preparationFailure = ex; }
+            }
+            source = await resolving;
+        }
         catch
         {
             if (generation == _generation) Reset();
@@ -300,11 +326,16 @@ internal sealed partial class PlaybackController : IDisposable
             return Fail(source.Error ?? PlaybackStateDto.Unavailable);
         }
         IPlaybackEngine engine;
-        try { engine = EnsureEngine(); }
-        catch (Exception ex) when (ex is InvalidOperationException or DllNotFoundException or EntryPointNotFoundException
-            or BadImageFormatException)
+        try
+        {
+            if (preparationFailure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(preparationFailure);
+            engine = EnsureEngine();
+        }
+        catch (Exception ex)
         {
             source.Reads?.Dispose();
+            if (ex is not (InvalidOperationException or DllNotFoundException or EntryPointNotFoundException
+                or BadImageFormatException)) throw;
             Log.Event(DiagnosticCategory.General, "Web preview native player unavailable", DiagnosticSeverity.Error);
             return Fail(PlaybackStateDto.Unavailable);
         }
@@ -928,13 +959,13 @@ internal sealed partial class PlaybackController : IDisposable
         RequireActive(layout.Id);
         if (layout.Hidden)
         {
-            _surface.ApplyLayout(null, []);
+            InvalidateLayout();
             return;
         }
         if (_status == PlaybackStateDto.Failed || !PlaybackContract.IsVisibleGeometryValid(layout) ||
             !_geometry.TryMap(layout, out var rect))
         {
-            _surface.ApplyLayout(null, []);
+            InvalidateLayout();
             throw new BridgeException(BridgeError.InvalidParams("Invalid geometry."));
         }
         _surface.ApplyLayout(rect, []);
@@ -943,6 +974,7 @@ internal sealed partial class PlaybackController : IDisposable
         {
             _layoutMeasured = true;
             OpenStage("first geometry admitted");
+            ScheduleOpeningAutoFit();
         }
     }
 
@@ -961,7 +993,13 @@ internal sealed partial class PlaybackController : IDisposable
     }
 
     /// <summary>Hides the surface without closing playback (resize, DPI change); the page must re-report layout.</summary>
-    public void InvalidateLayout() => _surface.ApplyLayout(null, []);
+    public void InvalidateLayout()
+    {
+        bool wasVisible = _surface.Visible;
+        _surface.ApplyLayout(null, []);
+        // Playback may advance through a scene change while sampling is suspended.
+        if (wasVisible) AutoFitSeek();
+    }
 
     public void Dispose() => DetachEngineForDisposal()?.Dispose();
 
@@ -1114,7 +1152,7 @@ internal sealed partial class PlaybackController : IDisposable
         long now = _nowMs();
         // While auto-fit is reading a frame (tens of ms at 4K) mpv answers nothing; a poll keeps the last state rather than stall the UI.
         if (!force && _cached != null && _cachedGeneration == _generation &&
-            (now - _cachedAt < PlaybackContract.MinPollIntervalMs || Volatile.Read(ref _autoCapturing) != 0))
+            (now - _cachedAt < PlaybackContract.MinPollIntervalMs || !AutoFitRead.IsCompleted))
             return _cached;
         var engine = _engine;
         bool live = engine != null && _entry != 0 &&

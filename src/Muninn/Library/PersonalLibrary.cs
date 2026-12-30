@@ -213,6 +213,8 @@ internal sealed class PersonalLibrary : IClipAnnotationActions, ILibraryInventor
 
     internal Task<StoredClipDraft?> ReadEditDraftAsync(string path, FileStamp stamp) =>
         _index.Value.ReadEditDraftAsync(path, stamp);
+    internal void RebindPendingDraft(Media.MediaSource original, Media.MediaSource published, CancellationToken token) =>
+        _index.Value.RebindPendingDraft(original, published, token);
 
     internal Task ValidateTrashAsync(Guid id,long revision,Muninn.Media.MediaSource source,CancellationToken token)=>
         _index.Value.ValidateTrashAsync(id,revision,source,token);

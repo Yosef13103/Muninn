@@ -235,4 +235,18 @@
   <data name="appaudio.grouped.mic" xml:space="preserve"><value>App mixer · Tracks: {0} · Microphone included</value></data>
   <data name="appaudio.os" xml:space="preserve"><value>App capture needs Windows build 20348 or newer. On this PC, use Simple or Exact endpoints before starting capture.</value></data>
   <data name="settings.categories.open" xml:space="preserve"><value>Settings categories</value></data>
+  <data name="transfer.pending" xml:space="preserve"><value>Saved on SSD · Transfer pending</value></data>
+  <data name="transfer.watch" xml:space="preserve"><value>Watch</value></data>
+  <data name="transfer.edit" xml:space="preserve"><value>Edit</value></data>
+  <data name="transfer.watch.name" xml:space="preserve"><value>Watch {0}</value></data>
+  <data name="transfer.edit.name" xml:space="preserve"><value>Edit {0}</value></data>
+  <data name="transfer.draft" xml:space="preserve"><value>SSD draft</value></data>
+  <data name="transfer.draft.name" xml:space="preserve"><value>Edits follow the transfer</value></data>
+  <data name="transfer.export" xml:space="preserve"><value>Export or share now. Your edits follow the clip when the transfer finishes.</value></data>
+  <data name="transfer.unavailable" xml:space="preserve"><value>This transfer is no longer available. Check Clips for the saved recording.</value></data>
+  <data name="transfer.timeout" xml:space="preserve"><value>Opening this recording timed out. Try again.</value></data>
+  <data name="transfer.invalid" xml:space="preserve"><value>This recording could not be verified.</value></data>
+  <data name="settings.area.whole" xml:space="preserve"><value>Records the whole example display</value></data>
+  <data name="settings.area.centred" xml:space="preserve"><value>Records the centred {0} area</value></data>
+  <data name="settings.area.estimate" xml:space="preserve"><value>{0} and saves {1} × {2} at {3} fps. About {4:N0} MB for {5} at target bitrate. {6} video: {7:0.#}–{8:0.#} Mbps (target to peak). Size varies with motion and encoder.</value></data>
 </root>

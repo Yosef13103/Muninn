@@ -43,7 +43,7 @@ internal static partial class ClipSharing
 
     internal static (Guid Id, Task<MediaJobView> Completion) SubmitShare(string clip, SharingProfile profile,
         ExportRequest? edits, MediaJobs jobs, MediaSource? expected = null, Func<bool>? allowed = null, IReadOnlyList<MediaSource>? expectedSources = null, IReadOnlyList<MediaSource>? expectedSounds = null,
-        bool phoneCompatible = false)
+        bool phoneCompatible = false, PendingReplayOutput? pending = null)
     {
         phoneCompatible |= profile.Destination == ShareDestination.Phone;
         double limit = ShareDestinations.Limit(profile);
@@ -62,9 +62,10 @@ internal static partial class ClipSharing
                     throw new ExportException("The selected sound changed.");
             }
             var sources=physicalSources.Concat(expectedSounds??[]).Distinct().ToArray();
-            string name = Path.GetFileNameWithoutExtension(clip);
+            string name = pending?.Name ?? Path.GetFileNameWithoutExtension(clip);
             string dir = Folder;
             string output = NewOutput(dir, name);
+            pending?.CheckDestination(output);
             return jobs.Submit(new($"{name} · {profile.Name}", true, sources, output,
                 async (job, ct) =>
                 {
@@ -118,7 +119,7 @@ internal static partial class ClipSharing
                             job.WarnAfterPublication("Share saved. Its identity could not be verified for clipboard copying or cleanup.");
                         return published;
                     }
-                }));
+                }) { PendingSource = pending });
     }
 
     internal static async Task ReportCompletionAsync(Task<MediaJobView> completion,

@@ -9,6 +9,137 @@ namespace Muninn.Tests;
 public sealed class WebNativePlaybackMediaTests(MediaFixture media)
 {
     [Fact]
+    public async Task First_watch_uses_the_displayed_index_while_discovery_is_blocked_or_cancelled()
+    {
+        var file = new FileInfo(media.TwoTracks);
+        var captured = new DateTimeOffset(file.CreationTimeUtc);
+        var clip = new ClipItem(file, new ClipDetails(captured, "Fixture", "two tracks"), new ClipHeader(6, captured));
+        var snapshot = new LibrarySnapshot([clip], 1);
+        var registry = new SessionMediaRegistry();
+        var startup = new LibraryPageService(_ => Task.FromResult(snapshot), () => 1,
+            c => MediaSource.Capture(c.Path), registry, () => [media.Dir]);
+        string id = (await startup.PageAsync(new(0, 10, "", true, false), 1, default)).Items.Single().Id;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var scan = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        var discovered = new TaskCompletionSource<LibrarySnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int loads = 0;
+        var library = new LibraryPageService(ct => { loads++; return discovered.Task.WaitAsync(ct); }, () => 1,
+            c => MediaSource.Capture(c.Path), registry, () => [media.Dir],
+            probe: (path, ct) => MediaInfo.ProbeAsync(path, ct, localOnly: true));
+        library.RememberStartupGallery(snapshot, library.StorageEpoch);
+        var refresh = library.SummaryAsync(scan.Token);
+        var jobs = new MediaJobs(new MediaOwnership(), () => 1);
+        try
+        {
+            Assert.Equal(1, loads);
+            var inspection = new WatchInspection();
+            var source = await library.OpenPlaybackAsync(id, timeout.Token, inspection);
+            using var reads = source.Reads;
+            Assert.Null(source.Error);
+            Assert.False(refresh.IsCompleted);
+            scan.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => refresh);
+            var editor = new WebEditorService(library, jobs);
+            Assert.True((await editor.InspectAsync(id, timeout.Token, inspection)).Duration > 0);
+            Assert.Equal(1, loads);
+            discovered.SetResult(new([], 1));
+            await Assert.ThrowsAsync<BridgeException>(() => library.ResolveEditAsync(id, timeout.Token));
+            await Assert.ThrowsAsync<BridgeException>(() => library.OpenPlaybackAsync(id, timeout.Token, new()));
+            Assert.Equal(2, loads);
+        }
+        finally { scan.Cancel(); await jobs.StopAsync(); }
+    }
+
+    [Theory]
+    [InlineData("policy")]
+    [InlineData("epoch")]
+    [InlineData("revision")]
+    public async Task First_watch_rejects_expired_startup_indexes(string change)
+    {
+        var file = new FileInfo(media.TwoTracks);
+        var captured = new DateTimeOffset(file.CreationTimeUtc);
+        var clip = new ClipItem(file, new ClipDetails(captured, "Fixture", "cached"), new ClipHeader(6, captured));
+        var registry = new SessionMediaRegistry();
+        var snapshot = new LibrarySnapshot([clip], 1) { SourcePolicy = "original" };
+        var startup = new LibraryPageService(_ => Task.FromResult(snapshot), () => 1,
+            c => MediaSource.Capture(c.Path), registry, () => [media.Dir]);
+        string id = (await startup.PageAsync(new(0, 10, "", true, false), 1, default)).Items.Single().Id;
+        var library = new LibraryPageService(_ => Task.FromResult(new LibrarySnapshot([], 1)),
+            () => change == "revision" ? 2 : 1, c => MediaSource.Capture(c.Path), registry, () => [media.Dir],
+            sourcePolicy: () => change == "policy" ? "changed" : "original");
+        library.RememberStartupGallery(snapshot, library.StorageEpoch);
+        if (change == "epoch") library.Invalidate();
+        await Assert.ThrowsAsync<BridgeException>(() => library.OpenPlaybackAsync(id, default, new()));
+    }
+
+    [Fact]
+    public async Task Watch_reuses_only_the_current_verified_playback_probe_once()
+    {
+        var file = new FileInfo(media.TwoTracks);
+        var captured = new DateTimeOffset(file.CreationTimeUtc);
+        var clip = new ClipItem(file, new ClipDetails(captured, "Fixture", "two tracks"), new ClipHeader(6, captured));
+        double duration = 0;
+        int probes = 0;
+        var library = new LibraryPageService(_ => Task.FromResult(new LibrarySnapshot([clip], 1)), () => 1,
+            c => MediaSource.Capture(c.Path), new SessionMediaRegistry(), () => [media.Dir],
+            probe: async (path, token) =>
+            {
+                probes++;
+                var result = await MediaInfo.ProbeAsync(path, token, localOnly: true);
+                duration = result.Duration;
+                // Distinguish a handoff from an independent inspection of the same file.
+                result.Duration += 1;
+                return result;
+            });
+        string id = (await library.PageAsync(new(0, 10, "", true, false), 1, default)).Items.Single().Id;
+        var jobs = new MediaJobs(new MediaOwnership(), () => 1);
+        try
+        {
+            var editor = new WebEditorService(library, jobs);
+            var inspection = new WatchInspection();
+            var source = await library.OpenPlaybackAsync(id, default, inspection);
+            using var reads = source.Reads;
+            Assert.Null(source.Error);
+            Assert.Equal(1, probes);
+            Assert.Equal(duration + 1, (await editor.InspectAsync(id, default, inspection)).Duration);
+            Assert.Equal(duration, (await editor.InspectAsync(id, default, inspection)).Duration);
+            var next = new WatchInspection();
+            var reopened = await library.OpenPlaybackAsync(id, default, next);
+            using var reopenedReads = reopened.Reads;
+            Assert.Null(reopened.Error);
+            Assert.Equal(1, probes);
+            Assert.Equal(duration, (await editor.InspectAsync(id, default, next)).Duration);
+        }
+        finally { await jobs.StopAsync(); }
+    }
+
+    [Fact]
+    public async Task Watch_probe_never_authorizes_a_changed_file_or_another_open()
+    {
+        string path = media.Out("watch-probe-identity" + Path.GetExtension(media.TwoTracks));
+        File.Copy(media.TwoTracks, path);
+        var file = new FileInfo(path);
+        var captured = new DateTimeOffset(file.CreationTimeUtc);
+        var clip = new ClipItem(file, new ClipDetails(captured, "Fixture", "original"), new ClipHeader(6, captured));
+        var library = new LibraryPageService(_ => Task.FromResult(new LibrarySnapshot([clip], 1)), () => 1,
+            c => MediaSource.Capture(c.Path), new SessionMediaRegistry(), () => [media.Dir],
+            probe: (input, token) => MediaInfo.ProbeAsync(input, token, localOnly: true));
+        string id = (await library.PageAsync(new(0, 10, "", true, false), 1, default)).Items.Single().Id;
+        var jobs = new MediaJobs(new MediaOwnership(), () => 1);
+        try
+        {
+            var handoff = new WatchInspection();
+            var playback = await library.OpenPlaybackAsync(id, default, handoff);
+            playback.Reads?.Dispose();
+            Assert.Null(playback.Error);
+            File.AppendAllText(path, "replacement");
+            var editor = new WebEditorService(library, jobs);
+            await Assert.ThrowsAsync<ExportException>(() => editor.InspectAsync(id, default, handoff));
+        }
+        finally { await jobs.StopAsync(); }
+    }
+
+    [Fact]
     public async Task Verified_volume_path_probes_and_plays_both_legacy_stems_without_audio_device()
     {
         var file = new FileInfo(media.TwoTracks);

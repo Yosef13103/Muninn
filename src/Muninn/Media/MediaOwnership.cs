@@ -156,11 +156,19 @@ internal sealed class MediaOwnership
 
     private static string ReplayKey(Guid id) => $"replay:{id:N}";
 
-    private IDisposable? TryReserve(string[] reads, string[] writes, bool requirePlaybackIdle = false)
+    // A pending draft already owns one read on the destination. Keep that pin
+    // through migration, including a failed attempt, without ignoring any other reader.
+    internal IDisposable? TryReserveRetirement(MediaSource original, MediaSource destination, IDisposable? pin) =>
+        TryReserve([], Keys(original).Concat(Keys(destination)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+            requirePlaybackIdle: true, retained: pin as Release);
+
+    private IDisposable? TryReserve(string[] reads, string[] writes, bool requirePlaybackIdle = false,
+        Release? retained = null)
     {
         lock (_gate)
         {
-            if (reads.Any(_writers.Contains) || writes.Any(key => _writers.Contains(key) || _readers.ContainsKey(key) ||
+            if (reads.Any(_writers.Contains) || writes.Any(key => _writers.Contains(key) ||
+                _readers.GetValueOrDefault(key) > (retained?.Holds(this, key) == true ? 1 : 0) ||
                 requirePlaybackIdle && _playbackReaders.ContainsKey(key)))
                 return null;
             foreach (string key in reads) _readers[key] = _readers.GetValueOrDefault(key) + 1;
@@ -174,7 +182,12 @@ internal sealed class MediaOwnership
                     if (--_readers[key] == 0) _readers.Remove(key);
                 foreach (string key in writes) _writers.Remove(key);
             }
-        });
+        }, this, reads);
+    }
+
+    internal bool HasWriter(string path)
+    {
+        lock (_gate) return _writers.Contains(path);
     }
 
     internal IDisposable? TryMutate(string path) => TryAcquire([], [path]);
@@ -193,9 +206,11 @@ internal sealed class MediaOwnership
         if (source.Stamp.Identity is { } id) yield return id;
     }
 
-    private sealed class Release(Action release) : IDisposable
+    private sealed class Release(Action release, MediaOwnership? owner = null, string[]? reads = null) : IDisposable
     {
         private Action? _release = release;
+        internal bool Holds(MediaOwnership registry, string key) => owner == registry &&
+            Volatile.Read(ref _release) != null && reads!.Contains(key, StringComparer.OrdinalIgnoreCase);
         public void Dispose() => Interlocked.Exchange(ref _release, null)?.Invoke();
     }
 }

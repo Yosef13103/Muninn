@@ -15,6 +15,15 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
     /// <summary>Optional: held only while a replacement or undo swaps files and refreshes the index,
     /// never during the encode. A host that drains its own readers before a swap supplies it.</summary>
     internal Func<CancellationToken, Task<IDisposable>>? CommitExclusivity { get; init; }
+    internal Func<string, CancellationToken, Task<MediaInfo>>? PendingReplayProbe { get; init; }
+    internal PendingReplayOutput? PendingOutput { get; init; }
+    private bool CanPublish(MediaSource source, MediaSource[] sources) =>
+        PendingOutput != null ? sources.Length == 1 && sources[0] == source && PendingOutput.Allows(source) :
+        library.CanEditPath(source.Path) && library.CanUseSharedSources(sources);
+    private void RequirePublishedSource()
+    {
+        if (PendingReplayProbe != null) throw new ExportException("A pending replay cannot be published from staging.");
+    }
 
     internal async Task<float[]> WaveformAsync(string id, int index, CancellationToken token)
     {
@@ -63,12 +72,15 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
         finally { WaveformSlots.Release(); }
     }
 
-    internal async Task<EditSourceInfo> InspectAsync(string id, CancellationToken token)
+    internal Task<EditSourceInfo> InspectAsync(string id, CancellationToken token) =>
+        InspectAsync(id, token, null);
+
+    internal async Task<EditSourceInfo> InspectAsync(string id, CancellationToken token, WatchInspection? inspection)
     {
-        var (source, details) = await library.ResolveEditAsync(id, token);
+        var (source, details) = await library.ResolveEditAsync(id, token, inspection);
         var sources = ResolveSources(source);
         using var reads = MediaSource.HoldVerifiedReads(sources, token);
-        var media=await ProbeAsync(source,sources,token);
+        var media=await ProbeAsync(source,sources,token,inspection,id);
         // Sidecar defaults are bound to the currently verified media, not current
         // endpoint settings or a filename-only lookup. Indexed annotations win.
         var defaults=Muninn.Recording.RecordingAudioMix.WithSavedDefaults(details,
@@ -86,6 +98,7 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
 
     internal async Task<WebExportJob> SubmitAsync(string id, EditSelection selection, CancellationToken token, bool share = false, int? partNumber = null, SharingProfile? shareProfile = null, string? exportDestination = null,ExportSizeChoice? sizeChoice=null,bool mixAudio=true, MediaSource? previewSource=null)
     {
+        if (PendingOutput == null) RequirePublishedSource();
         if(sizeChoice is {Valid:false}||share&&sizeChoice!=null)throw new ExportException("Invalid one-time export size.");
         if(shareProfile is {} selected && (!share || selected.Id==Guid.Empty || !SharingProfiles.ValidName(selected.Name) || !TargetSizeExport.IsValidLimit(selected.LimitMB)))
             throw new ExportException("Invalid share profile.");
@@ -95,8 +108,12 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
         if (previewSource != null && previewSource != source)
             throw new ExportException("The video changed. Preview the crop again before exporting.");
         var media = await ProbeAsync(source, sources, token);
-        string directory = Path.GetDirectoryName(source.Path)!;
-        MediaProcessing.RequireSafeDirectory(directory);
+        if (PendingOutput != null && !CanPublish(source, sources))
+            throw new ExportException("The transfer source changed.");
+        string directory = PendingOutput?.Directory ?? Path.GetDirectoryName(source.Path)!;
+        bool archiveOutput = PendingOutput != null && !share && exportDestination == null;
+        using var outputPin = archiveOutput ? PendingOutput!.PinDirectory() : null;
+        if (PendingOutput == null || archiveOutput) MediaProcessing.RequireSafeDirectory(directory);
         // Share is its own H.264 MP4 workflow, independent of local export format.
         // Reject unknown format/encoder choices before normalizing a valid share.
         var requested=EditorExportService.OutputContainer(selection.Format,Path.GetExtension(source.Path).ToLowerInvariant());
@@ -116,16 +133,22 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
         string stem = ClipNaming.Stem(AppSettings.Current.ClipFilenameTemplate, details.Game, details.CapturedAt, details.Title);
         if (partNumber is int part && (part < 1 || part > MediaRanges.MaxCount || selection.Ranges.Length != 1 || share))
             throw new ExportException("Invalid separate-part export.");
-        string suffix = partNumber is int ordinal ? $" (edited part {ordinal:00})" : " (edited)";
+        int ordinal = 0;
+        string NextCandidate()
+        {
+            token.ThrowIfCancellationRequested();
+            return ClipNaming.EditedCandidate(directory, stem, extension, ++ordinal, partNumber);
+        }
         // Explicit native Save As uses the same verified source and transactional
         // publication. It never replaces an existing file or changes the edit/default.
-        string destination = ClipNaming.AvailablePath(directory, stem + suffix, extension);
+        string destination = NextCandidate();
         if(exportDestination!=null)
         {
             if(share||partNumber!=null||!Path.IsPathFullyQualified(exportDestination))
                 throw new ExportException("Choose a destination for one combined export.");
             destination=Path.GetFullPath(exportDestination);
             var target=Path.GetDirectoryName(destination)!;
+            PendingOutput?.CheckDestination(destination);
             if(!string.Equals(Path.GetExtension(destination),extension,StringComparison.OrdinalIgnoreCase)||
                 !Directory.Exists(target)||ManagedLibraryArea.Contains(destination)||
                 Path.GetFileNameWithoutExtension(destination).EndsWith(".partial",StringComparison.OrdinalIgnoreCase)||
@@ -159,13 +182,34 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
         {
             var profile = shareProfile ?? SharingProfiles.Default(AppSettings.Current);
             var queued = ClipSharing.SubmitShare(source.Path, profile, plan, jobs, source,
-                () => library.CanEditPath(source.Path) && library.CanUseSharedSources(sources), sources, sounds.Count==0?null:sounds.Select(s=>s.Source).ToArray());
+                () => CanPublish(source, sources), sources, sounds.Count==0?null:sounds.Select(s=>s.Source).ToArray(), pending: PendingOutput);
             return Map(jobs.Snapshot().Single(j => j.Id == queued.Id));
         }
-        var submission = jobs.Submit(new(Path.GetFileName(destination), false, jobSources, destination, async (job, ct) =>
+        // Separate Parts and repeated clicks can enter the queue before the first
+        // file exists. Only generated names may advance on a reservation race.
+        while (true)
         {
-            if (!library.CanEditPath(source.Path) || !library.CanUseSharedSources(sources))
+            if (exportDestination == null)
+                while (jobs.DestinationTaken(destination)) destination = NextCandidate();
+            try
+            {
+                var submission = jobs.Submit(ExportRequest(destination));
+                return new(submission.Id.ToString("N"), Path.GetFileName(destination), "queued", null, null);
+            }
+            catch (ExportException) when (exportDestination == null)
+            {
+                // Check after Enqueue's finally releases our own lease. An exception
+                // filter would mistake a full or closing queue for a name collision.
+                if (!jobs.DestinationTaken(destination)) throw;
+                destination = NextCandidate();
+            }
+        }
+
+        MediaJobRequest ExportRequest(string path) => new(Path.GetFileName(path), false, jobSources, path, async (job, ct) =>
+        {
+            if (!CanPublish(source, sources))
                 throw new ExportException("The source is no longer in the configured library.");
+            using var destinationPin = archiveOutput ? PendingOutput!.PinDirectory() : null;
             using var pinned = MediaSource.HoldVerifiedReads(jobSources, ct);
             using var prepared = Muninn.Recording.SharedReplayManifest.IsManifest(source.Path)
                 ? await Muninn.Recording.SharedReplayMaterializer.PrepareAsync(source.Path, job, ct, sources)
@@ -173,11 +217,12 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
             var physicalPlan = prepared != null
                 ? EditorExportService.RemapMaterialized(plan, await MediaInfo.ProbeAsync(prepared.Path, ct, localOnly: true))
                 : plan;
-            var output = await EditorExportService.ProcessExportAsync(destination, physicalPlan, exported, null, job, ct);
+            var output = await EditorExportService.ProcessExportAsync(path, physicalPlan, exported, null, job, ct);
             // Publication is the commit point. Index failure cannot unpublish a video.
             try
             {
-                if (indexPublished != null && LibraryFiles.EligibleFile(output) && (exportDestination==null||library.CanEditPath(output)))
+                if (indexPublished != null && LibraryFiles.EligibleFile(output) && (exportDestination == null ||
+                    (PendingOutput != null ? recoveryAllowed?.Invoke(output) == true : library.CanEditPath(output))))
                 {
                     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                     await indexPublished(output, deadline.Token);
@@ -191,8 +236,7 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
             }
             catch (Exception ex) { Log.Failure(DiagnosticCategory.Library, "Export published; notification failed", ex); }
             return output;
-        }));
-        return new(submission.Id.ToString("N"), Path.GetFileName(destination), "queued", null, null);
+        }) { PendingSource = PendingOutput };
     }
 
     // Original Muninn offered a saved-source share independently of the draft.
@@ -205,6 +249,7 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
     internal async Task<(Guid Id, Task<MediaJobView> Completion)> QueueSavedShareAsync(
         string id, SharingProfile profile, CancellationToken token, bool phoneCompatible = false)
     {
+        if (PendingOutput == null) RequirePublishedSource();
         if(profile.Id==Guid.Empty||!SharingProfiles.ValidName(profile.Name)||!TargetSizeExport.IsValidLimit(profile.LimitMB))
             throw new ExportException("Invalid share profile.");
         var (source,_)=await library.ResolveEditAsync(id,token);
@@ -214,8 +259,8 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
         if(current!=source)throw new BridgeException(BridgeError.NotFound());
         token.ThrowIfCancellationRequested();
         return ClipSharing.SubmitShare(source.Path,profile,null,jobs,source,
-            ()=>library.CanEditPath(source.Path)&&library.CanUseSharedSources(sources),sources,
-            phoneCompatible: phoneCompatible);
+            ()=>CanPublish(source,sources),sources,
+            phoneCompatible: phoneCompatible, pending: PendingOutput);
     }
 
     // An external application cannot decode a logical replay manifest or inherit our read
@@ -223,6 +268,7 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
     // The external application owns its subsequent reads; no draft or association changes.
     internal async Task OpenSavedExternalAsync(string id,string? executable,CancellationToken token,Action<System.Diagnostics.ProcessStartInfo> launch)
     {
+        RequirePublishedSource();
         var (source,_) = await library.ResolveEditAsync(id,token);
         if(Muninn.Recording.SharedReplayManifest.IsManifest(source.Path))
             throw new ExportException("Export this shared replay as a video before opening it in an external player.");
@@ -237,6 +283,7 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
     // Explicit ordered concatenation is distinct from recorder replay-overlap admission.
     internal async Task<WebExportJob> SubmitMontageAsync(IReadOnlyList<string> ids, string title, bool software, CancellationToken token)
     {
+        RequirePublishedSource();
         title = title.Trim();
         if (ids.Count is < 2 or > 16 || ids.Distinct(StringComparer.Ordinal).Count() != ids.Count ||
             title.Length is < 1 or > 80 || title.Any(char.IsControl))
@@ -461,12 +508,16 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
         return sources;
     }
 
-    private static async Task<MediaInfo> ProbeAsync(MediaSource source, MediaSource[] sources, CancellationToken token)
+    private async Task<MediaInfo> ProbeAsync(MediaSource source, MediaSource[] sources, CancellationToken token,
+        WatchInspection? inspection = null, string? id = null)
     {
         if (!Muninn.Recording.SharedReplayManifest.IsManifest(source.Path))
         {
             var held = MediaSource.HoldVerifiedPaths([source], token);
             using var reads = held.Reads;
+            if (id != null && inspection?.Take(library, id, source, held.Paths[0]) is { } fresh)
+                return fresh;
+            if (PendingReplayProbe != null) return await PendingReplayProbe(held.Paths[0], token);
             return await MediaInfo.ProbeAsync(held.Paths[0], token, localOnly: true);
         }
         var manifest = Muninn.Recording.SharedReplayManifest.Read(source.Path);

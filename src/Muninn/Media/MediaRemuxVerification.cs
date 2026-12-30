@@ -51,7 +51,16 @@ internal static class MediaRemuxVerification
                     UntrimmedTails.Add(i, track.Count);
                 // Try the native MP4 edit list for negative preroll. Its exact
                 // sample count still has to survive the container time base change.
-                if (track.FirstSkip == 0 || track.Count > 0 && track.Times[0].Pts < 0) continue;
+                if (track.FirstSkip == 0) continue;
+                if (track.Count > 0 && track.Times[0].Pts < 0)
+                {
+                    // A 1024-sample preroll rounds to -21 ms. Copying that
+                    // timestamp literally skips only 1008 samples in MP4.
+                    if (audio is { Profile: "LC", SampleRate: 48000, TimeBase: "1/1000" } &&
+                        original.StartTime == 0 && IsExactPreroll(track))
+                        edits.Add(new(i, track.Count, track.Times[0].Pts, -MediaRemuxAacEdits.FrameSamples));
+                    continue;
+                }
                 if (audio.Profile != "LC" || audio.SampleRate != MediaRemuxAacEdits.SampleRate ||
                     track.FirstSkip != MediaRemuxAacEdits.FrameSamples || track.LastPadding != 0 ||
                     track.Count < 2 || !ContiguousAac(track))
@@ -66,6 +75,23 @@ internal static class MediaRemuxVerification
             PrimingEdits = edits.ToArray();
             ReservedMoovBytes = edits.Count == 0 ? 0 :
                 MediaRemuxAacEdits.ReserveBytes(source.Tracks.Sum(t => t.Count));
+        }
+
+        private static bool IsExactPreroll(Track track)
+        {
+            if (track.Count < 2 || track.FirstSkip != MediaRemuxAacEdits.FrameSamples || track.LastPadding != 0)
+                return false;
+            for (int i = 0; i < track.Count; i++)
+            {
+                var packet = track.Times[i];
+                long tick = (long)Math.Round((i - 1L) * MediaRemuxAacEdits.FrameSamples * 1000d /
+                    MediaRemuxAacEdits.SampleRate, MidpointRounding.AwayFromZero);
+                if (packet.ProofPts != tick || packet.ProofDts != tick ||
+                    !double.IsFinite(packet.Duration) || packet.Duration > .022 ||
+                    packet.Duration < (i == track.Count - 1 ? .019 : .020))
+                    return false;
+            }
+            return true;
         }
 
         private static bool ContiguousAac(Track track)
@@ -173,28 +199,52 @@ internal static class MediaRemuxVerification
         }
         // A container time base can round a packet clock without changing its
         // payload, but skip and discard padding are exact sample counts.
+        List<int> verify = [];
         for (int ordinal = 0; ordinal < original.Audio.Count; ordinal++)
         {
             var a = source.Tracks[ordinal + 1];
             var b = target.Tracks[ordinal + 1];
-            if (a.FirstSkip != b.FirstSkip || a.LastPadding != b.LastPadding || b.InteriorTrim ||
-                (exactProofClock || a.FirstSkip != 0 || a.LastPadding != 0 || untrimmedTails.ContainsKey(ordinal)) &&
-                await DecodedAudioHash(original.Path, "matroska,webm", ordinal, ct).ConfigureAwait(false) !=
-                await DecodedAudioHash(path, Mp4, ordinal, ct).ConfigureAwait(false))
+            if (a.FirstSkip != b.FirstSkip || a.LastPadding != b.LastPadding || b.InteriorTrim)
                 throw new ExportException("Remux verification failed: AAC priming or decoded samples changed.");
+            if (exactProofClock || a.FirstSkip != 0 || a.LastPadding != 0 || untrimmedTails.ContainsKey(ordinal))
+                verify.Add(ordinal);
         }
+        if (verify.Count == 0) return;
+        var beforeAudio = await DecodedAudioHashes(original.Path, "matroska,webm", verify, ct).ConfigureAwait(false);
+        var afterAudio = await DecodedAudioHashes(path, Mp4, verify, ct).ConfigureAwait(false);
+        if (!beforeAudio.SequenceEqual(afterAudio))
+            throw new ExportException("Remux verification failed: AAC priming or decoded samples changed.");
     }
 
-    private static async Task<string> DecodedAudioHash(string path, string formats, int ordinal, CancellationToken ct)
+    // One sequential demux per file. streamhash keeps an independent PCM hash per mapped output.
+    internal static async Task<string[]> DecodedAudioHashes(string path, string formats, IReadOnlyList<int> ordinals, CancellationToken ct)
     {
-        var (code, stdout, stderr) = await Proc.RunAsync(Deps.FFmpeg!,
-            ["-v", "error", "-nostdin", "-xerror", "-protocol_whitelist", "file",
-                "-format_whitelist", formats, "-i", path, "-map", $"0:a:{ordinal}",
-                "-c:a", "pcm_s32le", "-f", "hash", "-hash", "sha256", "-"], ct).ConfigureAwait(false);
-        string hash = stdout.Trim();
-        if (code != 0 || !string.IsNullOrWhiteSpace(stderr) || hash.Length != 71 || !hash.StartsWith("SHA256=", StringComparison.Ordinal))
-            throw new ExportException("Remux verification could not decode the complete AAC sample stream.");
-        return hash;
+        List<string> args = ["-v", "error", "-nostdin", "-xerror", "-protocol_whitelist", "file",
+            "-format_whitelist", formats, "-i", path];
+        foreach (int ordinal in ordinals)
+            args.AddRange(["-map", FormattableString.Invariant($"0:a:{ordinal}")]);
+        args.AddRange(["-c:a", "pcm_s32le", "-f", "streamhash", "-hash", "sha256", "-"]);
+        var (code, stdout, stderr) = await Proc.RunAsync(Deps.FFmpeg!, [.. args], ct).ConfigureAwait(false);
+        if (code != 0 || !string.IsNullOrWhiteSpace(stderr))
+            throw new ExportException(DecodeFailure);
+        return ParseAudioHashes(stdout, ordinals.Count);
+    }
+
+    private const string DecodeFailure = "Remux verification could not decode the complete AAC sample stream.";
+
+    internal static string[] ParseAudioHashes(string stdout, int count)
+    {
+        string[] rows = stdout.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n');
+        if (count < 1 || rows.Length != count) throw new ExportException(DecodeFailure);
+        for (int i = 0; i < count; i++)
+        {
+            string prefix = FormattableString.Invariant($"{i},a,SHA256=");
+            if (rows[i].Length != prefix.Length + 64 || !rows[i].StartsWith(prefix, StringComparison.Ordinal) ||
+                rows[i].AsSpan(prefix.Length).ContainsAnyExcept("0123456789abcdefABCDEF"))
+                throw new ExportException(DecodeFailure);
+            rows[i] = rows[i][prefix.Length..];
+        }
+        return rows;
     }
 
     private static string Language(AudioStreamInfo audio) =>

@@ -210,11 +210,17 @@ internal sealed partial class LibraryIndex
         }
         var root = await RegisterRootAsync(current.ClipsFolder, exclusions: current.LibraryExclusions,
             cancellationToken: token).ConfigureAwait(false);
-        if (!await IndexFreshRecordingForRemuxAsync(root, media, details, token).ConfigureAwait(false))
-            return null;
-
-        var plan = await PlanRemuxAsync(catalog, settings, null, token, media,
-            deferUntilIdle: beginAutomaticCommit != null).ConfigureAwait(false);
+        // The job retry loop starts after planning. Pin the exact receipt through
+        // preflight, but release before the job can move the retained original.
+        RemuxPlan plan;
+        using (await MediaJobContext.WithFileRetryAsync(_ => Task.FromResult(media.OpenVerified()), token)
+            .ConfigureAwait(false))
+        {
+            if (!await IndexFreshRecordingForRemuxAsync(root, media, details, token).ConfigureAwait(false))
+                return null;
+            plan = await PlanRemuxAsync(catalog, settings, null, token, media,
+                deferUntilIdle: beginAutomaticCommit != null).ConfigureAwait(false);
+        }
         if (plan.Eligible.Length == 0)
             return plan.Rejected.Length == 0 ? null : new(Guid.Empty, media.Path, null,
                 string.Join(Environment.NewLine, plan.Rejected.Select(item => item.Reason)))

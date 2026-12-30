@@ -362,6 +362,28 @@ public sealed partial class NativeSettingsPresentationTests
         Assert.Equal("600p", Find<TextBlock>(custom, "SummaryPicture").Text);
     });
 
+    [Theory]
+    [InlineData(8000, 0, 60, 60)]
+    [InlineData(8000, 1, 60, 61.2)]
+    [InlineData(8000, 2, 60, 63.6)]
+    [InlineData(250000, 4, 300, 9405)]
+    public void Clip_estimate_counts_audio_and_the_extra_mix_in_decimal_MB(int kbps, int stems, int seconds, double expected)
+        => Assert.Equal(expected, RecordingPresets.ClipMegabytes(kbps, stems, seconds), 6);
+
+    [Fact]
+    public Task Recording_area_shows_total_size_for_the_applied_clip_length() => WithSettings(settings =>
+    {
+        settings.BufferSeconds = 60;
+        var view = View();
+        var sample = Find<NativeRecordingAreaSample>(view, "RecordingAreaSample");
+        var rate = NativeSettingsView.ReferenceOutput(settings, 3440, 1440).Kbps;
+        double size = RecordingPresets.ClipMegabytes(rate, RecordingPresets.AudioTrackCount(settings), 60);
+        Assert.Contains($"{size:N0} MB for 1 minute", sample.Caption);
+        Find<ComboBox>(view, "Cliplength").SelectedIndex = Array.IndexOf(RecordingPresets.BufferSteps, 120);
+        Assert.Equal(120, settings.BufferSeconds);
+        Assert.Contains($"{size * 2:N0} MB for 2 minutes", sample.Caption);
+    });
+
     [Fact]
     public Task Illustrations_use_recorder_geometry_and_stored_options_without_capability_changes() => WithSettings(settings =>
     {
@@ -412,6 +434,39 @@ public sealed partial class NativeSettingsPresentationTests
     });
 
     [Fact]
+    public Task Category_transitions_filter_once_even_when_leaving_search() => WithSettings(_ =>
+    {
+        var view = View();
+        var search = Find<TextBox>(view, "SettingsSearch");
+        var recording = Find<RadioButton>(view, "SettingsCategory:recording");
+        var field = typeof(NativeSettingsView).GetField("recordingPageChanged",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        int refreshes = 0;
+        field.SetValue(view, (Action?)field.GetValue(view) + (Action)(() => refreshes++));
+
+        search.Text = "banner";
+        refreshes = 0;
+        view.SelectFromShell("notifications");
+        Assert.Empty(search.Text);
+        Assert.True(Find<RadioButton>(view, "SettingsCategory:notifications").IsChecked);
+        Assert.Equal(1, refreshes);
+
+        // A WPF radio button raises Checked before Click on a change.
+        refreshes = 0;
+        recording.IsChecked = true;
+        recording.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Assert.Equal(1, refreshes);
+
+        // Clicking the checked category still exits search, without another Checked event.
+        search.Text = "banner";
+        refreshes = 0;
+        recording.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Assert.Empty(search.Text);
+        Assert.Equal(1, refreshes);
+    });
+
+
+    [Fact]
     public Task Settings_show_real_motion_state_and_preview_safety_without_placeholder_controls() => WithSettings(_ =>
     {
         var view = View();
@@ -420,6 +475,7 @@ public sealed partial class NativeSettingsPresentationTests
         Assert.DoesNotContain(Walk(view), item => AutomationProperties.GetAutomationId(item) is
             "SettingsUnavailable:Preset:Balanced" or "SettingsUnavailable:Reducemotion" or "SettingsUnavailable:Logfolder");
         Assert.Equal(SystemParameters.ClientAreaAnimation ? "Off" : "On", Find<TextBlock>(view, "SettingsReducedMotion").Text);
+        view.SelectFromShell("notifications");
         Assert.Equal(UiText.Get("settings.alerts.interruptions"),
             Find<TextBlock>(view, "SettingsUnavailable:Alertmeifrecordingstops").Text);
     });
@@ -428,6 +484,7 @@ public sealed partial class NativeSettingsPresentationTests
     public Task Banner_sample_plays_in_page_while_live_previews_stay_gated() => WithSettings(settings =>
     {
         var view = View();
+        view.SelectFromShell("notifications");
         var overlay = settings.ClipOverlay;
         var motion = Find<TextBlock>(view, "BannerSampleMotion");
         string before = motion.Text;

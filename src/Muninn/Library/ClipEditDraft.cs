@@ -72,6 +72,13 @@ internal readonly record struct ClipDraftRange(FileStamp Source, double Start, d
 }
 internal sealed record StoredClipDraft(string Payload, ClipEditDraft? State);
 
+internal static class PendingReplayDrafts
+{
+    // The archive worker has verified the copy and sealed the pending source to new readers.
+    internal static void Migrate(ReplayArchiveJob job, MediaSource published, CancellationToken token) =>
+        PersonalLibrary.Current.RebindPendingDraft(job.Original, published, token);
+}
+
 internal sealed partial class LibraryIndex
 {
     private const string MatchDraft = "file_id=$id AND created_ticks=$created AND modified_ticks=$modified AND bytes=$bytes";
@@ -135,6 +142,31 @@ internal sealed partial class LibraryIndex
             transaction.Commit();
             return true;
         });
+
+    internal void RebindPendingDraft(MediaSource original, MediaSource published, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (original.Stamp == published.Stamp) return;
+        using var connection = _database.Open();
+        var key = DraftKey(original.Stamp);
+        // No write lock on the normal (unedited) save path. A retry after a successful
+        // rebind also finds nothing here, even if the original was already retired.
+        using (var query = Command(connection, null, $"SELECT 1 FROM edit_drafts WHERE {MatchDraft};", key))
+            if (query.ExecuteScalar() == null) return;
+
+        using var source = OpenDraftSource(original.Path, original.Stamp);
+        using var destination = OpenDraftSource(published.Path, published.Stamp);
+        using var transaction = connection.BeginTransaction();
+        // Move the exact draft, including native Parts and sound data, atomically.
+        // A competing destination draft must block retirement, never be overwritten.
+        Execute(connection, transaction, $"""
+            UPDATE OR ABORT edit_drafts SET file_id=$newId,created_ticks=$newCreated,
+                modified_ticks=$newModified,bytes=$newBytes WHERE {MatchDraft};
+            """, [.. key, ("$newId", published.Stamp.Identity), ("$newCreated", published.Stamp.Created),
+                ("$newModified", published.Stamp.Modified), ("$newBytes", published.Stamp.Bytes)]);
+        token.ThrowIfCancellationRequested();
+        transaction.Commit();
+    }
 
     // NTFS may tunnel creation time on a verified rename. Preserve the old draft,
     // and never overwrite a draft already saved against the restored exact stamp.

@@ -678,6 +678,39 @@ public sealed class WebPlaybackTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Pending_watch_prepares_an_empty_player_but_never_loads_a_cancelled_probe()
+    {
+        var h = new Harness();
+        var pending = new TaskCompletionSource<PlaybackSource>(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Resolve = (_, _) => pending.Task;
+        using var cancel = new CancellationTokenSource();
+        using var controller = h.Controller;
+        var reads = new Probe();
+        var open = controller.OpenAsync("pending", cancel.Token, prepareDuringProbe: true);
+        Assert.Equal(1, h.EnginesCreated);
+        Assert.Empty(h.Engine.Inputs);
+        cancel.Cancel();
+        pending.SetResult(new PlaybackSource("unused", reads, null));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => open);
+        Assert.Empty(h.Engine.Inputs);
+        Assert.Equal(1, reads.Disposed);
+    }
+
+    [Fact]
+    public async Task Pending_watch_waits_for_the_probe_and_releases_reads_on_player_failure()
+    {
+        var pending = new TaskCompletionSource<PlaybackSource>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var controller = new PlaybackController(() => throw new InvalidOperationException(),
+            (_, _) => pending.Task, new NativeSurfaceState(), new FakeGeometry(), action => action());
+        var reads = new Probe();
+        var open = controller.OpenAsync("pending", default, prepareDuringProbe: true);
+        Assert.False(open.IsCompleted);
+        pending.SetResult(new PlaybackSource("unused", reads, null));
+        Assert.Equal(PlaybackStateDto.Failed, (await open).Status);
+        Assert.Equal(1, reads.Disposed);
+    }
+
     [Theory]
     [InlineData(0,5,.04)]
     [InlineData(2.6,5,.225)]

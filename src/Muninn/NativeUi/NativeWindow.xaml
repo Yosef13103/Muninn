@@ -94,10 +94,17 @@
         </Border.Style>
         <Grid x:Name="Workspace" ClipToBounds="True" SizeChanged="UpdateWorkspaceClip">
           <Grid.RowDefinitions><RowDefinition Height="52"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-          <local:NativeGalleryHeaderLayout x:Name="GalleryHeader" Margin="20,0,16,0">
-            <StackPanel x:Name="Heading" ClipToBounds="True" Orientation="Horizontal" VerticalAlignment="Center"/>
-            <WrapPanel x:Name="GalleryActions" Orientation="Horizontal" VerticalAlignment="Center"/>
-          </local:NativeGalleryHeaderLayout>
+          <Grid>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <local:NativeGalleryHeaderLayout x:Name="GalleryHeader" Margin="20,0,16,0">
+              <StackPanel x:Name="Heading" ClipToBounds="True" Orientation="Horizontal" VerticalAlignment="Center"/>
+              <WrapPanel x:Name="GalleryActions" Orientation="Horizontal" VerticalAlignment="Center"/>
+            </local:NativeGalleryHeaderLayout>
+            <ScrollViewer x:Name="PendingScroll" Grid.Row="1" Visibility="Collapsed" MaxHeight="112" Margin="20,0,16,8"
+                          HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Focusable="False">
+              <StackPanel x:Name="PendingCards"/>
+            </ScrollViewer>
+          </Grid>
           <!-- Centre the workspace selector in the full header, not the asymmetric free space. -->
           <local:NativeMediaHeaderLayout x:Name="MediaHeader" Margin="20,0,16,0" Visibility="Collapsed" ClipToBounds="True">
             <StackPanel x:Name="MediaIdentity" ClipToBounds="True" Orientation="Horizontal" VerticalAlignment="Center"/>

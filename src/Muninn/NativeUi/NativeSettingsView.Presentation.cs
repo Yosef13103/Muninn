@@ -41,8 +41,7 @@ internal sealed partial class NativeSettingsView
     private void OpenCategory(string key)
     {
         if (!guideCategories.TryGetValue(key, out var nav)) return;
-        nav.IsChecked = true;
-        Select(key);
+        SelectFromShell(key);
         // The invoking button is hidden with its category; keep keyboard focus in Settings.
         if (narrow) categoriesButton.Focus();
         else nav.Focus();
@@ -663,9 +662,10 @@ internal sealed class NativeRecordingAreaSample : NativeSettingsSample
             "hevc" => "HEVC", "av1" => "AV1", "h264" => "H.264", _ => "H.264 reference"
         };
         double target = reference.Kbps / 1000d;
-        Caption = (whole ? "Records the whole example display" : $"Records the centred {settings.RecordAspect} area") +
-            $" and saves {Output.Width} × {Output.Height} at {settings.RecordFps} fps. " +
-            $"{codec} estimate: {target:0.#}–{target * 1.5:0.#} Mbps (target to peak). Fast motion can use more bits. Actual rates vary by scene and encoder.";
+        double size = RecordingPresets.ClipMegabytes(reference.Kbps, RecordingPresets.AudioTrackCount(settings), settings.BufferSeconds);
+        string framing = whole ? UiText.Get("settings.area.whole") : UiText.Format("settings.area.centred", settings.RecordAspect);
+        Caption = UiText.Format("settings.area.estimate", framing, Output.Width, Output.Height, settings.RecordFps,
+            size, RecordingPresets.DurationLabel(settings.BufferSeconds), codec, target, target * 1.5);
     }
 }
 

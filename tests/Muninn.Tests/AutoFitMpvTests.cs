@@ -17,6 +17,24 @@ namespace Muninn.Tests;
 [Collection("media")]
 public sealed class AutoFitMpvTests(MediaFixture media, ITestOutputHelper output)
 {
+    [Fact]
+    public void Software_sampling_is_limited_to_verified_unrotated_SDR()
+    {
+        var properties = new Dictionary<string, string>
+        {
+            ["hwdec-current"] = "d3d11va", ["video-params/hw-pixelformat"] = "nv12",
+            ["video-params/gamma"] = "bt.1886", ["video-params/colormatrix"] = "bt.709",
+            ["video-params/rotate"] = "0", ["screenshot-sw"] = "no"
+        };
+        Assert.True(MpvPlayer.UseSoftwareSample(key => properties[key]));
+        foreach (var missing in properties.Keys)
+            Assert.False(MpvPlayer.UseSoftwareSample(key => key == missing ? null : properties[key]));
+        foreach (string transfer in new[] { "pq", "hlg", "linear" })
+            Assert.False(MpvPlayer.UseSoftwareSample(key => key == "video-params/gamma" ? transfer : properties[key]));
+        Assert.False(MpvPlayer.UseSoftwareSample(key => key == "video-params/rotate" ? "90" : properties[key]));
+        Assert.False(MpvPlayer.UseSoftwareSample(key => key == "video-params/hw-pixelformat" ? "p010" : properties[key]));
+    }
+
     private static void Record(string key, object value)
     {
         if (Environment.GetEnvironmentVariable("MUNINN_AUTOCROP_EVIDENCE") is not { Length: > 0 } path) return;
@@ -252,6 +270,103 @@ public sealed class AutoFitMpvTests(MediaFixture media, ITestOutputHelper output
         Assert.False(rig.Player.AutoFit.Active);
         var off = Rig.Lit(rig.Render(1720, 720), 1720, 720);
         Assert.InRange(off.X1 - off.X0 + 1, 1270, 1290);
+    }
+
+    [Fact]
+    public async Task First_large_watch_play_waits_off_dispatcher_and_reuses_the_renderer_check()
+    {
+        var path = await Clip("renderer", "testsrc2=size=640x272:rate=10", "pad=640:360:0:44:black");
+        using var rig = await Open(path, 1720, 720);
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holder = Task.Run(() => rig.Engine.WhileAlive<bool>(() =>
+        {
+            entered.SetResult();
+            return release.Wait(TimeSpan.FromSeconds(10));
+        }));
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var first = rig.Player.PrepareWatchPlay(largeVideo: true);
+            Assert.False(first.IsCompleted);
+            Assert.Same(first, rig.Player.PrepareWatchPlay(largeVideo: true));
+            release.Set();
+            await first.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("yes", rig.Mpv.GetString("pause"));
+        }
+        finally { release.Set(); await holder; }
+    }
+
+    [Fact]
+    public async Task Play_before_opening_read_cancels_only_the_opening_sample()
+    {
+        var path = await Clip("earlyplay", "testsrc2=size=640x272:rate=10", "pad=640:360:0:44:black");
+        using var rig = await Open(path, 1720, 720);
+        rig.Player.SetAutoFit(true);
+        Assert.Equal("yes", rig.Mpv.GetString("pause"));
+        Assert.True(rig.Player.PrepareWatchPlay().IsCompleted);
+        var samples = rig.Player.AutoFitCost.Samples;
+        rig.Player.AutoFitSampleOnce(opening: true);
+        Assert.Equal(samples, rig.Player.AutoFitCost.Samples);
+        rig.Player.AutoFitSampleOnce();
+        Assert.True(rig.Player.AutoFitCost.Samples > samples);
+    }
+
+    [Fact]
+    public async Task Paused_confirmed_bars_stop_readbacks_until_policy_changes()
+    {
+        var path = await Clip("settled", "testsrc2=size=640x272:rate=10", "pad=640:360:0:44:black");
+        using var rig = await Open(path, 1720, 720);
+        rig.Player.SetAutoFit(true);
+        await Until(rig, () => { rig.Sample(); return rig.Player.AutoFit.Active; }, 12, "initial fit");
+        Assert.Equal("yes", rig.Mpv.GetString("pause"));
+        rig.Engine.WhileAlive<int>(() => 1);
+        rig.Pump();
+        long samples = rig.Player.AutoFitCost.Samples;
+        for (int i = 0; i < 4; i++) rig.Player.AutoFitSampleOnce();
+        Assert.Equal(samples, rig.Player.AutoFitCost.Samples);
+        rig.Player.SetAutoFit(true, preserveOverlays: true);
+        rig.Player.AutoFitSampleOnce();
+        rig.Pump();
+        Assert.True(rig.Player.AutoFitCost.Samples > samples);
+    }
+
+    [Fact]
+    public async Task Paused_full_frame_stops_readbacks_and_play_resumes_them()
+    {
+        var path = await Clip("settled-full", "testsrc2=size=640x360:rate=10", "null");
+        using var rig = await Open(path, 1720, 720);
+        rig.Player.SetAutoFit(true);
+        await Until(rig, () => { rig.Sample(); return rig.Player.AutoFitCost.Samples >= 3; }, 8, "initial samples");
+        rig.Pump();
+        long paused = rig.Player.AutoFitCost.Samples;
+        rig.Player.AutoFitSampleOnce();
+        Assert.Equal(paused, rig.Player.AutoFitCost.Samples);
+        Assert.False(rig.Player.AutoFit.Active);
+        rig.Player.Command(new("af", PlaybackAction.Play, null));
+        await Until(rig, () => { rig.Sample(); return rig.Player.AutoFitCost.Samples > paused; }, 5, "resume samples");
+        Assert.False(rig.Player.AutoFit.Active);
+    }
+
+    [Fact]
+    public async Task Hidden_playback_stops_sampling_and_discards_the_previous_scene()
+    {
+        var path = await Clip("hidden", "testsrc2=size=640x272:rate=10", "pad=640:360:0:44:black");
+        using var rig = await Open(path, 1720, 720);
+        rig.Player.SetAutoFit(true);
+        await Until(rig, () => { rig.Sample(); return rig.Player.AutoFit.Active; }, 12, "engage");
+
+        rig.Player.InvalidateLayout();
+        rig.Engine.WhileAlive<int>(() => 1); // Drain any sample already reading the last visible frame.
+        var samples = rig.Player.AutoFitCost.Samples;
+        rig.Player.AutoFitSampleOnce();
+        rig.Pump();
+        Assert.Equal(samples, rig.Player.AutoFitCost.Samples);
+        Assert.Null(rig.Player.AutoFitConfirmed);
+        Assert.False(rig.Player.AutoFit.Active);
+
+        rig.Viewport(1720, 720);
+        await Until(rig, () => { rig.Sample(); return rig.Player.AutoFit.Active; }, 12, "resume sampling");
     }
 
     [Fact]

@@ -9,6 +9,25 @@ namespace Muninn.Tests;
 [Collection("media")]
 public sealed class LibraryRemuxTests(MediaFixture media)
 {
+    [Fact]
+    public async Task Fresh_remux_waits_for_transient_source_lock_before_planning()
+    {
+        var f = await Fixture();
+        var source = MediaSource.Capture(f.Source);
+        var details = ClipDetailsStore.Read(new FileInfo(f.Source), "", null);
+        var jobs = new MediaJobs(MediaOwnership.Current, () => 1);
+        try
+        {
+            using var blocker = File.Open(f.Source, FileMode.Open, FileAccess.Read, FileShare.None);
+            var remux = f.Index.RemuxFreshRecordingAsync(source, details, f.Catalog, () => f.Settings, jobs, default);
+            await Task.Delay(350);
+            blocker.Dispose();
+            Assert.Equal(LibraryIndex.RemuxStatus.Completed, (await remux)?.Status);
+            Assert.Single(await f.Index.RemuxInventoryAsync(f.Settings, default));
+        }
+        finally { await jobs.StopAsync(); }
+    }
+
     private async Task<(string Root, string Source, string Db, LibraryIndex Index, Guid RootId,
         ReplaySegmentCatalog Catalog, AppSettings Settings)> Fixture()
     {

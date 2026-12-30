@@ -39,6 +39,52 @@ public sealed class ReplayStagingPlanTests(MediaFixture media)
         new(Guid.NewGuid(), 1, mode, 2, root, 1, indexed);
 
     [Fact]
+    public async Task Transient_unknown_retries_during_warmup_without_waiting_for_a_save()
+    {
+        var s = Create("transient", route: false);
+        int calls = 0;
+        var runtime = new ReplayStagingRuntime(s.Store, _ => { }, _ => { })
+        {
+            SelectedFolder = () => null,
+            OptedIn = () => true,
+            Classify = (path, _) => Task.FromResult(path != s.Root ? RecordingDestinationMedia.BackingMedia.Ssd :
+                ++calls == 1 ? RecordingDestinationMedia.BackingMedia.Unknown : RecordingDestinationMedia.BackingMedia.Hdd)
+        };
+        try
+        {
+            var first = runtime.WarmUpAsync(s.Root);
+            Assert.Same(first, runtime.WarmUpAsync(s.Root));
+            Assert.True(await first.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(2, calls);
+            Assert.True(runtime.IsHdd(s.Root));
+        }
+        finally { await runtime.StopAsync(); await s.Runtime.StopAsync(); }
+    }
+
+    [Fact]
+    public async Task Rechecked_ssd_retires_the_old_route_and_skips_repeated_probes_during_a_burst()
+    {
+        var s = Create("burst", route: false);
+        int calls = 0;
+        var runtime = new ReplayStagingRuntime(s.Store, _ => { }, _ => { })
+        {
+            SelectedFolder = () => null, OptedIn = () => true,
+            BufferBytes = () => 1024, FreeBytes = _ => 4 * Cap,
+            Classify = (_, _) => { calls++; return Task.FromResult(RecordingDestinationMedia.BackingMedia.Ssd); }
+        };
+        runtime.AssumeRoute(s.Root, s.Physical, s.Volume);
+        try
+        {
+            Assert.NotNull(runtime.Plan(Boundary(s.Root), out _));
+            Assert.False(await runtime.WarmUpAsync(s.Root));
+            for (int i = 0; i < 5; i++) Assert.Null(runtime.Plan(Boundary(s.Root), out _));
+            Assert.False(await runtime.WarmUpAsync(s.Root));
+            Assert.Equal(2, calls);
+        }
+        finally { await runtime.StopAsync(); await s.Runtime.StopAsync(); }
+    }
+
+    [Fact]
     public async Task A_folder_change_during_a_probe_is_classified_once_for_both_settings_and_staging()
     {
         var s = Create("probe-change", route: false);

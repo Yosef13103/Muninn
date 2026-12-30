@@ -143,7 +143,7 @@ internal sealed partial class NativeSettingsView : UserControl
         BuildAudio(page, settings);
         BuildCamera(page,settings);
         BuildHotkeys(page);
-        BuildNotifications(page, settings);
+        notifications = new NotificationsPage(this, page, settings, FeedbackHostOverride ?? new LiveFeedbackHost());
         BuildStorage(page);
         BuildSharing(page, settings);
         BuildGeneral(page, model, settings, openMode, setupGuide);
@@ -982,7 +982,15 @@ internal sealed partial class NativeSettingsView : UserControl
         // Checked covers keyboard and UI Automation; Click also returns from search to the current category.
         guideCategories[key] = item;
         item.Checked += (_, _) => Select(key);
-        item.Click += (_, _) => Select(key);
+        item.Click += (_, _) =>
+        {
+            // Checked has already selected a new category. A click on the current one
+            // still exits search, closes the drawer or dismisses the return bar.
+            if (selected != key || search.Text.Length > 0 || drawerOpen || settingReturn != null)
+                Select(key);
+            else
+                scroller.ScrollToVerticalOffset(categoryOffsets.GetValueOrDefault(key));
+        };
         nav.Children.Add(item);
         return item;
     }
@@ -1081,7 +1089,11 @@ internal sealed partial class NativeSettingsView : UserControl
     internal void SelectFromShell(string key)
     {
         if (key == "desktop") key = "capture";
-        if(guideCategories.TryGetValue(key,out var category)){category.IsChecked=true;Select(key);}
+        if (!guideCategories.TryGetValue(key, out var category)) return;
+        if (category.IsChecked == true)
+            Select(key);
+        else
+            category.IsChecked = true; // Checked synchronously calls Select.
     }
 
     private void Select(string key)
@@ -1089,10 +1101,12 @@ internal sealed partial class NativeSettingsView : UserControl
         if (!settingJumpActive) ClearSettingReturn();
         if(selected!=key&&string.IsNullOrWhiteSpace(search.Text))categoryOffsets[selected]=scroller.VerticalOffset;
         selected = key;
+        if (key is "notifications" or AllKey) notifications.EnsureBuilt();
         RefreshPresentation();
         if (search.Text.Length > 0)
-            search.Clear();
-        ApplyFilter();
+            search.Clear(); // TextChanged applies the filter for the new selection.
+        else
+            ApplyFilter();
         scroller.ScrollToVerticalOffset(categoryOffsets.GetValueOrDefault(key));
         if (drawerOpen)
         {

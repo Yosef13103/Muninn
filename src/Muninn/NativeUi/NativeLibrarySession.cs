@@ -244,7 +244,51 @@ internal sealed partial class NativeLibrarySession : IDisposable
     internal LibraryIndexActivity IndexActivity { get; }=new(ShellActivityHistory.Current.RecordIndex);
     // A standalone admission is a separate one-file native scope. It never
     // changes configured roots, the production registry, or SQLite annotations.
-    internal sealed record StandaloneMedia(ClipDto Clip,LibraryPageService Library,WebEditorService Editor,WebEditDraftService Drafts);
+    internal sealed record StandaloneMedia(ClipDto Clip,LibraryPageService Library,WebEditorService Editor,WebEditDraftService Drafts)
+    {
+        internal PendingReplayLease? Pending { get; init; }
+    }
+
+    // The private SSD folder is never added to the library. This registry grants
+    // playback and editing for exactly the file held by the archive lease.
+    internal static StandaloneMedia OpenPendingMedia(PendingReplayLease lease, Action? published = null)
+    {
+        var replay = lease.Item;
+        var source = replay.Source;
+        bool Eligible(string path) => lease.IsActive && string.Equals(path, source.Path, StringComparison.OrdinalIgnoreCase);
+        if (!Eligible(source.Path)) throw new ExportException("The pending recording is no longer available.");
+        using var verified = source.OpenVerified();
+        string stable = LibraryFiles.StablePath(verified);
+        // The lease pins one immutable file. Both consumers still verify their
+        // own handles, but Quick/Advanced and draft saves need no second probe.
+        MediaInfo? cached = null;
+        async Task<MediaInfo> Probe(string pinnedPath, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!lease.IsActive || pinnedPath != stable) throw new BridgeException(BridgeError.NotFound());
+            if (Volatile.Read(ref cached) is { } metadata) return metadata;
+            var result = await MediaInfo.ProbeAsync(stable, token, localOnly: true).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (!lease.IsActive || result.Path != stable) throw new BridgeException(BridgeError.NotFound());
+            return Interlocked.CompareExchange(ref cached, result, null) ?? result;
+        }
+        var details = replay.Details with
+        {
+            IndexId = null,
+            Title = string.IsNullOrWhiteSpace(replay.Details.Title) ? replay.Stem : replay.Details.Title
+        };
+        var item = new ClipItem(new FileInfo(source.Path), details,
+            new ClipHeader(replay.Receipt.ActualVideoDuration?.TotalSeconds, details.CapturedAt));
+        var library = new LibraryPageService(_ => Task.FromResult(new LibrarySnapshot([item], 1)), () => 1,
+            _ => source, new SessionMediaRegistry(), () => [Path.GetDirectoryName(source.Path)!],
+            probe: Probe, isEligible: Eligible);
+        var editor = new WebEditorService(library, MediaJobs.Current, published, published == null ? null : ReconcileAsync, recoveryAllowed: RecoveryAllowed)
+            { PendingReplayProbe = Probe, PendingOutput = lease.Output };
+        var clip = library.Map(item) ?? throw new ExportException("Unable to register this recording.");
+        return new(clip, library, editor, PersistentDrafts(library, editor)) { Pending = lease };
+    }
+    internal StandaloneMedia OpenPending(PendingReplayLease lease) =>
+        OpenPendingMedia(lease, () => { Library.Invalidate(); Published?.Invoke(); });
     internal async Task<(ClipDto Clip,StandaloneMedia? Standalone)> OpenSelectedFileAsync(string selected,CancellationToken token)
     {
         string path=Path.GetFullPath(selected);
@@ -306,15 +350,17 @@ internal sealed partial class NativeLibrarySession : IDisposable
         {
             CommitExclusivity = EnterReplacementCommitAsync
         };
-        Drafts = new WebEditDraftService(Library, Editor,
+        Drafts = PersistentDrafts(Library, Editor);
+        Annotations = new WebLibraryAnnotations(Library,(path,ct)=>PersonalLibrary.Current.ReadAsync(path,ct),
+            (target,draft,ct)=>PersonalLibrary.Current.SaveIndexedDraftAsync(target,draft,ct));
+    }
+    private static WebEditDraftService PersistentDrafts(LibraryPageService library, WebEditorService editor) =>
+        new(library, editor,
             source => PersonalLibrary.Enabled ? PersonalLibrary.Current.ReadEditDraftAsync(source.Path, source.Stamp)
                 : throw new BridgeException(BridgeError.Unavailable("Library indexing is disabled.")),
             (source, previous, draft, token) => PersonalLibrary.Enabled
                 ? PersonalLibrary.Current.SaveEditDraftAsync(source.Path, source.Stamp, previous, draft, token)
                 : throw new BridgeException(BridgeError.Unavailable("Library indexing is disabled.")));
-        Annotations = new WebLibraryAnnotations(Library,(path,ct)=>PersonalLibrary.Current.ReadAsync(path,ct),
-            (target,draft,ct)=>PersonalLibrary.Current.SaveIndexedDraftAsync(target,draft,ct));
-    }
     private static async Task ReconcileAsync(string path, CancellationToken token)
     {
         var settings=AppSettings.Current;
@@ -490,8 +536,14 @@ internal sealed partial class NativeLibrarySession : IDisposable
     // Use the persisted catalog before discovery. Reuse the session registry so
     // unchanged path + stamp pairs retain their capability when indexing finishes.
     internal Task<NativeGalleryWindow> ReadStartupGalleryAsync(CancellationToken ct) =>
-        ReadAsync(() => LibraryPageService.ForPersonalLibrary(registry).NativeWindowAsync(
-            CreatePageQuery(0,"",true,false,"all",""),LibraryPageQuery.MaxLimit,null,ct),ct);
+        ReadAsync(async () =>
+        {
+            long epoch = Library.StorageEpoch;
+            var window = await LibraryPageService.ForPersonalLibrary(registry).NativeWindowAsync(
+                CreatePageQuery(0,"",true,false,"all",""),LibraryPageQuery.MaxLimit,null,ct);
+            Library.RememberStartupGallery(window.Snapshot, epoch);
+            return window;
+        },ct);
 
     internal Task<LibrarySummaryDto> SummaryAsync(CancellationToken ct)=>ReadAsync(()=>Library.SummaryAsync(ct),ct);
     internal Task<LibraryPageDto> PageAsync(int offset,string query,bool newest,bool favorite,string filter,string value,CancellationToken ct)

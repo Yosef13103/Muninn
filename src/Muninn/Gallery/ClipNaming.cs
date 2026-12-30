@@ -48,13 +48,23 @@ internal static partial class ClipNaming
         return Reserved().IsMatch(shortened) ? "_" + shortened : shortened;
     }
 
-    public static string Candidate(string directory, string stem, string extension, int ordinal = 1)
+    public static string Candidate(string directory, string stem, string extension, int ordinal = 1) =>
+        Candidate(directory, stem, extension, ordinal, edited: false, part: null);
+
+    internal static string EditedCandidate(string directory, string stem, string extension, int ordinal, int? part) =>
+        Candidate(directory, stem, extension, ordinal, edited: true, part);
+
+    private static string Candidate(string directory, string stem, string extension, int ordinal, bool edited, int? part)
     {
         string suffix = ordinal == 1 ? "" : $" ({ordinal})";
         int length = Math.Min(200, MaxPath - Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory)).Length
             - 1 - suffix.Length - extension.Length);
         if (length < 8) throw new IOException("Choose a shorter output directory for this clip.");
-        return Path.Combine(directory, SafeComponent(stem, length) + suffix + extension);
+        // Preserve the Part number when a long title consumes the filename budget.
+        // In unusually deep folders shorten only the decoration.
+        string label = part is int n ? $" (edited part {n:00})" : edited ? " (edited)" : "";
+        if (label.Length > length - 4) label = part.HasValue ? $"({part:00})" : "";
+        return Path.Combine(directory, SafeComponent(stem, length - label.Length) + label + suffix + extension);
     }
 
     public static string AvailablePath(string directory, string stem, string extension)
@@ -122,12 +132,18 @@ internal static partial class ClipNaming
 
     public static string ReserveStagingPath(string directory, string extension)
     {
-        var (path, stream) = OpenStagingFile(directory, extension);
-        using (stream) { }
+        var (path, stream) = OpenStagingFile(directory, extension, asynchronous: false);
+        using (stream)
+        {
+            if (extension.Equals(".mkv", StringComparison.OrdinalIgnoreCase) ||
+                extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase))
+                MediaStagingCompression.PrepareNewFile(stream);
+        }
         return path;
     }
 
-    internal static (string Path, FileStream Stream) OpenStagingFile(string directory, string extension)
+    internal static (string Path, FileStream Stream) OpenStagingFile(string directory, string extension,
+        bool asynchronous = true)
     {
         string path = Path.GetFullPath(Path.Combine(directory, $"{StagingPrefix}{Guid.NewGuid():N}{extension}"));
         // Internal publication uses a pinned volume-GUID path, not a mutable drive alias.
@@ -142,7 +158,7 @@ internal static partial class ClipNaming
             budgetLength -= root.Length - 3;
         if (budgetLength > MaxPath) throw new IOException("Choose a shorter output directory for this clip.");
         return (path, new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65536,
-            FileOptions.Asynchronous | FileOptions.SequentialScan));
+            asynchronous ? FileOptions.Asynchronous | FileOptions.SequentialScan : FileOptions.SequentialScan));
     }
 
     [GeneratedRegex(@"\{(?:game|custom_title|yyyy-MM-dd|HH-mm-ss)\}")]

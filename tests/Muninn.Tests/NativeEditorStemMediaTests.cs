@@ -13,6 +13,17 @@ namespace Muninn.Tests;
 public sealed class NativeEditorStemMediaTests(MediaFixture media, ITestOutputHelper output)
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Routing_reads_recheck_a_seek_that_signalled_during_native_property_reads(bool settled)
+    {
+        Assert.Equal(MpvPlaybackEngine.RoutingRead.Retry, MpvPlaybackEngine.CheckRoutingRead(1, 2, 2, settled));
+        Assert.Equal(MpvPlaybackEngine.RoutingRead.Retry, MpvPlaybackEngine.CheckRoutingRead(1, 2, 1, settled));
+        Assert.Equal(settled ? MpvPlaybackEngine.RoutingRead.Accept : MpvPlaybackEngine.RoutingRead.Wait,
+            MpvPlaybackEngine.CheckRoutingRead(1, 1, 1, settled));
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("NaN")]
     [InlineData("-1")]

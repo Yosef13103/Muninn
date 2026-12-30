@@ -348,7 +348,8 @@ public partial class NativeWindow
         grid.Children.Add(titleJobsButton);
         activityPanel=new NativeActivityPanel(ShellActivityHistory.Current,NavigateActivity,CloseActivityHistory,
             ()=>{if(titleActivityStarted)UpdateTitleActivity();},JobStorageAction,
-            ()=>Recorder.Instance.ArchiveRetryState,()=>Recorder.Instance.RetryReplayArchive());
+            ()=>Recorder.Instance.ArchiveRetryState,()=>Recorder.Instance.RetryReplayArchive(),
+            (id,mode)=>_ = OpenPendingReplayAsync(id,mode));
         activityPopup=new Popup{PlacementTarget=titleJobsButton,Placement=PlacementMode.Bottom,
             Child=new Border{Padding=new Thickness(0,12,0,0),Child=activityPanel},AllowsTransparency=true,StaysOpen=true,PopupAnimation=PopupAnimation.None};
         titleJobsButton.PreviewMouseRightButtonUp+=(_,e)=>{e.Handled=true;OpenActivityHistory();};

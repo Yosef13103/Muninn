@@ -464,7 +464,11 @@ internal sealed partial class AppHost : IDisposable
             recorder.TryWithAutomaticRemuxIdle(null, observed => { idle = observed; return true; });
         if (_autoRemux.TryStart(idle, out var queued, session =>
             !recorder.IsRecordingSession(session) && !ReplayAutoConsolidation.Current.BlocksSession(session)) is { } attempt)
-            _autoRemuxTail = RunAutomaticRemuxAsync(recorder, queued.Receipt, queued.Queued, attempt);
+        {
+            var completion = _autoRemuxTail = RunAutomaticRemuxAsync(recorder, queued.Receipt, queued.Queued, attempt);
+            var original = queued.Receipt.PublishedMedia;
+            Copies.AutomaticRemux = source => source == original ? completion : null;
+        }
     }
 
     private async Task RunAutomaticRemuxAsync(Recorder recorder, ReplaySaveReceipt receipt,
@@ -924,9 +928,9 @@ internal sealed partial class AppHost : IDisposable
         }
         if (Application.Current is App { NativeProduction: true })
         {
-            var latest = Copies.Latest;
+            var latest = Copies.LastPublication;
             var profile = PublishedClipCopies.Profile(s);
-            menu.Items.Add(CopyLastItem(latest, profile, source => _ = PublishedClipCopies.CopyAsync(source, profile)));
+            menu.Items.Add(CopyLastItem(latest?.CopySource, profile, source => { if (latest != null) _ = Copies.CopyAsync(latest, profile); }));
         }
         if (CanRefresh?.Invoke() == true) menu.Items.Add(Item("Refresh visible page", () => RefreshRequested?.Invoke()));
         if (!recorder.IsRunning && SourceGuidance(recorder.Error) is { } guidance)

@@ -193,6 +193,22 @@ internal sealed record LibrarySnapshot(IReadOnlyList<ClipItem>? Clips, long Stam
     internal string? SourcePolicy { get; init; }
 }
 
+// Scoped to a single Watch open. Transfer only a freshly probed ordinary file,
+// never a read handle, permissions, or metadata from a previous opening.
+internal sealed class WatchInspection
+{
+    private sealed record Probe(LibraryPageService Library, string Id, MediaSource Source, MediaInfo Media);
+    private Probe? fresh;
+
+    internal void Supply(LibraryPageService library, string id, MediaSource source, MediaInfo media) =>
+        fresh = new(library, id, source, media);
+
+    internal MediaInfo? Take(LibraryPageService library, string id, MediaSource verified, string pinnedPath) =>
+        Interlocked.Exchange(ref fresh, null) is { } value && value.Library == library && value.Id == id &&
+        verified.Stamp.Identity != null && value.Source == verified && value.Media.Path == pinnedPath
+            ? value.Media : null;
+}
+
 /// <summary>
 /// Pages the authoritative Personal library index. Holds one materialized
 /// snapshot until the library organization revision or configured folders
@@ -206,6 +222,8 @@ internal sealed class LibraryPageService
     private readonly Func<ClipItem, object?> _stamp;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private LibrarySnapshot? _cached;
+    private sealed record StartupGallery(LibrarySnapshot Snapshot, long Epoch);
+    private volatile StartupGallery? _startup;
     private long _storageEpoch,_storageSnapshotEpoch=-1;
     internal long StorageEpoch=>Interlocked.Read(ref _storageEpoch);
     internal bool HasCurrentStorageSnapshot=>Volatile.Read(ref _cached) is {Clips:not null} cached &&
@@ -262,11 +280,23 @@ internal sealed class LibraryPageService
     /// no reparse, no Moments) whose ownership passes to the player. The
     /// returned input is a stable volume path that never reaches the page.
     /// </summary>
-    public async Task<PlaybackSource> OpenPlaybackAsync(string id, CancellationToken token)
+    public Task<PlaybackSource> OpenPlaybackAsync(string id, CancellationToken token) =>
+        OpenPlaybackAsync(id, token, null);
+
+    // Opening Watch cancels the gallery query. Keep the displayed index usable for
+    // playback so that the first click doesn't restart a full disk reconciliation.
+    // Never seed the main cache, which must still discover new and missing files.
+    internal void RememberStartupGallery(LibrarySnapshot snapshot, long epoch)
+    {
+        if (snapshot.Clips is { Count: > 0 } && epoch == StorageEpoch && Volatile.Read(ref _cached) == null)
+            _startup = new(snapshot, epoch);
+    }
+
+    internal async Task<PlaybackSource> OpenPlaybackAsync(string id, CancellationToken token, WatchInspection? inspection)
     {
         if (!Registry.TryGetBinding(id, out string path, out object bound))
             throw new BridgeException(BridgeError.NotFound());
-        var snapshot = await SnapshotAsync(token);
+        var snapshot = await SnapshotAsync(token, inspection);
         if (snapshot.Clips is not { } clips)
             throw new BridgeException(BridgeError.Unavailable("The library index is unavailable."));
         if (!clips.Any(clip => string.Equals(clip.Path, path, StringComparison.OrdinalIgnoreCase)))
@@ -289,12 +319,14 @@ internal sealed class LibraryPageService
             // Probe the same pinned local-volume file that mpv will open.
             // Keep the verified handles alive through the probe and native load.
             PlaybackAudioPlan? audio = null;
+            MediaInfo? probed = null;
             if (_probe != null)
             {
                 if (source.Stamp.Identity == null || !_audioPlans.TryGetValue(source, out audio))
                 {
                     using var probeTiming = Log.Begin(DiagnosticCategory.Editor, "Web playback probe");
                     var media = await _probe(paths[0], token);
+                    probed = media;
                     audio = PlaybackAudioPlan.FromMedia(media);
                     if (audio == null)
                         return PlaybackSource.Unavailable(PlaybackStateDto.UnsupportedSource);
@@ -314,6 +346,7 @@ internal sealed class LibraryPageService
                 !SamePath(currentPath, path) || !Equals(bound, current))
                 throw new BridgeException(BridgeError.NotFound());
             var result = new PlaybackSource(paths[0], held, null, audio);
+            if (probed != null) inspection?.Supply(this, id, source, probed);
             held = null;
             return result;
         }
@@ -411,12 +444,13 @@ internal sealed class LibraryPageService
         _eligibleRoots?.Invoke() is { Count: > 0 } roots && IsUnderRoot(path, roots) &&
         !ClipLibrary.IsMomentsPath(path) && (_isEligible?.Invoke(path) ?? true);
 
-    internal async Task<(MediaSource Source, ClipDetails Details)> ResolveEditAsync(string id, CancellationToken token)
+    internal async Task<(MediaSource Source, ClipDetails Details)> ResolveEditAsync(string id, CancellationToken token,
+        WatchInspection? inspection = null)
     {
         if (!Registry.TryGetBinding(id, out string path, out object bound) || bound is not MediaSource source ||
             source.Stamp.Identity == null || !SamePath(path, source.Path) || !CanEditPath(path))
             throw new BridgeException(BridgeError.Unavailable("The selected source is not available for editing."));
-        var snapshot = await SnapshotAsync(token);
+        var snapshot = await SnapshotAsync(token, inspection);
         var clip = snapshot.Clips?.FirstOrDefault(c => SamePath(c.Path, path));
         if (clip == null || !Registry.TryGetBinding(id, out string current, out object latest) ||
             !SamePath(path, current) || !Equals(bound, latest)) throw new BridgeException(BridgeError.NotFound());
@@ -652,7 +686,7 @@ internal sealed class LibraryPageService
             .Take(200).ToArray();
     }
 
-    public void Invalidate(){Interlocked.Increment(ref _storageEpoch);Volatile.Write(ref _cached,null);}
+    public void Invalidate(){Interlocked.Increment(ref _storageEpoch);_startup=null;Volatile.Write(ref _cached,null);}
 
     // The footer consumes only the already-published index snapshot; never initiates a scan.
     internal (string[] Paths,bool Truncated)? CachedStoragePaths(int limit)
@@ -848,13 +882,18 @@ internal sealed class LibraryPageService
         return await Task.Run(()=>clips.Select(c=>c.Path).Where(CanEditPath).ToArray(),token).ConfigureAwait(false);
     }
 
-    private async Task<LibrarySnapshot> SnapshotAsync(CancellationToken token)
+    private async Task<LibrarySnapshot> SnapshotAsync(CancellationToken token, WatchInspection? inspection = null)
     {
+        token.ThrowIfCancellationRequested();
         var cached = Volatile.Read(ref _cached);
-        bool Current(LibrarySnapshot? snapshot) => snapshot != null &&
-            snapshot.Stamp == _currentStamp() && snapshot.SourcePolicy == _sourcePolicy?.Invoke() &&
+        bool MatchesIndex(LibrarySnapshot? snapshot) => snapshot != null &&
+            snapshot.Stamp == _currentStamp() && snapshot.SourcePolicy == _sourcePolicy?.Invoke();
+        bool Current(LibrarySnapshot? snapshot) => MatchesIndex(snapshot) &&
             Interlocked.Read(ref _storageSnapshotEpoch)==StorageEpoch;
         if (Current(cached)) return cached!;
+        if (inspection != null && cached == null && _startup is { } startup &&
+            MatchesIndex(startup.Snapshot) && startup.Epoch == StorageEpoch && ReferenceEquals(_startup, startup))
+            return startup.Snapshot;
         await _gate.WaitAsync(token);
         try
         {
@@ -865,7 +904,7 @@ internal sealed class LibraryPageService
             var loaded = (await _load(token)) with { SourcePolicy=policy };
             if(policy!=_sourcePolicy?.Invoke())
                 throw new LibraryConflictException("Library sources changed. Refresh and try again.");
-            if(epoch==StorageEpoch){Volatile.Write(ref _cached,loaded);Interlocked.Exchange(ref _storageSnapshotEpoch,epoch);}
+            if(epoch==StorageEpoch){Volatile.Write(ref _cached,loaded);Interlocked.Exchange(ref _storageSnapshotEpoch,epoch);_startup=null;}
             return loaded;
         }
         finally { _gate.Release(); }

@@ -179,7 +179,9 @@ internal static class MediaRemuxAacEdits
 
     private static Box RewriteTrack(Box track, List<Box> children, List<Box> mdia, Track edit, out uint duration)
     {
-        Require(edit.Packets >= 2 && double.IsFinite(edit.FirstPts) && edit.FirstPts >= 0 && edit.FirstSample >= 0);
+        bool preroll = edit.FirstSample == -FrameSamples && edit.FirstPts == -.021 && !edit.LeadGap;
+        Require(edit.Packets >= 2 && double.IsFinite(edit.FirstPts) &&
+            (preroll || edit.FirstPts >= 0 && edit.FirstSample >= 0));
         var tkhd = One(children, "tkhd");
         var mdhd = One(mdia, "mdhd");
         Require(VersionZero(mdhd) && Read(mdhd.Data, 12) == SampleRate);
@@ -198,10 +200,13 @@ internal static class MediaRemuxAacEdits
             // Stream copy can carry the MKV clock's millisecond quantization
             // through to MP4 sample deltas. Bound both each delta and the
             // cumulative error, including the muxer's rounded final duration.
-            Require(count > 0 && delta is >= FrameSamples - 48 and <= FrameSamples + 48);
+            // A final 19 or 20 ms packet can round short even though the
+            // source has no discard padding. Keep the 3 ms boundary limit.
+            bool shortTail = preroll && i == entries - 1 && count == 1 && delta is 912 or 960;
+            Require(count > 0 && (shortTail || delta is >= FrameSamples - 48 and <= FrameSamples + 48));
             packets += count;
             samples += (long)count * delta;
-            Require(packets <= edit.Packets && Math.Abs(samples - packets * FrameSamples) <= 96);
+            Require(packets <= edit.Packets && Math.Abs(samples - packets * FrameSamples) <= (shortTail ? 144 : 96));
         }
         uint fullSamples = checked((uint)(edit.Packets * (long)FrameSamples));
         Require(packets == edit.Packets && samples == Read(mdhd.Data, 16));
@@ -219,9 +224,11 @@ internal static class MediaRemuxAacEdits
         }
         int last = checked(8 + (int)(editCount - 1) * 12);
         uint previousPlayable = Read(elst.Data, last);
-        Require(Read(elst.Data, last + 4) == 0 && Read(elst.Data, last + 8) == 0x10000 &&
-            Math.Abs((double)empty / MovieScale - edit.FirstPts) <= .001 &&
-            Math.Abs((long)previousPlayable - ToMovieTicks(samples)) <= 1 &&
+        uint previousSkip = Read(elst.Data, last + 4);
+        Require((preroll ? editCount == 1 && previousSkip == 1008 :
+                previousSkip == 0 && Math.Abs((double)empty / MovieScale - edit.FirstPts) <= .001) &&
+            Read(elst.Data, last + 8) == 0x10000 &&
+            Math.Abs((long)previousPlayable - ToMovieTicks(samples - previousSkip)) <= 1 &&
             Math.Abs(Read(tkhd.Data, 20) - ((long)empty + previousPlayable)) <= 1);
 
         // A positive empty edit followed by a priming edit makes the pinned
@@ -234,14 +241,18 @@ internal static class MediaRemuxAacEdits
         uint newEmpty = ToMovieTicks(edit.FirstSample - leadingGap + FrameSamples);
         duration = ToMovieTicks(edit.FirstSample + fullSamples);
         Require(duration > newEmpty);
-        byte[] revisedElst = new byte[32];
-        Write(revisedElst, 4, 2);
-        Write(revisedElst, 8, newEmpty);
-        Write(revisedElst, 12, uint.MaxValue);
-        Write(revisedElst, 16, 0x10000);
-        Write(revisedElst, 20, duration - newEmpty);
-        Write(revisedElst, 24, FrameSamples);
-        Write(revisedElst, 28, 0x10000);
+        byte[] revisedElst = new byte[preroll ? 20 : 32];
+        Write(revisedElst, 4, preroll ? 1u : 2u);
+        if (!preroll)
+        {
+            Write(revisedElst, 8, newEmpty);
+            Write(revisedElst, 12, uint.MaxValue);
+            Write(revisedElst, 16, 0x10000);
+        }
+        int playable = revisedElst.Length - 12;
+        Write(revisedElst, playable, duration - newEmpty);
+        Write(revisedElst, playable + 4, FrameSamples);
+        Write(revisedElst, playable + 8, 0x10000);
         Replace(editChildren, elst, new("elst", revisedElst));
         Replace(children, edts, new("edts", Join(editChildren)));
         Write(tkhd.Data, 20, duration);
@@ -265,7 +276,7 @@ internal static class MediaRemuxAacEdits
     private static uint ToMovieTicks(long samples) =>
         checked((uint)((samples * MovieScale + SampleRate / 2) / SampleRate));
 
-    private static (string Type, int Size) Header(Stream stream)
+    internal static (string Type, int Size) Header(Stream stream)
     {
         Span<byte> header = stackalloc byte[8];
         stream.ReadExactly(header);
@@ -273,7 +284,17 @@ internal static class MediaRemuxAacEdits
         // Only the small metadata and padding need 32-bit boxes. mdat may
         // use a 64-bit size (or extend to EOF); we never read its payload.
         string type = System.Text.Encoding.ASCII.GetString(header[4..]);
-        if (type == "mdat" && size is 0 or 1) return (type, 8);
+        if (type == "mdat")
+        {
+            if (size == 1)
+            {
+                stream.ReadExactly(header);
+                ulong extended = BinaryPrimitives.ReadUInt64BigEndian(header);
+                Require(extended >= 16 && extended - 16 <= (ulong)(stream.Length - stream.Position));
+            }
+            else if (size != 0) Require(size >= 8 && size - 8L <= stream.Length - stream.Position);
+            return (type, 8);
+        }
         Require(size is >= 8 and <= int.MaxValue && size - 8L <= stream.Length - stream.Position);
         return (type, (int)size);
     }

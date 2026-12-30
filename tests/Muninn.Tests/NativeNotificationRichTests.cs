@@ -84,6 +84,7 @@ public sealed class NativeNotificationRichTests
                     ShowGameRecordingIndicator = false, AllowRecordingIconsInCapture = false, ShowRecordingMicrophoneIndicator = true
                 });
                 var view = View();
+                view.SelectFromShell("notifications");
                 void Toggle(string id, bool value) => Find<ToggleButton>(view, id).IsChecked = value;
                 // Segments and drop-downs are both selectors; the old id stays on the choosing control.
                 void Select(string id, string item) => Find<Selector>(view, id).SelectedItem = item;

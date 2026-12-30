@@ -9,6 +9,16 @@ Optional Discord window capture is off unless you turn it on. Microphone and pla
 
 When you enable Discord capture, Muninn normally records hidden copies of your selected Discord windows and combines the main window and selected pop-outs into one clip. This usually keeps the Windows capture outline off the original Discord windows. Turn off **Mirror Discord windows** in **Discord clips** to capture the original windows directly.
 
+## Use a clip while it transfers
+
+When Muninn saves a replay to an SSD first, open **Clips** and choose **Watch** or **Edit** on the transfer card. You can export or prepare a share while the clip moves to your library drive. Keep working in the same editor. Your draft follows the clip.
+
+The transfer card disappears when the clip reaches the library. If a transfer is interrupted, leave the SSD and library drive connected so Muninn can verify and resume the copy.
+
+## Estimate a clip's size
+
+In Settings, the recorded area example shows the estimated total MB for your selected replay length. Mbps is the video rate per second. The size includes planned audio at the target bitrate. More motion, a different encoder or a per-game override can change the result.
+
 ## Group app audio
 
 On Windows build 20348 or later, open **Settings → Audio → App audio** and turn on **Record app audio by group**. This includes new apps and background apps unless you exclude them. Use the individual picker with grouping off if you only want specific apps. Microphone capture is a separate choice.

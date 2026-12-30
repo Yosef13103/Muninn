@@ -107,9 +107,7 @@ internal sealed partial class NativeSettingsView
 
     internal void SelectSetupStep(int step)
     {
-        var category = GuideCategory(step);
-        guideCategories[category].IsChecked = true;
-        Select(category);
+        SelectFromShell(GuideCategory(step));
     }
 
     // Keep the same guide across workspaces. Recorder transactions still own completion and consent.

@@ -76,13 +76,14 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
     private bool _manual;      // guarded by _gate: a user asked for the next attempt
     private sealed record Route(string Root, string PhysicalRoot, string StagingVolume, string? StagingRoot = null);
     private volatile Route? _route;
-    private sealed record Destination(string Root, bool Hdd);
+    private sealed record Destination(string Root, bool Hdd, long CheckedAt);
     private volatile Destination? _destination;
 
     internal static ReplayStagingRuntime Create(Action<ReplaySaveReceipt> archived, Action<string?, IReadOnlyList<Guid?>> attention,
         Action<ReplaySaveReceipt> cleanupCompleted) =>
         new(new(Path.Combine(AppProfile.LocalDirectory, "ReplayStaging"), ReplaySegmentCatalog.Current,
-            () => AppSettings.Current, path => PersonalLibrary.Current.IsReplayPathReserved(path)), archived, attention, cleanupCompleted)
+            () => AppSettings.Current, path => PersonalLibrary.Current.IsReplayPathReserved(path))
+            { Pending = PendingReplays.Current }, archived, attention, cleanupCompleted)
         {
             AutomaticStagingAllowed = static () => AppProfile.IsPersonal && AppProfile.UsesDefaultDataRoot &&
                 System.Windows.Application.Current is App { NativeProduction: true },
@@ -117,6 +118,14 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
         roots.Where(r => !string.IsNullOrWhiteSpace(r)).All(r =>
             !LibraryFiles.Within(area, r) && !LibraryFiles.Within(r, area) && !SavedRecordingFolders.Paths.Equals(r, area));
 
+    private bool CurrentProbe(string root, string? selected, StagingMode mode)
+    {
+        lock (_probeGate)
+            return !_shutdown.IsCancellationRequested && _probeStagingMode == mode &&
+                SavedRecordingFolders.Paths.Equals(_probeRoot, root) &&
+                SavedRecordingFolders.Paths.Equals(_probeStagingFolder, selected);
+    }
+
     // The storage provider only admits one probe at a time. Share the settings probe and
     // serialize a changed root behind it, without making a save wait for either disk.
     internal Task<bool> WarmUpAsync(string root)
@@ -126,8 +135,7 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
             if (_shutdown.IsCancellationRequested) return Task.FromResult(false);
             var selected = SelectedFolder();
             var mode = SelectMode(selected);
-            if (!_probe.IsCompleted && SavedRecordingFolders.Paths.Equals(_probeRoot, root) && _probeStagingMode == mode &&
-                SavedRecordingFolders.Paths.Equals(_probeStagingFolder, selected)) return _probe;
+            if (!_probe.IsCompleted && CurrentProbe(root, selected, mode)) return _probe;
             _probeRoot = root;
             _probeStagingFolder = selected;
             _probeStagingMode = mode;
@@ -135,10 +143,7 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
             return _probe = Task.Run(async () =>
             {
                 await previous.ConfigureAwait(false);
-                lock (_probeGate)
-                    if (!SavedRecordingFolders.Paths.Equals(_probeRoot, root) || _probeStagingMode != mode ||
-                        !SavedRecordingFolders.Paths.Equals(_probeStagingFolder, selected) || _shutdown.IsCancellationRequested)
-                        return false;
+                if (!CurrentProbe(root, selected, mode)) return false;
                 return await ProbeAsync(root, selected, mode).ConfigureAwait(false);
             });
         }
@@ -146,15 +151,34 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
 
     private async Task<bool> ProbeAsync(string root, string? selected, StagingMode mode)
     {
+        // The Windows disk provider returns Unknown while another probe owns it.
+        // Recover here, without waiting for a hotkey to trigger the next attempt.
+        async Task<RecordingDestinationMedia.BackingMedia> IdentifyAsync(string directory)
+        {
+            var token = _shutdown.Token;
+            var result = await Classify(directory, token).ConfigureAwait(false);
+            for (int retry = 0; retry < 2 && mode != StagingMode.Off &&
+                result == RecordingDestinationMedia.BackingMedia.Unknown; retry++)
+            {
+                await Task.Delay(retry == 0 ? 350 : 1500, token).ConfigureAwait(false);
+                if (!CurrentProbe(root, selected, mode)) break;
+                result = await Classify(directory, token).ConfigureAwait(false);
+            }
+            return result;
+        }
+
+        long started = Environment.TickCount64;
         bool hdd = false;
+        var previous = _route;
         try
         {
             string? targetVolume = LibraryFiles.RootVolume(root);
             if (targetVolume == null) return false;
-            var media = await Classify(root, _shutdown.Token).ConfigureAwait(false);
-            if (media == RecordingDestinationMedia.BackingMedia.Unknown || targetVolume != LibraryFiles.RootVolume(root)) return false;
+            var media = await IdentifyAsync(root).ConfigureAwait(false);
+            if (!CurrentProbe(root, selected, mode) || media == RecordingDestinationMedia.BackingMedia.Unknown ||
+                targetVolume != LibraryFiles.RootVolume(root)) return false;
             hdd = media == RecordingDestinationMedia.BackingMedia.Hdd;
-            _destination = new(root, hdd);
+            _destination = new(root, hdd, Environment.TickCount64);
             if (!hdd) return hdd;
 
             // Custom never silently falls through to another directory. Automatic uses only
@@ -181,17 +205,19 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
                  LibraryFiles.InspectPath(local, directory: true) != ClipAvailability.Available)) return hdd;
             string? sourceVolume = LibraryFiles.RootVolume(local);
             var stagingMedia = sourceVolume == null ? RecordingDestinationMedia.BackingMedia.Unknown :
-                await Classify(local, _shutdown.Token).ConfigureAwait(false);
+                await IdentifyAsync(local).ConfigureAwait(false);
             if (sourceVolume != null && sourceVolume != targetVolume &&
                 stagingMedia == RecordingDestinationMedia.BackingMedia.Ssd &&
                 sourceVolume == LibraryFiles.RootVolume(local) && targetVolume == LibraryFiles.RootVolume(root) &&
-                SavedRecordingFolders.Paths.Equals(SelectedFolder(), selected) && SelectMode(selected) == mode)
+                CurrentProbe(root, selected, mode) && SavedRecordingFolders.Paths.Equals(SelectedFolder(), selected) &&
+                SelectMode(selected) == mode)
             {
                 var bound = stagingRoot == null ? store : store.For(stagingRoot);
                 bound.EnsureDirectories();
                 if (sourceVolume != LibraryFiles.RootVolume(bound.MediaDirectory)) return hdd;
                 _route = new(root, ReplayArchiveStore.Physical(root), sourceVolume, stagingRoot);
-                Log.Structured(DiagnosticCategory.Library, "archive", new { stage = "route-verified", selected = stagingRoot != null });
+                Log.Structured(DiagnosticCategory.Library, "archive", new { stage = "route-verified",
+                    selected = stagingRoot != null, elapsedMs = Environment.TickCount64 - started });
             }
             else if (selected != null)
                 Log.Structured(DiagnosticCategory.Library, "archive", new { stage = "staging-folder-refused",
@@ -201,6 +227,12 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Log.Structured(DiagnosticCategory.Library, "archive", new { stage = "probe-failed", code = ex.HResult });
+        }
+        finally
+        {
+            // A failed recheck must not leave an earlier admission active.
+            if (previous != null && SavedRecordingFolders.Paths.Equals(previous.Root, root))
+                Interlocked.CompareExchange(ref _route, null, previous);
         }
         return hdd;
     }
@@ -217,12 +249,21 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
             if (mode == StagingMode.Automatic && !OutsideLibraries(store.Root, LibraryRoots())) return null;
             var route = _route;
             string? selectedRoot = ReplayArchiveStore.SelectedStagingRoot(folder);
+            if (mode == StagingMode.Custom && (selectedRoot == null || !OutsideLibraries(selectedRoot, LibraryRoots())))
+                return null;
+            // A confirmed SSD is intentionally direct. Don't run WMI for every
+            // consecutive save. Explicit settings changes still probe immediately.
+            if (_destination is { Hdd: false } destination && SavedRecordingFolders.Paths.Equals(destination.Root, boundary.Root) &&
+                Environment.TickCount64 - destination.CheckedAt < 30_000) return null;
             var bound = route?.StagingRoot is { } stagingRoot ? store.For(stagingRoot) : store;
             if (route == null || !SavedRecordingFolders.Paths.Equals(route.Root, boundary.Root) ||
                 !SavedRecordingFolders.Paths.Equals(route.StagingRoot, selectedRoot) ||
                 route.StagingVolume != LibraryFiles.RootVolume(bound.MediaDirectory))
             {
+                bool probePending = CurrentProbe(boundary.Root, folder, mode) && !_probe.IsCompleted;
                 _ = WarmUpAsync(boundary.Root);
+                Log.Structured(DiagnosticCategory.Library, "archive", new { stage = "direct-route",
+                    reason = probePending ? "probe-pending" : "unverified" });
                 return null;
             }
             using var pin = LibraryFiles.OpenSafeDirectory(bound.MediaDirectory);
@@ -339,13 +380,16 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
         }
     }
 
-    internal Task StopAsync()
+    internal async Task StopAsync()
     {
+        Task worker;
         lock (_gate)
         {
             _shutdown.Cancel();
-            return _worker ?? Task.CompletedTask;
+            worker = _worker ?? Task.CompletedTask;
         }
+        try { await worker.ConfigureAwait(false); }
+        finally { store.Pending?.Detach(store.Root); }
     }
 
     internal Task WhenIdle()
@@ -395,6 +439,7 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
                     unreadable = _unreadableSeen;
                 }
                 List<Guid?> failures = [];
+                store.Pending?.Recover(store, jobs);
                 if (skipped != 0) failures.Add(null);
                 else if (_queueWasUnavailable) report(null, [null]);
                 _queueWasUnavailable = skipped != 0;
@@ -417,6 +462,7 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
                 foreach (var job in jobs.OrderBy(j => j.Original.Stamp.Created))
                 {
                     token.ThrowIfCancellationRequested();
+                    if (store.Pending?.WaitingForReaders(job.Id) == true) continue;
                     var clock = Stopwatch.StartNew();
                     try
                     {
@@ -424,14 +470,25 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
                             "replay archive", token, deferUntilIdle: true).ConfigureAwait(false);
                         await ReplayDiskAdmission.Current.WaitForBackgroundAsync(job.Directory,
                             "replay archive", token, deferUntilIdle: true).ConfigureAwait(false);
-                        var (result, retained) = store.ArchiveWithCleanup(job, token);
-                        cleanupPending |= retained;
-                        Log.Structured(DiagnosticCategory.Library, "archive", new { stage = "archived",
-                            job.Id, job.Original.Stamp.Bytes, elapsedMs = clock.Elapsed.TotalMilliseconds });
+                        double admissionMs = clock.Elapsed.TotalMilliseconds;
+                        bool deferred = false;
+                        var (result, retained) = store.ArchiveWithCleanup(job, token, deferRetirement:
+                            (committed, final) => deferred = store.Pending?.DeferRetirement(committed, final, Wake) == true);
                         lock (_gate)
                             if (_placements.Remove(job.Id, out var pending)) pending.TrySetResult(result.PublishedMedia);
+                        if (deferred) continue; // Last lease release schedules cleanup. No sleep or retry budget consumed.
+                        cleanupPending |= retained;
+                        Log.Structured(DiagnosticCategory.Library, "archive", new { stage = "archived",
+                            job.Id, job.Original.Stamp.Bytes, admissionMs, elapsedMs = clock.Elapsed.TotalMilliseconds });
                         if (!job.CleanupOnly)
+                        {
                             archived(result with { ArchiveJobId = job.Id, ArchiveCleanupPending = retained });
+                            // A viewer can release before the archive journal is removed.
+                            // Wake any automatic join that already saw the verified copy but
+                            // deferred while that journal still protected the source.
+                            if (job.Committed && !retained && ReferenceEquals(store.Pending, PendingReplays.Current))
+                                ReplayAutoConsolidation.Current.NotifyViewerReleased();
+                        }
                         else if (!retained)
                         {
                             report(null, [job.Id]);

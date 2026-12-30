@@ -137,7 +137,16 @@ internal static partial class LibraryFiles
         // Open the final path component itself, even if it changed to a link after enumeration.
         var handle = CreateFileW(path, 0x80000000, 1, IntPtr.Zero, 3,
             0x00200000 | (sequential ? SequentialScanFlag : 0), IntPtr.Zero);
-        if (!handle.IsInvalid)
+        if (handle.IsInvalid)
+        {
+            int error = Marshal.GetLastPInvokeError();
+            if (error is 32 or 33)
+            {
+                handle.Dispose();
+                throw new IOException("The media file is in use.", unchecked((int)0x80070000) | error);
+            }
+        }
+        else
         {
             try
             {

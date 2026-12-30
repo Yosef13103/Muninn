@@ -102,6 +102,7 @@ public sealed class NativeBannerSampleTests
                     ImageAppearance = new() { Anchor = OverlayAnchor.TopRight } };
                 var model = new NativeSettingsModel("Dark", false, 1, "Watch", 60, [30,60], "Separate", ["Separate"]);
                 var view = new NativeSettingsView(model, _=>{}, _=>{}, _=>{}, _=>{}, _=>{}, _=>{});
+                view.SelectFromShell("notifications");
                 static IEnumerable<DependencyObject> Walk(DependencyObject root)
                 {
                     yield return root;

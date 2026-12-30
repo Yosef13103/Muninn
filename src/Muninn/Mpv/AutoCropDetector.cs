@@ -250,11 +250,15 @@ internal static class AutoCropDetector
         foreach (var edge in new[] { LineAt(f, true, 0, 0, f.Width), LineAt(f, true, f.Height - 1, 0, f.Width),
                                      LineAt(f, false, 0, 0, f.Height), LineAt(f, false, f.Width - 1, 0, f.Height) })
             if ((edge.IsBar || edge.IsOverlay) && (matte is not { } m || edge.MatteSpread < m.MatteSpread)) matte = edge;
-        Run v = default, h = default;
-        for (int pass = 0; pass < 2; pass++)
+        var v = Bars(f, true, 0, f.Width, 0, f.Height, bridge, matte);
+        var h = Bars(f, false, v.Near, f.Height - v.Far, 0, f.Width, bridge, matte);
+        // Only rescan an axis if the other axis narrowed its sampling window.
+        if (h.Near != 0 || h.Far != 0)
         {
-            v = Bars(f, true, h.Near, f.Width - h.Far, 0, f.Height, bridge, matte);
-            h = Bars(f, false, v.Near, f.Height - v.Far, 0, f.Width, bridge, matte);
+            var inner = Bars(f, true, h.Near, f.Width - h.Far, 0, f.Height, bridge, matte);
+            if (inner.Near != v.Near || inner.Far != v.Far)
+                h = Bars(f, false, inner.Near, f.Height - inner.Far, 0, f.Width, bridge, matte);
+            v = inner;
         }
         return new(new(v.Near, v.Far, h.Near, h.Far), new(v.NearClean, v.FarClean, h.NearClean, h.FarClean), v.Overlay || h.Overlay);
     }

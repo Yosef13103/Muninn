@@ -232,7 +232,10 @@ internal static class MediaRemux
         finally { staged?.Dispose(); }
     }
 
-    private static async Task<StagedRemux> ProduceStageAsync(Candidate candidate, MediaJobContext job, CancellationToken ct)
+    private static Task<StagedRemux> ProduceStageAsync(Candidate candidate, MediaJobContext job, CancellationToken ct) =>
+        job.RetryBusyFileAsync(attempt => ProduceStageAttemptAsync(candidate, job, attempt, ct), ct);
+
+    private static async Task<StagedRemux> ProduceStageAttemptAsync(Candidate candidate, MediaJobContext job, int attempt, CancellationToken ct)
     {
         RequireAvailableDestination(candidate.Destination);
         string directory = Path.Combine(AppProfile.LocalDirectory, "media-staging", "remux");
@@ -247,7 +250,7 @@ internal static class MediaRemux
         {
             using var pin = staging.HoldForExternalWrite();
             await ExportRunner.RunAsync(Args(candidate.Info, staging.Path, verify: true, verification.ReservedMoovBytes), staging.Path,
-                candidate.Info.Duration, new ProgressCallback<double>(p => job.Progress(1, p)), ct, deletePartial: false)
+                candidate.Info.Duration, new ProgressCallback<double>(p => job.Progress(attempt, p)), ct, deletePartial: false)
                 .ConfigureAwait(false);
             job.Validating();
             MediaRemuxAacEdits.Apply(staging.Path, verification.PrimingEdits, ct);

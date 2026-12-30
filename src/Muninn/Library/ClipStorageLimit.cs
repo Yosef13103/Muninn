@@ -11,9 +11,9 @@ internal readonly record struct ClipStorageLimit(int Gigabytes, int WarningPerce
     // The save gate serializes publication. Use the actual mux size and a fresh metadata
     // inventory, not the footer cache (which can be stale or truncated), before committing.
     internal long CheckSave(string root, ImmutableArray<string> exclusions, long incoming, long pending,
-        CancellationToken cancellation)
+        CancellationToken cancellation, Func<long>? refreshPending = null)
     {
-        long remaining = Bytes;
+        long remaining;
         void Count(long size)
         {
             if (size < 0 || size > remaining)
@@ -36,9 +36,21 @@ internal readonly record struct ClipStorageLimit(int Gigabytes, int WarningPerce
                 else if (entry is FileInfo file && LibraryFiles.EligibleFile(file.FullName)) Count(file.Length);
             }
         }
-        Count(incoming);
+        // A placement can move bytes from the pending snapshot into this inventory.
+        // Only a warning or refusal needs a rescan. The serialized save gate keeps
+        // the set finite and each retry must observe strictly fewer pending bytes.
+        while (true)
+        {
+            remaining = Bytes;
+            Count(incoming);
+            Visit(root, 0);
+            if (pending <= 0 || pending < remaining - (Bytes - WarnAt) || refreshPending == null) break;
+            cancellation.ThrowIfCancellationRequested();
+            long current = refreshPending();
+            if (current >= pending) break;
+            pending = current;
+        }
         Count(pending);
-        Visit(root, 0);
         return Bytes - remaining;
     }
 }

@@ -192,6 +192,17 @@ public sealed class NativeJobsPageTests
             await Settle(window);
             Assert.NotSame(link, FocusManager.GetFocusedElement(window));
             Check("Deleted");
+            foreach (string name in new[] { "Games", "Settings", "Deleted" })
+            {
+                Click(rails[name]);
+                var host = (ContentControl)window.FindName("OtherWorkspace");
+                var page = Assert.IsAssignableFrom<FrameworkElement>(host.Content);
+                Assert.True(page.RenderTransform.Value.IsIdentity);
+                Assert.False(page.RenderTransform.HasAnimatedProperties);
+                Assert.Equal(1, page.Opacity);
+                await Settle(window);
+                Check(name);
+            }
             Click(rails["Jobs"]);
             Click(Find<Button>(window, "JobsPageBack"));
             await Settle(window);

@@ -99,6 +99,22 @@ public sealed class AutoCropTests(MediaFixture media, ITestOutputHelper output)
 
     // ───────── detector: per-frame ground truth ─────────
 
+    [Fact]
+    public void Nested_bars_rescan_columns_after_the_top_boundary_changes()
+    {
+        const int width = 640, height = 360;
+        var picture = new AutoCropRect(64, 40, 512, 280);
+        var pixels = AutoCropTestScenes.Render(width, height, picture, SceneKind.Bright, 7, limited: false);
+        // Corner interference hides the top edge on the first pass. The left
+        // margin can only be measured fully after those rows are excluded.
+        Array.Fill(pixels, (byte)48, 24, 16);
+        for (int y = 1; y <= 7; y++) pixels[y * width + 55] = 80;
+        var observed = AutoCropDetector.Analyze(Frame(pixels, width, height, limited: false));
+        Assert.Equal(AutoCropKind.Bars, observed.Kind);
+        // Keep the detector's chroma-aligned safety margin on all sides.
+        Assert.Equal(new AutoCropRect(62, 38, 516, 284), observed.Active);
+    }
+
     public static IEnumerable<object[]> Layouts() => new[]
     {
         new object[] { "letterbox-2.39", 0, 138, 1920, 804 },

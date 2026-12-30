@@ -13,6 +13,9 @@ internal sealed record MediaJobFailure(string Code, string Phase, string Message
     // System.IO.IOException created from a message alone (Muninn's own guards) has this HRESULT.
     private const int PlainIo = unchecked((int)0x80131620);
 
+    internal static bool IsFileBusy(IOException ex) =>
+        (uint)ex.HResult is 0x80070020 or 0x80070021;
+
     internal static MediaJobFailure From(Exception ex, string phase)
     {
         int win32 = ex.HResult & 0xFFFF;
@@ -29,7 +32,7 @@ internal sealed record MediaJobFailure(string Code, string Phase, string Message
             InvalidDataException => new("invalid-media", phase, "The media data could not be read."),
             IOException when windows && win32 is 0x70 or 0x27 => new("disk-full", phase,
                 "There is not enough free space on the drive to finish."),
-            IOException when windows && win32 is 0x20 or 0x21 => new("in-use", phase,
+            IOException io when IsFileBusy(io) => new("in-use", phase,
                 "Another program is using the clip. Close it (or stop playback) and try again."),
             IOException when windows && win32 is 0x02 or 0x03 => new("missing", phase,
                 "The clip or its folder is no longer available."),

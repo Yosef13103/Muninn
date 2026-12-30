@@ -160,6 +160,7 @@ public partial class NativeWindow
     }
     private void BeginScrub()
     {
+        pendingWatchPlay=null;
         scrubGeneration++;
         bool resume=PlayingIntent;
         if(playback?.Paused==false)RunCommand(PlaybackAction.Pause);
@@ -242,7 +243,7 @@ public partial class NativeWindow
         scrubTrace.Add("settle-timeout",target);CancelScrubState();
         Notify("Seek did not settle at the requested position.");return false;
     }
-    private void CancelScrubState(){scrubGeneration++;scrubbing=false;scrubInFlight=false;seekPendingUntil=0;settleTarget=null;resumeAfterSettle=false;confirmedScrub=null;}
+    private void CancelScrubState(){pendingWatchPlay=null;scrubGeneration++;scrubbing=false;scrubInFlight=false;seekPendingUntil=0;settleTarget=null;resumeAfterSettle=false;confirmedScrub=null;}
 
     /// <summary>
     /// Playback scope is independent of edited preview. The controller owns
