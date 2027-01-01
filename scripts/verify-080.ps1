@@ -57,7 +57,8 @@ function Install-Checked([string]$File, [string]$Version, [string]$Update) {
     $arguments = "/SP- /VERYSILENT /NORESTART /SUPPRESSMSGBOXES $Update /DIR=""" + $place + """ /LOG=""" + $lab + "\$Version.log"""
     $proc = Start-Process -FilePath $File -ArgumentList $arguments -Wait -PassThru
     if ($proc.ExitCode) {
-        Get-Content "$lab\$Version.log" -Tail 25
+        Select-String -Path "$lab\$Version.log" -Pattern 'in use|DeleteFile|MoveFile|RestartManager|Defaulting|error|abort|could not|exception' -Context 6,2 | Select-Object -First 40
+        Get-Content "$lab\$Version.log" -Tail 10
         throw "Installation failed ($($proc.ExitCode))"
     }
     $reg = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E0B7C3A-52D8-4B1F-9A64-C3F18D2E75B9}_is1'
