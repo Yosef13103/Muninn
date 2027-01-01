@@ -116,7 +116,12 @@ function Copy-OwnedFiles([string]$From, [string]$To, [string[]]$Files, [bool]$Ov
                 catch {
                     # A loaded binary can be moved but not overwritten. Keep it outside the
                     # installation, beside the backup it is being restored from.
-                    [IO.File]::Move($target, (Join-Path ([IO.Path]::GetDirectoryName($From)) ('locked-' + [Guid]::NewGuid().ToString('N'))))
+                    # Only a move within one drive moves a loaded file, so fall back beside the installation.
+                    $aside = [IO.Path]::GetDirectoryName($From)
+                    if ([IO.Path]::GetPathRoot($aside) -ne [IO.Path]::GetPathRoot($target)) {
+                        $aside = [IO.Path]::GetDirectoryName($To.TrimEnd('\'))
+                    }
+                    [IO.File]::Move($target, (Join-Path $aside ('Muninn-locked-' + [Guid]::NewGuid().ToString('N'))))
                     [IO.File]::Move($staged, $target)
                 }
             }

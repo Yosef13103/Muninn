@@ -57,7 +57,7 @@ function Install-Checked([string]$File, [string]$Version, [string]$Update) {
     $arguments = "/SP- /VERYSILENT /NORESTART /SUPPRESSMSGBOXES $Update /DIR=""" + $place + """ /LOG=""" + $lab + "\$Version.log"""
     $proc = Start-Process -FilePath $File -ArgumentList $arguments -Wait -PassThru
     if ($proc.ExitCode) {
-        Select-String -Path "$lab\$Version.log" -Pattern 'in use|DeleteFile|MoveFile|RestartManager|Defaulting|error|abort|could not|exception' -Context 6,2 | Select-Object -First 40
+        Select-String -Path "$lab\$Version.log" -Pattern 'in use|DeleteFile|MoveFile|RestartManager|Defaulting|error|abort|could not|exception' -Context 4,1 | Select-Object -First 40 | ForEach-Object { $_.Context.PreContext; $_.Line; $_.Context.PostContext }
         Get-Content "$lab\$Version.log" -Tail 10
         throw "Installation failed ($($proc.ExitCode))"
     }

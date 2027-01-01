@@ -315,7 +315,8 @@ begin
   Folder := ExpandConstant('{localappdata}\Muninn\updates\locked');
   ForceDirectories(Folder);
   Name := GetDateTimeString('yyyymmddhhnnss', #0, #0) + '-' + IntToStr(Random(1000000)) + '-' + ExtractFileName(Target);
-  if RenameFile(Target, Folder + '\' + Name) then exit;
+  { Across drives Windows copies instead, reports success and leaves the loaded file behind. }
+  if RenameFile(Target, Folder + '\' + Name) and not FileExists(Target) then exit;
   { Installed on another drive: park it beside the installation folder instead. }
   if not RenameFile(Target, ExtractFileDir(RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) + '\Muninn-locked-' + Name) then
     Log('Could not move a loaded file aside: ' + Target);
