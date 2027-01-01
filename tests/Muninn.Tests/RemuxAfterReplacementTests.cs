@@ -73,6 +73,34 @@ public sealed class RemuxAfterReplacementTests(MediaFixture media, ITestOutputHe
         _ = item;
     }
 
+    // Owner report: a saved replay edited with "Replace original" could no longer be converted,
+    // because the old file's proof was still registered for the path.
+    [Fact]
+    public async Task A_replay_replaced_by_an_edit_still_converts_to_mp4()
+    {
+        var f = await Fixture();
+        string master = media.Out("replaced-replay-" + Guid.NewGuid().ToString("N")[..8] + ".mp4");
+        await MediaFixture.Run(new[] { "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=30:duration=3", "-c:v", "libx264",
+            "-g", "30", "-sc_threshold", "0", "-bf", "0", "-threads", "2", "-video_track_timescale", "30", master });
+        File.Delete(f.Source);
+        string proof = f.Catalog.ReserveProofPath();
+        var span = ReplayOverlapMediaTests.Snapshot(master, f.Source, 0, 2_966_667, proofPath: proof);
+        var saved = new ReplaySaveReceipt(f.Source, "Desktop", Guid.NewGuid(), 5, null, TimeSpan.Zero,
+            TimeSpan.FromTicks(span.First * 10), TimeSpan.FromTicks(span.Last * 10), 17, 17,
+            DateTimeOffset.UnixEpoch.AddTicks(span.First * 10), []) { VideoOutput = new(96, 64, 30) };
+        Assert.NotNull(f.Catalog.Register(saved, MediaSource.Capture(proof), MediaSource.Capture(f.Source).Stamp, standard: true));
+        await f.Index.ReconcileAsync(f.RootId);
+
+        await ReplaceAsync(f.Source, f.Journal, f.Root, f.Index, f.RootId);
+
+        var plan = await f.Index.PlanRemuxAsync(f.Catalog, () => f.Settings, null, default);
+        Assert.Empty(plan.Rejected);
+        Assert.Null(Assert.Single(plan.Eligible).Proof);
+        var (result, _) = await RemuxAsync(plan, f.Catalog, f.Settings, f.Index);
+        Assert.True(result.Output != null, result.Error);
+        Assert.True(File.Exists(proof));
+    }
+
     [Fact]
     public async Task Remux_planned_before_a_replacement_of_the_same_mkv_fails_with_a_specific_reason_and_keeps_the_edit()
     {

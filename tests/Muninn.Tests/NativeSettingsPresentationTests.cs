@@ -639,6 +639,9 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.DoesNotContain(Walk(view).OfType<TextBlock>(), x => x.Text == UiText.Get("border.title"));
             return;
         }
+        // The add-on lives under Advanced on the Displays page.
+        Find<ToggleButton>(view, "SettingsAdvanced:capture").IsChecked = true;
+        Arrange(view, 640);
         var install = Find<Button>(view, "HrimthurInstall");
         Assert.True(VisibleLayout(install));
         Assert.False(install.IsEnabled);

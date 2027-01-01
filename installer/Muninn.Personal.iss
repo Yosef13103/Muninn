@@ -38,6 +38,8 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.19045
 CloseApplications=yes
+; The capture hook is loaded by games. Never ask to close them: it is moved aside instead.
+CloseApplicationsFilterExcludes=graphics-hook*.dll
 RestartApplications=no
 SetupMutex=Local\Muninn.Setup
 #ifdef HrimthurTest
