@@ -74,7 +74,7 @@
     </Style>
     <!-- Workspace selector command whose "on" background is the shared sliding indicator (ModeSelector). -->
     <Style x:Key="EdSegCommandFlat" TargetType="ButtonBase" BasedOn="{StaticResource ButtonCore}">
-        <Setter Property="Height" Value="26"/>
+        <Setter Property="Height" Value="28"/>
         <Setter Property="Margin" Value="1"/>
         <Setter Property="Padding" Value="10,0"/>
         <Setter Property="Background" Value="Transparent"/>
@@ -84,7 +84,10 @@
         <Setter Property="Template" Value="{StaticResource ButtonTemplateR6}"/>
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource Fg1}"/></Trigger>
-            <Trigger Property="Tag" Value="on"><Setter Property="Foreground" Value="{DynamicResource Fg1}"/></Trigger>
+            <Trigger Property="Tag" Value="on">
+                <Setter Property="Foreground" Value="{DynamicResource Fg1}"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+            </Trigger>
         </Style.Triggers>
     </Style>
 

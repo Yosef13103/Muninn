@@ -151,6 +151,9 @@ internal sealed partial class NativeSettingsView
                 capability.Text = cap.Message ?? (cap.Probed ? "Capabilities checked; this is not proof of live recording." : "Capabilities not checked.");
             }
             finally { syncingChoices = false; Enable(); }
+            // A saved encoder this PC cannot use must not stay hidden under Advanced.
+            bool attention = cap.Probed && cap.Message != null;
+            if (attention != encoderNeedsAttention) { encoderNeedsAttention = attention; ShowAttention("quality", attention); RefreshTechnical(); }
         }
         async Task Run(RecordingEncoderPreferences? requested, bool initial = false)
         {
@@ -376,7 +379,7 @@ internal sealed partial class NativeSettingsView
         shortcut.Padding = new Thickness(0);
         shortcut.Click += (_, _) => OpenCategory("hotkeys");
         var showWords = CameraWords("Show camera in recordings",
-            "When on, the camera is opened during an authorized recording and composited into new clips. Off releases the camera.",
+            SettingsLayoutText.Get("help.camera"),
             CameraInfo("CameraInfo:Recording", "About camera recording",
                 "Choosing a device does not open it. Turn on camera for authorized recordings only; off releases it."));
         showWords.Children.Add(shortcut);

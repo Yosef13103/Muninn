@@ -111,6 +111,15 @@ public sealed class NativeNotificationPageTests
     private static void Open(NativeSettingsView view) =>
         Find<RadioButton>(view, "SettingsCategory:notifications").IsChecked = true;
 
+    private static void OpenRow(NativeSettingsView view, string id) =>
+        Find<ToggleButton>(view, "NotificationSection:" + id).IsChecked = true;
+
+    private static readonly string[] Rows = ["Banner", "Image", "Sound", "Hud", "Events", "Problems", "Jobs"];
+
+    // The one real switch of each kind of notice, in page order.
+    private static readonly string[] Switches =
+        ["Showanoticeingame", "Showsavedimage", "Playasound", "Windowsnotification", "Showrecordingstatusicons"];
+
     private static void Theme(FrameworkElement view, string theme)
     {
         foreach (string dictionary in new[] { "Design", "EditorControls", "SettingsControls" })
@@ -272,7 +281,6 @@ public sealed class NativeNotificationPageTests
         Theme(view, "Dark");
         var search = Find<TextBox>(view, "SettingsSearch");
         Open(view);
-        Find<ToggleButton>(view, "NotificationSection:Sound").IsChecked = false;
         foreach (var (query, id) in new[]
         {
             ("Clip notifications", "Clipnotifications"), ("Windows notification", "Windowsnotification"),
@@ -307,7 +315,11 @@ public sealed class NativeNotificationPageTests
         search.Text = "";
         Open(view);
         Arrange(view, 1212, 900);
-        // A drawer opened only by search closes again.
+        // Rows opened only by search close again.
+        Assert.All(Rows, id => Assert.False(Find<ToggleButton>(view, "NotificationSection:" + id).IsChecked, id));
+        OpenRow(view, "Banner");
+        Arrange(view, 1212, 900);
+        // So does a drawer.
         Assert.False(Visible(Find<FrameworkElement>(view, "Bannerdisplay")));
         Find<ToggleButton>(view, "BannerDisplayDrawer").IsChecked = true;
         Arrange(view, 1212, 900);
@@ -315,7 +327,7 @@ public sealed class NativeNotificationPageTests
         Find<ToggleButton>(view, "NotificationSection:Banner").IsChecked = false;
         Arrange(view, 1212, 900);
         Assert.False(Visible(Find<FrameworkElement>(view, "Bannersize")));
-        Assert.True(Visible(Find<FrameworkElement>(view, "NotificationSectionSwitch:Banner")));
+        Assert.True(Visible(Find<FrameworkElement>(view, "Showanoticeingame")));
         return Task.CompletedTask;
     });
 
@@ -328,18 +340,10 @@ public sealed class NativeNotificationPageTests
         {
             ("master", () => Find<ToggleButton>(view, "Clipnotifications").IsChecked ^= true, () => settings.ClipNotificationsEnabled),
             ("windows", () => Find<ToggleButton>(view, "Windowsnotification").IsChecked ^= true, () => settings.ClipWindowsNotification),
-            ("banner card", () => Find<ToggleButton>(view, "Showanoticeingame").IsChecked ^= true, () => settings.ClipOverlay.Enabled),
-            ("banner header", () => Find<ToggleButton>(view, "NotificationSectionSwitch:Banner").IsChecked ^= true, () => settings.ClipOverlay.Enabled),
-            ("image card", () => Find<ToggleButton>(view, "Showsavedimage").IsChecked ^= true, () => settings.ClipOverlay.WantsImage),
-            ("image header", () => Find<ToggleButton>(view, "NotificationSectionSwitch:Image").IsChecked ^= true, () => settings.ClipOverlay.WantsImage),
-            ("sound card", () => Find<ToggleButton>(view, "Playasound").IsChecked ^= true, () => settings.ClipSound),
-            ("sound header", () => Find<ToggleButton>(view, "NotificationSectionSwitch:Sound").IsChecked ^= true, () => settings.ClipSound),
-            ("sound row", () => Find<ToggleButton>(view, "SoundSection:Playasound").IsChecked ^= true, () => settings.ClipSound),
+            ("banner", () => Find<ToggleButton>(view, "Showanoticeingame").IsChecked ^= true, () => settings.ClipOverlay.Enabled),
+            ("image", () => Find<ToggleButton>(view, "Showsavedimage").IsChecked ^= true, () => settings.ClipOverlay.WantsImage),
+            ("sound", () => Find<ToggleButton>(view, "Playasound").IsChecked ^= true, () => settings.ClipSound),
             ("volume", () => Find<Slider>(view, "Soundvolume").Value = settings.ClipSoundVolume - 7, () => settings.ClipSoundVolume),
-            ("hud card", () => Find<ToggleButton>(view, "RecordingStatusIconsChannel").IsChecked ^= true,
-                () => (settings.ShowGameRecordingIndicator, settings.AllowRecordingIconsInCapture)),
-            ("hud header", () => Find<ToggleButton>(view, "NotificationSectionSwitch:Hud").IsChecked ^= true,
-                () => (settings.ShowGameRecordingIndicator, settings.AllowRecordingIconsInCapture)),
             ("hud", () => Find<ToggleButton>(view, "Showrecordingstatusicons").IsChecked ^= true,
                 () => (settings.ShowGameRecordingIndicator, settings.AllowRecordingIconsInCapture)),
             ("microphone", () => Find<ToggleButton>(view, "Showmicrophonestatus").IsChecked ^= true, () => settings.ShowRecordingMicrophoneIndicator),
@@ -611,10 +615,10 @@ public sealed class NativeNotificationPageTests
         Find<ToggleButton>(view, "Notifywhengamerecordingstarts").IsChecked = false;
         Find<RadioButton>(view, "NotificationEvent:GameStarted").IsChecked = true;
         Assert.Contains("notice is off", stage.Status);
-        Click(view, "NotificationEventPreview:Interrupted" == "" ? "" : "NotificationEventPreview:Failed");
+        Click(view, "NotificationEventPreview:Failed");
         Assert.Equal(BannerKind.Failed, actual.Banner!.Kind);
         Find<ToggleButton>(view, "Clipnotifications").IsChecked = false;
-        Assert.Contains("Clip notifications are off", stage.Status);
+        Assert.Contains("On-screen notices are off", stage.Status);
         Find<RadioButton>(view, "NotificationEvent:Interrupted").IsChecked = true;
         Assert.Equal("", stage.Status); // Critical alerts use the enabled channels regardless of the master.
         Find<ToggleButton>(view, "Clipnotifications").IsChecked = true;
@@ -802,43 +806,216 @@ public sealed class NativeNotificationPageTests
             await Until(() => Text(view, "Soundoutput:Status").Contains("found") &&
                 (!ClipOverlayImage.HasDefault || Text(view, "SavedImageAsset:Facts").Contains("frames")), "page ready");
             var page = Find<StackPanel>(view, "SettingsPage");
-            foreach (var (window, height) in new[] { (900, 640), (1280, 800), (1600, 1000), (1920, 1080), (3440, 1440) })
+            foreach (var (window, height) in new[] { (900, 620), (1100, 720), (1440, 900), (1920, 1080), (3440, 1440) })
             {
                 double width = window - (window <= 950 ? 56 : 68);
-                Arrange(view, width, height - 40);
                 Rect Bounds(FrameworkElement element) => element.TransformToAncestor(page).TransformBounds(new Rect(element.RenderSize));
-                foreach (string id in Inventory.Concat(["NotificationStage", "PreviewOnDisplay", "JobStorageBannerPreviews",
-                    "NotificationSectionSwitch:Banner", "BannerDisplayDrawer", "ImageDisplayDrawer"]))
+                // Every row once; the other themes share the same layout, so they check the densest one.
+                foreach (string open in theme == "Dark" ? Rows : ["Banner"])
                 {
-                    var element = Find<FrameworkElement>(view, id);
-                    if (!Visible(element)) continue; // Collapsed drawers.
-                    var bounds = Bounds(element);
-                    Assert.True(bounds.Left >= -1 && bounds.Right <= page.ActualWidth + 1, $"{theme}/{window}/{id}: {bounds} / {page.ActualWidth}");
+                    string at = $"{theme}/{window}/{open}";
+                    OpenRow(view, open);
+                    Arrange(view, width, height - 40);
+                    foreach (string id in Inventory.Concat(["NotificationStage", "PreviewOnDisplay", "BannerDisplayDrawer", "ImageDisplayDrawer"]))
+                    {
+                        var element = Find<FrameworkElement>(view, id);
+                        if (!Visible(element)) continue; // Closed rows and drawers.
+                        var bounds = Bounds(element);
+                        Assert.True(bounds.Left >= -1 && bounds.Right <= page.ActualWidth + 1, $"{at}/{id}: {bounds} / {page.ActualWidth}");
+                    }
+                    // Five switches, always visible, in one column.
+                    Assert.All(Switches, id => Assert.True(Visible(Find<FrameworkElement>(view, id)), $"{at}/{id}"));
+                    Assert.Single(Switches.Select(id => Math.Round(Bounds(Find<FrameworkElement>(view, id)).Right)).Distinct());
+                    if (open is "Banner" or "Image" or "Hud")
+                    {
+                        var stage = Bounds(Find<FrameworkElement>(view, "NotificationStage"));
+                        var sample = Bounds(Find<FrameworkElement>(view, open switch
+                            { "Banner" => "LocalBannerAppearance", "Image" => "LocalImageAppearance", _ => "RecordingHudSample" }));
+                        Assert.Equal(16d / 9, stage.Width / stage.Height, 1);
+                        Assert.True(stage.Right <= sample.Left + .5, $"{at}: {stage} {sample}");
+                    }
+                    if (evidence != null)
+                        Render(view, Path.Combine(evidence, $"p2-{theme}-{window}x{height}-{open}.png"), width, height - 40);
                 }
-                var stage = Bounds(Find<FrameworkElement>(view, "NotificationStage"));
-                var sample = Bounds(Find<FrameworkElement>(view, "SavedBannerSample"));
-                Assert.Equal(16d / 9, stage.Width / stage.Height, 1);
-                if (window >= 1280) Assert.True(stage.Right <= sample.Left + .5, $"{window}: {stage} {sample}");
-                else Assert.True(stage.Bottom <= sample.Top + .5, $"{window}: {stage} {sample}");
-                var cards = new[] { "Showanoticeingame", "Showsavedimage", "Playasound", "Windowsnotification" }
-                    .Select(id => Bounds(Find<FrameworkElement>(view, id))).ToArray();
-                if (window >= 1280) Assert.Single(cards.Select(c => Math.Round(c.Top)).Distinct());
-                if (evidence == null) continue;
-                // The whole settings view at the window size, then the full page height for review.
-                Render(view, Path.Combine(evidence, $"p2-{theme}-{window}x{height}.png"), width, height - 40);
-                if (window is 1600 or 900)
-                {
-                    Find<ToggleButton>(view, "BannerDisplayDrawer").IsChecked = window == 900;
-                    Find<ToggleButton>(view, "ImageDisplayDrawer").IsChecked = window == 900;
-                    Arrange(view, width, 4400);
-                    Render(view, Path.Combine(evidence, $"p2-{theme}-{window}-full.png"), width,
-                        Math.Min(4400, page.ActualHeight + page.Margin.Top + page.Margin.Bottom));
-                    Find<ToggleButton>(view, "BannerDisplayDrawer").IsChecked = false;
-                    Find<ToggleButton>(view, "ImageDisplayDrawer").IsChecked = false;
-                }
+                if (evidence == null || window is not (1440 or 900)) continue;
+                // The full page height for review, with the densest row and its drawer open.
+                OpenRow(view, "Banner");
+                Find<ToggleButton>(view, "BannerDisplayDrawer").IsChecked = true;
+                Arrange(view, width, 2400);
+                Render(view, Path.Combine(evidence, $"p2-{theme}-{window}-full.png"), width,
+                    Math.Min(2400, page.ActualHeight + page.Margin.Top + page.Margin.Bottom));
+                Find<ToggleButton>(view, "BannerDisplayDrawer").IsChecked = false;
             }
         }
     });
+
+    [Fact]
+    public Task Each_notice_has_one_switch_and_one_row_is_open_at_a_time() => WithSettings(settings =>
+    {
+        var view = View(new FakeHost { Live = false });
+        Theme(view, "Dark");
+        Open(view);
+        Arrange(view, 1372, 900);
+        var ids = Walk(view).OfType<FrameworkElement>().Select(AutomationProperties.GetAutomationId).ToHashSet();
+        Assert.DoesNotContain(ids, id => id.StartsWith("NotificationSectionSwitch:", StringComparison.Ordinal) ||
+            id is "SoundSection:Playasound" or "RecordingStatusIconsChannel");
+        // Everything starts closed: the switches are there, the options and the preview are not.
+        Assert.All(Switches, id => Assert.True(Visible(Find<FrameworkElement>(view, id)), id));
+        Assert.All(Rows, id => Assert.False(Find<ToggleButton>(view, "NotificationSection:" + id).IsChecked, id));
+        Assert.False(Visible(Find<FrameworkElement>(view, "NotificationStage")));
+        // Windows has no options, so it has no chevron.
+        Assert.DoesNotContain("NotificationSection:Windowsnotification", ids);
+
+        var before = settings.ToJson();
+        foreach (string id in Rows)
+        {
+            OpenRow(view, id);
+            Arrange(view, 1372, 900);
+            Assert.Equal([id], Rows.Where(r => Find<ToggleButton>(view, "NotificationSection:" + r).IsChecked == true));
+            Assert.Equal([id], Rows.Where(r => Find<ToggleButton>(view, $"NotificationSection:{r}:Title").IsChecked == true));
+        }
+        // The title is the same action, and the chevron names its row.
+        Find<ToggleButton>(view, "NotificationSection:Sound:Title").IsChecked = true;
+        Arrange(view, 1372, 900);
+        Assert.True(Visible(Find<FrameworkElement>(view, "Soundvolume")));
+        Assert.Equal("Sound options", AutomationProperties.GetName(Find<ToggleButton>(view, "NotificationSection:Sound")));
+        Assert.False(Find<ToggleButton>(view, "NotificationSection:Sound:Title").IsTabStop);
+        Find<ToggleButton>(view, "NotificationSection:Sound").IsChecked = false;
+        Arrange(view, 1372, 900);
+        Assert.False(Visible(Find<FrameworkElement>(view, "Soundvolume")));
+        // Opening and closing rows is navigation only.
+        Assert.Equal(before, settings.ToJson());
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task The_one_preview_follows_the_open_row_and_shows_what_that_row_changes() => WithSettings(settings =>
+    {
+        var view = View(new FakeHost { Live = false });
+        Theme(view, "Dark");
+        Open(view);
+        var stage = Find<NativeFeedbackStage>(view, "NotificationStage");
+        var actual = Find<NativeBannerSample>(view, "SavedBannerSample");
+        bool Shown(string id) => Visible(Find<FrameworkElement>(view, id));
+        void Row(string id) { OpenRow(view, id); Arrange(view, 1372, 900); }
+
+        foreach (var (id, layer) in new[] { ("Hud", FeedbackLayer.Hud), ("Image", FeedbackLayer.Image), ("Banner", FeedbackLayer.Banner) })
+        {
+            Row(id);
+            Assert.True(Visible(stage), id);
+            Assert.Equal(layer, stage.Layers.Single(l => l.Item.Active).Item.Layer);
+            // The row names the layer and has its own actual-size sample: no tabs, chips or second sample.
+            Assert.False(Shown("NotificationLayer:" + id) || Shown("NotificationEvent:Saved") || Visible(actual) || Shown("PreviewOnDisplay"), id);
+        }
+        // The preview places the open row's notice; the exact selector follows.
+        Press(view, "NotificationStage:TopLeft");
+        Assert.Equal(OverlayAnchor.TopLeft, settings.ClipOverlay.Anchor);
+        Assert.Equal("TopLeft", Find<ComboBox>(view, "Bannerplacement").SelectedItem);
+        Assert.True(Shown("Bannerplacement"));
+        Assert.False(Shown("Bannerplacement:TopLeft"));
+
+        // Event rows offer their own events as examples.
+        Row("Events");
+        Assert.True(Visible(stage) && Visible(actual) && Shown("PreviewOnDisplay"));
+        Assert.True(Shown("NotificationEvent:GameStarted"));
+        Assert.False(Shown("NotificationEvent:Failed"));
+        Click(view, "NotificationEventPreview:GameStarted");
+        Assert.Equal(BannerKind.GameStarted, actual.Banner!.Kind);
+        Row("Problems");
+        Assert.Equal(BannerKind.Failed, actual.Banner!.Kind);
+        Assert.True(Shown("NotificationEvent:Interrupted"));
+        Assert.False(Shown("NotificationEvent:GameStarted"));
+        Assert.True(Shown("SettingsUnavailable:Alertmeifrecordingstops"));
+        Row("Banner");
+        Assert.Equal(BannerKind.Saved, actual.Banner!.Kind);
+
+        // Rows with nothing to draw leave the preview out.
+        foreach (string id in new[] { "Sound", "Jobs" }) { Row(id); Assert.False(Visible(stage), id); }
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Search_shows_matches_alone_and_gives_back_the_open_row() => WithSettings(_ =>
+    {
+        var view = View(new FakeHost());
+        Theme(view, "Dark");
+        Open(view);
+        OpenRow(view, "Sound");
+        var search = Find<TextBox>(view, "SettingsSearch");
+        void Query(string text) { search.Text = text; Arrange(view, 1372, 900); }
+        bool Shown(string id) => Visible(Find<FrameworkElement>(view, id));
+
+        // A match on the switch alone shows the switch, with nothing to open below it.
+        Query("Show a notice in game");
+        Assert.True(Shown("Showanoticeingame"));
+        Assert.False(Shown("NotificationSection:Banner") || Shown("Bannersize") || Shown("Playasound") || Shown("NotificationStage"));
+        // A match inside opens the row, keeps its switch in sight and leaves the other options out.
+        Query("Banner size");
+        Assert.True(Shown("Bannersize") && Shown("Showanoticeingame") && Shown("NotificationSection:Banner"));
+        Assert.False(Shown("Banneropacity"));
+        // Old names still work, and several rows may be open at once.
+        Query("Notification sound sample");
+        Assert.True(Shown("NotificationSoundSample"));
+        Query("Feedback channels");
+        Assert.All(Switches, id => Assert.True(Shown(id), id));
+        // The preview stands alone in results, with its tabs.
+        Query("Preview stage");
+        Assert.True(Shown("NotificationLayer:Hud"));
+
+        Query("");
+        Open(view);
+        Arrange(view, 1372, 900);
+        Assert.Equal(["Sound"], Rows.Where(id => Find<ToggleButton>(view, "NotificationSection:" + id).IsChecked == true));
+        Assert.True(Shown("Soundvolume"));
+        Assert.False(Shown("NotificationLayer:Hud") || Shown("NotificationStage"));
+        OpenRow(view, "Banner");
+        Arrange(view, 1372, 900);
+        Assert.True(Shown("NotificationStage"));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task Closed_rows_keep_recording_warnings_and_say_when_they_are_paused() => WithSettings(settings =>
+    {
+        var view = View(new FakeHost { Live = false });
+        Open(view);
+        string Summary(string id) => Text(view, $"NotificationSection:{id}:Summary");
+        // The warning is there before and after the notice is turned on.
+        Assert.Contains("visible in display recordings", Summary("Banner"));
+        Find<ToggleButton>(view, "Showanoticeingame").IsChecked = false;
+        Assert.Contains("visible in display recordings", Summary("Banner"));
+        Assert.Contains("recordings of it show them", Summary("Hud"));
+        Find<ToggleButton>(view, "Showrecordingstatusicons").IsChecked = true;
+        Assert.Contains("Visible in display recordings", Summary("Hud"));
+
+        Find<ToggleButton>(view, "Showanoticeingame").IsChecked = true;
+        Find<ToggleButton>(view, "Windowsnotification").IsChecked = true;
+        Find<ToggleButton>(view, "Clipnotifications").IsChecked = false;
+        Assert.StartsWith("Paused", Summary("Banner"));
+        Assert.StartsWith("Paused", Text(view, "NotificationChannelStatus:Windowsnotification"));
+        // Sound and status icons do not belong to the master, and no stored choice changes.
+        Assert.DoesNotContain("Paused", Summary("Sound") + Summary("Hud"));
+        Assert.True(settings.ClipOverlay.Enabled && settings.ClipWindowsNotification);
+        Assert.Contains("always use your enabled notices", Summary("Problems"));
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public void Layout_strings_resolve_and_keep_contiguous_placeholders()
+    {
+        var manager = new System.Resources.ResourceManager("Muninn.NativeUi.NotificationsLayout", typeof(NotificationsLayoutText).Assembly);
+        var all = manager.GetResourceSet(CultureInfo.InvariantCulture, createIfNotExists: true, tryParents: false)!
+            .Cast<System.Collections.DictionaryEntry>().ToDictionary(e => (string)e.Key, e => (string)e.Value!);
+        Assert.NotEmpty(all);
+        foreach (var (key, value) in all)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(value), key);
+            var used = System.Text.RegularExpressions.Regex.Matches(value, @"\{(\d)\}")
+                .Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)).Distinct().Order();
+            Assert.Equal(Enumerable.Range(0, used.Count()), used);
+        }
+        Assert.Equal("missing.key", NotificationsLayoutText.Get("missing.key"));
+    }
 
     private static void Render(FrameworkElement view, string path, double width, double height)
     {

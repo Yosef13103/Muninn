@@ -238,11 +238,11 @@ internal sealed partial class NativeSettingsView
         return await apply(expected, requested);
     }
 
-    private void BuildDiagnosticBindings(GroupUi connection, GroupUi logs, NativeSettingsServiceAccess access)
+    private void BuildDiagnosticBindings(SectionUi section, GroupUi connection, GroupUi logs, NativeSettingsServiceAccess access)
     {
         bool Admitted() => access.Admitted();
         RecorderDiagnosticsSnapshot? snapshot = null;
-        bool busy = false, polling = false, snapshotLogEnabled = false;
+        bool busy = false, polling = false, snapshotLogEnabled = false, samplingOn = false;
         string? refreshFailure = null;
         var timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
         {
@@ -269,9 +269,11 @@ internal sealed partial class NativeSettingsView
         var timingControls = new StackPanel();
         timingControls.Children.Add(timing);
         timingControls.Children.Add(timingState);
-        Row(logs, "Timing sampling", "Saved preference. Changing it can discard unsaved replay.", timingControls);
+        // Sampling that is on, or was requested, costs replay restarts: it is shown without opening Advanced.
+        var timingRows = TechnicalGroup(section, "Logs", SettingsLayoutText.Get("layout.advanced.timing"), () => samplingOn);
+        Row(timingRows, "Timing sampling", "Saved preference. Changing it can discard unsaved replay.", timingControls);
         var measurements = RecordingStatus("RecordingTimingMeasurements");
-        Row(logs, "Timing measurements", "Video and last save timing when reported.", measurements);
+        Row(timingRows, "Timing measurements", "Video and last save timing when reported.", measurements);
         var logging = SwitchControl("Detailed logging", "RecordingDiagnosticLog", false, out var log);
         Row(logs, "Detailed logging", "Keep categorized events for this session.", logging);
         var refreshEvents = BuildDiagnosticEventPanel(logs, access);
@@ -298,6 +300,8 @@ internal sealed partial class NativeSettingsView
                 _ => "Sampling status unavailable",
             };
             sampling.IsEnabled = enabled && current;
+            bool on = snapshot is { SamplingRequested: true } or { SamplingActive: true };
+            if (on != samplingOn) { samplingOn = on; RefreshTechnical(section); }
             refresh.IsEnabled = enabled;
             retry.IsEnabled = enabled && CanRetryRecording(snapshot);
             snapshotLogEnabled = Admitted() && access.ReadLogEnabled();

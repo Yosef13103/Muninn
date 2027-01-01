@@ -299,6 +299,12 @@ public partial class App : Application
         {
             if (_native != window) return;
             _native = null;
+            // The interactive preview has no tray to reopen the closed window.
+            if (_nativePreview && !_nativeTest && !_quitting)
+            {
+                _ = QuitAsync();
+                return;
+            }
             if (!_nativeProduction) return;
             MainWindow = null;
             if (_quitting) return;

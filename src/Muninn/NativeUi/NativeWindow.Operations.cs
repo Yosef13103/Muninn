@@ -538,6 +538,43 @@ public partial class NativeWindow
         _ => 3
     };
 
+    internal static string JobStatus(MediaJobView job,JobRowChrome view)
+    {
+        string progress=view.Fraction.HasValue?$" · {view.ProgressText}":"";
+        string remaining=job.Active && job.Remaining is { TotalSeconds: > 0 } time
+            ? $" · {Fmt.CompactDuration(time.TotalSeconds)} remaining":"";
+        return $"{job.Kind} · {view.Phase}{progress}{remaining}";
+    }
+
+    private static Border JobCard(string ink)
+    {
+        var card=Surface("Panel",12);
+        card.Padding=new Thickness(14);
+        card.Margin=new Thickness(0,0,0,8);
+        bool attention=ink is "Err" or "Warn";
+        card.BorderThickness=attention?new Thickness(3,1,1,1):new Thickness(1);
+        Res(card,Border.BorderBrushProperty,attention?ink:"Line");
+        return card;
+    }
+
+    private static (SemanticStack Row,NativeReflowRow Details) RecoveryRow(StackPanel host,string id,string name,
+        string state,long bytes,bool attention)
+    {
+        var row=new SemanticStack();
+        Auto(row,id,$"{name} — {state}");
+        var details=new NativeReflowRow{MinLead=220,Gap=12,RowGap=8};
+        var copy=new StackPanel();
+        var title=T(name,13,"Fg1",true);
+        title.TextWrapping=TextWrapping.Wrap;
+        var status=T($"{state} · {Bytes(bytes)} retained",12,attention?"Warn":"Fg2");
+        status.TextWrapping=TextWrapping.Wrap;
+        copy.Children.Add(title);copy.Children.Add(status);
+        details.Children.Add(copy);row.Children.Add(details);
+        var card=JobCard(attention?"Warn":"Fg2");
+        card.Child=row;host.Children.Add(card);
+        return (row,details);
+    }
+
     private static string JobFiles(MediaJobView job) => (job.SourceLabel, job.DestinationLabel) switch
     {
         ({ } source, { } destination) => $"{source} → {destination}",
@@ -620,14 +657,29 @@ public partial class NativeWindow
         }
     }
 
-    private static void StyleJobsTabs(TabControl tabs)
+    private static void StyleJobsTabs(TabControl tabs, FrameworkElement? navigation)
     {
         var panel=new FrameworkElementFactory(typeof(DockPanel));
         var headers=new FrameworkElementFactory(typeof(WrapPanel));
         headers.SetValue(Panel.IsItemsHostProperty,true);
         headers.SetValue(DockPanel.DockProperty,Dock.Top);
         headers.SetValue(MarginProperty,new Thickness(0,0,0,12));
-        panel.AppendChild(headers);
+        if (navigation == null) panel.AppendChild(headers);
+        else
+        {
+            // Keep real TabItems and the selected content host across compact and wide layouts.
+            var sidebar = new FrameworkElementFactory(typeof(StackPanel), "JobsNavigation");
+            sidebar.SetValue(DockPanel.DockProperty, Dock.Top);
+            sidebar.AppendChild(headers);
+            tabs.Tag = navigation;
+            var filters = new FrameworkElementFactory(typeof(ContentPresenter));
+            filters.SetBinding(ContentPresenter.ContentProperty, new System.Windows.Data.Binding(nameof(Tag))
+            {
+                RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent
+            });
+            sidebar.AppendChild(filters);
+            panel.AppendChild(sidebar);
+        }
         var content=new FrameworkElementFactory(typeof(ContentPresenter),"PART_SelectedContentHost");
         content.SetValue(ContentPresenter.ContentSourceProperty,"SelectedContent");
         panel.AppendChild(content);
@@ -648,7 +700,7 @@ public partial class NativeWindow
 
     // pageBack: when the workspace is hosted by the in-window Jobs page, the page owns the heading and its Back button
     // takes the place of the dialog's close button (same dismissal, same focus fallback); the dialog keeps its own header.
-    private FrameworkElement BuildJobsWorkspace(NativeOverlaySession overlay,Button? pageBack=null)
+    private FrameworkElement BuildJobsWorkspace(NativeOverlaySession overlay,Button? pageBack=null,WrapPanel? pageCommands=null)
     {
         var root=new DockPanel{LastChildFill=true,MinHeight=280};
         Auto(root,"JobsWorkspace","Media jobs and recovery");
@@ -659,24 +711,51 @@ public partial class NativeWindow
             root.Children.Add(top);Auto(close,"CloseJobs","Close media jobs");DockPanel.SetDock(close,Dock.Right);top.Children.Add(close);
             var heading=new StackPanel();heading.Children.Add(T("Media jobs",18,"Fg1",true));var intro=T("Jobs continue when this panel closes.",13,"Fg2");intro.TextWrapping=TextWrapping.Wrap;heading.Children.Add(intro);top.Children.Add(heading);overlay.InitialFocus=close;
         }
-        var feedback=T("",12,"Fg2");Auto(feedback,"JobsStatus","Job operation status");System.Windows.Automation.AutomationProperties.SetLiveSetting(feedback,System.Windows.Automation.AutomationLiveSetting.Polite);feedback.TextWrapping=TextWrapping.Wrap;feedback.Margin=new Thickness(0,0,0,8);DockPanel.SetDock(feedback,Dock.Top);root.Children.Add(feedback);
-        var footer=new WrapPanel{Margin=new Thickness(0,8,0,0),HorizontalAlignment=HorizontalAlignment.Right};DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
-        var tabs=new TabControl{MinHeight=180,FontSize=13};StyleJobsTabs(tabs);Auto(tabs,"JobsTabs","Job and recovery tabs");root.Children.Add(tabs);
-        var jobRows=new SemanticStack();Auto(jobRows,"JobsList","Media jobs");var jobChips=new WrapPanel{Margin=new Thickness(0,2,0,8)};Auto(jobChips,"JobsFilters",RecordingText.Get("jobs.filter.group"));DockPanel.SetDock(jobChips,Dock.Top);
-        var jobsFilter=JobsFilter.All;var jobFilterChips=new Dictionary<JobsFilter,Button>();Action? refreshJobs=null;
-        foreach(var choice in Enum.GetValues<JobsFilter>())
+        var feedback=T("",12,"Fg2");Auto(feedback,"JobsStatus","Job operation status");
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(feedback,System.Windows.Automation.AutomationLiveSetting.Polite);
+        feedback.TextWrapping=TextWrapping.Wrap;
+        var feedbackStyle=new Style(typeof(TextBlock));
+        var empty=new Trigger{Property=TextBlock.TextProperty,Value=""};
+        empty.Setters.Add(new Setter(VisibilityProperty,Visibility.Collapsed));
+        feedbackStyle.Triggers.Add(empty);feedback.Style=feedbackStyle;
+        feedback.Margin=new Thickness(0,0,0,8);DockPanel.SetDock(feedback,Dock.Top);root.Children.Add(feedback);
+        var footer=pageCommands??new WrapPanel{Margin=new Thickness(0,8,0,0),HorizontalAlignment=HorizontalAlignment.Right};
+        if(pageCommands==null){DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);}
+        var tabs=new TabControl{MinHeight=180,FontSize=13};
+        Auto(tabs,"JobsTabs","Job and recovery tabs");root.Children.Add(tabs);
+        var jobRows=new SemanticStack();Auto(jobRows,"JobsList","Media jobs");
+        var jobScroll=NativeFocusRing.Scroller(jobRows);
+        var jobTab=new TabItem{Header="Jobs",HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
+        Auto(jobTab,"JobsActiveTab","Jobs");tabs.Items.Add(jobTab);
+        var jobsFilter=JobsFilter.All;
+        Action? refreshJobs=null;
+        void Filter(JobsFilter choice)
         {
-            var chip=Btn("",()=>{if(jobsFilter==choice)return;jobsFilter=choice;refreshJobs?.Invoke();},null,"JobsFilterButton",32,"JobsFilter"+choice);
-            chip.Margin=new Thickness(0,0,6,6);
-            jobFilterChips.Add(choice,chip);jobChips.Children.Add(chip);
+            if (overlay.Busy) return;
+            jobTab.IsSelected=true;
+            if(jobsFilter==choice)return;
+            jobsFilter=choice;
+            refreshJobs?.Invoke();
+            jobScroll.ScrollToTop();
         }
-        var jobTab=new TabItem{Header="Jobs"};jobTab.Content=new DockPanel{LastChildFill=true,Children={jobChips,new ScrollViewer{Content=jobRows,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}}};Auto(jobTab,"JobsActiveTab","Jobs");tabs.Items.Add(jobTab);
-        var retainedRows=new SemanticStack();Auto(retainedRows,"RetainedList","Retained originals");var retainedTab=new TabItem{Header="Retained originals"};Auto(retainedTab,"JobsRetainedTab","Retained originals");tabs.Items.Add(retainedTab);
+        var filters=new JobsNavigation(this,Filter,pageBack==null?null:OpenActivityHistory);
+        StyleJobsTabs(tabs,pageBack==null?null:filters.Links);
+        var history=new DockPanel();
+        if(pageBack==null)history.Children.Add(filters.Links);
+        else
+        {
+            history.Children.Add(filters.Metrics);
+            tabs.SizeChanged+=(_,_)=>filters.Arrange(tabs);
+        }
+        history.Children.Add(jobScroll);
+        jobTab.Content=history;
+        var retainedRows=new SemanticStack();Auto(retainedRows,"RetainedList","Retained originals");var retainedTab=new TabItem{Header="Retained originals",HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};Auto(retainedTab,"JobsRetainedTab","Retained originals");tabs.Items.Add(retainedTab);
         var viewLife=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);var viewToken=viewLife.Token;
         bool ended=false,inventoryBusy=false,inventoryDirty=true;
         string? confirming=null;Button? recheck=null,clear=null;
         overlay.AllowOutsideDismiss=()=>confirming==null;
-        string lastJobStates="";
+        string? lastJobStates=null;
+        JobsFilter? lastFilter=null;
         var recoveryButtons=new List<Button>();
         var replacementButtons=new List<Button>();
         EditorReplacement.Retained[] replacementSnapshot=[];
@@ -691,20 +770,32 @@ public partial class NativeWindow
         System.Windows.Automation.AutomationProperties.SetLiveSetting(pageLabel,System.Windows.Automation.AutomationLiveSetting.Polite);
         Append(pager,previousPage);Append(pager,pageLabel,6);Append(pager,nextPage,6);
         bool canPageBack=false,canPageForward=false;
+        var retrying=new HashSet<Guid>();
         var renderedJobs=new Dictionary<Guid,(Border Card,TextBlock Status,ProgressBar? Bar,Button? Retry,string Shape)>();
         var noJobs=T("No media jobs.",13,"Fg2");var emptyJobs=JobsEmpty("export",noJobs);
         var retainedStatus=T("",12,"Fg2");
         retainedStatus.TextWrapping=TextWrapping.Wrap;
         var retainedContent=new StackPanel();
+        var recoveryIntro=T("Clearing completed jobs keeps retained files. Restore only verified originals.",13,"Fg2");
+        recoveryIntro.TextWrapping=TextWrapping.Wrap;
+        recoveryIntro.Margin=new Thickness(0,0,0,10);
+        retainedContent.Children.Add(recoveryIntro);
+        Auto(retainedStatus,"JobsRecoveryStatus","Recovery availability");
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(retainedStatus,System.Windows.Automation.AutomationLiveSetting.Polite);
         retainedContent.Children.Add(retainedStatus);
         retainedContent.Children.Add(pager);
         retainedContent.Children.Add(retainedRows);
         retainedContent.Children.Add(replacementRows);
-        var retainedScroll=new ScrollViewer{Content=retainedContent,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        var retainedScroll=NativeFocusRing.Scroller(retainedContent);
         retainedTab.Content=retainedScroll;
         bool MutationBlocksActions() => libraryMutation || session.MutationActive;
         bool CanRestore() => !ended&&!inventoryBusy&&!overlay.Busy&&activeClip==null&&!MutationBlocksActions()&&!MediaJobs.Current.Busy;
-        void SetBusy(bool busy){overlay.Busy=busy;close.IsEnabled=!busy;}
+        void SetBusy(bool busy)
+        {
+            overlay.Busy=busy;close.IsEnabled=!busy;
+            filters.Links.IsEnabled=!busy;
+            UpdateRecoveryAvailability();
+        }
         void UpdateRecoveryAvailability()
         {
             bool canRestore=CanRestore()&&confirming==null;
@@ -714,28 +805,26 @@ public partial class NativeWindow
             nextPage.IsEnabled=canPage&&canPageForward;
             if(recheck!=null)recheck.IsEnabled=canRestore;
             retainedStatus.Text=MutationBlocksActions()?"Recovery is available after the library operation finishes.":
-                inventoryBusy?"Checking retained originals…":"";
+                inventoryBusy?"Checking retained originals…":
+                MediaJobs.Current.Busy?"Finish active media jobs before restoring originals.":
+                activeClip!=null?InterfaceText.Get("retained.restore.help"):"";
             retainedStatus.Visibility=retainedStatus.Text.Length==0?Visibility.Collapsed:Visibility.Visible;
         }
         void UpdateJobs()
         {
             if(ended)return;
             var every=MediaJobs.Current.Snapshot();
-            string states=string.Join("|",every.Select(j=>$"{j.Id}:{j.State}"));
-            if(lastJobStates!=states){lastJobStates=states;inventoryDirty=true;}
+            string states=string.Join("|",every.Select(j=>$"{j.Id}:{j.State}:{JobsFilterRules.NeedsAttention(j)}"));
+            if(lastJobStates!=states||lastFilter!=jobsFilter)
+            {
+                if(lastJobStates!=states)inventoryDirty=true;
+                lastJobStates=states;lastFilter=jobsFilter;
+                filters.Update(every,jobsFilter);
+            }
             var jobsHeader=$"Jobs  {every.Length}";
             if(!Equals(jobTab.Header,jobsHeader))jobTab.Header=jobsHeader;
             if(clear!=null)clear.IsEnabled=!overlay.Busy&&every.Any(j=>j.State==MediaJobState.Completed&&string.IsNullOrWhiteSpace(j.Message));
             // The filter only chooses which rows are shown; cancel, retry and clear keep acting on the real jobs.
-            foreach(var (choice,chip) in jobFilterChips)
-            {
-                bool selected=choice==jobsFilter;
-                string label=JobsFilterRules.Label(choice,every.Count(j=>JobsFilterRules.Matches(choice,j)));
-                if(!Equals(chip.Content,label))chip.Content=label;
-                chip.Tag=selected ? "Selected" : null;
-                System.Windows.Automation.AutomationProperties.SetName(chip,label);
-                System.Windows.Automation.AutomationProperties.SetItemStatus(chip,RecordingText.Get(selected?"jobs.filter.selected":"jobs.filter.unselected"));
-            }
             var jobs=every.Where(j=>JobsFilterRules.Matches(jobsFilter,j)).ToArray();
             noJobs.Text=JobsFilterRules.Empty(jobsFilter);
             var ids=jobs.Select(j=>j.Id).ToHashSet();
@@ -746,33 +835,35 @@ public partial class NativeWindow
             {
                 string id=job.Id.ToString("N");
                 var view=PresentJobRow(job,"",null,null);
-                var shape=$"{job.State}:{job.CanRetry}:{job.CanReveal}:{job.Message}";
-                var status=$"{job.Kind} · {view.Phase}"+(view.Fraction.HasValue?$" · {view.ProgressText}":"");
+                var shape=$"{job.State}:{job.CanRetry}:{job.CanReveal}:{job.Message}:{job.SourceLabel}:{job.DestinationLabel}";
+                var status=JobStatus(job,view);
                 if(renderedJobs.TryGetValue(job.Id,out var prior)&&prior.Shape==shape)
                 {
-                    prior.Status.Text=status;
+                    if(prior.Status.Text!=status)prior.Status.Text=status;
                     if(prior.Bar!=null)ApplyJobBar(prior.Bar,view);
-                    if(prior.Retry!=null)prior.Retry.IsEnabled=!overlay.Busy&&!MutationBlocksActions();
+                    if(prior.Retry!=null)prior.Retry.IsEnabled=!overlay.Busy&&!MutationBlocksActions()&&!retrying.Contains(job.Id);
                     int at=jobRows.Children.IndexOf(prior.Card);if(at!=index){jobRows.Children.Remove(prior.Card);jobRows.Children.Insert(index,prior.Card);}index++;continue;
                 }
                 bool hadFocus=false;
                 if(renderedJobs.Remove(job.Id,out var old)){hadFocus=old.Card.IsKeyboardFocusWithin;jobRows.Children.Remove(old.Card);}
                 var row=new SemanticStack();Auto(row,"Job"+id,$"{job.Name} · {job.Kind} · {view.Phase}");
-                var layout=new Grid();
-                layout.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
-                layout.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
-                layout.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
-                layout.RowDefinitions.Add(new(){Height=GridLength.Auto});
-                layout.RowDefinitions.Add(new(){Height=GridLength.Auto});
-                var tile=Surface("Raised2",8);tile.Width=tile.Height=32;tile.Margin=new Thickness(0,0,12,0);tile.VerticalAlignment=VerticalAlignment.Top;
-                tile.Child=Glyph(view.Ink switch { "Err" or "Warn" => "warn", "Ok" => "check", _ => job.Kind=="Combine"?"layers":"export" },16,view.Ink);
+                var layout=new DockPanel();
+                // Job labels do not grant read access to media. Use the icon fallback even when a path is shown.
+                var tile=Surface("Raised2",8);
+                tile.Width=104;tile.Height=58;tile.Margin=new Thickness(0,0,12,0);
+                tile.VerticalAlignment=VerticalAlignment.Center;
+                tile.Child=Glyph(view.Ink switch { "Err" or "Warn" => "warn", "Ok" => "check", _ => job.Kind=="Combine"?"layers":"export" },20,view.Ink);
                 layout.Children.Add(tile);
-                var details=new StackPanel();Grid.SetColumn(details,1);layout.Children.Add(details);row.Children.Add(layout);
-                var headingRow=new NativeReflowRow{MinLead=160,Gap=8,RowGap=4};
-                var pill=Surface("Raised2",6);pill.Padding=new Thickness(7,2,7,2);pill.HorizontalAlignment=HorizontalAlignment.Left;
-                pill.VerticalAlignment=VerticalAlignment.Top;
-                var statusText=T(status,11,view.Ink,true);pill.Child=statusText;
-                var headline=T(job.Name,13,"Fg1",true);headline.TextWrapping=TextWrapping.Wrap;headingRow.Children.Add(headline);headingRow.Children.Add(pill);details.Children.Add(headingRow);
+                layout.SizeChanged+=(_,_)=>tile.Width=layout.ActualWidth<600?44:104;
+                var line=new NativeReflowRow{MinLead=230,Gap=12,RowGap=8};
+                var details=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
+                line.Children.Add(details);layout.Children.Add(line);row.Children.Add(layout);
+                var headline=T(job.Name,13,"Fg1",true);
+                headline.TextWrapping=TextWrapping.Wrap;
+                details.Children.Add(headline);
+                var statusText=T(status,12,view.Ink);
+                statusText.TextWrapping=TextWrapping.Wrap;
+                details.Children.Add(statusText);
                 var files=JobFiles(job);
                 if(files.Length>0)
                 {
@@ -788,7 +879,7 @@ public partial class NativeWindow
                 if(job.Active)
                 {
                     bar=new ProgressBar{Height=4,Maximum=1,Margin=new Thickness(0,8,0,0),Focusable=false};
-                    StyleJobProgress(bar);ApplyJobBar(bar,view);details.Children.Add(bar);
+                    StyleJobProgress(bar);ApplyJobBar(bar,view);Auto(bar,"JobProgress"+id,job.Name);details.Children.Add(bar);
                 }
                 var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
                 Button? retryButton=null;
@@ -819,7 +910,7 @@ public partial class NativeWindow
                 {
                     retryButton=Btn("Retry",async()=>
                     {
-                        if(ended||overlay.Busy||MutationBlocksActions()||retryButton?.IsEnabled!=true)return;
+                        if(ended||overlay.Busy||MutationBlocksActions()||retryButton?.IsEnabled!=true||!retrying.Add(job.Id))return;
                         retryButton.IsEnabled=false;
                         try
                         {
@@ -828,9 +919,9 @@ public partial class NativeWindow
                         }
                         catch(OperationCanceledException)when(viewToken.IsCancellationRequested){}
                         catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Native job retry rejected",ex);if(!ended)feedback.Text="Retry unavailable. Check source and destination.";}
-                        finally{if(!ended){retryButton.IsEnabled=!overlay.Busy&&!MutationBlocksActions();UpdateJobs();}}
-                    },"refresh","GhostButton",28,"RetryJob"+id);
-                    retryButton.IsEnabled=!overlay.Busy&&!MutationBlocksActions();actions.Children.Add(retryButton);
+                        finally{retrying.Remove(job.Id);if(!ended)UpdateJobs();}
+                    },"refresh","StandardButton",32,"RetryJob"+id);
+                    retryButton.IsEnabled=!overlay.Busy&&!MutationBlocksActions()&&!retrying.Contains(job.Id);actions.Children.Add(retryButton);
                 }
                 if(job.CanReveal)
                     actions.Children.Add(Btn(job.Share?"Reveal share":"Reveal",()=>
@@ -864,21 +955,9 @@ public partial class NativeWindow
                 {
                     actions.VerticalAlignment=VerticalAlignment.Center;
                     foreach (var action in actions.Children.OfType<Button>()) action.Margin=new Thickness(4,0,0,0);
-                    Grid.SetColumn(actions,2);layout.Children.Add(actions);
-                    layout.SizeChanged+=(_,_) =>
-                    {
-                        bool narrow=layout.ActualWidth<500;
-                        Grid.SetColumn(actions,narrow?1:2);
-                        Grid.SetRow(actions,narrow?1:0);
-                        actions.Margin=narrow?new Thickness(0,6,0,0):new Thickness(8,0,0,0);
-                    };
+                    line.Children.Add(actions);
                 }
-                var card=Surface("Raised",10);card.Padding=new Thickness(12);card.Margin=new Thickness(0,0,0,6);
-                if(view.Ink is "Err" or "Warn")
-                {
-                    card.BorderThickness=new Thickness(3,0,0,0);
-                    Res(card,Border.BorderBrushProperty,view.Ink);
-                }
+                var card=JobCard(view.Ink);
                 card.Child=row;jobRows.Children.Insert(index++,card);
                 renderedJobs[job.Id]=(card,statusText,bar,retryButton,shape);
                 if(hadFocus&&(actions.Children.OfType<Button>().FirstOrDefault(b=>b.IsEnabled)?.Focus()!=true))close.Focus();
@@ -911,35 +990,78 @@ public partial class NativeWindow
         }
         void AddReplacementRow(EditorReplacement.Retained item)
         {
-            var row=new SemanticStack{Margin=new Thickness(4,5,4,5)};Auto(row,"Retained"+item.Id,item.Name+" — "+item.State);row.Children.Add(T(item.Name,14,"Fg1",true));
-            var details=new NativeReflowRow{MinLead=140,Gap=8,RowGap=4};details.Children.Add(T($"{item.State} · {Bytes(item.RetainedBytes)} retained",12,item.State=="needsAttention"?"Warn":"Fg2"));
-            if(item.CanUndo)
+            var state=item.State switch
             {
-                var confirmation=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,8,0,0)};
-                var question=T(InterfaceText.Get("retained.restore.confirm"),13,"Fg1");question.TextWrapping=TextWrapping.Wrap;confirmation.Children.Add(question);
-                var actions=new WrapPanel{Margin=new Thickness(0,6,0,0)};confirmation.Children.Add(actions);
-                Button? undo=null;
-                void CancelConfirmation(){confirming=null;confirmation.Visibility=Visibility.Collapsed;UpdateRecoveryAvailability();if(undo?.Focus()!=true)close.Focus();}
-                var cancel=Btn("Cancel",CancelConfirmation,null,"GhostButton",28,"CancelUndoReplacement"+item.Id);actions.Children.Add(cancel);
-                var accept=Btn("Restore original",async()=>
-                {
-                    if(confirming!=item.Id||!CanRestore()){feedback.Text="Wait for active media jobs.";return;}
-                    SetBusy(true);confirmation.IsEnabled=false;
-                    try{await session.UndoReplacementAsync(item.Id,viewToken);feedback.Text="Undo queued.";UpdateJobs();}
-                    catch(OperationCanceledException){}
-                    catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Native Undo submission rejected",ex);feedback.Text="Undo unavailable; no unverified file will be moved.";}
-                    finally{SetBusy(false);confirmation.IsEnabled=true;CancelConfirmation();await UpdateInventoryAsync();}
-                },null,"PrimaryButton",28,"ConfirmUndoReplacement"+item.Id);Append(actions,accept,6);
-                undo=Btn("Undo replacement",()=>
-                {
-                    if(confirming!=null||!CanRestore()){feedback.Text="Close the active clip and finish jobs before restoring.";return;}
-                    confirming=item.Id;undo!.IsEnabled=false;confirmation.Visibility=Visibility.Visible;cancel.Focus();UpdateRecoveryAvailability();
-                },null,"GhostButton",28,"UndoReplacement"+item.Id);
-                replacementButtons.Add(undo);
-                System.Windows.Automation.AutomationProperties.SetHelpText(undo,InterfaceText.Get("retained.restore.help"));
-                details.Children.Add(undo);row.Children.Add(details);row.Children.Add(confirmation);
+                "undoAvailable"=>"Original available",
+                "indexPending"=>"Waiting for the library index",
+                "restored"=>"Original restored",
+                "needsAttention"=>"Needs attention",
+                _=>item.State
+            };
+            var (row,details)=RecoveryRow(replacementRows,"Retained"+item.Id,item.Name,state,item.RetainedBytes,item.State=="needsAttention");
+            if(item.CanUndo)AddRecoveryAction(row,details,item.Id,remux:false);
+        }
+        void AddRecoveryAction(SemanticStack row,NativeReflowRow details,string id,bool remux)
+        {
+            string command=remux?"RestoreRemux":"UndoReplacement";
+            string key=command+id;
+            var confirmation=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,8,0,0)};
+            var question=T(InterfaceText.Get(remux?"retained.remux.confirm":"retained.restore.confirm"),13,"Fg1");
+            question.TextWrapping=TextWrapping.Wrap;
+            confirmation.Children.Add(question);
+            var actions=new WrapPanel{Margin=new Thickness(0,6,0,0)};
+            confirmation.Children.Add(actions);
+            Button? undo=null;
+            void CancelConfirmation()
+            {
+                confirming=null;
+                confirmation.Visibility=Visibility.Collapsed;
+                UpdateRecoveryAvailability();
+                if(undo?.Focus()!=true)close.Focus();
             }
-            if(!row.Children.Contains(details))row.Children.Add(details);var card=Surface("Raised",8);card.Padding=new Thickness(8);card.Margin=new Thickness(0,0,0,6);card.Child=row;replacementRows.Children.Add(card);
+            var cancel=Btn("Cancel",CancelConfirmation,null,"GhostButton",32,"Cancel"+key);
+            actions.Children.Add(cancel);
+            var accept=Btn(remux?"Restore MKV":"Restore original",async()=>
+            {
+                if(confirming!=key||!CanRestore()){feedback.Text="Wait for active media jobs.";return;}
+                SetBusy(true);confirmation.IsEnabled=false;
+                try
+                {
+                    if(remux)
+                    {
+                        bool restored=await session.RestoreRemuxAsync(Guid.ParseExact(id,"N"),viewToken);
+                        feedback.Text=restored?"Original MKV restored. MP4 retained.":"Restore unavailable.";
+                    }
+                    else
+                    {
+                        await session.UndoReplacementAsync(id,viewToken);
+                        feedback.Text="Undo queued.";UpdateJobs();
+                    }
+                }
+                catch(OperationCanceledException){}
+                catch(Exception ex)
+                {
+                    Log.Failure(remux?DiagnosticCategory.Library:DiagnosticCategory.Editor,
+                        remux?"Native remux restore rejected":"Native Undo submission rejected",ex);
+                    feedback.Text=remux?"Restore unavailable; no unverified file will be moved.":"Undo unavailable; no unverified file will be moved.";
+                }
+                finally
+                {
+                    SetBusy(false);confirmation.IsEnabled=true;CancelConfirmation();
+                    await UpdateInventoryAsync();
+                }
+            },null,"PrimaryButton",32,"Confirm"+key);
+            Append(actions,accept,6);
+            undo=Btn(remux?"Restore original MKV":"Undo replacement",()=>
+            {
+                if(confirming!=null||!CanRestore()){feedback.Text="Close the active clip and finish jobs before restoring.";return;}
+                confirming=key;
+                confirmation.Visibility=Visibility.Visible;
+                cancel.Focus();UpdateRecoveryAvailability();
+            },"undo","StandardButton",32,key);
+            (remux?recoveryButtons:replacementButtons).Add(undo);
+            System.Windows.Automation.AutomationProperties.SetHelpText(undo,InterfaceText.Get("retained.restore.help"));
+            details.Children.Add(undo);row.Children.Add(confirmation);
         }
         async Task UpdateInventoryAsync(bool recover=false)
         {
@@ -966,36 +1088,9 @@ public partial class NativeWindow
                 if(items.Length==0&&remuxItems.Length==0)retainedRows.Children.Add(JobsEmpty("undo",T(InterfaceText.Get("retained.empty"),13,"Fg2")));
                 foreach(var item in remuxItems)
                 {
-                    var row=new SemanticStack{Margin=new Thickness(4,5,4,5)};
-                    Auto(row,"RemuxRetained"+item.Id,item.Name+" — "+item.State);
-                    row.Children.Add(T(item.Name,14,"Fg1",true));
-                    var info=T($"{item.State} · {Bytes(item.RetainedBytes)}",12,"Fg2");info.TextWrapping=TextWrapping.Wrap;row.Children.Add(info);
-                    if(item.CanUndo)
-                    {
-                        var confirmation=new StackPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,8,0,0)};
-                        var question=T(InterfaceText.Get("retained.remux.confirm"),13,"Fg1");question.TextWrapping=TextWrapping.Wrap;confirmation.Children.Add(question);
-                        var actions=new WrapPanel{Margin=new Thickness(0,6,0,0)};confirmation.Children.Add(actions);
-                        Button? undo=null;
-                        void CancelConfirmation(){confirming=null;confirmation.Visibility=Visibility.Collapsed;UpdateRecoveryAvailability();if(undo?.Focus()!=true)close.Focus();}
-                        var cancel=Btn("Cancel",CancelConfirmation,null,"GhostButton",28,"CancelRestoreRemux"+item.Id);actions.Children.Add(cancel);
-                        Append(actions,Btn("Restore MKV",async()=>
-                        {
-                            if(confirming!=item.Id||!CanRestore()){feedback.Text="Wait for active media jobs.";return;}
-                            SetBusy(true);confirmation.IsEnabled=false;
-                            try{bool restored=await session.RestoreRemuxAsync(Guid.ParseExact(item.Id,"N"),viewToken);feedback.Text=restored?"Original MKV restored. MP4 retained.":"Restore unavailable.";}
-                            catch(OperationCanceledException){}
-                            catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Native remux restore rejected",ex);feedback.Text="Restore unavailable; no unverified file will be moved.";}
-                            finally{SetBusy(false);confirmation.IsEnabled=true;CancelConfirmation();await UpdateInventoryAsync();}
-                        },null,"PrimaryButton",28,"ConfirmRestoreRemux"+item.Id),6);
-                        undo=Btn("Restore original MKV",()=>
-                        {
-                            if(confirming!=null||!CanRestore()){feedback.Text="Close the active clip and finish jobs before restoring.";return;}
-                            confirming=item.Id;undo!.IsEnabled=false;confirmation.Visibility=Visibility.Visible;cancel.Focus();UpdateRecoveryAvailability();
-                        },null,"GhostButton",28,"RestoreRemux"+item.Id);
-                        recoveryButtons.Add(undo);
-                        row.Children.Add(undo);row.Children.Add(confirmation);
-                    }
-                    var card=Surface("Raised",8);card.Padding=new Thickness(8);card.Margin=new Thickness(0,0,0,6);card.Child=row;retainedRows.Children.Add(card);
+                    var (row,details)=RecoveryRow(retainedRows,"RemuxRetained"+item.Id,item.Name,item.State,item.RetainedBytes,
+                        item.State.StartsWith("Needs attention",StringComparison.Ordinal));
+                    if(item.CanUndo)AddRecoveryAction(row,details,item.Id,remux:true);
                 }
                 replacementSnapshot=items;
                 RenderReplacementPage();

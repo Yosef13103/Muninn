@@ -23,6 +23,9 @@ internal sealed class NativeGalleryRow(NativeWindow owner,string kind,string lab
     public string Meta {get;}=meta;
     public ClipDto[] Clips {get;}=clips;
     public int Columns {get;}=columns;
+    /// <summary>The newest day's first row: clip 0 covers two columns and two card lines, the others fill in beside it.
+    /// Columns counts cells on a line, so a zoom burst reflows this row instead of stretching it.</summary>
+    public bool Lead {get;init;}
     public string AccessibleName=>Kind=="cards" ? string.Join(", ",Clips.Select(c=>c.Title)) : Label;
     public double Width {get;private set;}=width;
     public double Height {get;private set;}=height;
@@ -194,7 +197,7 @@ public partial class NativeWindow : Window
             SetTheme(settings.Theme ?? "Dark");
         }
         ApplyWorkspaceSizing(AppSettings.Current.NativeSettingsScale);
-        BuildBrand();BuildTitleActions();BuildRail();BuildSidebar();BuildHeader();ApplyViewport();
+        BuildBrand();BuildReplayDashboard();BuildTitleActions();BuildRail();BuildSidebar();BuildHeader();ApplyViewport();
         Rail.SizeChanged+=(_,_)=>AlignRailIndicator(false);
         RailTop.SizeChanged+=(_,_)=>AlignRailIndicator(false);
         RailBottom.SizeChanged+=(_,_)=>AlignRailIndicator(false);
@@ -446,12 +449,14 @@ public partial class NativeWindow : Window
             titleActivityStrip = BuildTitleActivityStrip();
             TitleActions.Children.Add(titleActivityStrip);
             capturePill=state;state.ToolTipOpening+=(_,e)=>{if(recordingPreview?.IsOpen==true||activityPopup?.IsOpen==true)e.Handled=true;};captureMark=new Grid{Width=14,Height=14,VerticalAlignment=VerticalAlignment.Center};p.Children.Add(captureMark);
+            captureTime=T("",13,"Fg1",true);System.Windows.Documents.Typography.SetNumeralAlignment(captureTime,FontNumeralAlignment.Tabular);AutomationProperties.SetAutomationId(captureTime,"ReplayTimeLabel");captureTime.Visibility=Visibility.Collapsed;Append(p,captureTime,8);
             captureLabel=T("",12,"Fg2");System.Windows.Automation.AutomationProperties.SetAutomationId(captureLabel,"ReplayStatusLabel");captureLabel.MaxWidth=125;captureLabel.TextTrimming=TextTrimming.CharacterEllipsis;Append(p,captureLabel,8);
-            captureFill=new ProgressBar{Width=28,Height=4,Maximum=1,Visibility=Visibility.Hidden,Focusable=false,IsHitTestVisible=false,VerticalAlignment=VerticalAlignment.Center};
+            captureFill=new ProgressBar{Width=64,Height=6,Maximum=1,FlowDirection=FlowDirection.RightToLeft,Visibility=Visibility.Hidden,Focusable=false,IsHitTestVisible=false,VerticalAlignment=VerticalAlignment.Center};
             Res(captureFill,Control.ForegroundProperty,"AccentFg");Append(p,captureFill,8);
             state.Child=p;Append(TitleActions,state,8);
             BuildRecordLane(p);Append(TitleActions,recordLane!,0);JoinCapturePill();
             liveResourceLabel=T("CPU N/A  RAM N/A  GPU N/A",11,"Fg2");liveResourceLabel.Width=205;liveResourceLabel.ToolTip="Resource measurements unavailable";liveResourceLabel.ToolTipOpening+=(_,e)=>{if(recordingPreview?.IsOpen==true||activityPopup?.IsOpen==true)e.Handled=true;};liveResourceLabel.Visibility=Visibility.Collapsed;Auto(liveResourceLabel,"LiveResources","Muninn resource usage");Append(p,liveResourceLabel,8);
+            captureTransfer=Glyph("export",14,"Warn");captureTransfer.VerticalAlignment=VerticalAlignment.Center;captureTransfer.Visibility=Visibility.Collapsed;Auto(captureTransfer,"PendingTransferMark",UiText.Get("transfer.pending"));Append(p,captureTransfer,8);
             captureSave=Btn("Save clip",async()=>await SaveRecordingAsync(),"save","PrimaryButton",32,"SaveClip");Append(TitleActions,captureSave,8);
             saveClipLabel=((StackPanel)captureSave.Content).Children.OfType<TextBlock>().Single();
             Append(TitleActions,IconBtn("min",()=>SystemCommands.MinimizeWindow(this),"Minimize",46,40,"CaptionButton"),12);
@@ -462,8 +467,8 @@ public partial class NativeWindow : Window
         }
         LayoutActivitySlot(availableWidth??width);
         bool showTitleTools = page != "Setup";
-        titleActivityStrip!.Visibility = capturePill!.Visibility = captureSave.Visibility =
-            showTitleTools ? Visibility.Visible : Visibility.Collapsed;
+        titleActivityStrip!.Visibility = Shown(showTitleTools);
+        ShowTitleStatus();
         if(liveResourceLabel!=null)liveResourceLabel.Visibility=showTitleTools&&(availableWidth??width)>=1500&&LiveRecorderAllowed?Visibility.Visible:Visibility.Collapsed;
         if(compactTitleActions==compact)return;
         compactTitleActions=compact;
@@ -628,6 +633,7 @@ public partial class NativeWindow : Window
             }
         }
         AlignRailIndicator(animate);
+        UpdateLiveStatusSurface(); // Jobs opens and closes over Clips without a viewport change.
     }
     private void AlignRailIndicator(bool animate)
     {
@@ -697,6 +703,7 @@ public partial class NativeWindow : Window
             NativeShellEntrance.Apply(Sidebar,false); // Commit drawer geometry without an entrance shift.
         if(Sidebar.Visibility!=Visibility.Visible&&sidebarHadFocus&&IsGallery&&galleryDrawer is {IsVisible:true})
             galleryDrawer.Focus();
+        UpdateLiveStatusSurface();
         if(!resizeEvent)SearchLane.Visibility=IsGallery?Visibility.Visible:Visibility.Collapsed;
         TitleBar.InvalidateMeasure();UpdateCaptionHeight();
         UpdateDateRail();GalleryHeader.Margin=new Thickness(dense?14:20,0,16,0);
@@ -705,7 +712,7 @@ public partial class NativeWindow : Window
         if(fullscreen==null)
         {
             Workspace.RowDefinitions[0].Height=IsGallery?GridLength.Auto:new GridLength(52);
-            GalleryHeader.Visibility=IsGallery||page=="Recently Deleted"?Visibility.Visible:Visibility.Collapsed;
+            GalleryHeader.Visibility=IsGallery?Visibility.Visible:Visibility.Collapsed;
             UpdateTransferVisibility();
         }
         // The destination, not discovery teardown, owns workspace geometry.
@@ -1084,7 +1091,7 @@ public partial class NativeWindow : Window
         {
             galleryDrawer=IconBtn("menu",()=>{drawer=!drawer;ApplyViewport();},"Show library",30,30);
             Append(Heading,galleryDrawer);
-            galleryTitle=T("",16,"Fg1",true);Auto(galleryTitle,"GalleryTitle","Library title");Append(Heading,galleryTitle,5);
+            galleryTitle=T("",20,"Fg1",true);Auto(galleryTitle,"GalleryTitle","Library title");Append(Heading,galleryTitle,5);
             galleryCount=T("",12,"Fg3");Auto(galleryCount,"GalleryCount","Clip count");Append(Heading,galleryCount,8);
             galleryImport=Btn("Import",async()=>await ImportAsync(),"plus","TextActionButton",28,"ImportClip");Append(GalleryActions,galleryImport);
             galleryOpen=Btn("Open file",async()=>await OpenFileAsync(),"folder","TextActionButton",28,"OpenStandaloneFile");Append(GalleryActions,galleryOpen,4);
@@ -1275,10 +1282,10 @@ public partial class NativeWindow : Window
     {
         if(!IsGallery)return;
 
-        double rowGap=dense?14:22;
+        double rowGap=GalleryRowGap;
         UpdateDateRail();
         var (columns,w)=CurrentGalleryDimensions();displayedGalleryWidth=w;
-        double h=w*9/16+(dense?48:74);
+        double h=GalleryCardHeight(w);
         var rows=new List<NativeGalleryRow>();
         noticeSignature=NoticeSignature();
         if(loading&&gallerySkeletonVisible)
@@ -1295,13 +1302,20 @@ public partial class NativeWindow : Window
         {
             AddFolderOverviewRow(rows,w,columns);
             AddCombinedNoticeRow(rows,w,columns);
+            // The newest clip leads only the plain newest-first library; any filter or custom zoom keeps an even grid.
+            bool leads=newest&&!HasGalleryFilters&&customGalleryWidth==null;
             foreach(var g in clips.GroupBy(c=>LocalDate(c).Date))
             {
                 string label=g.Key==DateTime.Today?"Today · "+g.Key.ToString("dddd d MMMM"):g.Key==DateTime.Today.AddDays(-1)?"Yesterday · "+g.Key.ToString("dddd d MMMM"):g.Key==DateTime.MinValue?"Unknown date":g.Key.ToString("dddd d MMMM yyyy");
                 var a=g.ToArray();rows.Add(new(this,"heading",label,$"{GalleryClipCount(a.Length)} · {Time(a.Sum(c=>c.DurationSeconds??0))} · {BetaLibraryPresentation.DateGames(a)}",a,w,50,columns));
                 AddOverlapOfferRow(rows,a,w,columns);
-                int remaining=a.Length;
-                foreach(var chunk in a.Chunk(columns)){remaining-=chunk.Length;rows.Add(new(this,"cards",label,"",chunk,w,h+(remaining==0?0:rowGap),columns));}
+                int remaining=a.Length,lead=leads?LeadRowClips(columns,a.Length):0;leads=false;
+                if(lead>0)
+                {
+                    remaining-=lead;
+                    rows.Add(new(this,"cards",label,"",a[..lead],w,2*h+rowGap+(remaining==0?0:rowGap),columns-1){Lead=true});
+                }
+                foreach(var chunk in a.Skip(lead).Chunk(columns)){remaining-=chunk.Length;rows.Add(new(this,"cards",label,"",chunk,w,h+(remaining==0?0:rowGap),columns));}
             }
         }
         if(reuseUnchanged&&GalleryList.ItemsSource is IEnumerable<NativeGalleryRow> existing&&SameGalleryRows(existing,rows))
@@ -1373,7 +1387,7 @@ public partial class NativeWindow : Window
         }
         // Contextual actions on non-card rows must always be refreshed.
         if(!(x.Kind is "cards" or "heading")||x.Kind!=y.Kind||x.Label!=y.Label||x.Meta!=y.Meta||
-            x.Columns!=y.Columns||!x.Width.Equals(y.Width)||!x.Height.Equals(y.Height)||x.Clips.Length!=y.Clips.Length)return false;
+            x.Columns!=y.Columns||x.Lead!=y.Lead||!x.Width.Equals(y.Width)||!x.Height.Equals(y.Height)||x.Clips.Length!=y.Clips.Length)return false;
         for(int i=0;i<x.Clips.Length;i++)if(!SameClip(x.Clips[i],y.Clips[i]))return false;
         return true;
     }
@@ -1405,11 +1419,12 @@ public partial class NativeWindow : Window
             panel.Children.Add(check);Append(panel,T(row.Label,14,"Fg1",true),10);Append(panel,T(row.Meta,12,"Fg3"),10);
             return panel;
         }
+        if(row.Lead)return RenderLeadRow(row);
         var grid=new Grid{Height=row.Height};
         for(int i=0;i<row.Columns;i++)
         {
             grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(row.Width)});
-            if(i<row.Columns-1)grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(dense?10:16)});
+            if(i<row.Columns-1)grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(GalleryGap)});
         }
         if(row.Kind=="skeleton")
         {
@@ -1677,12 +1692,7 @@ public partial class NativeWindow : Window
         }
         actions.Add(("Move to deleted",async()=>await TrashClipsAsync([c.Id])));
         var menu=PrepareGalleryMenu(target,actions,atPointer,active);
-        bool Claim()
-        {
-            if (!ReferenceEquals(activeGalleryMenu,menu)) return false;
-            CloseGalleryMenu();
-            return true;
-        }
+        bool Claim()=>ClaimGalleryMenu(menu);
         var share=new MenuItem { Header="Share", Icon=Glyph("share",16) };
         Auto(share,"GalleryShare","Share");
         foreach(var item in BuildShareMenuItems(AppSettings.Current,c,Claim))share.Items.Add(item);
@@ -1694,6 +1704,12 @@ public partial class NativeWindow : Window
         menu.Items.Insert(position++,share);
         menu.Items.Insert(position,copy);
         return menu;
+    }
+    private bool ClaimGalleryMenu(ContextMenu menu)
+    {
+        if(!ReferenceEquals(activeGalleryMenu,menu))return false;
+        CloseGalleryMenu();
+        return true;
     }
     private async Task RevealGalleryClipAsync(ClipDto clip)
     {

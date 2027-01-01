@@ -30,6 +30,7 @@ internal sealed partial class NativeSettingsView
     private void RefreshPresentation()
     {
         foreach (var update in presentation) update();
+        RefreshTechnical();
     }
 
     private void Present(Action update)
@@ -47,12 +48,49 @@ internal sealed partial class NativeSettingsView
         else nav.Focus();
     }
 
+    // A segmented choice, with its exact selector beside it for saved values the segments lack.
+    private static StackPanel Chooser(ComboBox selector, NativeSettingsColumnsPanel segments)
+    {
+        var host = new StackPanel { Orientation = Orientation.Horizontal };
+        host.Children.Add(selector);
+        host.Children.Add(SegmentHost(segments));
+        return host;
+    }
+
     // Label, description and exact selector on one line; the visual selector below at full width.
     private void HeadedRow(GroupUi group, string label, string description, FrameworkElement? selector, params UIElement[] body)
     {
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        words.Children.Add(Text(label, "Fg1", null, FontWeights.Normal));
-        words.Children.Add(SubText(description));
+        var title = new WrapPanel();
+        title.Children.Add(Text(DisplayLabel(label), "Fg1", null, RowTitleWeight(group)));
+        title.Children.Add(HelpButton(group, label, description));
+        words.Children.Add(title);
+        if (label == "Game capture")
+        {
+            var caption = SubText("");
+            words.Children.Add(caption);
+            Present(() => caption.Text = SettingsLayoutText.Get(AppSettings.Current.AutomaticGameCaptureSource switch
+            {
+                AutomaticGameCaptureSource.DisplayDuplication => "row.displayWarning",
+                AutomaticGameCaptureSource.ObsGameHook => "help.gameObs",
+                _ => "help.gameAuto",
+            }));
+        }
+        else if (label == "Frame rate") words.Children.Add(SubText(SettingsLayoutText.Get("help.fps")));
+        else if (label == "Combined original retention") words.Children.Add(SubText(SettingsLayoutText.Get("help.originals")));
+        else if (label == "Recording quality")
+        {
+            var caption = SubText("");
+            words.Children.Add(caption);
+            Present(() => caption.Text = RecordingPresets.BasicDetailLabel(AppSettings.Current.RecordQuality));
+        }
+        else if (label is "Default export action")
+        {
+            var caption = SubText("");
+            words.Children.Add(caption);
+            Present(() => caption.Text = SettingsLayoutText.Get(AppSettings.Current.NativeDefaultExportAction == AppSettings.ReplaceOriginalExport
+                ? "help.editor.replace" : "help.editor.new"));
+        }
         var header = new DockPanel();
         if (selector is not null)
         {
@@ -90,11 +128,11 @@ internal sealed partial class NativeSettingsView
     // Tiles select through the real ComboBox, so its commit, rollback and reporting stay the only write path.
     internal NativeSettingsColumnsPanel ChoiceTiles(
         ComboBox selector, string id, string name, IReadOnlyList<(string Key, string Title, string Caption)> options,
-        double minimumWidth, int maximumColumns)
+        int maximumColumns)
     {
         var panel = new NativeSettingsColumnsPanel
         {
-            MinColumnWidth = minimumWidth, MaxColumns = maximumColumns, ColumnGap = 8, RowGap = 8,
+            MinColumnWidth = 60, MaxColumns = maximumColumns, HugContent = true,
         };
         KeyboardNavigation.SetDirectionalNavigation(panel, KeyboardNavigationMode.Contained);
         var tiles = new List<RadioButton>();
@@ -104,6 +142,9 @@ internal sealed partial class NativeSettingsView
             refreshing = true;
             try
             {
+                // Keep the exact control for saved values outside the tile set.
+                selector.Visibility = selector.SelectedIndex >= 0 && selector.SelectedIndex < tiles.Count
+                    ? Visibility.Collapsed : Visibility.Visible;
                 for (int i = 0; i < tiles.Count; i++)
                 {
                     tiles[i].IsChecked = selector.SelectedIndex == i;
@@ -116,7 +157,8 @@ internal sealed partial class NativeSettingsView
         {
             int index = i;
             var (key, title, caption) = options[i];
-            var tile = ChoiceTile(title, caption);
+            var tile = SegmentButton(key == nameof(RecordingQuality.Indistinguishable) ? SettingsLayoutText.Get("row.max") : title);
+            tile.ToolTip = caption.Length > 0 ? caption : null;
             AutomationProperties.SetAutomationId(tile, id + ":" + key);
             AutomationProperties.SetName(tile, caption.Length > 0 ? $"{name}: {title}, {caption}" : $"{name}: {title}");
             tile.Checked += (_, _) =>
@@ -137,6 +179,23 @@ internal sealed partial class NativeSettingsView
 
     private static string ShortDuration(int seconds) =>
         seconds < 60 ? $"{seconds} s" : seconds % 60 == 0 ? $"{seconds / 60} min" : $"{seconds / 60}:{seconds % 60:00}";
+
+    private static ToggleButton DetailsToggle(string id, string label, FrameworkElement body)
+    {
+        var toggle = new ToggleButton { HorizontalAlignment = HorizontalAlignment.Left, MinHeight = 28, Padding = new Thickness(6, 2, 6, 2) };
+        toggle.SetResourceReference(StyleProperty, "SidebarButton");
+        AutomationProperties.SetAutomationId(toggle, id);
+        AutomationProperties.SetName(toggle, label);
+        void Update(bool open)
+        {
+            body.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            toggle.Content = SettingsLayoutText.Format(open ? "row.closeDetails" : "row.openDetails", label);
+        }
+        toggle.Checked += (_, _) => Update(true);
+        toggle.Unchecked += (_, _) => Update(false);
+        Update(false);
+        return toggle;
+    }
 
     private void ClipLengthRow(GroupUi group, string description, AppSettings settings)
     {
@@ -163,7 +222,10 @@ internal sealed partial class NativeSettingsView
         var customRow = new WrapPanel();
         customRow.Children.Add(custom); customRow.Children.Add(units); customRow.Children.Add(customApply);
         var customBlock = new StackPanel();
-        customBlock.Children.Add(Text("Custom duration", "Fg1", 13, FontWeights.SemiBold));
+        var customLength = DetailsToggle("CustomLengthDetails", SettingsLayoutText.Get("row.custom"), customBlock);
+        selector.Visibility = Visibility.Collapsed;
+        var currentLabel = Text("", "AccentFg", 14, FontWeights.SemiBold);
+        AutomationProperties.SetAutomationId(currentLabel, "SummaryLength");
         customBlock.Children.Add(customWarning);
         customBlock.Children.Add(customRow);
         customBlock.Children.Add(customStatus);
@@ -177,8 +239,6 @@ internal sealed partial class NativeSettingsView
         slider.SetResourceReference(StyleProperty, "EdScrub");
         AutomationProperties.SetAutomationId(slider, "CliplengthSlider");
         AutomationProperties.SetName(slider, "Clip length slider");
-        var ticks = new NativeSettingsTickPanel();
-        foreach (int step in steps) ticks.Children.Add(Text(ShortDuration(step), "Fg3", 11, FontWeights.Normal));
         var estimate = Text("", "Fg3", 12, FontWeights.Normal);
         AutomationProperties.SetAutomationId(estimate, "ClipLengthEstimate");
 
@@ -209,6 +269,8 @@ internal sealed partial class NativeSettingsView
                     selector.Items.Add(item);
                 }
                 selector.SelectedIndex = index >= 0 ? index : steps.Length;
+                if (index < 0 && displayed != current) customLength.IsChecked = true;
+                currentLabel.Text = RecordingPresets.DurationLabel(current);
                 slider.Value = index >= 0 ? index : Array.IndexOf(steps, steps.MinBy(step => Math.Abs((long)step - current)));
                 if (displayed != current)
                 {
@@ -219,7 +281,16 @@ internal sealed partial class NativeSettingsView
             }
             finally { moving = false; }
             AutomationProperties.SetItemStatus(slider, RecordingPresets.DurationLabel(settings.BufferSeconds));
-            estimate.Text = LengthEstimate(settings, settings.BufferSeconds);
+            string full = LengthEstimate(settings, settings.BufferSeconds);
+            estimate.ToolTip = full;
+            AutomationProperties.SetHelpText(estimate, full);
+            if (RecordingPresets.ValidEngineBufferSeconds(settings.BufferSeconds))
+            {
+                var output = ReferenceOutput(settings, 1920, 1080);
+                long bytes = RecordingPresets.EstimateRamBytes(output.Kbps, Math.Clamp(RecordingPresets.AudioTrackCount(settings), 0, 17), settings.BufferSeconds);
+                estimate.Text = SettingsLayoutText.Format("summary.memory", Fmt.Size(bytes));
+            }
+            else estimate.Text = full;
             UpdateCustom();
         }
         void Commit(int seconds)
@@ -253,9 +324,40 @@ internal sealed partial class NativeSettingsView
             if (!moving && selector.SelectedIndex >= 0 && selector.SelectedIndex < steps.Length)
                 Commit(steps[selector.SelectedIndex]);
         };
-        HeadedRow(group, "Clip length", description, selector, slider, ticks, estimate, customBlock);
-        ticks.Margin = new Thickness(0, 2, 0, 0);
-        estimate.Margin = new Thickness(0, 6, 0, 0);
+        var words = new StackPanel();
+        var title = new WrapPanel();
+        title.Children.Add(Text("Clip length", "Fg1", null, FontWeights.SemiBold));
+        title.Children.Add(HelpButton(group, "Clip length", description));
+        words.Children.Add(title);
+        if (NativeWindow.LiveRecorderAllowed) words.Children.Add(SubText(SettingsLayoutText.Get("row.lengthHelp")));
+        words.Children.Add(estimate);
+        words.Children.Add(customLength);
+        var duration = new StackPanel();
+        var track = new DockPanel();
+        currentLabel.MinWidth = 94;
+        currentLabel.Margin = new Thickness(12, 0, 0, 0);
+        currentLabel.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(currentLabel, Dock.Right);
+        track.Children.Add(currentLabel);
+        track.Children.Add(slider);
+        duration.Children.Add(track);
+        var layout = new DockPanel();
+        layout.SizeChanged += (_, e) =>
+        {
+            bool stack = e.NewSize.Width < 580;
+            DockPanel.SetDock(duration, stack ? Dock.Bottom : Dock.Right);
+            duration.Width = stack ? double.NaN : 320;
+            duration.Margin = stack ? new Thickness(0, 8, 0, 0) : new Thickness(16, 0, 0, 0);
+        };
+        duration.VerticalAlignment = VerticalAlignment.Center;
+        layout.Children.Add(duration);
+        layout.Children.Add(words);
+        var container = new StackPanel();
+        container.Children.Add(layout);
+        container.Children.Add(customBlock);
+        container.Children.Add(selector);
+        AddRow(group, container, "Clip length", description + " " + SettingsLayoutText.Get("row.custom"));
+        group.Rows[^1] = group.Rows[^1] with { Details = customLength };
         Present(Refresh);
     }
 
@@ -282,48 +384,6 @@ internal sealed partial class NativeSettingsView
     }
 
 
-    private void RecordingSummary(SectionUi section, AppSettings settings)
-    {
-        var group = Group(section, "Recording summary");
-        var tiles = new NativeSettingsColumnsPanel { MinColumnWidth = 150, MaxColumns = 4, ColumnGap = 8, RowGap = 8 };
-        foreach (var (label, id, read) in new (string, string, Func<string>)[]
-        {
-            ("Length", "SummaryLength", () => RecordingPresets.DurationLabel(settings.BufferSeconds)),
-            ("Detail", "SummaryQuality", () => RecordingPresets.Label(settings.RecordQuality)),
-            ("Frame rate", "SummaryFrameRate", () => settings.RecordFps + " fps"),
-            ("Picture", "SummaryPicture", () => PictureLabel(settings)),
-        })
-        {
-            var words = new StackPanel();
-            words.Children.Add(Text(label, "Fg2", 12, FontWeights.Normal));
-            var value = Text("", "Fg1", 16, FontWeights.SemiBold);
-            value.SetResourceReference(TextBlock.FontFamilyProperty, "DisplayFont");
-            AutomationProperties.SetAutomationId(value, id);
-            words.Children.Add(value);
-            Present(() => value.Text = read());
-            var card = new Border
-            {
-                Child = words, Padding = new Thickness(12, 8, 12, 9), CornerRadius = new CornerRadius(10),
-                BorderThickness = new Thickness(1),
-            };
-            card.SetResourceReference(Border.BackgroundProperty, "Panel");
-            card.SetResourceReference(Border.BorderBrushProperty, "Line2");
-            tiles.Children.Add(card);
-        }
-        AddRow(group, tiles, "Recording summary", "Current saved recording choices.");
-        var actions = new WrapPanel();
-        foreach (var (label, id, key) in new[]
-        {
-            ("Change quality", "SummaryOpenQuality", "quality"), ("Allowed displays", "SummaryOpenCapture", "capture"),
-        })
-        {
-            var open = ActionButton(label, id);
-            open.Click += (_, _) => OpenCategory(key);
-            actions.Children.Add(open);
-        }
-        AddRow(group, actions, "Recording summary", "Change quality or allowed displays.");
-    }
-
     private static string PictureLabel(AppSettings settings) =>
         (settings.RecordResolution == 0 ? "Native" : settings.RecordResolution + "p") +
         (string.IsNullOrEmpty(settings.RecordAspect) ? "" : " · " + settings.RecordAspect);
@@ -336,6 +396,8 @@ internal sealed class NativeSettingsColumnsPanel : Panel
     internal int MaxColumns { get; init; } = 4;
     internal double ColumnGap { get; init; }
     internal double RowGap { get; init; }
+    // Segmented controls are as wide as their widest label, not the whole row.
+    internal bool HugContent { get; init; }
 
     private UIElement[] Shown() => InternalChildren.Cast<UIElement>().Where(c => c.Visibility != Visibility.Collapsed).ToArray();
 
@@ -353,6 +415,17 @@ internal sealed class NativeSettingsColumnsPanel : Panel
     {
         var children = Shown();
         if (children.Length == 0) return new Size(0, 0);
+        if (HugContent)
+        {
+            double widest = 0;
+            foreach (var child in children)
+            {
+                child.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                widest = Math.Max(widest, child.DesiredSize.Width);
+            }
+            int fit = Columns(Math.Min(available.Width, widest * children.Length), children.Length);
+            available = new Size(Math.Min(available.Width, fit * widest), available.Height);
+        }
         int columns = Columns(available.Width, children.Length);
         double width = double.IsFinite(available.Width)
             ? Math.Max(0, (available.Width - (columns - 1) * ColumnGap) / columns) : MinColumnWidth;

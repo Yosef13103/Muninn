@@ -9,6 +9,7 @@ using Muninn.Shell;
 using Button = System.Windows.Controls.Button;
 using Panel = System.Windows.Controls.Panel;
 using RadioButton = System.Windows.Controls.RadioButton;
+using Run = System.Windows.Documents.Run;
 
 namespace Muninn.NativeUi;
 
@@ -117,6 +118,8 @@ internal sealed partial class NativeSettingsView
         private NativeTourCoach? coach;
         private Action? updateWorkspace;
         private bool offeredOnEntry, busy, wired, gamesOnly, summary;
+        // A choice opened from the setup sentence: Next goes back to where the sentence was, so no step is skipped or repeated.
+        private (int Stage, bool Summary)? returnTo;
         private Func<int,IEnumerable<FrameworkElement>>? resolveTargets;
         private Func<int,IReadOnlyList<TourCallout>>? resolveCallouts;
         private Func<bool>? offerHere;
@@ -171,6 +174,13 @@ internal sealed partial class NativeSettingsView
                 Card.Pause.Click += (_, _) => Pause();
                 Card.Next.Click += async (_, _) => await ContinueAsync();
                 Card.JumpRequested += stage => { if (Active) Move(stage); };
+                Card.EditRequested += stage =>
+                {
+                    var origin = returnTo ?? (ShowingSummary ? (NativeGuideStages[^1], true) : (Step, false));
+                    if (!Active || !Move(stage) || !origin.Summary && origin.Stage == stage) return;
+                    returnTo = origin;
+                    Refresh();
+                };
                 wired = true;
             }
             host.Host(Card, Card.Legend);
@@ -183,6 +193,7 @@ internal sealed partial class NativeSettingsView
             if (!CanAct()) return;
             Active = false;
             summary = false;
+            returnTo = null;
             Card.SetStatus("Progress saved. Recording preference unchanged.");
             Changed();
         }
@@ -204,7 +215,7 @@ internal sealed partial class NativeSettingsView
 
         internal void Refresh()
         {
-            Card.Show(settings, Step, Active, busy, ShowingCompletion, ShowingSummary);
+            Card.Show(settings, Step, Active, busy, ShowingCompletion, ShowingSummary, returnTo);
             RefreshTargets();
         }
 
@@ -280,19 +291,21 @@ internal sealed partial class NativeSettingsView
             updateWorkspace?.Invoke();
         }
 
-        private void Move(int step)
+        private bool Move(int step)
         {
-            if (!CanAct() || !NativeGuideStages.Contains(step)) return;
+            if (!CanAct() || !NativeGuideStages.Contains(step)) return false;
             if (!saveStep(step))
             {
                 Card.SetStatus("Could not save setup progress.",error:true);
-                return;
+                return false;
             }
             Active = true;
             summary = false;
+            returnTo = null;
             Card.SetStatus("");
             Changed();
             navigate(step);
+            return true;
         }
 
         internal async Task<bool> ReviewAsync()
@@ -320,6 +333,14 @@ internal sealed partial class NativeSettingsView
         {
             if (!Active || !CanAct()) return;
             int index=GuideIndex(Step);
+            if (returnTo is { } origin)
+            {
+                // The summary belongs to the last step, so its saved progress and consent stay exactly as they were.
+                if (!Move(origin.Stage) || !origin.Summary) return;
+                summary = true;
+                Changed();
+                return;
+            }
             if (index < NativeGuideStages.Length - 1)
             {
                 Move(NativeGuideStages[index+1]);
@@ -377,8 +398,15 @@ internal sealed partial class NativeSettingsView
         private readonly Border state = new() { CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 12, 0, 0) };
         private readonly NativeSettingsColumnsPanel review = new()
         {
-            MinColumnWidth = 160, MaxColumns = 2, ColumnGap = 8, RowGap = 8, Margin = new Thickness(0, 12, 0, 0),
+            MinColumnWidth = 132, MaxColumns = 3, ColumnGap = 8, RowGap = 8, Margin = new Thickness(0, 12, 0, 0),
         };
+        // What the setup does, as one sentence. Every highlighted part opens the step that changes it.
+        private readonly StackPanel intro = new() { Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed };
+        private readonly TextBlock welcome = Text("", "Fg2", null, FontWeights.Normal);
+        private readonly TextBlock sentence = Text("", "Fg1", 16, FontWeights.Normal);
+        private readonly TextBlock consent = SubText("");
+        private readonly List<Button> sentenceLinks = new();
+        private string sentenceShown = "";
         private readonly List<TextBlock> reviewValues = new();
         private readonly DockPanel top = new();
         private readonly DockPanel footer = new() { LastChildFill = false, Margin = new Thickness(0, 14, 0, 0) };
@@ -392,6 +420,8 @@ internal sealed partial class NativeSettingsView
         internal StackPanel Legend { get; } = new() { Margin = new Thickness(0, 12, 0, 0) };
         internal TextBlock Status { get; } = Note("");
         internal event Action<int>? JumpRequested;
+        /// <summary>A part of the setup sentence was chosen: open its step, then come back to the sentence.</summary>
+        internal event Action<int>? EditRequested;
 
         internal void SetStatus(string message,bool error=false)
         {
@@ -413,6 +443,14 @@ internal sealed partial class NativeSettingsView
             AutomationProperties.SetAutomationId(Legend, "NativeSetupLegend");
             AutomationProperties.SetAutomationId(steps, "NativeSetupStepList");
             AutomationProperties.SetAutomationId(stateText, "NativeSetupState");
+            AutomationProperties.SetAutomationId(welcome, "NativeSetupWelcome");
+            AutomationProperties.SetAutomationId(sentence, "NativeSetupSentence");
+            AutomationProperties.SetAutomationId(consent, "NativeSetupConsent");
+            welcome.Text = SettingsLayoutText.Get("setup.welcome");
+            welcome.Margin = new Thickness(0, 0, 0, 6);
+            consent.Text = SettingsLayoutText.Get("setup.consent");
+            consent.Margin = new Thickness(0, 6, 0, 0);
+            foreach (var line in new[] { welcome, sentence, consent }) intro.Children.Add(line);
             AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level2);
             AutomationProperties.SetLiveSetting(position, AutomationLiveSetting.Polite);
             AutomationProperties.SetLiveSetting(Status, AutomationLiveSetting.Polite);
@@ -473,7 +511,7 @@ internal sealed partial class NativeSettingsView
             footer.Children.Add(Back);
             footer.Children.Add(Next);
 
-            foreach (var part in new UIElement[] { top, progress, heading, Legend, steps, review, state, Status, footer }) Children.Add(part);
+            foreach (var part in new UIElement[] { top, progress, heading, intro, Legend, steps, review, state, Status, footer }) Children.Add(part);
         }
 
         private static Button GuideButton(string label, string id, string style)
@@ -485,7 +523,8 @@ internal sealed partial class NativeSettingsView
             return button;
         }
 
-        internal void Show(AppSettings settings, int step, bool active, bool busy, bool completedNow = false, bool summary = false)
+        internal void Show(AppSettings settings, int step, bool active, bool busy, bool completedNow = false, bool summary = false,
+            (int Stage, bool Summary)? returnTo = null)
         {
             summary &= active;
             int count = NativeGuideStages.Length, last = count - 1;
@@ -523,13 +562,20 @@ internal sealed partial class NativeSettingsView
             stateText.Text = stored ?? "";
             state.Visibility = stored != null ? Visibility.Visible : Visibility.Collapsed;
             if (!active || summary) Legend.Visibility = Visibility.Collapsed;
+            // A first run opens with the sentence; every run reads it again before finishing.
+            bool firstRun = !settings.ReplayOnboardingCompleted && !settings.RecordingEnabled;
+            bool opening = active && !summary && firstRun && index == 0;
+            intro.Visibility = opening || summary ? Visibility.Visible : Visibility.Collapsed;
+            welcome.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
+            consent.Visibility = firstRun ? Visibility.Visible : Visibility.Collapsed;
+            if (intro.Visibility == Visibility.Visible) ShowSentence(settings, busy);
             Start.Content = completedNow ? "Done" : settings.GuidedSetupStep.HasValue ? "Resume setup" : "Guided setup";
             AutomationProperties.SetName(Start, (string)Start.Content);
             Back.IsEnabled = !busy && (index > 0 || summary);
             Next.IsEnabled = Pause.IsEnabled = !busy;
             Next.Content = summary ? settings.ReplayOnboardingCompleted ? "Finish review" : "Enable recording and finish"
-                : index == last ? GuideText.Get("tour.setup.summary.next")
-                : GuideText.Format("tour.next", GuideWords(NativeGuideStages[index + 1]).Title);
+                : returnTo?.Summary ?? index == last ? GuideText.Get("tour.setup.summary.next")
+                : GuideText.Format("tour.next", GuideWords(returnTo?.Stage ?? NativeGuideStages[index + 1]).Title);
             AutomationProperties.SetName(Next, (string)Next.Content);
             review.Visibility = summary ? Visibility.Visible : Visibility.Collapsed;
             if (review.Visibility != Visibility.Visible) return;
@@ -540,7 +586,7 @@ internal sealed partial class NativeSettingsView
                 var (label, value) = values[i];
                 if (i < reviewValues.Count)
                 {
-                    if (reviewValues[i].Text != value) reviewValues[i].Text = value;
+                    if (reviewValues[i].Text != value) reviewValues[i].ToolTip = reviewValues[i].Text = value;
                     continue;
                 }
                 var words = new StackPanel();
@@ -555,6 +601,51 @@ internal sealed partial class NativeSettingsView
                 tile.SetResourceReference(Border.BorderBrushProperty, "Line2");
                 review.Children.Add(tile);
             }
+        }
+
+        private void ShowSentence(AppSettings settings, bool busy)
+        {
+            var (template, tokens) = Sentence(settings);
+            string shown = template + "\n" + string.Join("\n", tokens.Select(t => t.Text + "\n" + t.ToolTip));
+            // Links are rebuilt only when a choice changed, so keyboard focus survives a refresh.
+            if (shown != sentenceShown)
+            {
+                sentenceShown = shown;
+                sentenceLinks.Clear();
+                FillSentence(sentence, template, tokens, SentenceLink);
+            }
+            foreach (var link in sentenceLinks) link.IsEnabled = !busy;
+        }
+
+        private Button SentenceLink((int Stage, string Text, string? ToolTip) token)
+        {
+            var link = SentenceChip(token.Text, token.ToolTip);
+            AutomationProperties.SetAutomationId(link, "NativeSetupToken:" + token.Stage);
+            AutomationProperties.SetHelpText(link, SettingsLayoutText.Format("setup.token.help", GuideWords(token.Stage).Title));
+            link.Click += (_, _) => EditRequested?.Invoke(token.Stage);
+            sentenceLinks.Add(link);
+            return link;
+        }
+
+        /// <summary>The setup sentence and the step behind each placeholder. Reads stored choices only.</summary>
+        internal static (string Template, (int Stage, string Text, string? ToolTip)[] Tokens) Sentence(AppSettings settings)
+        {
+            var key = RecordingHotkeys.Read(settings, RecordingCommand.SaveClip);
+            string folder = Path.GetFileName(Path.TrimEndingDirectorySeparator(settings.ClipsFolder));
+            string audio = settings.AppAudio.Enabled ? "apps" : EndpointAudio.Plan(settings) switch
+            {
+                { Count: 0 } => "none",
+                { } => "devices",
+                _ => settings.RecordMic && settings.MicDeviceIds.Count > 0 ? "desktopmic" : "desktop",
+            };
+            return (SettingsLayoutText.Get(key.IsEmpty ? "setup.sentence.noshortcut" : "setup.sentence"),
+            [
+                (0, RecordingPresets.DurationLabel(settings.BufferSeconds), null),
+                (5, SettingsLayoutText.Get("setup.token.sources"), null),
+                (3, SettingsLayoutText.Get("setup.audio." + audio), null),
+                (2, key.IsEmpty ? SettingsLayoutText.Get("setup.token.noshortcut") : key.ToString(), null),
+                (8, folder.Length > 0 ? folder : settings.ClipsFolder, settings.ClipsFolder),
+            ]);
         }
 
         // Stored choices only. Displays and encoder are checked by the real completion request.

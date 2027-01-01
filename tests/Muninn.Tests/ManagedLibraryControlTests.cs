@@ -56,10 +56,10 @@ public sealed class ManagedLibraryControlTests
             combo.SelectedIndex=1;
             Assert.Equal(7,settings.TrashRetentionDays);
             Assert.Equal(Visibility.Visible,deleted.Visibility);
-            Find<RadioButton>(view,"TrashretentionChoice:30").IsChecked=true;
+            combo.SelectedIndex=combo.Items.Count-1;
             Assert.Equal(30,settings.TrashRetentionDays);
             Assert.Equal(Visibility.Visible,deleted.Visibility);
-            Find<RadioButton>(view,"TrashretentionChoice:0").IsChecked=true;
+            combo.SelectedIndex=0;
             Assert.Equal(0,settings.TrashRetentionDays);
             Assert.Equal(Visibility.Collapsed,deleted.Visibility);
             Assert.Same(deleted,Find<Button>(rail,"NavDeleted"));

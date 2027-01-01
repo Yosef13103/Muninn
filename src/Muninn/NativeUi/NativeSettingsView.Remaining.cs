@@ -95,41 +95,6 @@ internal sealed partial class NativeSettingsView
         return line;
     }
 
-    // Common values of a longer selector. The selector stays the only write path.
-    private FrameworkElement QuickChoices(
-        ComboBox selector, string id, string name, IReadOnlyList<(int Index, string Key, string Label)> options)
-    {
-        var panel = new WrapPanel();
-        KeyboardNavigation.SetDirectionalNavigation(panel, KeyboardNavigationMode.Contained);
-        var buttons = new List<(int Index, RadioButton Button)>();
-        bool refreshing = false;
-        void Refresh()
-        {
-            refreshing = true;
-            try { foreach (var (index, button) in buttons) button.IsChecked = selector.SelectedIndex == index; }
-            finally { refreshing = false; }
-        }
-        foreach (var (index, key, label) in options)
-        {
-            var button = SegmentButton(label);
-            AutomationProperties.SetAutomationId(button, id + ":" + key);
-            AutomationProperties.SetName(button, $"{name}: {label}");
-            button.Checked += (_, _) =>
-            {
-                if (refreshing) return;
-                selector.SelectedIndex = index;
-                Refresh();
-            };
-            buttons.Add((index, button));
-            panel.Children.Add(button);
-        }
-        selector.SelectionChanged += (_, _) => Refresh();
-        Refresh();
-        var host = SegmentHost(panel);
-        host.HorizontalAlignment = HorizontalAlignment.Left;
-        return host;
-    }
-
     private static Border Keycap(string key, string? border = null)
     {
         var text = new TextBlock { Text = key };
@@ -190,6 +155,9 @@ internal sealed partial class NativeSettingsView
         private readonly TextBlock diskTitle=Text("Recording volume · not measured","Fg1",14,FontWeights.SemiBold);
         private readonly TextBlock diskDetails=Text("","Fg2",12,FontWeights.Normal);
         private readonly Grid diskBar=new(){Height=12,Margin=new Thickness(0,8,0,8)};
+
+        /// <summary>The one line the Storage row shows while the breakdown is closed.</summary>
+        internal TextBlock Summary { get; } = Text("", "Fg2", 12, FontWeights.Normal);
 
         internal StorageUsageCards()
         {
@@ -271,6 +239,7 @@ internal sealed partial class NativeSettingsView
         internal void Reset()
         {
             incomplete.Visibility = Visibility.Collapsed;
+            Summary.Text = "Not measured";
             diskTitle.Text="Recording volume · not measured";diskDetails.Text="";
             diskBar.Visibility=Visibility.Collapsed;
             foreach (var (value, detail, filled, rest) in cards)
@@ -296,6 +265,7 @@ internal sealed partial class NativeSettingsView
                     : "Used / Free. Category allocation unavailable or incomplete; no guessed split.";
             }
             else{diskTitle.Text="Recording volume unavailable";diskDetails.Text="Library lengths are shown below.";diskBar.Visibility=Visibility.Collapsed;}
+            Summary.Text = $"{Fmt.Size(usage.UniqueBytes)} in clips" + (usage.Disk is { } volume ? $" · {Fmt.Size(volume.Volume.FreeBytes)} free" : "") + (usage.Partial ? " · partial" : "");
             var values = new (long Bytes, string Detail)[]
             {
                 (usage.UniqueBytes, "Each file identity once"),

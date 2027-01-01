@@ -12,6 +12,8 @@ internal sealed partial class NativeSettingsView
 {
     private void BuildCaptureMethods(GroupUi group, AppSettings settings)
     {
+        var desktop = TechnicalGroup(group.Section, "Manual desktop capture", SettingsLayoutText.Get("row.desktopCapture"),
+            () => settings.CaptureBackend != Backend.Automatic);
         bool automaticWgc = CaptureSourcePolicy.GameWindowOptionsAvailable;
 
         bool active = Hrimthur.Active;
@@ -123,7 +125,7 @@ internal sealed partial class NativeSettingsView
             bool syncingMethod = false;
             bool busy = false;
             var tiles = ChoiceTiles(picker, tileId, title,
-                choices.Select(c => (c.Value.ToString(), c.Label, c.Available ? c.Hint : "Unavailable in this build")).ToArray(), width, columns);
+                choices.Select(c => (c.Value.ToString(), c.Label, c.Available ? c.Hint : "Unavailable in this build")).ToArray(), columns);
             var info = new DockPanel();
             var help = new NativeSettingsInfoButton(id + ":Help", "About " + title.ToLowerInvariant(), tooltip)
                 { Margin = new Thickness(0, 0, 6, 0) };
@@ -172,7 +174,7 @@ internal sealed partial class NativeSettingsView
                 try { picker.SelectedIndex = values.IndexOf(read()); }
                 finally { syncingMethod = false; }
             }
-            HeadedRow(group, title, description, picker, tiles, info);
+            HeadedRow(id == "Capturemethod" ? desktop : group, title, description, Chooser(picker, tiles), info);
             return (picker, tiles);
         }
     }

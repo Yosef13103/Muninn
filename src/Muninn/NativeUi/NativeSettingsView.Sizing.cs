@@ -10,7 +10,7 @@ namespace Muninn.NativeUi;
 
 internal sealed partial class NativeSettingsView
 {
-    private static readonly double[] SettingsTextSizes = [10,10.5,11,11.5,12,12.5,13,14,15,16,18,20,21,22,24];
+    private static readonly double[] SettingsTextSizes = [10,10.5,11,11.5,12,12.5,13,14,15,16,18,20,21,22,24,17];
     private static readonly double[] SettingsControlHeights = [26,28,30,32,36,40];
     private static readonly int[] SettingsSizingChoices = [90,100,110,115,125];
     internal static bool HasSizingText(double size)=>SettingsTextSizes.Contains(size);

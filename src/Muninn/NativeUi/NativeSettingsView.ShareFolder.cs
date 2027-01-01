@@ -10,7 +10,7 @@ internal sealed partial class NativeSettingsView
     private void BuildShareFolder(GroupUi group,AppSettings settings)
     {
         var panel=new StackPanel();
-        panel.Children.Add(Text("Local shares folder","Fg1",null,FontWeights.Normal));
+        panel.Children.Add(Text("Local shares folder","Fg1",null,RowTitleWeight(group)));
         const string help="New shares go directly into this folder. Previous files stay where they are. Prepared copies can expire after 24 hours.";
         panel.Children.Add(SubText(help));
         var path=SubText("");

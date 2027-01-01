@@ -50,7 +50,7 @@ internal sealed partial class NativeSettingsView
     // "invalid argument": encoder before logs).
     private static readonly SettingTarget[] Targets =
     [
-        new("recording.replay", "recording", ["Clip length"], ["Cliplength"]),
+        new("recording.replay", "recording", ["Clip length"], ["CliplengthSlider"]),
         new("recording.overlaps", "recording", ["Overlapping saves"], []),
         new("recording.quality.preset", "quality", ["Recommended recording quality"], []),
         new("recording.frame-rate", "quality", ["Frame rate"], []),
@@ -282,7 +282,7 @@ internal sealed partial class NativeSettingsView
     }
 
     private static IEnumerable<Control> Interactive(RowUi row) =>
-        Elements(row.Root).OfType<Control>().Where(c => c.IsEnabled && c.Focusable && KeyboardNavigation.GetIsTabStop(c));
+        Elements(row.Root).OfType<Control>().Where(c => c is not NativeSettingsInfoButton && c.IsEnabled && c.Focusable && KeyboardNavigation.GetIsTabStop(c));
 
     private static string? UnavailableReason(RowUi row)
     {
@@ -438,9 +438,13 @@ internal sealed partial class NativeSettingsView
                 return SettingNavigationResult.Unavailable;
             }
             var controls = Interactive(row).Where(c => c.IsVisible).ToArray();
+
             var ordered = target.PreferredControls
                 .SelectMany(preferred => controls.Where(c => AutomationProperties.GetAutomationId(c) == preferred))
                 .Concat(controls).Distinct();
+            if (target.Id == "recording.audio")
+                ordered = ordered.OrderByDescending(c => c is System.Windows.Controls.RadioButton { IsChecked: true }
+                    && AutomationProperties.GetAutomationId(c).StartsWith("AudioRouteChoice:", StringComparison.Ordinal));
             foreach (var control in ordered)
             {
                 if (ReferenceEquals(Keyboard.Focus(control), control))

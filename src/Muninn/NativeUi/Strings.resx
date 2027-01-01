@@ -98,9 +98,13 @@
   <data name="labs.single" xml:space="preserve"><value>One file · {0} × {1}</value></data>
   <data name="labs.two" xml:space="preserve"><value>Two files · {0} × {1} and {2} × {3}</value></data>
   <data name="editor.audio.import" xml:space="preserve"><value>Add audio…</value></data>
+  <data name="editor.audio.added" xml:space="preserve"><value>Audio added. Adjust timing and volume in Advanced › Audio.</value></data>
+  <data name="editor.audio.full" xml:space="preserve"><value>Remove one of the eight added sounds to add another.</value></data>
+  <data name="editor.audio.toolong" xml:space="preserve"><value>Choose a clip no longer than one hour to add audio.</value></data>
   <data name="editor.audio.picker" xml:space="preserve"><value>Choose sounds</value></data>
   <data name="editor.audio.waiting" xml:space="preserve"><value>The audio picker is already open. Use Alt+Tab to switch to it.</value></data>
   <data name="editor.audio.picker.failed" xml:space="preserve"><value>Could not open the file picker. Drop audio files into the editor instead.</value></data>
+  <data name="player.queue.title" xml:space="preserve"><value>Up next</value></data>
   <data name="player.queue.retry" xml:space="preserve"><value>Could not load more clips. Scroll to try again.</value></data>
   <data name="editor.audio.import.help" xml:space="preserve"><value>Choose music, sound effects or audio from a video. Up to eight sounds can start at the playhead. Adjust timing and volume below.</value></data>
   <data name="appaudio.section" xml:space="preserve"><value>Choose all playback, exact Windows devices or individual applications.</value></data>
@@ -175,7 +179,7 @@
   <data name="lab.rec" xml:space="preserve"><value>Record displays</value></data>
   <data name="lab.load" xml:space="preserve"><value>Show allowed displays</value></data>
   <data name="lab.displays" xml:space="preserve"><value>Displays</value></data>
-  <data name="lab.pick" xml:space="preserve"><value>Select one or two displays. Allow them first in Capture &amp; displays.</value></data>
+  <data name="lab.pick" xml:space="preserve"><value>Select one or two displays. Allow them first in Displays.</value></data>
   <data name="lab.cursor" xml:space="preserve"><value>Display under the pointer at Start</value></data>
   <data name="lab.mode" xml:space="preserve"><value>Pointer mode picks one checked display after 3 seconds and stays there.</value></data>
   <data name="lab.start" xml:space="preserve"><value>Start recording</value></data>
@@ -216,7 +220,7 @@
   <data name="border.busy" xml:space="preserve"><value>Installing Hrimthur…</value></data>
   <data name="border.removing" xml:space="preserve"><value>Removing Hrimthur…</value></data>
   <data name="border.restarting" xml:space="preserve"><value>Finishing saves and restarting Muninn…</value></data>
-  <data name="border.restart.failed" xml:space="preserve"><value>Automatic restart failed. Open Muninn and check Hrimthur in Capture &amp; displays.</value></data>
+  <data name="border.restart.failed" xml:space="preserve"><value>Automatic restart failed. Open Muninn and check Hrimthur in Displays.</value></data>
   <data name="border.check.failed" xml:space="preserve"><value>Hrimthur changed, but the sign-in cleanup check could not be updated. Run Muninn setup again to repair it.</value></data>
   <data name="border.failed" xml:space="preserve"><value>Windows could not confirm the change. If Uninstall Hrimthur is available, use the original account to retry cleanup. Muninn still works without Hrimthur.</value></data>
   <data name="border.error.existing" xml:space="preserve"><value>Hrimthur is already registered on this PC. Remove it from the original account before reinstalling.</value></data>
@@ -230,7 +234,7 @@
   <data name="border.error.verify" xml:space="preserve"><value>Windows finished setup but did not report the expected Hrimthur identity.</value></data>
   <data name="border.error.cleanup" xml:space="preserve"><value>Setup stopped before cleanup finished. Use Uninstall Hrimthur from the original Windows account.</value></data>
   <data name="border.error.staging" xml:space="preserve"><value>Hrimthur registered, but Windows could not remove the temporary installer files. Quit and reopen Muninn.</value></data>
-  <data name="border.installed" xml:space="preserve"><value>Hrimthur installed. Ask Windows for permission in Capture &amp; displays when Muninn opens.</value></data>
+  <data name="border.installed" xml:space="preserve"><value>Hrimthur installed. Ask Windows for permission in Displays when Muninn opens.</value></data>
   <data name="border.removed" xml:space="preserve"><value>Hrimthur removed.</value></data>
   <data name="capture.quiet" xml:space="preserve"><value>Paused, no new frames</value></data>
   <data name="capture.quiet.holding" xml:space="preserve"><value>Replay active · window still</value></data>

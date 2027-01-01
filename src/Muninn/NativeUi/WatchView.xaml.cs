@@ -51,6 +51,8 @@ public partial class WatchView : UserControl
     private readonly Canvas markers=new(){IsHitTestVisible=false,ClipToBounds=true};
     private readonly TextBlock watchClock=new(),watchTotal=new(),quickClock=new(),advClock=new(),advTotal=new();
     private readonly FrameworkElement watchTransport,advancedTransport,quickLead,watchSide;
+    private readonly ToggleButton queueToggle = new();
+    private bool? showQueue;
     private readonly Border inspectorHost=new(){Margin=new Thickness(10,0,12,0)};
     private readonly ToggleButton loopToggle=new(),quickLoopToggle=new(),inspectorToggle=new(),scopeToggle=new(),quickScopeToggle=new(),selectedScopeToggle=new(),quickSelectedScopeToggle=new();
     internal bool EntireSource{get;private set;}
@@ -222,14 +224,39 @@ public partial class WatchView : UserControl
     {
         var root=new StackPanel{Margin=new Thickness(12,10,12,12)};
         root.Children.Add(Seek);
-        var row=new DockPanel{Height=32,Margin=new Thickness(0,6,0,0),LastChildFill=false};
-        foreach(var e in new FrameworkElement[]{previous,watchPlay,next}){e.Margin=new Thickness(row.Children.Count>0?6:0,0,0,0);DockPanel.SetDock(e,Dock.Left);row.Children.Add(e);}
-        var clock=Clock(watchClock,watchTotal,8);clock.Margin=new Thickness(14,0,8,0);DockPanel.SetDock(clock,Dock.Left);row.Children.Add(clock);
-        fullscreen.Margin=new Thickness(6,0,0,0);DockPanel.SetDock(fullscreen,Dock.Right);row.Children.Add(fullscreen);
-        volume.Margin=new Thickness(6,0,0,0);DockPanel.SetDock(volume,Dock.Right);row.Children.Add(volume);
-        mute.Margin=new Thickness(4,0,0,0);DockPanel.SetDock(mute,Dock.Right);row.Children.Add(mute);
-        var sep=new Border{Width=1,Height=18,Margin=new Thickness(8,0,2,0),VerticalAlignment=VerticalAlignment.Center};sep.SetResourceReference(Border.BackgroundProperty,"Line2");DockPanel.SetDock(sep,Dock.Right);row.Children.Add(sep);
-        DockPanel.SetDock(trimButton,Dock.Right);row.Children.Add(trimButton);
+        var row = new NativeReflowRow { MinLead = double.PositiveInfinity, Gap = 6, RowGap = 4, Margin = new Thickness(0,6,0,0) };
+        watchPlay.Margin = next.Margin = fullscreen.Margin = new Thickness(6,0,0,0);
+        var clock = Clock(watchClock, watchTotal, 8);
+        clock.Margin = new Thickness(14,0,8,0);
+        var playback = Row(previous, watchPlay, next, clock);
+        playback.MinHeight = 32;
+        row.Children.Add(playback);
+        string queueTitle = UiText.Get("player.queue.title");
+        var label = new TextBlock { Text = queueTitle, Margin = new Thickness(5,0,0,0), VerticalAlignment = VerticalAlignment.Center };
+        tierLabels.Add(label);
+        queueToggle.SetResourceReference(StyleProperty, "EdSmallToggle");
+        queueToggle.MinWidth = 0;
+        queueToggle.Margin = new Thickness(6,0,0,0);
+        queueToggle.Content = Row(Glyph("sidebar"), label);
+        queueToggle.ToolTip = queueTitle;
+        AutomationProperties.SetAutomationId(queueToggle, "WatchQueueToggle");
+        AutomationProperties.SetName(queueToggle, queueTitle);
+        void QueueChanged(object sender, RoutedEventArgs args)
+        {
+            if (presenting) return;
+            showQueue = queueToggle.IsChecked == true;
+            Apply(false);
+        }
+        queueToggle.Checked += QueueChanged;
+        queueToggle.Unchecked += QueueChanged;
+        volume.Margin = new Thickness(6,0,0,0);
+        mute.Margin = new Thickness(4,0,0,0);
+        var sep = new Border { Width=1, Height=18, Margin=new Thickness(8,0,2,0), VerticalAlignment=VerticalAlignment.Center };
+        sep.SetResourceReference(Border.BackgroundProperty, "Line2");
+        var actions = Row(trimButton, sep, mute, volume, queueToggle, fullscreen);
+        actions.HorizontalAlignment = HorizontalAlignment.Right;
+        actions.MinHeight = 32;
+        row.Children.Add(actions);
         root.Children.Add(row);
         return root;
     }
@@ -302,11 +329,11 @@ public partial class WatchView : UserControl
         var queue=new Border();queue.SetResourceReference(StyleProperty,"PanelCard");Grid.SetRow(queue,1);
         var dock=new DockPanel();var head=new DockPanel{Margin=new Thickness(14,12,12,6)};DockPanel.SetDock(head,Dock.Top);
         queueDay.FontSize=12;queueDay.SetResourceReference(TextBlock.ForegroundProperty,"Fg3");queueDay.VerticalAlignment=VerticalAlignment.Center;DockPanel.SetDock(queueDay,Dock.Right);head.Children.Add(queueDay);
-        var title=new TextBlock{Text="Up next"};title.SetResourceReference(StyleProperty,"PanelHeading");head.Children.Add(title);dock.Children.Add(head);
+        var title=new TextBlock{Text=UiText.Get("player.queue.title")};title.SetResourceReference(StyleProperty,"PanelHeading");head.Children.Add(title);dock.Children.Add(head);
         Queue.Background=Brushes.Transparent;Queue.BorderThickness=new Thickness(0);Queue.Padding=new Thickness(6,2,6,8);
         ScrollViewer.SetHorizontalScrollBarVisibility(Queue,ScrollBarVisibility.Disabled);ScrollViewer.SetCanContentScroll(Queue,true);
         VirtualizingPanel.SetIsVirtualizing(Queue,true);VirtualizingPanel.SetVirtualizationMode(Queue,VirtualizationMode.Recycling);
-        AutomationProperties.SetAutomationId(Queue,"WatchQueue");AutomationProperties.SetName(Queue,"Up next");
+        AutomationProperties.SetAutomationId(Queue,"WatchQueue");AutomationProperties.SetName(Queue,title.Text);
         Queue.ItemContainerStyle=QueueItemStyle();dock.Children.Add(Queue);queue.Child=dock;root.Children.Add(queue);
         return root;
     }
@@ -539,7 +566,10 @@ public partial class WatchView : UserControl
         {
             bool edit=currentMode!="Watch"&&currentEditor!=null&&!videoFullscreen;
             bool advanced=edit&&currentMode=="Advanced";
-            bool side=!videoFullscreen&&currentMode=="Watch"&&tier==EditorTier.Wide;
+            bool watching = !videoFullscreen && currentMode == "Watch";
+            bool side = watching && (showQueue ?? tier == EditorTier.Wide);
+            queueToggle.Visibility = watching ? Visibility.Visible : Visibility.Collapsed;
+            queueToggle.IsChecked = side;
             bool inspector=advanced&&inspectorOpen;
             inspectorToggle.IsChecked=inspector;
             foreach(var l in tierLabels)l.Visibility=tier==EditorTier.Compact?Visibility.Collapsed:Visibility.Visible;

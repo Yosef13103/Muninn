@@ -26,7 +26,8 @@ internal sealed class NativeJobsPopout : Border
     private readonly Func<string?>? readWarning;
     private readonly Action? openAudio;
     private string? shownWarning;
-    private readonly Dictionary<Guid, (TextBlock Status, ProgressBar? Bar)> live = [];
+    private readonly Dictionary<Guid, (TextBlock Status, ProgressBar? Bar, Button? Retry)> live = [];
+    private readonly HashSet<Guid> retrying = [];
     private string shape = "\0";
 
     internal NativeJobsPopout(Func<IReadOnlyList<MediaJobView>> snapshot, Func<Guid, Task<bool>> retry, Func<Guid, bool> cancel,
@@ -42,7 +43,7 @@ internal sealed class NativeJobsPopout : Border
         this.openAudio = openAudio;
         Width = 340;
         MaxWidth = 340;
-        Padding = new Thickness(11);
+        Padding = new Thickness(14);
         CornerRadius = new CornerRadius(14);
         BorderThickness = new Thickness(1);
         SetResourceReference(BackgroundProperty, "Raised");
@@ -58,6 +59,7 @@ internal sealed class NativeJobsPopout : Border
         var heading = new StackPanel();
         title = Label(RecordingText.Get("jobs.popout.title"), 15, "Fg1", true);
         title.TextWrapping = TextWrapping.Wrap;
+        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
         heading.Children.Add(title);
         summary = Label("", 12, "Fg2");
         Auto(summary, "JobsPopoutSummary", RecordingText.Get("jobs.popout.summary.name"));
@@ -212,13 +214,10 @@ internal sealed class NativeJobsPopout : Border
         return text;
     }
 
-    private static string StatusText(MediaJobView job, NativeWindow.JobRowChrome view) =>
-        $"{view.Phase}" + (view.Fraction.HasValue ? $" · {view.ProgressText}" : "");
-
     private static void Apply(TextBlock status, ProgressBar? bar, MediaJobView job)
     {
         var view = NativeWindow.PresentJobRow(job, "", null, null);
-        var text = StatusText(job, view);
+        var text = NativeWindow.JobStatus(job, view);
         if (status.Text != text) status.Text = text;
         if (bar != null) NativeWindow.ApplyJobBar(bar, view);
     }
@@ -227,17 +226,22 @@ internal sealed class NativeJobsPopout : Border
     {
         var view = NativeWindow.PresentJobRow(job, "", null, null);
         string id = job.Id.ToString("N");
-        var card = new Border { Padding = new Thickness(10), CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 0, 6),
-            BorderThickness = view.Ink is "Err" or "Warn" ? new Thickness(3, 0, 0, 0) : new Thickness(0) };
+        bool attention = JobsFilterRules.NeedsAttention(job);
+        var card = new Border
+        {
+            Padding = new Thickness(12), CornerRadius = new CornerRadius(12), Margin = new Thickness(0, 0, 0, 8),
+            BorderThickness = attention ? new Thickness(3, 1, 1, 1) : new Thickness(1)
+        };
         card.SetResourceReference(BackgroundProperty, "Raised2");
-        if (view.Ink is "Err" or "Warn") card.SetResourceReference(BorderBrushProperty, view.Ink);
+        card.SetResourceReference(BorderBrushProperty, attention ? view.Ink : "Line");
         Auto(card, "JobsPopoutJob" + id, $"{job.Name} · {job.Kind} · {view.Phase}");
         var stack = new StackPanel();
         var name = Label(job.Name, 13, "Fg1", true);
         name.TextTrimming = TextTrimming.CharacterEllipsis;
         name.ToolTip = job.Name;
         stack.Children.Add(name);
-        var status = Label(StatusText(job, view), 12, view.Ink);
+        var status = Label(NativeWindow.JobStatus(job, view), 12, view.Ink);
+        status.TextWrapping = TextWrapping.Wrap;
         status.Margin = new Thickness(0, 2, 0, 0);
         stack.Children.Add(status);
         if (!string.IsNullOrWhiteSpace(view.Message))
@@ -256,7 +260,7 @@ internal sealed class NativeJobsPopout : Border
             AutomationProperties.SetName(bar, job.Name);
             stack.Children.Add(bar);
         }
-        var actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
         bool allowed = actionsAllowed();
         if (job.Active)
             actions.Children.Add(Act(RecordingText.Get("jobs.popout.cancel"), "JobsPopoutCancel" + id, () =>
@@ -264,20 +268,24 @@ internal sealed class NativeJobsPopout : Border
                 Say(RecordingText.Get(cancel(job.Id) ? "jobs.popout.cancel.requested" : "jobs.popout.cancel.unavailable"));
                 Refresh();
             }, 26));
+        Button? retryButton = null;
         if (job.CanRetry && job.State == MediaJobState.Failed)
         {
-            Button? retryButton = null;
             retryButton = Act(RecordingText.Get("jobs.popout.retry"), "JobsPopoutRetry" + id, async () =>
             {
-                if (retryButton!.IsEnabled != true || !actionsAllowed()) return;
+                if (!retryButton!.IsEnabled || !actionsAllowed() || !retrying.Add(job.Id)) return;
                 retryButton.IsEnabled = false;
                 bool queued = false;
                 try { queued = await retry(job.Id); }
                 catch (Exception ex) when (ex is not OutOfMemoryException) { }
+                finally { retrying.Remove(job.Id); }
+                // The snapshot may be unchanged after refusal, or the row may have been replaced while awaiting retry.
+                if (live.TryGetValue(job.Id, out var current) && current.Retry != null) current.Retry.IsEnabled = actionsAllowed();
                 Say(RecordingText.Get(queued ? "jobs.popout.retry.queued" : "jobs.popout.retry.unavailable"));
                 Refresh();
             }, 26);
-            retryButton.IsEnabled = allowed;
+            retryButton.SetResourceReference(StyleProperty, "PrimaryButton");
+            retryButton.IsEnabled = allowed && !retrying.Contains(job.Id);
             actions.Children.Add(retryButton);
         }
         if (job.CanReveal)
@@ -291,7 +299,7 @@ internal sealed class NativeJobsPopout : Border
         foreach (var button in actions.Children.OfType<Button>()) button.Margin = new Thickness(0, 0, 6, 0);
         if (actions.Children.Count > 0) stack.Children.Add(actions);
         card.Child = stack;
-        live[job.Id] = (status, bar);
+        live[job.Id] = (status, bar, retryButton);
         return card;
     }
 

@@ -143,6 +143,7 @@ internal sealed partial class NativeEditView : IDisposable
     private NativeTimeline Ruler()
     {
         var ruler=new NativeTimeline(model);
+        AutomationProperties.SetHelpText(ruler,"Left and Right seek by 0.1 seconds. Shift+Left or Right seeks by one second. Alt+Left or Right adjusts In. Alt+Shift+Left or Right adjusts Out. Shift+F10 opens part actions.");
         ruler.Scrub+=(t,final)=>Scrub?.Invoke(t,final);
         ruler.MenuRequested+=t=>RulerMenu(ruler,t);
         ruler.Commit+=r=>Commit(selection with{Ranges=r});
@@ -176,7 +177,7 @@ internal sealed partial class NativeEditView : IDisposable
         var content=new StackPanel{Orientation=Orientation.Horizontal};
         if(icon!=null)content.Children.Add(Ink(Icon(icon,16,"Fg2")));
         if(text.Length>0){var t=new TextBlock{Text=text,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(icon!=null?5:0,0,0,0)};content.Children.Add(t);}
-        if(kbd!=null)content.Children.Add(Kbd(kbd));
+        if(kbd!=null){content.Children.Add(Kbd(kbd));AutomationProperties.SetAcceleratorKey(b,kbd);}
         b.Content=content;b.Click+=(_,_)=>action();AutomationProperties.SetAutomationId(b,automationId);AutomationProperties.SetName(b,text.Length>0?text:tip??automationId);
         if(tip!=null)b.ToolTip=tip;return b;
     }
@@ -257,6 +258,7 @@ internal sealed partial class NativeEditView : IDisposable
         {
             box.SetResourceReference(FrameworkElement.StyleProperty,"MuninnInspectorNumber");box.Width=stacked?72:82;box.TextAlignment=TextAlignment.Left;box.ToolTip=tip;ThemeBox(box);
             AutomationProperties.SetAutomationId(box,name);AutomationProperties.SetName(box,name=="RangeStart"?"In":"Out");
+            AutomationProperties.SetHelpText(box,tip+". Enter applies the time. Escape cancels.");
             box.KeyDown+=(_,e)=>
             {
                 if(e.Key is Key.Enter){CommitInOut(inBox,outBox);Keyboard.ClearFocus();e.Handled=true;}
@@ -310,64 +312,37 @@ internal sealed partial class NativeEditView : IDisposable
         root.Children.Add(quickRuler);
         // Pan bar for a zoomed timeline, drawn inside the original 12 DIP gap (zero net height: geometry unchanged).
         var pan=new TimelineOverview(model){Margin=new Thickness(0,3,0,-9)};root.Children.Add(pan);
-        var row1=new DockPanel{Margin=new Thickness(0,12,0,0),MinHeight=34,LastChildFill=false};
-        var lead=Row(QuickLead);DockPanel.SetDock(lead,Dock.Left);row1.Children.Add(lead);
-        var inOut=InOutEditor(stacked:false);inOut.Margin=new Thickness(10,0,0,0);DockPanel.SetDock(inOut,Dock.Left);row1.Children.Add(inOut);
+        var transport=new WrapPanel{MinHeight=34,VerticalAlignment=VerticalAlignment.Center};
+        transport.Children.Add(QuickLead);
+        var inOut=InOutEditor(stacked:false);inOut.Margin=new Thickness(10,0,0,0);transport.Children.Add(inOut);
         tierRules.Add(t=>inOut.Visibility=t==EditorTier.Compact?Visibility.Collapsed:Visibility.Visible);
-        var setIn=Action(null,"Set in",SetIn,"SetIn",kbd:"I",tip:"Start the selected part at the playhead (I)");setIn.Margin=new Thickness(10,0,0,0);DockPanel.SetDock(setIn,Dock.Left);row1.Children.Add(setIn);
-        var setOut=Action(null,"Set out",SetOut,"SetOut",kbd:"O",tip:"End the selected part at the playhead (O)");setOut.Margin=new Thickness(6,0,0,0);DockPanel.SetDock(setOut,Dock.Left);row1.Children.Add(setOut);
-        var zoom=ZoomCluster("Quick");zoom.Margin=new Thickness(10,0,0,0);DockPanel.SetDock(zoom,Dock.Left);row1.Children.Add(zoom);
+        var setIn=Action(null,"Set in",SetIn,"SetIn",kbd:"I",tip:"Start the selected part at the playhead (I)");
+        var setOut=Action(null,"Set out",SetOut,"SetOut",kbd:"O",tip:"End the selected part at the playhead (O)");
+        setOut.Margin=new Thickness(6,0,0,0);
+        var trim=Row(setIn,setOut);trim.Margin=new Thickness(10,0,0,0);transport.Children.Add(trim);
+        var zoom=ZoomCluster("Quick");zoom.Margin=new Thickness(10,0,0,0);transport.Children.Add(zoom);
         // Horizontal mixer: whole mute/gain groups in the free width, arrows page through the rest.
-        DockPanel.SetDock(quickMixer,Dock.Right);
         for(int i=0;i<source.Tracks.Length;i++)quickMixer.Add(MixerGroup(i,i>0));
-        if(source.Tracks.Length>0)row1.Children.Add(quickMixer);
-        var mixerRow=new Border{MinHeight=34,Margin=new Thickness(0,8,0,0),Visibility=Visibility.Collapsed,HorizontalAlignment=HorizontalAlignment.Right};
-        bool fittingMixer=false;
-        void FitMixer()
-        {
-            if(fittingMixer)return;fittingMixer=true;
-            try{
-            double used=0;
-            foreach(UIElement child in row1.Children)
-            {
-                if(ReferenceEquals(child,quickMixer)||child.Visibility==Visibility.Collapsed)continue;
-                child.Measure(new Size(double.PositiveInfinity,34));used+=child.DesiredSize.Width;
-            }
-            if(row1.ActualWidth<=0||source.Tracks.Length==0)return;
-            double free=Math.Max(0,row1.ActualWidth-used-12);
-            double desired=quickMixer.RequiredWidthForGroups(2);
-            bool separate=free<quickMixer.RequiredWidthForOneGroup()||
-                source.Tracks.Length>=2&&free<desired&&row1.ActualWidth>=desired;
-            if(separate&&mixerRow.Child==null)
-            {
-                row1.Children.Remove(quickMixer);mixerRow.Child=quickMixer;mixerRow.Visibility=Visibility.Visible;
-            }
-            else if(!separate&&mixerRow.Child!=null)
-            {
-                mixerRow.Child=null;mixerRow.Visibility=Visibility.Collapsed;row1.Children.Add(quickMixer);
-            }
-            quickMixer.SetAvailable(separate?row1.ActualWidth:free);
-            }finally{fittingMixer=false;}
-        }
-        row1.SizeChanged+=(_,_)=>FitMixer();
-        tierRules.Add(_=>{quickMixer.Remeasure();FitMixer();});
-        root.Children.Add(row1);root.Children.Add(mixerRow);
-        var row2=new DockPanel{Margin=new Thickness(0,12,0,0),Height=26,LastChildFill=false};
+        tierRules.Add(_=>quickMixer.Remeasure());
+        FrameworkElement row1=source.Tracks.Length==0?transport:new QuickEditRow(transport,quickMixer);
+        row1.Margin=new Thickness(0,8,0,0);
+        root.Children.Add(row1);
+
+        var row2=new WrapPanel{VerticalAlignment=VerticalAlignment.Center};
         var aspect=new Button{MinWidth=0,VerticalAlignment=VerticalAlignment.Center};aspect.SetResourceReference(FrameworkElement.StyleProperty,"EdSmallButton");
         var caret=Ink(new VIcon("chevd",12));caret.Opacity=.75;caret.Margin=new Thickness(0,0,-4,0);
         var aspectContent=Row(Ink(new VIcon("crop",16)),aspectLabel,caret);aspectLabel.Margin=new Thickness(5,0,5,0);aspectLabel.VerticalAlignment=VerticalAlignment.Center;
         aspect.Content=aspectContent;AutomationProperties.SetAutomationId(aspect,"QuickAspect");AutomationProperties.SetName(aspect,"Auto Frame and crop");aspect.ToolTip="Auto Frame and crop for this Part";aspect.Click+=(_,_)=>AspectMenu(aspect);
-        DockPanel.SetDock(aspect,Dock.Left);row2.Children.Add(aspect);
-        var add=AddPartButton(addQuick,"Add part");add.Margin=new Thickness(10,0,0,0);DockPanel.SetDock(add,Dock.Left);row2.Children.Add(add);
-        var parts=PartNavigator("Quick",withRemove:true);parts.Margin=new Thickness(8,0,0,0);DockPanel.SetDock(parts,Dock.Left);row2.Children.Add(parts);
-        multiNote.Margin=new Thickness(10,0,0,0);multiNote.FontSize=12;multiNote.SetResourceReference(TextBlock.ForegroundProperty,"Fg3");DockPanel.SetDock(multiNote,Dock.Left);row2.Children.Add(multiNote);
+        row2.Children.Add(aspect);
+        var add=AddPartButton(addQuick,"Add part");add.Margin=new Thickness(10,0,0,0);row2.Children.Add(add);
+        var parts=PartNavigator("Quick",withRemove:true);parts.Margin=new Thickness(8,0,0,0);row2.Children.Add(parts);
+        multiNote.Margin=new Thickness(10,0,0,0);multiNote.FontSize=12;multiNote.SetResourceReference(TextBlock.ForegroundProperty,"Fg2");row2.Children.Add(multiNote);
         quickPreviewToggle.Content="Preview edits";quickPreviewToggle.ToolTip=InterfaceText.Get("editor.preview.tip");
         quickPreviewToggle.SetResourceReference(FrameworkElement.StyleProperty,"EdSmallToggle");AutomationProperties.SetAutomationId(quickPreviewToggle,"QuickPreviewEdits");AutomationProperties.SetName(quickPreviewToggle,"Preview edits");
         quickPreviewToggle.Checked+=(_,_)=>{if(!syncing)SetPreview(true);};quickPreviewToggle.Unchecked+=(_,_)=>{if(!syncing)SetPreview(false);};
-        DockPanel.SetDock(quickPreviewToggle,Dock.Right);row2.Children.Add(quickPreviewToggle);
-        var reset=Action(null,"Reset to Original",()=>ResetRequested?.Invoke(),"ResetRanges",tip:InterfaceText.Get("editor.reset.help"));reset.Margin=new Thickness(0,0,10,0);DockPanel.SetDock(reset,Dock.Right);row2.Children.Add(reset);
+        var reset=Action(null,"Reset to Original",()=>ResetRequested?.Invoke(),"ResetRanges",tip:InterfaceText.Get("editor.reset.help"));reset.Margin=new Thickness(0,0,10,0);
         syncControls.Add(()=>reset.IsEnabled=CanResetEdits);
-        root.Children.Add(row2);
+        root.Children.Add(new QuickEditRow(row2,Row(reset,quickPreviewToggle)){Margin=new Thickness(0,8,0,0),MinHeight=30});
         return root;
     }
     /// <summary>Timeline zoom: −, current magnification (click fits the whole recording), +. Distinct from video zoom.</summary>
@@ -379,6 +354,9 @@ internal sealed partial class NativeEditView : IDisposable
         var level=new TextBlock{Text="1×",VerticalAlignment=VerticalAlignment.Center,MinWidth=30,TextAlignment=TextAlignment.Center};level.SetResourceReference(TextBlock.FontFamilyProperty,"MonoFont");
         var fit=new Button{MinWidth=0,Padding=new Thickness(4,0,4,0),Content=level,VerticalAlignment=VerticalAlignment.Center};fit.SetResourceReference(FrameworkElement.StyleProperty,"EdSmallGhostButton");
         AutomationProperties.SetAutomationId(fit,prefix+"TimelineFit");fit.Click+=(_,_)=>Fit();
+        AutomationProperties.SetAcceleratorKey(outButton,"-");
+        AutomationProperties.SetAcceleratorKey(inButton,"+");
+        AutomationProperties.SetAcceleratorKey(fit,"0");
         foreach(var b in new[]{outButton,inButton}){b.Width=26;b.Padding=new Thickness(0);b.Height=24;}fit.Height=24;
         void Sync()
         {
@@ -509,7 +487,7 @@ internal sealed partial class NativeEditView : IDisposable
         b.SetResourceReference(FrameworkElement.StyleProperty,"EdSmallGhostButton");b.MinWidth=0;b.VerticalAlignment=VerticalAlignment.Center;
         var label=new TextBlock{Text=text,Margin=new Thickness(5,0,0,0),VerticalAlignment=VerticalAlignment.Center};
         b.Content=Row(Ink(new VIcon("plus",16)),label);b.ToolTip="Keep another part of this recording (R)";b.Click+=(_,_)=>AddRange();
-        AutomationProperties.SetAutomationId(b,"AddRange");AutomationProperties.SetName(b,text);return b;
+        AutomationProperties.SetAutomationId(b,"AddRange");AutomationProperties.SetName(b,text);AutomationProperties.SetAcceleratorKey(b,"R");return b;
     }
     private static readonly (string Key,string Menu,string Tile,double? Ratio,double W,double H)[] Aspects=
         [("orig","Original","Original",null,22,12),("169","16:9 Widescreen","16:9",16d/9,22,12),("uw","21:9 Ultrawide","21:9",21d/9,26,11),("v","9:16 Vertical","9:16",9d/16,9,16),("sq","1:1 Square","1:1",1,13,13),("p45","4:5 Portrait","4:5",.8,11,14)];
@@ -599,6 +577,10 @@ internal sealed partial class NativeEditView : IDisposable
         var advancedParts=PartNavigator("Advanced",withRemove:false);advancedParts.Margin=new Thickness(10,0,0,0);
         audioHeader.Text="AUDIO TRACKS";audioHeader.FontSize=11;audioHeader.FontWeight=FontWeights.SemiBold;audioHeader.SetResourceReference(TextBlock.ForegroundProperty,"Fg3");audioHeader.Margin=new Thickness(2,0,0,0);audioHeader.VerticalAlignment=VerticalAlignment.Center;
         DockPanel.SetDock(audioHeader,Dock.Left);header.Children.Add(audioHeader);
+        var addAudio = AudioImportButton(compact: true);
+        addAudio.Margin = new Thickness(6,0,0,0);
+        DockPanel.SetDock(addAudio, Dock.Left);
+        header.Children.Add(addAudio);
         DockPanel.SetDock(advancedParts,Dock.Left);header.Children.Add(advancedParts);
         var zoomBadge=ZoomBadge();zoomBadge.Margin=new Thickness(10,0,0,0);DockPanel.SetDock(zoomBadge,Dock.Left);header.Children.Add(zoomBadge);
         snapToggle.SetResourceReference(FrameworkElement.StyleProperty,"EdSmallToggle");snapToggle.Width=26;snapToggle.Padding=new Thickness(0);snapToggle.IsChecked=true;snapToggle.Content=Ink(new VIcon("magnet",16));
@@ -642,6 +624,12 @@ internal sealed partial class NativeEditView : IDisposable
     {
         SelectTab("Audio");
         if(soundPicker!=null&&index<soundPicker.Items.Count)soundPicker.SelectedIndex=index;
+    }
+    internal void RevealImportedSound(int index)
+    {
+        SelectExternalSound(index);
+        soundRows[index].Header.BringIntoView();
+        soundPicker?.BringIntoView();
     }
     private void AddSoundRow(int index)
     {
@@ -867,41 +855,48 @@ internal sealed partial class NativeEditView : IDisposable
         var dock=new DockPanel();card.Child=dock;
         var strip=new Border{Padding=new Thickness(5),BorderThickness=new Thickness(0,0,0,1)};strip.SetResourceReference(Border.BorderBrushProperty,"Line");DockPanel.SetDock(strip,Dock.Top);
         // .insp-tabs button{flex:1}: equal shares, but never narrower than the tab's own content.
-        var tabGrid=new Grid();strip.Child=tabGrid;var tabList=new List<(RadioButton Tab,TextBlock Label)>();
+        var tabGrid=new Grid();strip.Child=tabGrid;var tabList=new List<(RadioButton Tab,VIcon Icon,TextBlock Label)>();
+        var scroll=new ScrollViewer{Content=tabBody,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false,Padding=new Thickness(14,12,14,16)};
         var panels=new (string Name,string Icon,Func<FrameworkElement> Body)[]{("Clip","info",ClipTab),("Part","split",PartTab),("Audio","wave",AudioTab),("Crop","crop",CropTab),("Export","export",ExportTab)};
         // The tab key stays "Export" for navigation and automation. Its label names what the section holds: the output file size.
         static string TabLabel(string name)=>name=="Export"?"File size":name;
         foreach(var (name,icon,build) in panels)
         {
             var body=build();
-            var label=new TextBlock{Text=TabLabel(name),Margin=new Thickness(5,0,0,0),VerticalAlignment=VerticalAlignment.Center};
-            var tab=new RadioButton{GroupName="InspectorTabs"+GetHashCode(),Content=Row(Ink(new VIcon(icon,14)),label),ToolTip=name=="Export"?InterfaceText.Get("editor.export.tip"):name};tab.SetResourceReference(FrameworkElement.StyleProperty,"MuninnInspectorTab");
+            var label=new TextBlock{Text=TabLabel(name),VerticalAlignment=VerticalAlignment.Center};
+            var glyph=Ink(new VIcon(icon,14){Margin=new Thickness(0,0,5,0),Visibility=Visibility.Collapsed});
+            var tab=new RadioButton{GroupName="InspectorTabs"+GetHashCode(),Content=Row(glyph,label),ToolTip=name=="Export"?InterfaceText.Get("editor.export.tip"):name};tab.SetResourceReference(FrameworkElement.StyleProperty,"MuninnInspectorTab");
             AutomationProperties.SetAutomationId(tab,"InspectorTab"+name);AutomationProperties.SetName(tab,TabLabel(name)+" inspector");
-            tab.Checked+=(_,_)=>tabBody.Content=body;
-            tabs[name]=tab;tabGrid.ColumnDefinitions.Add(new ColumnDefinition());Grid.SetColumn(tab,tabList.Count);tabGrid.Children.Add(tab);tabList.Add((tab,label));
+            tab.Checked+=(_,_)=>{tabBody.Content=body;scroll.ScrollToTop();};
+            tabs[name]=tab;tabGrid.ColumnDefinitions.Add(new ColumnDefinition());Grid.SetColumn(tab,tabList.Count);tabGrid.Children.Add(tab);tabList.Add((tab,glyph,label));
         }
         void FitTabs()
         {
             // A wide window can still have a narrow inspector after dragging its divider.
             double available=strip.ActualWidth-strip.Padding.Left-strip.Padding.Right;
-            double required=0;
-            foreach(var (tab,label) in tabList)
+            if(available<=0)return;
+            // A tab can still report its previous desired size immediately after an icon
+            // collapses. Measure the persistent labels and never pin a prior width on resize.
+            static double LabelWidth(RadioButton tab,TextBlock label)=>
+                Math.Ceiling(label.DesiredSize.Width)+tab.Margin.Left+tab.Margin.Right+tab.Padding.Left+tab.Padding.Right;
+            double textWidth=0,iconWidth=0;
+            foreach(var (tab,glyph,label) in tabList)
             {
-                label.Visibility=tier==EditorTier.Wide?Visibility.Visible:Visibility.Collapsed;
-                tab.Measure(new Size(double.PositiveInfinity,28));
-                required+=Math.Ceiling(tab.DesiredSize.Width);
+                label.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
+                textWidth+=LabelWidth(tab,label);
+                iconWidth+=glyph.Width+glyph.Margin.Right;
             }
-            bool showLabels=tier==EditorTier.Wide&&required<=available;
-            foreach(var (tab,label) in tabList)
+            bool icons=textWidth+iconWidth<=available;
+            double extra=Math.Max(0,available-textWidth)/tabList.Count;
+            foreach(var (tab,glyph,label) in tabList)
             {
-                if(!showLabels)label.Visibility=Visibility.Collapsed;
-                tabGrid.ColumnDefinitions[Grid.GetColumn(tab)].MinWidth=showLabels?Math.Ceiling(tab.DesiredSize.Width):0;
+                glyph.Visibility=icons?Visibility.Visible:Visibility.Collapsed;
+                tabGrid.ColumnDefinitions[Grid.GetColumn(tab)].Width=new GridLength(LabelWidth(tab,label)+extra,GridUnitType.Star);
             }
         }
-        tierRules.Add(_=>FitTabs());tabGrid.Loaded+=(_,_)=>FitTabs();
+        tabGrid.Loaded+=(_,_)=>FitTabs();
         strip.SizeChanged+=(_,e)=>{if(e.WidthChanged)FitTabs();};
         dock.Children.Add(strip);
-        var scroll=new ScrollViewer{Content=tabBody,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false,Padding=new Thickness(14,12,14,16)};
         dock.Children.Add(scroll);
         tabs["Export"].IsChecked=true;
         return card;
@@ -954,9 +949,13 @@ internal sealed partial class NativeEditView : IDisposable
         {
             var track=source.Tracks[i];int index=track.Index;
             var head=new Grid{MinHeight=28};head.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});head.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
-            var nameRow=Row(Icon(stemIcons[i],16,EditorPalette.Stem(i)),Spaced(Label(track.Name,12,"Fg1"),8));head.Children.Add(nameRow);
+            var nameRow=new DockPanel{ToolTip=track.Name,VerticalAlignment=VerticalAlignment.Center};
+            nameRow.Children.Add(Icon(stemIcons[i],16,EditorPalette.Stem(i)));
+            nameRow.Children.Add(Spaced(Label(track.Name,12,"Fg1"),8));head.Children.Add(nameRow);
             var mute=new ToggleButton{Content="M",ToolTip="Leave out of the edit"};mute.SetResourceReference(FrameworkElement.StyleProperty,"EdMuteLaneToggle");AutomationProperties.SetAutomationId(mute,"InspectorMute"+index);
             var solo=new ToggleButton{Content="S",Margin=new Thickness(4,0,0,0),ToolTip="Solo in preview"};solo.SetResourceReference(FrameworkElement.StyleProperty,"EdSoloLaneToggle");AutomationProperties.SetAutomationId(solo,"InspectorSolo"+index);
+            AutomationProperties.SetName(mute,"Mute "+track.Name+" in the edit");
+            AutomationProperties.SetName(solo,"Solo "+track.Name+" in preview");
             var buttons=Row(mute,solo);Grid.SetColumn(buttons,1);head.Children.Add(buttons);
             var level=new Grid{MinHeight=28};level.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});level.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
             var gain=new NativePointerSlider{Minimum=0,Maximum=200,SmallChange=1,LargeChange=10};gain.SetResourceReference(FrameworkElement.StyleProperty,"EdRange");AutomationProperties.SetAutomationId(gain,"InspectorGain"+index);AutomationProperties.SetName(gain,track.Name+" volume");level.Children.Add(gain);
@@ -968,13 +967,31 @@ internal sealed partial class NativeEditView : IDisposable
                 mute.IsChecked=!on;gain.Value=g2*100;gain.IsEnabled=on;solo.IsChecked=soloTracks.Contains(index);});
             var group=Stack(8,head,level);if(i>0)group.Margin=new Thickness(0,12,0,0);list.Children.Add(group);
         }
-        var choose=Action("folder",UiText.Get("editor.audio.import"),()=>ChooseSoundRequested?.Invoke(),"AddExternalSound","EdSmallButton");
-        var import=Stack(6,choose,Callout(UiText.Get("editor.audio.import.help")));
-        var controls=SoundControls(choose);
+        var import=Stack(6,AudioImportButton(compact: false),Callout(UiText.Get("editor.audio.import.help")));
+        var controls=SoundControls();
         if(source.Tracks.Length==0)return Stack(12,import,controls);
         return Stack(12,import,list,Callout(InterfaceText.Get("editor.tracks.help")),controls);
     }
-    private FrameworkElement SoundControls(Button choose)
+    private Button AudioImportButton(bool compact)
+    {
+        var label = UiText.Get("editor.audio.import");
+        var button = Action(compact ? "plus" : "folder", compact ? "" : label,
+            () => ChooseSoundRequested?.Invoke(), compact ? "TimelineAddAudio" : "AddExternalSound", "EdSmallButton", tip: label);
+        if (compact)
+        {
+            button.Width = button.Height = 26;
+            button.Padding = new Thickness(0);
+        }
+        ToolTipService.SetShowOnDisabled(button, true);
+        syncControls.Add(() =>
+        {
+            button.IsEnabled = source.Duration <= EditorSound.MaxDuration && selection.ExternalSounds.Count < EditorSound.MaxCount;
+            button.ToolTip = button.IsEnabled ? (compact ? label : InterfaceText.Get("editor.sounds.tip"))
+                : source.Duration > EditorSound.MaxDuration ? UiText.Get("editor.audio.toolong") : UiText.Get("editor.audio.full");
+        });
+        return button;
+    }
+    private FrameworkElement SoundControls()
     {
         var name=new TextBlock{TextWrapping=TextWrapping.Wrap,FontSize=12};name.SetResourceReference(TextBlock.ForegroundProperty,"Fg1");
         AutomationProperties.SetAutomationId(name,"AddedSoundName");
@@ -1021,8 +1038,6 @@ internal sealed partial class NativeEditView : IDisposable
             if(!picker.Items.Cast<string>().SequenceEqual(labels)){picker.Items.Clear();foreach(var label in labels)picker.Items.Add(label);}
             picker.SelectedIndex=sounds.Count==0?-1:selectedSound;picker.Visibility=sounds.Count>0?Visibility.Visible:Visibility.Collapsed;
             var sound=CurrentSound();
-            choose.IsEnabled=source.Duration<=EditorSound.MaxDuration&&sounds.Count<EditorSound.MaxCount;
-            choose.ToolTip=choose.IsEnabled?InterfaceText.Get("editor.sounds.tip"):"Up to eight sounds on a clip up to one hour.";
             fields.Visibility=sound!=null?Visibility.Visible:Visibility.Collapsed;
             name.Text=sound!=null?Path.GetFileName(sound.Source.Path)+" · "+Number(sound.SourceDuration)+" s":"No added sound";
             if(sound!=null){offset.Text=Number(sound.Offset);start.Text=Number(sound.TrimStart);length.Text=Number(sound.TrimLength);gain.Text=Number(sound.Gain*100);muted.IsChecked=sound.Muted;solo.IsChecked=soloSounds.Contains(selectedSound);}
@@ -1324,12 +1339,12 @@ internal sealed partial class NativeEditView : IDisposable
         string size=selection.Quality=="size"&&selection.SizeMB is double mb?$" under {mb.ToString("0.##",CultureInfo.InvariantCulture)} MB{(split?" each":"")}":"";
         estimate.Text=$"{files}{size} · {Fmt.Time(kept)} kept · {container.Extension.TrimStart('.').ToUpperInvariant()}, {dimensions} · {(container.IsGif?"no audio (GIF)":stems==0?"no audio":stems==1?"1 stem":$"{stems} stems mixed to one track")}";
         multiNote.Text=parts>1?$"{Fmt.Time(kept)} · "+(split?"separate files":"one file, overlaps repeated"):"";
-        multiNote.Visibility=parts>1&&tier==EditorTier.Wide?Visibility.Visible:Visibility.Collapsed;
     }
     /// <summary>In/Out values, length text, part lists and contextual actions for the selected range.</summary>
     private void RefreshParts(bool force=false)
     {
         int sel=SelectedPart;var r=selection.Ranges[sel];int count=selection.Ranges.Length;
+        multiNote.Visibility=count>1&&tier==EditorTier.Wide?Visibility.Visible:Visibility.Collapsed;
         syncing=true;
         try
         {

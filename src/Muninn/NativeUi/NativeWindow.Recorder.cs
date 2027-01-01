@@ -18,7 +18,8 @@ public partial class NativeWindow
     private ProgressBar? captureFill;
     private (ReplayMark Mark, string Ink, bool ReducedMotion)? drawnReplayMark;
     private string? captureWarning;
-    private TextBlock? captureLabel;
+    private TextBlock? captureLabel,captureTime;
+    private VIcon? captureTransfer;
     private Button? captureSave;
     private bool savingRecording,recorderViewStarted;
     private NativeRecordingPreviewPopover? recordingPreview;
@@ -108,18 +109,20 @@ public partial class NativeWindow
         return sourceName == null ? view.Label : $"{view.Label} · {sourceName}";
     }
 
-    private void UpdateReplayVisual(ReplayChrome view, ReplaySource source)
+    private void UpdateReplayVisual(ReplayChrome view, ReplaySource source, ReplayFacts facts, string sourceName)
     {
-        captureLabel!.Text = ReplayLabel(view, source);
+        // The held time leads. While replay is simply running, the words beside it name the source instead of repeating it.
+        double? held = source == ReplaySource.Unknown ? null : HeldSeconds(facts);
+        captureTime!.Text = held is double seconds ? ReplayClock(seconds) : "";
+        captureLabel!.Text = held.HasValue && IsKnownSeconds(facts.AvailableSeconds) && sourceName.Length > 0 && view.Mark is ReplayMark.Ready or ReplayMark.Filling
+            ? sourceName : ReplayLabel(view, source);
         if (source == ReplaySource.Discord && view.Mark is (ReplayMark.Ready or ReplayMark.Filling))
             captureLabel.Foreground = DiscordReplayBrush;
         else
             Res(captureLabel, TextBlock.ForegroundProperty, "Fg2");
 
-        captureFill!.Value = view.Fill.GetValueOrDefault();
-        captureFill.Visibility = captureLabel.Visibility == Visibility.Collapsed
-            ? Visibility.Collapsed
-            : view.Fill.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        captureFill!.Value = view.Fill ?? ReplayFill(facts);
+        captureFill.Visibility = Shown(captureLabel.Visibility != Visibility.Collapsed && (view.Fill.HasValue || held.HasValue));
 
         bool reduced = LayoutMotion.ReducedMotion || !IsLoaded;
         var mark = (view.Mark, view.Ink, reduced);
@@ -226,17 +229,23 @@ public partial class NativeWindow
         captureWarning=allowed&&enabled&&(state.Error!=null||state.Mode==RecordingMode.Unavailable)?state.Error??"Recording unavailable":null;
         replayPopoverSnapshot=PresentReplayPopover(allowed,enabled,state,view,facts,App.Host?.ActiveSaveShortcut?.ToString(),
             state.Running?recorder?.PreviewTargetFps:null);
+        // Clips lists pending transfers itself; every other page keeps the warning in the live status.
+        bool transferring=!IsGallery&&PendingSource.Snapshot().Length>0;
+        captureTransfer!.Visibility=Shown(transferring);
+        if(transferring)description+=" - "+UiText.Get("transfer.pending");
         capturePill.UpdateDescription(description);
         bool previewAllowed=allowed&&AppSettings.Current.RecordingEnabled&&state.Running&&
             state.Mode is not (RecordingMode.Recovering or RecordingMode.Unavailable)&&state.Error==null;
         capturePill.SetPreviewAction(allowed?ToggleRecordingPreview:null);
         if(!allowed || recordingPreview!=null && recordingPreviewFrames!=previewAllowed)RetireRecordingPreview();
         recordingPreview?.RefreshPresentation();
-        UpdateReplayVisual(view,allowed&&enabled?facts.Source:ReplaySource.Unknown);
+        UpdateReplayVisual(view,allowed&&enabled?facts.Source:ReplaySource.Unknown,facts,replayPopoverSnapshot.SourceName);
         captureSave.IsEnabled=view.CanSave;captureSave.ToolTip=allowed?view.CanSave?"Save the available replay buffer":description:"Recording disabled in native qualification";
+        UpdateReplayDashboard(allowed&&enabled,view,facts,description,captureSave.ToolTip);
         UpdateRecordLane();
+        RestorePinnedPreview();
     }
-    private void ToggleRecordingPreview()=>ShowRecordingPreview(toggle:true);
+    private void ToggleRecordingPreview(){repinRecordingPreview=false;ShowRecordingPreview(toggle:true);}
 
     private bool recordingPreviewFrames;
     private void ShowRecordingPreview(bool toggle)
@@ -250,7 +259,7 @@ public partial class NativeWindow
         recordingPreviewPage=page;
         if(recordingPreview?.IsDisposed==true||recordingPreviewFrames!=frames)RetireRecordingPreview();
         recordingPreviewFrames=frames;
-        recordingPreview??=new NativeRecordingPreviewPopover(this,capturePill,Recorder.Instance.CreateRecordingPreview(),
+        recordingPreview??=new NativeRecordingPreviewPopover(this,liveStatusAnchor??capturePill,Recorder.Instance.CreateRecordingPreview(),
             ()=>!closed&&LiveRecorderAllowed&&ReferenceEquals(App.Host,host)&&
                 (!frames||(AppSettings.Current.RecordingEnabled&&Recorder.Instance.IsRunning&&Recorder.Instance.State.Error==null))&&
                 modalDepth==0&&fullscreen==null&&TitleBar.IsVisible&&
@@ -269,10 +278,11 @@ public partial class NativeWindow
     {
         if(!LiveRecorderAllowed||recorderViewStarted)return;
         recorderViewStarted=true;captureTimer.Tick+=CaptureTick;captureTimer.Start();SubscribeRecordLane(true);
+        UpdateLiveStatusSurface();
         UpdateCaptureChrome();
         PollAudioWarnings();
     }
-    private void CaptureTick(object? sender,EventArgs e){UpdateCaptureChrome();PollLiveResources();PollAudioWarnings();}
+    private void CaptureTick(object? sender,EventArgs e){UpdateLiveStatusSurface();UpdateCaptureChrome();PollLiveResources();PollAudioWarnings();}
 
     private readonly AudioRouteWarnings audioWarnings = new();
 
@@ -295,7 +305,7 @@ public partial class NativeWindow
     {
         captureTimer.Stop();captureTimer.Tick-=CaptureTick;SubscribeRecordLane(false);StopLiveResources();
         if (OtherWorkspace.Content is NativeSettingsView view) view.DetachAudioWarnings();
-        RetireRecordingPreview();capturePill?.SetPreviewAction(null);
+        repinRecordingPreview=false;RetireRecordingPreview();capturePill?.SetPreviewAction(null);dashboardStatus?.SetPreviewAction(null);
         recorderViewStarted=false;
         if(captureMark!=null)
             foreach(var symbol in captureMark.Children.OfType<Shape>())

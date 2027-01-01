@@ -53,12 +53,12 @@ internal sealed partial class NativeSettingsView
             InstallVerifiedUpdateAsync,
             (download, install) => Save(settings.CheckForUpdates, download, install),
             () => PersonalInstaller.CanApply);
-        // Updates lead the General page so availability shown by the shell lands on the control itself.
+        // Updates follow Startup. The shell's update link opens the control itself.
         var updates = Group(general, "Updates");
         general.Root.Children.Remove(updates.Root);
-        general.Root.Children.Insert(general.Root.Children.IndexOf(general.Heading) + 1, updates.Root);
+        general.Root.Children.Insert(general.Root.Children.IndexOf(general.Groups[0].Root) + 1, updates.Root);
         general.Groups.Remove(updates);
-        general.Groups.Insert(0, updates);
+        general.Groups.Insert(1, updates);
         // The card heading already says Updates; the panel leads with the result instead of repeating it.
         AddRow(updates, CreateUpdateSettingsPanel(settings, access), "Updates",
             "Installed version availability release service last checked check for updates automatically download install");

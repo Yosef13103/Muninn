@@ -127,13 +127,25 @@ internal sealed partial class NativeSettingsView
         AutomationProperties.SetName(mode, "Audio routing mode");
         // Tiles move the selector only; its change handler owns the draft.
         var routes = ChoiceTiles(mode, "AudioRouteChoice", "Audio route",
-            [("Simple", "Simple", "All desktop audio, plus optional microphones"),
-             ("Exact", "Exact endpoints", "One track for each Windows device you choose"),
-             ("Apps", UiText.Get("appaudio.tile"), appHint)], 240, 3);
-        routes.Margin = new Thickness(0, 10, 0, 0);
-        var routeCard = new StackPanel();
-        routeCard.Children.Add(CardHeader("Recording route", UiText.Get("appaudio.route.help"), mode));
-        routeCard.Children.Add(routes);
+            [("Simple", SettingsLayoutText.Get("row.everything"), "All desktop audio, plus optional microphones"),
+             ("Exact", SettingsLayoutText.Get("row.devices"), "One track for each Windows device you choose"),
+             ("Apps", SettingsLayoutText.Get("row.apps"), appsAvailable ? appHint : SettingsLayoutText.Get("row.appUnsupported"))], 3);
+        var routeHelp = SubText("");
+        var routeWords = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var routeTitle = new WrapPanel();
+        routeTitle.Children.Add(Text(SettingsLayoutText.Get("row.sound"), "Fg1", null, FontWeights.SemiBold));
+        routeTitle.Children.Add(new NativeSettingsInfoButton("SettingHelp:audio:Route",
+            SettingsLayoutText.Format("row.help", SettingsLayoutText.Get("row.sound")), UiText.Get("appaudio.route.help")));
+        routeWords.Children.Add(routeTitle);
+        routeWords.Children.Add(routeHelp);
+        routeWords.Children.Add(SubText(SettingsLayoutText.Get("help.route.reset")));
+        var routeCard = new DockPanel();
+        var chooser = Chooser(mode, routes);
+        chooser.VerticalAlignment = VerticalAlignment.Center;
+        chooser.Margin = new Thickness(16, 0, 0, 0);
+        DockPanel.SetDock(chooser, Dock.Right);
+        routeCard.Children.Add(chooser);
+        routeCard.Children.Add(routeWords);
         var routeSurface = CardSurface(routeCard);
         AutomationProperties.SetAutomationId(routeSurface, "AudioRouteCard");
         panel.Children.Add(routeSurface);
@@ -142,7 +154,13 @@ internal sealed partial class NativeSettingsView
         // The header action and the first switch below it are separate targets.
         var rows = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
         var deviceCard = new StackPanel();
-        deviceCard.Children.Add(CardHeader("Devices", "", refresh));
+        var deviceHeading = Text("", "Fg1", 14, FontWeights.SemiBold);
+        deviceHeading.VerticalAlignment = VerticalAlignment.Center;
+        var deviceHeader = new DockPanel();
+        DockPanel.SetDock(refresh, Dock.Right);
+        deviceHeader.Children.Add(refresh);
+        deviceHeader.Children.Add(deviceHeading);
+        deviceCard.Children.Add(deviceHeader);
         deviceCard.Children.Add(rows);
         var devices = CardSurface(deviceCard);
         panel.Children.Add(devices);
@@ -154,6 +172,7 @@ internal sealed partial class NativeSettingsView
         AutomationProperties.SetAutomationId(savedSummary, "AudioSavedSummary");
         var status = Note(preview ? "Protected preview: changes are session-only; devices are not accessed."
             : UiText.Get("appaudio.apply"));
+        string idle = status.Text;
         AutomationProperties.SetAutomationId(status, "AudioRoutingStatus");
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         var retry = ActionButton(UiText.Get("appaudio.retry"), "AudioRetryRouting");
@@ -161,14 +180,13 @@ internal sealed partial class NativeSettingsView
         var actions = new WrapPanel();
         actions.Children.Add(retry); actions.Children.Add(cancel);
         var summaryCard = new StackPanel();
-        summaryCard.Children.Add(CardHeader(UiText.Get("appaudio.saved.title"),
-            preview ? "Session only. No device access or replay restart." : "", null));
+        AutomationProperties.SetName(summaryCard, UiText.Get("appaudio.saved.title"));
         var processAudio = Note(appsAvailable ? UiText.Get("appaudio.hint") : appHint);
         if (!appsAvailable) processAudio.SetResourceReference(TextBlock.ForegroundProperty, "Warn");
         AutomationProperties.SetAutomationId(processAudio, "AudioApplicationCaptureStatus");
         summaryCard.Children.Add(processAudio);
         foreach (var element in new UIElement[] { summary, savedSummary, status, actions }) summaryCard.Children.Add(element);
-        panel.Children.Add(CardSurface(summaryCard));
+        panel.Children.Add(summaryCard);
         refresh.IsEnabled = enumerate != null;
         if (enumerate == null)
         {
@@ -231,9 +249,13 @@ internal sealed partial class NativeSettingsView
             processAudio.Visibility = draft.AppAudio.Enabled ? Visibility.Visible : Visibility.Collapsed;
             bool missing = appsAvailable && draft.AppAudio.Enabled && appPickers.Missing(draft.AppAudio, endpoints, checkedDevices);
             if (missing) summary.Text = UiText.Get("appaudio.blocked");
+            summary.Visibility = changed || missing || needsDecision ? Visibility.Visible : Visibility.Collapsed;
+            routeHelp.Text = SettingsLayoutText.Get(draft.AppAudio.Enabled ? "help.route.apps" : draft.Exact ? "help.route.exact" : "help.route.simple");
+            deviceHeading.Text = SettingsLayoutText.Get(draft.AppAudio.Enabled ? "row.apps" : draft.Exact ? "row.devices" : "row.microphone");
             cancel.IsEnabled = !busy && changed;
             retry.IsEnabled = needsDecision && cancel.IsEnabled && AudioRoutingPreferences.Valid(draft);
             actions.Visibility = needsDecision ? Visibility.Visible : Visibility.Collapsed;
+            status.Visibility = status.Text == idle ? Visibility.Collapsed : Visibility.Visible;
         }
 
         void Edited()
@@ -263,6 +285,7 @@ internal sealed partial class NativeSettingsView
             }
             bool warn = found.Count > 0 || (!appsAvailable && saved.AppAudio.Enabled);
             ShowAudioCategoryWarning(warn);
+            ShowAttention("audio", warn || waiting);
             updateSettingsRail?.Invoke(warn);
         }
 
@@ -454,16 +477,15 @@ internal sealed partial class NativeSettingsView
             }
             else
             {
-                var desktop = new StackPanel();
-                desktop.Children.Add(DeviceLine(IconData("audio"), Words("Desktop (all desktop audio)",
-                    InterfaceText.Get("audio.desktop.help"))));
-                AddCard(rows, desktop);
                 var micCard = new StackPanel();
                 var micSwitch = SwitchControl("Record microphone", "RecordMicrophone", draft.RecordMic, out var mic);
                 micSwitch.Margin = new Thickness(16, 0, 0, 0);
-                micCard.Children.Add(DeviceLine(MicrophoneIcon, Words("Microphone",
-                    InterfaceText.Get("audio.mic.help")), micSwitch));
-                var inputs = new StackPanel { IsEnabled = draft.RecordMic, Margin = new Thickness(46, 6, 0, 0) };
+                var micLine = new DockPanel();
+                DockPanel.SetDock(micSwitch, Dock.Right);
+                micLine.Children.Add(micSwitch);
+                micLine.Children.Add(Words("Record microphone", SettingsLayoutText.Get("help.micRecord")));
+                micCard.Children.Add(micLine);
+                var inputs = new StackPanel { IsEnabled = draft.RecordMic, Margin = new Thickness(0, 6, 0, 0) };
                 var separateSwitch = SourceSwitch("Separate microphone tracks", "SeparateMicrophoneTracks", draft.SeparateMic, out var separate);
                 AutomationProperties.SetAutomationId(separate, "SeparateMicrophoneTracks");
                 inputs.Children.Add(separateSwitch);
@@ -471,7 +493,9 @@ internal sealed partial class NativeSettingsView
                 void UpdateMic()
                 {
                     inputs.IsEnabled = draft.RecordMic;
-                    micState.Text = !draft.RecordMic ? "Microphone off; saved input selections retained."
+                    inputs.Visibility = draft.RecordMic ? Visibility.Visible : Visibility.Collapsed;
+                    micState.Visibility = draft.RecordMic ? Visibility.Visible : Visibility.Collapsed;
+                    micState.Text = !draft.RecordMic ? SettingsLayoutText.Get("row.offHelp")
                         : draft.Mics.Count == 0 ? "No microphone selected. Add an input to record microphone audio."
                         : draft.SeparateMic ? "Reserve a separate track for each selected microphone input." : "Selected microphones share one Mic track.";
                     UpdateSummary();
@@ -480,7 +504,7 @@ internal sealed partial class NativeSettingsView
                 separate.Unchecked += (_, _) => { if (!syncing) { draft = draft with { SeparateMic = false }; UpdateMic(); Edited(); } };
                 mic.Checked += (_, _) => { if (!syncing) { draft = draft with { RecordMic = true }; UpdateMic(); Edited(); } };
                 mic.Unchecked += (_, _) => { if (!syncing) { draft = draft with { RecordMic = false }; UpdateMic(); Edited(); } };
-                micState.Margin = new Thickness(46, 6, 0, 0);
+                micState.Margin = new Thickness(0, 6, 0, 0);
                 micCard.Children.Add(micState);
                 foreach (var id in draft.Mics.ToArray())
                 {
@@ -507,7 +531,8 @@ internal sealed partial class NativeSettingsView
                     draft.Mics.Add(choices[index].Id); Render(); Edited();
                 }, true);
                 micCard.Children.Add(inputs);
-                AddCard(rows, micCard);
+                micCard.Margin = new Thickness(0, 0, 0, 0);
+                rows.Children.Add(micCard);
                 UpdateMic();
             }
             UpdateSummary();

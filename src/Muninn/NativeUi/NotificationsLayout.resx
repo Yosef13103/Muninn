@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <!-- English source catalog for the Settings > Notifications layout. Owned by that page only. Keys are stable identifiers:
+       rename a key only together with its call site. Translations are NotificationsLayout.<culture>.resx files that keep every key and placeholder. -->
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="page.description" xml:space="preserve"><value>How Muninn tells you a clip was saved.</value><comment>Below the page title.</comment></data>
+  <data name="master.title" xml:space="preserve"><value>On-screen notices</value><comment>Master switch for the banner, image and Windows notification.</comment></data>
+  <data name="master.test" xml:space="preserve"><value>Test</value><comment>Button beside the master switch. Shows the configured notices on the display.</comment></data>
+  <data name="master.test.name" xml:space="preserve"><value>Test the notices for a saved clip</value><comment>Accessible name of the Test button. Starts with the visible word.</comment></data>
+  <data name="notices.heading" xml:space="preserve"><value>Notices</value><comment>Heading above the five kinds of notice.</comment></data>
+  <data name="events.heading" xml:space="preserve"><value>Which events</value><comment>Heading above the three lists of events.</comment></data>
+  <data name="row.options" xml:space="preserve"><value>{0} options</value><comment>Accessible name of the chevron. {0}=row title.</comment></data>
+  <data name="row.paused" xml:space="preserve"><value>Paused while On-screen notices is off · {0}</value><comment>{0}=the row's usual summary.</comment></data>
+  <data name="switch.on" xml:space="preserve"><value>On</value><comment>Word beside a switch.</comment></data>
+  <data name="switch.off" xml:space="preserve"><value>Off</value><comment>Word beside a switch.</comment></data>
+  <data name="banner.title" xml:space="preserve"><value>In-game banner</value></data>
+  <data name="banner.off" xml:space="preserve"><value>May be visible in display recordings.</value><comment>Safety text. Shown before the banner is turned on.</comment></data>
+  <data name="banner.on" xml:space="preserve"><value>{0} · {1} · {2} s · May be visible in display recordings</value><comment>{0}=style, {1}=position, {2}=seconds.</comment></data>
+  <data name="image.title" xml:space="preserve"><value>Image or animation</value></data>
+  <data name="image.off" xml:space="preserve"><value>Shown after a save. Separate from the banner.</value></data>
+  <data name="image.on" xml:space="preserve"><value>{0} · {1} · {2} s</value><comment>{0}=file, {1}=position, {2}=seconds.</comment></data>
+  <data name="sound.title" xml:space="preserve"><value>Sound</value></data>
+  <data name="sound.off" xml:space="preserve"><value>Plays after a save. Not part of On-screen notices.</value></data>
+  <data name="sound.on" xml:space="preserve"><value>{0}% · {1} · {2}</value><comment>{0}=volume, {1}=file, {2}=output device.</comment></data>
+  <data name="windows.title" xml:space="preserve"><value>Windows notification</value></data>
+  <data name="windows.summary" xml:space="preserve"><value>Appears in the Windows notification centre.</value></data>
+  <data name="icons.title" xml:space="preserve"><value>Recording status icons</value></data>
+  <data name="icons.off" xml:space="preserve"><value>Drawn on the recorded display, so recordings of it show them.</value><comment>Safety text. Shown before the icons are turned on.</comment></data>
+  <data name="icons.on" xml:space="preserve"><value>{0} · Visible in display recordings</value><comment>{0}=position.</comment></data>
+  <data name="icons.on.mic" xml:space="preserve"><value>{0} · With microphone status · Visible in display recordings</value><comment>{0}=position.</comment></data>
+  <data name="events.title" xml:space="preserve"><value>Recording</value><comment>Row title: saved, replay, game and desktop events.</comment></data>
+  <data name="events.summary" xml:space="preserve"><value>{0} of {1} on</value></data>
+  <data name="problems.title" xml:space="preserve"><value>Problems</value></data>
+  <data name="problems.summary" xml:space="preserve"><value>{0} of {1} on · Interruption alerts always use your enabled notices</value></data>
+  <data name="jobs.title" xml:space="preserve"><value>Jobs and storage</value></data>
+  <data name="jobs.summary" xml:space="preserve"><value>{0} of {1} on · Cards in Activity</value></data>
+  <data name="placement.help" xml:space="preserve"><value>Or select a place on the preview.</value></data>
+  <data name="stage.paused" xml:space="preserve"><value>On-screen notices are off, so this is paused.</value><comment>Below the preview while the master switch is off.</comment></data>
+</root>

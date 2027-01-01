@@ -185,6 +185,11 @@ public sealed partial class GalleryWatchFocusTests(MediaFixture media, Xunit.Abs
         tab.IsChecked = true;
         window.UpdateLayout();
         var button = FindButton(window,"AddExternalSound");
+        var timelineAdd = FindButton(window,"TimelineAddAudio");
+        Assert.Equal(AutomationProperties.GetName(button), AutomationProperties.GetName(timelineAdd));
+        Assert.True(timelineAdd.IsEnabled && timelineAdd.IsVisible);
+        edit.SelectTab("Export");
+        Assert.False(tab.IsChecked);
         using var release = new ManualResetEventSlim();
         int opened = 0;
         window.SoundPicker = () =>
@@ -193,7 +198,7 @@ public sealed partial class GalleryWatchFocusTests(MediaFixture media, Xunit.Abs
             if (!release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
             return [media.TwoTracks];
         };
-        Click(button);
+        Click(timelineAdd);
         await Until(() => Volatile.Read(ref opened)==1);
         try
         {
@@ -205,6 +210,7 @@ public sealed partial class GalleryWatchFocusTests(MediaFixture media, Xunit.Abs
         await Until(() => !(bool)Field("pickingSound").GetValue(window)! && !(bool)Field("transition").GetValue(window)!);
         Assert.Equal(1,opened);
         Assert.Single(edit.Selection.ExternalSounds);
+        Assert.True(tab.IsChecked);
     });
 
     [Fact]

@@ -68,6 +68,55 @@ internal static class EditorLayoutMath
 }
 
 /// <summary>
+/// Keep the trailing group right-aligned. Move it below the commands when space runs out,
+/// without reparenting controls that may have keyboard focus or pointer capture.
+/// </summary>
+internal sealed class QuickEditRow : Panel
+{
+    private const double Gap=12,RowGap=6;
+    private readonly WrapPanel commands;
+    private readonly FrameworkElement trailing;
+    private bool stacked;
+
+    internal QuickEditRow(WrapPanel commands,FrameworkElement trailing)
+    {
+        this.commands=commands;
+        this.trailing=trailing;
+        Children.Add(commands);
+        Children.Add(trailing);
+    }
+
+    protected override Size MeasureOverride(Size available)
+    {
+        commands.Measure(new Size(available.Width,double.PositiveInfinity));
+        var lead=commands.DesiredSize;
+        double free=Math.Max(0,available.Width-lead.Width-Gap);
+        if(trailing is MixerStrip mixer)
+        {
+            // Keep at least two tracks together when a full row can accommodate them.
+            stacked=free<mixer.MinimumInlineWidth(available.Width);
+            mixer.SetAvailable(stacked?available.Width:free);
+        }
+        trailing.Measure(new Size(available.Width,double.PositiveInfinity));
+        var end=trailing.DesiredSize;
+        if(trailing is not MixerStrip)stacked=end.Width>free;
+        return stacked
+            ?new Size(Math.Max(lead.Width,end.Width),lead.Height+RowGap+end.Height)
+            :new Size(lead.Width+Gap+end.Width,Math.Max(lead.Height,end.Height));
+    }
+
+    protected override Size ArrangeOverride(Size final)
+    {
+        var end=trailing.DesiredSize;
+        double leadHeight=stacked?commands.DesiredSize.Height:final.Height;
+        commands.Arrange(new Rect(0,0,stacked?final.Width:Math.Max(0,final.Width-end.Width-Gap),leadHeight));
+        trailing.Arrange(new Rect(Math.Max(0,final.Width-end.Width),stacked?leadHeight+RowGap:0,
+            end.Width,stacked?end.Height:final.Height));
+        return final;
+    }
+}
+
+/// <summary>
 /// Quick edit inline mixer with horizontal overflow (owner request): whole mute/gain groups are shown in a clipped
 /// window sized to the free footer width; previous/next arrows page through the rest with a short slide.
 /// Every group stays in the visual and automation tree, and keyboard focus on a hidden group scrolls it into view.
@@ -116,7 +165,9 @@ internal sealed class MixerStrip : Border
     {
         var b=new Button{Width=ArrowWidth,Height=26,MinWidth=0,Padding=new Thickness(0),VerticalAlignment=VerticalAlignment.Center,ToolTip=name,Visibility=Visibility.Collapsed};
         b.SetResourceReference(StyleProperty,"EdSmallGhostButton");b.Content=NativeEditView.Ink(new VIcon(icon,14));
-        AutomationProperties.SetName(b,name);AutomationProperties.SetAutomationId(b,id);b.Click+=(_,_)=>Page(direction);return b;
+        AutomationProperties.SetName(b,name);AutomationProperties.SetAutomationId(b,id);
+        AutomationProperties.SetAcceleratorKey(b,direction<0?"PageUp":"PageDown");
+        b.Click+=(_,_)=>Page(direction);return b;
     }
     internal void Add(FrameworkElement group)
     {
@@ -128,18 +179,38 @@ internal sealed class MixerStrip : Border
     internal FrameworkElement Navigation=>navigation;
     internal FrameworkElement GroupAt(int index)=>groups[index];
     internal string PageLabel=>range.Text;
-    internal double RequiredWidthForOneGroup()=>RequiredWidthForGroups(1);
-    internal double RequiredWidthForGroups(int count)
+    internal double MinimumInlineWidth(double rowWidth)
     {
         if(groups.Count==0)return 0;
-        count=Math.Clamp(count,1,groups.Count);
-        var sizes=groups.Select(group=>{group.Measure(new Size(double.PositiveInfinity,28));return group.DesiredSize.Width;}).ToArray();
-        return Enumerable.Range(0,sizes.Length-count+1).Max(i=>sizes.Skip(i).Take(count).Sum())+Padding.Left+Padding.Right;
+        double single=0,pair=0,previousWidth=0;
+        foreach(var group in groups)
+        {
+            group.Measure(new Size(double.PositiveInfinity,28));
+            double width=group.DesiredSize.Width;
+            single=Math.Max(single,width);
+            pair=Math.Max(pair,previousWidth+width);
+            previousWidth=width;
+        }
+        double padding=Padding.Left+Padding.Right;
+        return (pair+padding<=rowWidth?pair:single)+padding;
     }
     /// <summary>Width the footer can give the strip, excluding paging below it.</summary>
-    internal void SetAvailable(double width){if(Math.Abs(width-available)<.5)return;available=width;Update(false);}
+    internal void SetAvailable(double width)
+    {
+        if(width==available||Math.Abs(width-available)<.5)return;
+        available=width;
+        Remeasure();
+    }
     /// <summary>Group sizes changed (tier rules hid or resized gain sliders).</summary>
-    internal void Remeasure()=>Update(false);
+    internal void Remeasure()
+    {
+        Update(false);
+        if(IsKeyboardFocusWithin)
+        {
+            int focused=groups.FindIndex(group=>group.IsKeyboardFocusWithin);
+            if(focused>=0)Reveal(focused);
+        }
+    }
     internal void Page(int direction)
     {
         if(groups.Count==0)return;double room=Room();
