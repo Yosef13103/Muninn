@@ -2270,7 +2270,7 @@ public partial class EditorView : UserControl
         string suggested;
         try
         {
-            string stem = AppProfile.IsPersonal ? ClipNaming.Stem(_settings.ClipFilenameTemplate, details.Game, details.CapturedAt, details.Title)
+            string stem = AppProfile.IsPersonal ? ClipNaming.Stem(_settings.ClipFilenameTemplate, details.Game, details.CapturedAt.ToLocalTime(), details.Title)
                 : Path.GetFileNameWithoutExtension(_media.Path) + " (clip)";
             suggested = ClipNaming.AvailablePath(dir, stem, container.Extension);
         }

@@ -34,6 +34,11 @@ internal static class SettingsAcceptance
     }
     private static void Leave(NativePage p){p.Nav("NavClips");p.Get("ImportClip");}
     private static void Reopen(NativePage p,string category){Leave(p);Open(p,category);}
+    // These two switches sit inside the collapsed Problems section of the Notifications page.
+    private static void Reveal(NativePage p,string id)
+    {
+        if(id is "Notifyoncapturefailure" or "Notifywhensaveisinactive"&&p.Find(id)==null)p.Click("NotificationSection:Problems");
+    }
     private static ToggleState State(NativePage p,string id)
     {
         var e=p.Get(id);
@@ -214,10 +219,10 @@ internal static class SettingsAcceptance
             if(category=="capture")AssertProtectedFallback(context);
             foreach(var id in controls)
             {
-                var before=State(p,id);Check.That(before is ToggleState.On or ToggleState.Off,id+" indeterminate");
+                Reveal(p,id);var before=State(p,id);Check.That(before is ToggleState.On or ToggleState.Off,id+" indeterminate");
                 var target=before==ToggleState.On?ToggleState.Off:ToggleState.On;
                 p.Toggle(id);Check.Wait(()=>State(p,id)==target,id+" changed");
-                Reopen(p,category);Check.That(State(p,id)==target,id+" session readback after workspace recreation");
+                Reopen(p,category);Reveal(p,id);Check.That(State(p,id)==target,id+" session readback after workspace recreation");
                 p.Toggle(id);Check.Wait(()=>State(p,id)==before,id+" restored");
                 Check.Log("control_result",new{id,category,action="toggle",before=before.ToString(),after=target.ToString(),restored=true,scope="preview semantic binding; workspace recreation; not disk persistence"});
             }

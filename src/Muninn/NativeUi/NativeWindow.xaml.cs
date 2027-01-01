@@ -1484,7 +1484,7 @@ public partial class NativeWindow : Window
         Button? more=null;tools.Opacity=clip.Favorite?1:0;thumb.Children.Add(tools);
         var selected=selection.Contains(clip.Id);
         var chk=Tool("check",()=>{if(!selection.Add(clip.Id))selection.Remove(clip.Id);selectMode=true;UpdateGallerySelection();},"Select "+clip.Id);
-        chk.Width=24;chk.Height=24;Auto(chk,"Select"+clip.Id,(selected?"Deselect ":"Select ")+clip.Title);chk.HorizontalAlignment=HorizontalAlignment.Left;chk.VerticalAlignment=VerticalAlignment.Top;chk.Margin=new Thickness(8,8,0,0);
+        chk.Width=24;chk.Height=24;Auto(chk,"Select"+clip.Id,(selected?"Deselect ":"Select ")+clip.Title);chk.ToolTip="Select clip";chk.HorizontalAlignment=HorizontalAlignment.Left;chk.VerticalAlignment=VerticalAlignment.Top;chk.Margin=new Thickness(8,8,0,0);
         chk.BorderThickness=new Thickness(1.5);
         ApplyGallerySelectionMark(chk,selected);
         chk.Opacity=selectMode||selected?1:0;thumb.Children.Add(chk);

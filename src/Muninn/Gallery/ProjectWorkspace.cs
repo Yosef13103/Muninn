@@ -260,7 +260,7 @@ internal sealed class ProjectWorkspace(string root, Func<bool> rootAllowed, Acti
         var dir=Path.Combine(Root,"Montages");
         MediaProcessing.RequireSafeDirectory(dir);Directory.CreateDirectory(dir);
         var details=new ClipDetails(DateTimeOffset.UtcNow,"Montage",p.Name);
-        var target=ClipNaming.AvailablePath(dir,ClipNaming.Stem(AppSettings.Current.ClipFilenameTemplate,"Montage",details.CapturedAt,p.Name),".mp4");
+        var target=ClipNaming.AvailablePath(dir,ClipNaming.Stem(AppSettings.Current.ClipFilenameTemplate,"Montage",details.CapturedAt.ToLocalTime(),p.Name),".mp4");
         return jobs.Submit(new(Path.GetFileName(target),false,all,target,async(job,token)=>{
             CheckRoot();
             using var pin=MediaSource.HoldVerifiedReads(all,token);
