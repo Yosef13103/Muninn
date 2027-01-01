@@ -268,11 +268,12 @@ public partial class NativeWindow
             });
             if (accepted != true) return;
             var afterExport=AppSettings.Current.NativeAfterExport;
+            var copyRequest=afterExport==AppSettings.ExportCopy ? ClipSharing.BeginClipboardCopy() : null;
             var orderedIds=ordered.Select(c=>c.Id).ToArray();
             var token=lifetime.Token;
             var job=await Task.Run(()=>session.Editor.SubmitMontageAsync(orderedIds,outputTitle,useSoftware,token),token);
             if(closed)return;
-            if(afterExport!=AppSettings.ExportNothing)_=CompleteExportActionAsync([Guid.ParseExact(job.Id,"N")],afterExport);
+            if(afterExport!=AppSettings.ExportNothing)_=CompleteExportActionAsync([Guid.ParseExact(job.Id,"N")],afterExport,copyRequest);
             Notify($"Montage queued: {job.Name}. Follow progress in Jobs.");
             if(IsGallery&&generation==queryGeneration)SettleBulkSelection(orderedIds);
         }
@@ -421,34 +422,78 @@ public partial class NativeWindow
         // Settings owns the page scroll, while the standalone overlay needs its own viewport.
         root.Children.Add(overlay==null?stack:new ScrollViewer{Content=stack,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
         var groups=new[]{("Library",new[]{("Ctrl+K","Focus search"),("Ctrl+O",UiText.Get("settings.shortcuts.open")),("Ctrl+A","Select loaded clips"),("Delete",UiText.Get("settings.shortcuts.trash")),("Ctrl+0",UiText.Get("settings.shortcuts.size")),("F2","Rename selected clip"),("Esc","Clear selection")}),("Watch and editor",new[]{("Space","Play / pause"),("Left / Right","Step one frame"),("Shift + Left / Right","Seek one second"),("Ctrl + Left / Right","Seek five seconds"),("Home / End","Go to start / end"),("I / O","Set in / out of the selected part"),("Shift + I / O","Go to in / out"),("L","Loop the selected part"),("M","Mute preview"),("+ / - / 0","Zoom timeline in / out / fit"),("R","Add a part"),("1 to 9","Select part"),("[ / ]","Previous / next clip"),("E",UiText.Get("settings.shortcuts.editor")),("Shift + C",UiText.Get("settings.shortcuts.fit")),("Ctrl+Z / Ctrl+Y","Undo / redo edit"),("Ctrl+E","Export as new clip"),("Ctrl+S","Replace original (asks first)"),("Ctrl+.","Toggle inspector"),("Ctrl+Tab","Switch Quick edit / Advanced"),("F2","Edit clip details"),("F","Toggle fullscreen"),("Ctrl+0","Reset video viewport"),("F11","Toggle fullscreen"),("Esc","Exit fullscreen / return to library")}),("Timeline",new[]{("Drag","Scrub with live video"),("Drag a range edge","Trim the part"),("Shift + drag","Move the selected part"),("Ctrl + drag / Shift + wheel","Pan the timeline"),("Ctrl + wheel","Zoom around pointer"),("Esc","Cancel the active gesture")})};
+        // Keep the fixed set of keycaps for this guide. Remove nonmatches from the
+        // automation tree and reinsert them in catalog order when the query widens.
+        var columns = groups.Select(group =>
+        {
+            var column = new StackPanel();
+            var label = T(group.Item1, 12, "Fg3", true);
+            label.Margin = new Thickness(0, 0, 0, 8);
+            column.Children.Add(label);
+            var rows = group.Item2.Select(entry =>
+                (Keys: entry.Item1, Description: entry.Item2, View: ShortcutRow(entry.Item1, entry.Item2))).ToArray();
+            return (Title: group.Item1, View: column, Rows: rows);
+        }).ToArray();
+        TextBlock? empty = null;
         void Filter()
         {
-            grid.Children.Clear();int count=0;string query=search.Text.Trim();
-            foreach(var group in groups)
+            string query = search.Text.Trim();
+            int count = 0, visibleColumns = 0;
+            foreach (var column in columns)
             {
-                var entries=group.Item2.Where(x=>query.Length==0||group.Item1.Contains(query,StringComparison.OrdinalIgnoreCase)||x.Item1.Contains(query,StringComparison.OrdinalIgnoreCase)||x.Item2.Contains(query,StringComparison.OrdinalIgnoreCase)).ToArray();
-                if(entries.Length==0)continue;
-                var column=new StackPanel();
-                var label=T(group.Item1,12,"Fg3",true);label.Margin=new Thickness(0,0,0,8);column.Children.Add(label);
-                foreach(var entry in entries)
+                bool showAll = query.Length == 0 || column.Title.Contains(query, StringComparison.OrdinalIgnoreCase);
+                int visibleRows = 0;
+                foreach (var row in column.Rows)
                 {
-                    var row=new Grid{MinHeight=30};row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});row.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
-                    var desc=T(entry.Item2,12,"Fg2");desc.TextWrapping=TextWrapping.Wrap;desc.VerticalAlignment=VerticalAlignment.Center;desc.Margin=new Thickness(0,3,10,3);row.Children.Add(desc);
-                    var keys=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Center,MaxWidth=150};
-                    foreach(var part in ShortcutKeyParts(entry.Item1))
-                    {
-                        var key=new Border();key.SetResourceReference(StyleProperty,"ShellKeycap");var keyText=new TextBlock{Text=part};keyText.SetResourceReference(StyleProperty,"ShellKeycapText");key.Child=keyText;key.Margin=new Thickness(2,2,0,2);keys.Children.Add(key);
-                    }
-                    Grid.SetColumn(keys,1);row.Children.Add(keys);
-                    var separator=new Border{BorderThickness=new Thickness(0,0,0,1),Child=row};Res(separator,Border.BorderBrushProperty,"Line");column.Children.Add(separator);count++;
+                    bool match = showAll || row.Keys.Contains(query, StringComparison.OrdinalIgnoreCase)
+                        || row.Description.Contains(query, StringComparison.OrdinalIgnoreCase);
+                    Include(column.View, row.View, visibleRows + 1, match);
+                    if (match) visibleRows++;
                 }
-                grid.Children.Add(column);
+                Include(grid, column.View, visibleColumns, visibleRows > 0);
+                if (visibleRows > 0) visibleColumns++;
+                count += visibleRows;
             }
-            if(count==0)grid.Children.Add(T(UiText.Get("settings.shortcuts.none"),14,"Fg2"));
-            Auto(stack,"KeysResults",UiText.Plural("settings.shortcuts.matches",count));
+            if (count == 0) empty ??= T(UiText.Get("settings.shortcuts.none"), 14, "Fg2");
+            if (empty != null) Include(grid, empty, 0, count == 0);
+            Auto(stack, "KeysResults", UiText.Plural("settings.shortcuts.matches", count));
         }
-        search.TextChanged+=(_,_)=>Filter();Filter();
+        static void Include(Panel panel, FrameworkElement child, int index, bool match)
+        {
+            if (match == (child.Parent != null)) return;
+            if (match) panel.Children.Insert(index, child);
+            else panel.Children.Remove(child);
+        }
+        search.TextChanged += (_, _) => Filter();
+        Filter();
         return root;
+    }
+
+    private static Border ShortcutRow(string shortcut, string description)
+    {
+        var row = new Grid { MinHeight = 30 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var desc = T(description, 12, "Fg2");
+        desc.TextWrapping = TextWrapping.Wrap;
+        desc.VerticalAlignment = VerticalAlignment.Center;
+        desc.Margin = new Thickness(0, 3, 10, 3);
+        row.Children.Add(desc);
+        var keys = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 150 };
+        foreach (var part in ShortcutKeyParts(shortcut))
+        {
+            var key = new Border { Margin = new Thickness(2, 2, 0, 2) };
+            key.SetResourceReference(StyleProperty, "ShellKeycap");
+            var keyText = new TextBlock { Text = part };
+            keyText.SetResourceReference(StyleProperty, "ShellKeycapText");
+            key.Child = keyText;
+            keys.Children.Add(key);
+        }
+        Grid.SetColumn(keys, 1);
+        row.Children.Add(keys);
+        var separator = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Child = row };
+        Res(separator, Border.BorderBrushProperty, "Line");
+        return separator;
     }
 
     internal readonly record struct JobRowChrome(
@@ -799,10 +844,18 @@ public partial class NativeWindow
                     },"folder","GhostButton",28,"RevealJob"+id));
                 if(!job.Active)
                 {
-                    var dismiss=IconBtn("x",()=>
+                    var dismiss=IconBtn("x",async ()=>
                     {
                         if(ended||overlay.Busy)return;
-                        if(MediaJobs.Current.DismissTerminal(job.Id)){close.Focus();UpdateJobs();}
+                        try
+                        {
+                            if(await MediaJobs.Current.DismissTerminalAsync(job.Id) && !ended){close.Focus();UpdateJobs();}
+                        }
+                        catch(Exception ex)
+                        {
+                            Log.Failure(DiagnosticCategory.Library,"Could not dismiss failed job",ex);
+                            if(!ended)feedback.Text=RecordingText.Get("jobs.dismiss.failed");
+                        }
                     },"Dismiss from list. Files are kept.",28,28);
                     Auto(dismiss,"DismissJob"+id,$"Dismiss {job.Name} from list");
                     actions.Children.Add(dismiss);

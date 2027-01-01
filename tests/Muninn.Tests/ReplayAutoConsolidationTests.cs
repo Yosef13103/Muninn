@@ -660,9 +660,51 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
     }
 
     [Fact]
-    public async Task Restart_replays_only_exact_receipts_and_a_committed_union_is_terminal()
+    public async Task Dismissing_a_failed_remux_survives_restart_without_dismissing_other_receipts()
     {
         var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
+        var saves = new[] { run.Standard(0, 2).Save!, run.Standard(1, 3).Save! };
+        foreach (var save in saves)
+        {
+            ClipDetailsStore.Write(save.Media.Path, save.Details, default, durable: true);
+            run.Catalog.Remember(new ReplaySaveReceipt(save.Media.Path, "Fixture", run.Session, 2, null,
+                default, default, default, 17, 17, null, [])
+            {
+                FollowUp = new(Guid.NewGuid(), save.Root, save.Limit, false),
+                PublishedMedia = save.Media, PublishedDetails = save.Details
+            });
+        }
+        var jobs = new MediaJobs(new MediaOwnership(), () => 1);
+        try
+        {
+            var job = jobs.Submit(new MediaJobRequest("Remux", false, [saves[0].Media],
+                Path.ChangeExtension(saves[0].Media.Path, ".mp4"), (_, _) => throw new ExportException("Fixture failed"))
+                { DismissFailure = run.Catalog.DismissAutomaticRemux });
+            Assert.Equal(MediaJobState.Failed, (await job.Completion).State);
+            Assert.True(await jobs.DismissTerminalAsync(job.Id));
+            Assert.Empty(jobs.Snapshot());
+        }
+        finally { await jobs.StopAsync(); }
+
+        var reopened = new ReplaySegmentCatalog(Path.Combine(Path.GetDirectoryName(run.Database)!, "sources.sqlite3"));
+        Assert.Equal(2, reopened.PendingReplays().Count);
+        var service = new ReplayOverlapService(new LibraryIndex(run.Database), reopened);
+        var queue = new ReplayAutoConsolidation(() => service, () => run.Settings);
+        List<ReplaySaveReceipt> offered = [];
+        await service.ResumeAsync(queue, run.Settings, [], _ => throw new InvalidOperationException(), offered.Add, default);
+        await queue.WhenIdle();
+        Assert.Equal(saves[1].Media, Assert.Single(offered).PublishedMedia);
+        Assert.True(Assert.Single(await run.Index.ReadGalleryAsync(null, null)).IsCombined);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Restart_replays_only_exact_receipts_and_a_committed_union_is_terminal(bool? discord)
+    {
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
+        run.Settings.CombinedOriginalRetentionDays = 0;
         var originals = new[] { run.Standard(0, 2).Save!, run.Standard(1, 3).Save! };
         foreach (var save in originals)
         {
@@ -670,7 +712,7 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
             var receipt = new ReplaySaveReceipt(save.Media.Path, "Fixture", run.Session, 2, null,
                 default, default, default, 17, 17, null, [])
             {
-                FollowUp = new(Guid.NewGuid(), save.Root, save.Limit, false),
+                FollowUp = new(Guid.NewGuid(), save.Root, save.Limit, false) { Discord = discord },
                 PublishedMedia = save.Media, PublishedDetails = save.Details
             };
             run.Catalog.Remember(receipt);
@@ -691,7 +733,10 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         await queue.WhenIdle();
         Assert.Equal(2, offered.Count);
         Assert.Empty(reopened.PendingReplays());
-        foreach (var save in originals) run.AssertRetained(save.Media);
+        await run.Index.CleanupDueReplayOriginalsAsync(run.Settings, DateTime.UtcNow.AddDays(40), default);
+        Assert.Equal(discord == false, Assert.Single(await run.Index.ReadCombinedSummariesAsync(default)).CleanupComplete);
+        if (discord != false)
+            foreach (var save in originals) run.AssertRetained(save.Media);
     }
 
     [Fact]
@@ -801,6 +846,58 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         Assert.Single(results);
         run.AssertRetained(a.Media);
         run.AssertRetained(b.Media);
+    }
+
+    [Fact]
+    public async Task Upgrade_quarantines_previously_eligible_unions_without_capture_provenance()
+    {
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
+        run.Settings.CombinedOriginalRetentionDays = 1;
+        var inputs = new[] { run.Standard(0, 2).Save!, run.Standard(1, 3).Save! };
+        foreach (var input in inputs) run.Send(input);
+        run.Queue.End(run.Session);
+        await run.Queue.WhenIdle();
+        using (var db = new Microsoft.Data.Sqlite.SqliteConnection(
+            new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = run.Database, Pooling = false }.ToString()))
+        {
+            db.Open();
+            Assert.Equal(1L, LibraryDatabase.Scalar(db, null, "SELECT count(*) FROM replay_unions WHERE cleanup_eligible=1;"));
+            LibraryDatabase.Execute(db, null, "PRAGMA user_version=17;");
+        }
+        var upgraded = new LibraryIndex(run.Database);
+        await upgraded.CleanupDueReplayOriginalsAsync(run.Settings, DateTime.UtcNow.AddDays(40), default);
+        Assert.True(Assert.Single(await upgraded.ReadCombinedSummariesAsync(default)).UndoAvailable);
+        foreach (var input in inputs) run.AssertRetained(input.Media);
+    }
+
+    [Fact]
+    public async Task Manual_combinations_without_capture_provenance_keep_originals()
+    {
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
+        run.Settings.CombinedOriginalRetentionDays = 0;
+        var inputs = new[] { run.Standard(0, 2).Save!, run.Standard(1, 3).Save! };
+        foreach (var input in inputs) Assert.True(await run.IndexRecordedAsync(input));
+        var group = await run.ReadRecordedAsync(inputs);
+        await run.Service.CombineAsync(group, run.Settings, 600, default);
+        Assert.True(Assert.Single(await run.Index.ReadCombinedSummariesAsync(default)).UndoAvailable);
+        foreach (var input in inputs) run.AssertRetained(input.Media);
+    }
+
+    [Fact]
+    public async Task Discord_session_end_without_a_frontier_protects_layout_originals()
+    {
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording);
+        run.Settings.CombinedOriginalRetentionDays = 0;
+        var inputs = new[] { run.Standard(0, 2).Save!, run.Standard(1, 3).Save! };
+        foreach (var save in inputs)
+            run.Queue.SavedStandard(run.Session, save.Media, save.Details, save.Mode, save.Limit,
+                save.Root, run.Queue.Version, discord: true);
+        run.Queue.End(run.Session);
+        await run.Queue.WhenIdle();
+
+        Assert.True(Assert.Single(await run.Index.ReadGalleryAsync(null, null)).IsCombined);
+        await run.Index.CleanupDueReplayOriginalsAsync(run.Settings, DateTime.UtcNow.AddDays(40), default);
+        foreach (var save in inputs) run.AssertRetained(save.Media);
     }
 
     [Fact]

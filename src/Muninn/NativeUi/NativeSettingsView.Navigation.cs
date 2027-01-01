@@ -84,38 +84,87 @@ internal sealed partial class NativeSettingsView
         string.Join(' ', new string(value.Select(c => char.IsLetterOrDigit(c) ? char.ToLower(c, CultureInfo.InvariantCulture) : ' ').ToArray())
             .Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
+    private sealed class SearchTerm
+    {
+        internal readonly string Text;
+        private readonly string[] parts;
+
+        internal SearchTerm(string text)
+        {
+            Text = NormalizeSearch(text);
+            parts = Text.Split(' ');
+        }
+
+        internal bool Matches(string[] words, bool prefix = false)
+        {
+            foreach (var word in words)
+                if (prefix ? !HasPrefix(word) : !parts.AsSpan().Contains(word))
+                    return false;
+            return true;
+        }
+
+        private bool HasPrefix(string word)
+        {
+            if (word.Length < 3) return false;
+            foreach (var part in parts)
+                if (part.StartsWith(word, StringComparison.Ordinal)) return true;
+            return false;
+        }
+    }
+
+    private sealed class SearchEntry(SettingTarget target)
+    {
+        internal SettingTarget Target { get; } = target;
+        internal SearchTerm Label { get; } = new(target.Label);
+        internal SearchTerm[] Aliases { get; } = target.Aliases.Select(a => new SearchTerm(a)).ToArray();
+    }
+
+    // One immutable snapshot for the current language. Never retain queries, live controls or availability.
+    private sealed class SearchIndex(string language)
+    {
+        internal string Language { get; } = language;
+        internal HashSet<string> StopWords { get; } = SettingsSearchText.List("settings.search.stopwords")
+            .Select(NormalizeSearch).ToHashSet(StringComparer.Ordinal);
+        internal SearchEntry[] Entries { get; } = Targets.Select(t => new SearchEntry(t)).ToArray();
+    }
+
+    private static volatile SearchIndex? searchIndex;
+
     private static IReadOnlyList<SettingTarget> Rank(string text)
     {
         var query = NormalizeSearch(text);
         if (query.Length == 0)
             return [];
-        var stop = SettingsSearchText.List("settings.search.stopwords").Select(NormalizeSearch).ToHashSet(StringComparer.Ordinal);
+        var language = (UiText.Culture ?? CultureInfo.CurrentUICulture).Name;
+        var index = searchIndex;
+        if (index?.Language != language)
+        {
+            index = new SearchIndex(language);
+            searchIndex = index;
+        }
         // Complete words prevent "mic" matching the middle of an unrelated word; stop words only matter mixed with others.
-        var words = query.Split(' ').Where(w => !stop.Contains(w)).ToArray();
-        var scored = Targets.Select((target, order) => (target, order, score: Score(target, query, words)))
+        var words = query.Split(' ').Where(w => !index.StopWords.Contains(w)).ToArray();
+        var scored = index.Entries.Select((entry, order) => (entry.Target, order, score: Score(entry, query, words)))
             .Where(m => m.score is not null).OrderBy(m => m.score).ThenBy(m => m.order).ToArray();
         if (scored.Length == 0)
             return [];
         // An exact name or synonym hides loose word-prefix guesses.
         int cutoff = scored[0].score <= 1 ? 2 : int.MaxValue;
-        return scored.Where(m => m.score <= cutoff).Take(MaxJumpResults).Select(m => m.target).ToArray();
+        return scored.Where(m => m.score <= cutoff).Take(MaxJumpResults).Select(m => m.Target).ToArray();
     }
 
-    private static int? Score(SettingTarget target, string query, string[] words)
+    private static int? Score(SearchEntry entry, string query, string[] words)
     {
-        var label = NormalizeSearch(target.Label);
-        var aliases = target.Aliases.Select(NormalizeSearch).Where(a => a.Length > 0).ToArray();
-        if (query == label) return 0;
-        if (aliases.Contains(query, StringComparer.Ordinal)) return 1;
+        if (query == entry.Label.Text) return 0;
+        foreach (var alias in entry.Aliases)
+            if (query == alias.Text) return 1;
         if (words.Length == 0) return null;
-        static bool All(string[] words, string term, bool prefix)
-        {
-            var parts = term.Split(' ');
-            return words.All(w => prefix ? w.Length >= 3 && parts.Any(p => p.StartsWith(w, StringComparison.Ordinal)) : parts.Contains(w, StringComparer.Ordinal));
-        }
-        if (All(words, label, false)) return 2;
-        if (aliases.Any(a => All(words, a, false))) return 3;
-        if (All(words, label, true) || aliases.Any(a => All(words, a, true))) return 4;
+        if (entry.Label.Matches(words)) return 2;
+        foreach (var alias in entry.Aliases)
+            if (alias.Matches(words)) return 3;
+        if (entry.Label.Matches(words, prefix: true)) return 4;
+        foreach (var alias in entry.Aliases)
+            if (alias.Matches(words, prefix: true)) return 4;
         return null;
     }
 

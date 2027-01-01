@@ -73,6 +73,7 @@
   <data name="recording.toast.saved" xml:space="preserve"><value>Recording saved</value></data>
   <data name="recording.toast.failed" xml:space="preserve"><value>Recording failed</value></data>
   <data name="recording.toast.refused" xml:space="preserve"><value>Recording not started</value></data>
+  <data name="jobs.dismiss.failed" xml:space="preserve"><value>Could not save dismissal. Try again.</value></data>
   <data name="jobs.filter.group" xml:space="preserve"><value>Show jobs</value><comment>Accessible name of the Jobs history filter group.</comment></data>
   <data name="jobs.filter.all" xml:space="preserve"><value>All {0}</value><comment>Jobs filter chip: every job in the history. {0} is the count.</comment></data>
   <data name="jobs.filter.active" xml:space="preserve"><value>Active {0}</value><comment>Jobs filter chip: queued or running jobs. {0} is the count.</comment></data>

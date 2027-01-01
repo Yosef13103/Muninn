@@ -4,7 +4,7 @@ namespace Muninn.Library;
 
 internal sealed class LibraryDatabase
 {
-    internal const int SchemaVersion = 17;
+    internal const int SchemaVersion = 18;
     private const int ApplicationId = 0x51434C49; // QCLI
     private readonly string _connectionString;
     private readonly object _initializationGate = new();
@@ -313,6 +313,16 @@ internal sealed class LibraryDatabase
                         can_undo INTEGER NOT NULL DEFAULT 0 CHECK(can_undo IN (0,1))
                     ) WITHOUT ROWID;
                     PRAGMA user_version=17;
+                    """);
+                version = 17;
+            }
+            if (version == 17)
+            {
+                // Earlier unions never persisted whether their sources contained a Discord layout.
+                // Stop automatic expiry, without changing completed cleanup or explicit user actions.
+                Execute(connection, transaction, """
+                    UPDATE replay_unions SET cleanup_eligible=0 WHERE cleanup_eligible=1 AND cleanup_complete=0;
+                    PRAGMA user_version=18;
                     """);
             }
             transaction.Commit();

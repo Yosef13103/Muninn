@@ -607,6 +607,31 @@ public sealed class SaveFeedbackLifecycleTests(MediaFixture media, ITestOutputHe
     }
 
     [Fact]
+    public void Upgrade_accepts_exact_legacy_archive_policy_without_relaxing_byte_checks()
+    {
+        const string name = "legacy-policy";
+        var (store, root, _, _) = Archive(name);
+        var job = Stage(store, name);
+        var policy = new ReplayPolicy(Guid.NewGuid(), root, 600, false, 101, Guid.NewGuid());
+        var legacy = new { policy.SaveId, policy.Root, policy.Limit, policy.Desktop, policy.FirstUs, policy.Process };
+        var manifest = Assert.Single(Directory.GetFiles(Path.Combine(store.Root, "jobs")));
+        var pending = job with { Receipt = job.Receipt with { FollowUp = policy } };
+        var bytes = System.Text.Json.JsonSerializer.Serialize(pending);
+        var encoded = System.Text.Json.JsonSerializer.Serialize(policy);
+        Assert.Contains("\"FollowUp\":" + encoded, bytes);
+        var original = bytes.Replace(encoded, System.Text.Json.JsonSerializer.Serialize(legacy));
+        File.WriteAllText(manifest, original);
+        var loaded = Assert.Single(store.Load(out int skipped));
+        Assert.Equal(0, skipped);
+        Assert.Equal(policy, loaded.Receipt.FollowUp);
+        File.WriteAllText(manifest, original + " ");
+        Assert.Throws<IOException>(() => store.Archive(loaded, default));
+        File.WriteAllText(manifest, original);
+        var placed = store.Archive(loaded, default);
+        Assert.Equal(new byte[] { 1, 2, 3, 4 }, File.ReadAllBytes(placed.Path));
+    }
+
+    [Fact]
     public async Task Busy_shortcut_does_not_block_placement_or_repeat_admission_on_cleanup()
     {
         const string name = "busy-shortcut";

@@ -59,6 +59,24 @@ public sealed class PublishedClipCopiesTests
     }
 
     [Fact]
+    public void Export_copy_preserves_newer_clipboard_intent_and_multipart_order()
+    {
+        uint sequence = 42;
+        var requests = new ClipSharing.ClipboardRequests(() => sequence);
+        var earlier = requests.Begin();
+        var current = requests.Begin();
+        string[] files = ["a.mp4", "b.mp4"];
+        var writes = new List<string>();
+        void Write(System.Collections.Specialized.StringCollection paths) => writes.AddRange(paths.Cast<string>());
+        Assert.False(ClipSharing.TryCopyExport(files, earlier, Write));
+        Assert.True(ClipSharing.TryCopyExport(files, current, Write));
+        sequence++;
+        Assert.False(ClipSharing.TryCopyExport(files, current, Write));
+        Assert.False(ClipSharing.TryCopyExport(files, null, Write));
+        Assert.Equal(files, writes);
+    }
+
+    [Fact]
     public async Task Older_failure_and_success_cannot_override_newer_or_external_copy()
     {
         uint sequence = 1;

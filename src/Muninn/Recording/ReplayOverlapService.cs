@@ -36,7 +36,7 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
                     if (policy.Limit > 0 && job.Proof != null)
                         queue.SavedStandard(item.Session, job.Original, job.Details, ReplayOverlapMode.CombineAfterRecording,
                             policy.Limit, policy.Root, queue.Version, desktop: policy.Desktop, diagnosticId: policy.SaveId,
-                            placement: placement(jobId));
+                            placement: placement(jobId), discord: policy.Discord);
                     else queue.Break(item.Session, queue.Version);
                     continue;
                 }
@@ -54,8 +54,10 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
                 if (details.RecordingSessionId != item.Session) continue;
                 if (policy.Limit > 0)
                     queue.SavedStandard(item.Session, media, details, ReplayOverlapMode.CombineAfterRecording,
-                        policy.Limit, policy.Root, queue.Version, desktop: policy.Desktop, diagnosticId: policy.SaveId);
+                        policy.Limit, policy.Root, queue.Version, desktop: policy.Desktop, diagnosticId: policy.SaveId,
+                        discord: policy.Discord);
                 else queue.Break(item.Session, queue.Version);
+                if (policy.RemuxDismissed) continue;
                 ready.Add(new(media.Path, details.Game, item.Session, 0, null, default, default, default,
                     0, 0, details.CapturedAt, []) { PublishedMedia = media, PublishedDetails = details, FollowUp = policy });
             }
@@ -317,7 +319,9 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
     internal async Task<Published> CombineWithPublicationAsync(ReplayOverlap.Group selection, AppSettings settings,
         int limitSeconds, CancellationToken token)
     {
-        var result = await CombineCoreAsync(selection, null, settings, limitSeconds, null, token).ConfigureAwait(false);
+        // A library selection has no authenticated capture kind. Keep its sources for explicit cleanup.
+        var result = await CombineCoreAsync(selection, null, settings, limitSeconds, null, token,
+            preserveOriginals: true).ConfigureAwait(false);
         // Retire exact stale intents before Undo can restore the old paths. A queued
         // viewer callback must not join the same group again after manual review.
         ReplayAutoConsolidation.Current.Invalidate(selection.Clips.Select(clip => clip.Media.Path).ToArray());
@@ -337,11 +341,12 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
 
     internal Task<Published> CombineRecordedAsync(ReplayOverlap.Group selection, Published? previous,
         AppSettings settings, int limitSeconds, Action<Action> commit, CancellationToken token,
-        DiscordReplayFrontier? discordClosure = null) =>
-        CombineCoreAsync(selection, previous, settings, limitSeconds, commit, token, discordClosure);
+        DiscordReplayFrontier? discordClosure = null, bool preserveOriginals = false) =>
+        CombineCoreAsync(selection, previous, settings, limitSeconds, commit, token, discordClosure, preserveOriginals);
 
     private Task<Published> CombineCoreAsync(ReplayOverlap.Group selection, Published? previous, AppSettings settings,
-        int limitSeconds, Action<Action>? commit, CancellationToken token, DiscordReplayFrontier? discordClosure = null) =>
+        int limitSeconds, Action<Action>? commit, CancellationToken token, DiscordReplayFrontier? discordClosure = null,
+        bool preserveOriginals = false) =>
         Task.Run(async () =>
         {
             var group = ReplayOverlap.Select(selection.Clips, limitSeconds) with { CustomName = selection.CustomName };
@@ -371,7 +376,7 @@ internal sealed class ReplayOverlapService(LibraryIndex index, ReplaySegmentCata
                 // The combined MP4 does not carry the original Discord layout timeline.
                 // Keep the source recordings available even when retention normally removes originals.
                 var standardResult = await CombineStandardAsync(group, previous, commit, token,
-                    !closedDiscord && settings.CombinedOriginalRetentionDays >= 0).ConfigureAwait(false);
+                    !preserveOriginals && !closedDiscord && settings.CombinedOriginalRetentionDays >= 0).ConfigureAwait(false);
                 catalog.CompleteAutomatic(originals);
                 return standardResult;
             }

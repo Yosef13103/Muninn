@@ -442,17 +442,16 @@ internal sealed class FullRecordingService
         FullRecordingStatus result;
         if (projected.Phase == FullRecordingPhase.Saved)
         {
-            var info = path == null ? null : new FileInfo(path);
-            // Only a plain, non-empty file counts: a link or an empty file under the final name is not a recording.
-            long size = info is { Exists: true, LinkTarget: null } && (info.Attributes & FileAttributes.ReparsePoint) == 0 ? info.Length : 0;
+            long? size = path == null ? 0 : storage.FinalSize(path);
             result = size > 0
-                ? projected with { Path = path, Bytes = size }
-                : projected with { Phase = FullRecordingPhase.Failed, End = FullRecordingEnd.VerifyFailed, Path = path == null ? null : storage.KeepPartial(path) };
+                ? projected with { Path = path, Bytes = size.Value }
+                : projected with { Phase = FullRecordingPhase.Failed, End = FullRecordingEnd.VerifyFailed,
+                    Path = size == null || path == null ? null : storage.KeepPartial(path) };
         }
         else
             result = projected with { Path = path == null ? null : storage.KeepPartial(path) };
-        // The journal only goes once nothing is left to recover: a saved file, or nothing kept at all.
-        if (path != null && (result.Phase == FullRecordingPhase.Saved || result.Path == null)) storage.DeleteJournal(path);
+        // A missing partial path can also mean access failed. Let startup reconcile failed attempts.
+        if (path != null && result.Phase == FullRecordingPhase.Saved) storage.DeleteJournal(path);
         try { backend.Clear(); }
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
         lock (gate)
@@ -482,7 +481,7 @@ internal sealed class FullRecordingService
         FullRecordingStatus? next;
         lock (command)
         {
-            var report = storage.RecoverInterrupted();
+            var report = storage.RecoverInterrupted(finalPath);
             UnresolvedJournals = report.Unresolved;
             if (report.Recovered.Count == 0) return null;
             var latest = report.Recovered[^1];

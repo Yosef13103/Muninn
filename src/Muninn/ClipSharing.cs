@@ -151,6 +151,15 @@ internal static partial class ClipSharing
 
     internal static Func<bool> BeginClipboardCopy() => ClipboardOwner.Begin();
 
+    internal static bool TryCopyExport(string[] paths, Func<bool>? requested, Action<StringCollection> write)
+    {
+        var files = new StringCollection();
+        files.AddRange(paths);
+        if (requested?.Invoke() != true) return false;
+        write(files);
+        return true;
+    }
+
     internal static async Task<bool> CopyVerifiedShareAsync(string path, Func<bool>? stillRequested = null)
     {
         try

@@ -30,6 +30,7 @@ internal sealed record MediaJobRequest(string Name, bool Share, IReadOnlyList<Me
     internal Func<string, CancellationToken, Task<string>>? Replace { get; init; }
     internal IReadOnlyList<string> AdditionalDestinations { get; init; } = [];
     internal Action? Cleanup { get; init; }
+    internal Action<MediaSource>? DismissFailure { get; init; }
     internal Library.PendingReplayOutput? PendingSource { get; init; }
     internal bool Import { get; init; }
     internal string? ActivityName { get; init; }
@@ -184,6 +185,17 @@ internal sealed class MediaJobs
     internal MediaJobView[] Snapshot()
     {
         lock (_gate) return _entries.Where(e => !e.Dismissed).Select(e => e.View()).ToArray();
+    }
+
+    internal async Task<bool> DismissTerminalAsync(Guid id)
+    {
+        MediaJobRequest? failed;
+        lock (_gate)
+            failed = _entries.Find(e => e.Id == id && !e.Dismissed && e.State == MediaJobState.Failed)?.Request;
+        // Persist before hiding the row. Never run database work on the UI thread or under the queue lock.
+        if (failed?.DismissFailure is { } dismiss)
+            await Task.Run(() => dismiss(failed.Sources.Single())).ConfigureAwait(false);
+        return DismissTerminal(id);
     }
 
     // UI history only. Keep completion lookup alive for consumers which may still

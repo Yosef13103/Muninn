@@ -90,6 +90,42 @@ public sealed class MediaRemuxTests(MediaFixture media)
         Assert.Throws<ExportException>(() => MediaRemux.Args(info, @"C:\scratch\out.mp4"));
     }
 
+    [Theory]
+    [InlineData("0.019")]
+    [InlineData("0.001")]
+    [InlineData("0.021")]
+    public async Task Delayed_untrimmed_tracks_keep_all_pcm_and_the_video_relative_clock(string offset)
+    {
+        string audio = media.Out($"late-{offset}.aac");
+        string source = media.Out($"late-{offset}.mkv");
+        await MediaFixture.Run(["-f", "lavfi", "-i", "sine=sample_rate=48000:duration=3.83",
+            "-c:a", "aac", "-f", "adts", audio]);
+        await MediaFixture.Run(["-f", "lavfi", "-i", "testsrc2=size=96x64:rate=60:duration=4",
+            "-itsoffset", offset, "-i", audio, "-map", "0:v", "-map", "1:a", "-map", "1:a", "-map", "1:a", "-map", "1:a",
+            "-c:v", "libx264", "-bf", "0", "-threads", "2", "-c:a", "copy", "-bsf:a", "aac_adtstoasc", source]);
+        string original = Hash(source);
+        var plan = await MediaRemux.PlanAsync([source], default);
+        var input = Assert.Single(plan.Eligible).Info;
+        var jobs = new MediaJobs(new MediaOwnership(), () => 1);
+        try
+        {
+            int seen = 0;
+            await foreach (var item in MediaRemux.StageBatchAsync(plan, jobs, default))
+            {
+                using var stage = item.Stage;
+                Assert.True(stage != null, item.Message);
+                await MediaRemuxVerification.VerifyAsync(input, stage.Output.Path, default, exactProofClock: true);
+                Assert.Equal(await DecodedFrames(source), await DecodedFrames(stage.Output.Path));
+                Assert.Equal(await MediaRemuxVerification.DecodedAudioHashes(source, "matroska,webm", [0,1,2,3], default),
+                    await MediaRemuxVerification.DecodedAudioHashes(stage.Output.Path, "mov,mp4,m4a,3gp,3g2,mj2", [0,1,2,3], default));
+                seen++;
+            }
+            Assert.Equal(1, seen);
+            Assert.Equal(original, Hash(source));
+        }
+        finally { await jobs.StopAsync(); }
+    }
+
     [Fact]
     public async Task Legacy_untrimmed_aac_preserves_final_decoded_samples_and_shorter_audio_end()
     {

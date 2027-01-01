@@ -90,10 +90,10 @@ public sealed class LibraryIndexTests : IDisposable
         LibraryDatabase.Execute(legacy, null, "UPDATE clips SET title='WAL saved title';");
         using (var upgraded = new LibraryDatabase(Db, preserveUpgradeBackup: true).Open())
         {
-            Assert.Equal(17L, LibraryDatabase.Scalar(upgraded, null, "PRAGMA user_version;"));
+            Assert.Equal((long)LibraryDatabase.SchemaVersion, LibraryDatabase.Scalar(upgraded, null, "PRAGMA user_version;"));
             Assert.Equal("WAL saved title", LibraryDatabase.Scalar(upgraded, null, "SELECT title FROM clips;"));
         }
-        string backup = Assert.Single(Directory.GetFiles(_fixture.FullName, "*.pre-v17-from-v16-*.sqlite3"));
+        string backup = Assert.Single(Directory.GetFiles(_fixture.FullName, $"*.pre-v{LibraryDatabase.SchemaVersion}-from-v16-*.sqlite3"));
         using var saved = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = backup, Mode = SqliteOpenMode.ReadOnly, Pooling = false
@@ -106,7 +106,7 @@ public sealed class LibraryIndexTests : IDisposable
         Assert.Equal(0L, LibraryDatabase.Scalar(saved, null, "SELECT COUNT(*) FROM sqlite_master WHERE name='physical_folder_tags';"));
         Assert.Equal(row.Id, Assert.Single(await index.QueryClipsAsync(new())).Id);
         using var reopened = new LibraryDatabase(Db, preserveUpgradeBackup: true).Open();
-        Assert.Single(Directory.GetFiles(_fixture.FullName, "*.pre-v17-from-v16-*.sqlite3"));
+        Assert.Single(Directory.GetFiles(_fixture.FullName, $"*.pre-v{LibraryDatabase.SchemaVersion}-from-v16-*.sqlite3"));
     }
 
     [Fact]

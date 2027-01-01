@@ -167,7 +167,7 @@ internal sealed partial class LibraryIndex
                 var completed=await MediaRemux.ReplaceOneAsync(item.Media,item.SourceSha256,jobs,
                     (stage,job,ct)=>CommitRemuxAsync(item,stage,catalog,settings,ct,publication:job,
                         beginAutomaticCommit:beginAutomaticCommit),token,
-                        automatic:beginAutomaticCommit != null).ConfigureAwait(false);
+                    automatic:beginAutomaticCommit != null, dismissFailure:catalog.DismissAutomaticRemux).ConfigureAwait(false);
                 result = RemuxJobResult(item, completed);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)

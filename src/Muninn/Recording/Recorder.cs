@@ -2244,7 +2244,7 @@ internal sealed partial class Recorder
                 FollowUp = request.Admission.Indexed && _ownedFixture == null
                     ? new(request.Admission.DiagnosticId, request.Admission.Root,
                         request.Admission.Combines ? request.Admission.Limit : 0, request.Admission.Desktop,
-                        span.FirstUs, ReplayPolicy.CurrentProcess) : null,
+                        span.FirstUs, ReplayPolicy.CurrentProcess) { Discord = request.Admission.Discord } : null,
                 DesktopSource = desktopSource,
                 ClipBytesAfterSave = clipBytes,
                 GameWindowSource = gameWindowSource,

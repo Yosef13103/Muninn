@@ -10,6 +10,23 @@ namespace Muninn.Tests;
 [Collection("UiText culture")]
 public sealed class SettingsSearchCatalogTests
 {
+    [Fact]
+    public void Typing_in_a_warm_catalog_does_not_rebuild_all_synonyms_per_key()
+    {
+        string[] queries = ["b", "ba", "ban", "banner", "clip", "lag", "capture method", "invalid argument"];
+        foreach (var query in queries)
+            NativeSettingsView.FindSettingIds(query);
+
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 10; i++)
+            foreach (var query in queries)
+                NativeSettingsView.FindSettingIds(query);
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        // Include result lists and query normalization. Rebuilding the English catalog used over 150 KiB per key.
+        Assert.InRange(bytes / (10 * queries.Length), 0L, 32 * 1024L);
+    }
+
     private static string RepoRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
