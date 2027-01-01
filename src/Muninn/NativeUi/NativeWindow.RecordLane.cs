@@ -74,7 +74,8 @@ public partial class NativeWindow
     {
         if (recordLane == null || recordLabel == null || recordButton == null || recordMark == null) return;
         var service = LiveRecorderAllowed && AppProfile.IsPersonal ? App.Host?.FullRecording : null;
-        recordLane.Visibility = service != null && page != "Setup" ? Visibility.Visible : Visibility.Collapsed;
+        recordLane.Visibility = Shown(service != null && TitleStatusVisible);
+        ShowDashboardRecord(service != null);
         if (service == null) { UpdateRecordLabelVisibility(); return; }
         var host = App.Host!;
         var primary = host.OffersPrimaryRecording;
@@ -86,6 +87,11 @@ public partial class NativeWindow
             var detail = RecordingText.Get("recording.primary.action");
             recordButton.ToolTip = detail;
             AutomationProperties.SetName(recordButton, detail);
+            if (dashboardRecord != null)
+            {
+                dashboardRecord.ToolTip = detail;
+                AutomationProperties.SetName(dashboardRecord, detail);
+            }
         }
     }
 
@@ -128,18 +134,20 @@ public partial class NativeWindow
         recordLane.ToolTip = name;
         DrawRecordMark(view.Mark, view.Ink);
         UpdateRecordLabelVisibility();
+        UpdateDashboardRecord(view);
     }
 
     // A still mark. The words and the timer carry the fact; nothing here animates or repaints on its own.
     private void UpdateRecordLabelVisibility()
     {
-        if (recordLabel == null || recordMark == null || captureMark == null || captureLabel == null) return;
+        if (recordLabel == null || recordMark == null || captureMark == null || captureLabel == null || captureTime == null) return;
         bool showing = recordLane?.Visibility == Visibility.Visible;
         bool active = showing && drawnRecordMark?.Mark is FullRecordingMark.Starting or FullRecordingMark.Live
             or FullRecordingMark.Stalled or FullRecordingMark.Finishing;
         recordMark.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         captureMark.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
         captureLabel.Visibility = active || compactTitleActions == true ? Visibility.Collapsed : Visibility.Visible;
+        captureTime.Visibility = Shown(!active && captureTime.Text.Length > 0);
         if (active && captureFill != null) captureFill.Visibility = Visibility.Collapsed;
         recordLabel.Visibility = showing && compactTitleActions != true && drawnRecordMark?.Mark != FullRecordingMark.Hollow
             ? Visibility.Visible : Visibility.Collapsed;

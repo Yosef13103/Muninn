@@ -32,7 +32,7 @@ internal sealed partial class NativeSettingsView
 
     /// <summary>Settings &gt; Notifications. Presentation only: every preference goes through the
     /// existing commit path, samples are drawn locally and live previews go through the host.</summary>
-    private sealed class NotificationsPage
+    private sealed partial class NotificationsPage
     {
         private const string PreviewTooltip = "Requires admitted live host. Use the in-page synthetic sample instead.";
         private readonly NativeSettingsView view;
@@ -80,9 +80,7 @@ internal sealed partial class NativeSettingsView
             this.host = host;
             styles = (ResourceDictionary)System.Windows.Application.LoadComponent(new Uri(
                 $"/{typeof(NativeSettingsView).Assembly.GetName().Name};component/NativeUi/NotificationControls.xaml", UriKind.Relative));
-            section = view.Section(page, "notifications", "Notifications",
-                "What tells you a clip was saved or recording changed — and where it appears. " +
-                "Samples here are local; “On display” previews use the real feedback service.");
+            section = view.Section(page, "notifications", "Notifications", Say("page.description"));
             // Register before the shared filter so even the first query finds
             // the rows and opens the matching nested drawers.
             view.search.TextChanged += (_, _) =>
@@ -103,17 +101,22 @@ internal sealed partial class NativeSettingsView
             if (built) return;
             built = true;
             BuildMaster();
-            BuildChannels();
             BuildStage();
-            BuildSound();
-            BuildBanner();
-            BuildImage();
-            BuildStatusIcons();
-            BuildEvents();
+            var notices = AddCard(Say("notices.heading"));
+            BuildBanner(notices);
+            BuildImage(notices);
+            BuildSound(notices);
+            AddNotice(notices, "Windowsnotification", Say("windows.title"), "Windows notification", "Action Center notice. Feedback channels",
+                FeedbackIcons.WindowsNotice, Switch("Windows notification", "Windowsnotification", Say("windows.summary"),
+                    () => settings.ClipWindowsNotification,
+                    v => SetFlag("Windows notification", () => settings.ClipWindowsNotification, x => settings.ClipWindowsNotification = x, v)),
+                () => Summary(settings.ClipWindowsNotification, true, Say("windows.summary"), Say("windows.summary"), settings), options: false);
+            BuildStatusIcons(notices);
+            BuildEvents(AddCard(Say("events.heading")));
             Sync();
             section.Root.IsVisibleChanged += (_, _) => {RunFrames();refreshSound?.Invoke();};
             view.Loaded+=(_,_)=>refreshSound?.Invoke();
-            view.recordingPageChanged+=()=>refreshSound?.Invoke();
+            view.recordingPageChanged+=()=>{PlaceRows();refreshSound?.Invoke();};
             view.Unloaded += (_, _) => {StopFrames();stopSound?.Invoke();};
             // Opening the page lists connected devices and reads the selected image.
             view.Present(() =>
@@ -177,7 +180,14 @@ internal sealed partial class NativeSettingsView
 
         private void BuildStage()
         {
-            var (group, body) = Card("Preview", 14, new Thickness(14));
+            var body = new StackPanel();
+            stageRoot = new Border { Child = body };
+            // Shown on its own only for a search; otherwise the open row holds the stage.
+            stageHome = Surface(stageRoot, 12, "Raised", "Line", new Thickness(14));
+            stageHome.Margin = new Thickness(0, 0, 0, 16);
+            section.Root.Children.Add(stageHome);
+            var group = new GroupUi(section, "Preview", stageRoot, body);
+            section.Groups.Add(group);
 
             var tabs = new StackPanel { Orientation = Orientation.Horizontal };
             KeyboardNavigation.SetDirectionalNavigation(tabs, KeyboardNavigationMode.Contained);
@@ -227,15 +237,29 @@ internal sealed partial class NativeSettingsView
             };
             top.Children.Add(tabHost);
             top.Children.Add(buttons);
-            Put(group, body, top, "Preview stage In-game banner Saved image Status icons Preview on display", false);
+            Put(group, body, top, "Preview stage In-game banner Saved image Status icons Preview on display", false, new Thickness(0));
 
-            var chips = new WrapPanel { Margin = new Thickness(0, 6, 0, -6) };
+            var chips = new WrapPanel { Margin = new Thickness(0, 8, 0, 2) };
             KeyboardNavigation.SetDirectionalNavigation(chips, KeyboardNavigationMode.Contained);
             // Real recorder notices only; proposed designs are in their own closed drawer.
             var real = Enum.GetValues<BannerKind>().Where(k => !Proposed(k)).ToArray();
-            foreach (var value in real) chips.Children.Add(EventChip(value));
-            updates.Add(() => chips.Visibility = layer == FeedbackLayer.Banner ? Visibility.Visible : Visibility.Collapsed);
-            Put(group, body, chips, "Example event " + string.Join(' ', real.Select(k => Example(k).Chip)), false);
+            foreach (var value in real)
+            {
+                var chip = EventChip(value);
+                chips.Children.Add(chip);
+                updates.Add(() => chip.Visibility = StageRow is not { Examples.Length: > 0 } row || row.Examples.Contains(value)
+                    ? Visibility.Visible : Visibility.Collapsed);
+            }
+            updates.Add(() =>
+            {
+                // A banner, image or icon row already names what is drawn and has its own actual-size sample and actions.
+                var row = StageRow;
+                bool examples = row == null || row.Examples.Length > 1;
+                tabHost.Visibility = row == null ? Visibility.Visible : Visibility.Collapsed;
+                top.Visibility = actual.Visibility = examples ? Visibility.Visible : Visibility.Collapsed;
+                chips.Visibility = examples && layer == FeedbackLayer.Banner ? Visibility.Visible : Visibility.Collapsed;
+            });
+            Put(group, body, chips, "Example event " + string.Join(' ', real.Select(k => Example(k).Chip)), false, new Thickness(0));
 
             stage = new NativeFeedbackStage((Style)styles["NtZone"], ChooseAnchor);
             var footnote = Sub("");
@@ -259,8 +283,7 @@ internal sealed partial class NativeSettingsView
                 UpdatePreview();
                 footnote.Text = stage.Label + ". Dimmed shapes are the other enabled channels on the same display.";
             });
-            Put(group, body, split, "Saved banner sample Saved image sample Actual size Placement", false);
-
+            Put(group, body, split, "Saved banner sample Saved image sample Actual size Placement", false, new Thickness(0));
         }
 
         private void PreviewEventOnDisplay(BannerKind value)
@@ -493,10 +516,10 @@ internal sealed partial class NativeSettingsView
             if (layer == FeedbackLayer.Hud) return icons ? null : "Status icons are off — this shows where they would appear.";
             if (layer == FeedbackLayer.Image)
                 return imageOn ? null : !settings.ClipNotificationsEnabled
-                    ? "Clip notifications are off — visual feedback is paused." : "This channel is off — this shows where it would appear.";
+                    ? Say("stage.paused") : "This channel is off — this shows where it would appear.";
             if (Proposed(kind)) return "Proposed design only — Muninn does not show this banner.";
             if (!overlay.Enabled) return "This channel is off — this shows where it would appear.";
-            if (!bannerOn) return "Clip notifications are off — visual feedback is paused.";
+            if (!bannerOn) return Say("stage.paused");
             if (kind == BannerKind.Saved && overlay.HideSavedBannerFromCapture)
                 return "Show saved banner in recordings is off, so the saved banner is not shown.";
             return EventOn(kind) ? null : "This event’s notice is off in Event notices.";
@@ -506,101 +529,27 @@ internal sealed partial class NativeSettingsView
 
         private void BuildMaster()
         {
-            var (group, body) = Card("Clip notifications", 10, new Thickness(12, 10, 12, 10), "Raised", "Line2");
-            var enabled = Switch("Clip notifications", "Clipnotifications",
-                InterfaceText.Get("feedback.master.help"),
-                () => settings.ClipNotificationsEnabled,
-                v => SetFlag("Clip notifications", () => settings.ClipNotificationsEnabled, x => settings.ClipNotificationsEnabled = x, v));
-            var preview = LiveButton("Preview configured save feedback", "PreviewConfiguredSaveFeedback", FeedbackIcons.Open,
+            string title = Say("master.title"), help = InterfaceText.Get("feedback.master.help");
+            var enabled = Switch(title, "Clipnotifications", help, () => settings.ClipNotificationsEnabled,
+                v => SetFlag(title, () => settings.ClipNotificationsEnabled, x => settings.ClipNotificationsEnabled = x, v));
+            var test = LiveButton(Say("master.test"), "PreviewConfiguredSaveFeedback", FeedbackIcons.Open,
                 () => host.Preview.ConfiguredSave(), "NtButtonSmall");
-            var words = Words("Clip notifications",
-                InterfaceText.Get("feedback.master.help"), FontWeights.SemiBold);
-            var bell = Glyph(FeedbackIcons.Bell, "Fg1", 16);
-            bell.Margin = new Thickness(0, 0, 12, 0);
+            AutomationProperties.SetName(test, Say("master.test.name"));
+            test.Margin = new Thickness(12, 0, 12, 0);
+            test.VerticalAlignment = VerticalAlignment.Center;
 
-            var layout = new Grid();
-            foreach (var width in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto })
-                layout.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
-            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            layout.Children.Add(bell);
-            Grid.SetColumn(words, 1); layout.Children.Add(words);
-            Grid.SetColumn(preview, 2); layout.Children.Add(preview);
-            Grid.SetColumn(enabled, 3); layout.Children.Add(enabled);
-            enabled.Margin = new Thickness(12, 0, 0, 0);
-            layout.SizeChanged += (_, e) =>
-            {
-                if (!e.WidthChanged) return;
-                bool narrow = e.NewSize.Width < 620;
-                Grid.SetRow(preview, narrow ? 1 : 0);
-                Grid.SetColumn(preview, narrow ? 1 : 2);
-                preview.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-                preview.Margin = new Thickness(narrow ? 0 : 12, narrow ? 8 : 0, 0, 0);
-            };
-            preview.Margin = new Thickness(12, 0, 0, 0);
-            preview.VerticalAlignment = VerticalAlignment.Center;
-            Put(group, body, layout, "Clip notifications Preview configured save feedback Master for visual feedback", false);
-        }
-
-        private void BuildChannels()
-        {
-            var cards = new NativeSettingsColumnsPanel
-                { MinColumnWidth = 190, MaxColumns = 5, ColumnGap = 8, RowGap = 8, Margin = new Thickness(0, 0, 0, 12) };
-            var group = NewGroup("Feedback channels", cards, cards);
-
-            void Channel(string title, FeedbackIcons.Icon icon, string description, string label, string id,
-                Func<bool> read, Func<bool, bool> write, Func<string> status, bool gated)
-            {
-                var toggle = Switch(label, id, description, read, write);
-                var heading = new DockPanel();
-                DockPanel.SetDock(toggle, Dock.Right);
-                heading.Children.Add(toggle);
-                var art = Glyph(icon, "Fg1", 16);
-                art.Margin = new Thickness(0, 0, 8, 0);
-                DockPanel.SetDock(art, Dock.Left);
-                heading.Children.Add(art);
-                var name = Text(title, "Fg1", 13, FontWeights.SemiBold);
-                name.VerticalAlignment = VerticalAlignment.Center;
-                heading.Children.Add(name);
-                var words = Text(description, "Fg3", 11.5, FontWeights.Normal);
-                words.Margin = new Thickness(0, 6, 0, 0);
-                var state = Text("", "Fg2", 12, FontWeights.Normal);
-                state.Margin = new Thickness(0, 6, 0, 0);
-                AutomationProperties.SetAutomationId(state, "NotificationChannelStatus:" + id);
-                var content = new StackPanel();
-                content.Children.Add(heading);
-                content.Children.Add(words);
-                content.Children.Add(state);
-                var card = Surface(content, 10, "Raised", "Line2", new Thickness(12, 10, 12, 10));
-                updates.Add(() =>
-                {
-                    state.Text = status();
-                    card.SetResourceReference(Border.BackgroundProperty, read() ? "Raised" : "Panel");
-                    card.Opacity = gated && !settings.ClipNotificationsEnabled ? .6 : 1;
-                });
-                Put(group, cards, card, $"{title} {label} {description}", false, new Thickness(0));
-            }
-
-            Channel("In-game banner", FeedbackIcons.BannerFrame, "Show a notice in game. May be visible in display recordings.",
-                "Show a notice in game", "Showanoticeingame", () => Overlay().Enabled,
-                v => SetOverlay("Show a notice in game", x => x with { Enabled = v }),
-                () => Overlay().Enabled
-                    ? $"{NativeFeedbackSample.AnchorWords(Overlay().Banner().Anchor.ToString())} · {Overlay().Seconds:0.##} s" : "Off", true);
-            Channel("Saved image", FeedbackIcons.Picture, "Image or animation after a save. Independent of the banner.",
-                "Show saved image", "Showsavedimage", () => Overlay().WantsImage, SetSavedImage,
-                () => Overlay().WantsImage
-                    ? $"{AssetName()} · {NativeFeedbackSample.AnchorWords(Overlay().Image().Anchor.ToString())}" : "Off", true);
-            Channel("Sound", FeedbackIcons.Volume, "Independent of the master switch.", "Play a sound", "Playasound",
-                () => settings.ClipSound, SetSound, () => settings.ClipSound
-                    ? $"{settings.ClipSoundVolume}% · {SoundName()}" : "Off", false);
-            Channel("Windows notification", FeedbackIcons.WindowsNotice, "Action Center notice.", "Windows notification",
-                "Windowsnotification", () => settings.ClipWindowsNotification,
-                v => SetFlag("Windows notification", () => settings.ClipWindowsNotification, x => settings.ClipWindowsNotification = x, v),
-                () => settings.ClipWindowsNotification ? "On" : "Off", true);
-            Channel("Status icons", FeedbackIcons.Record, "Recording indicators may appear in display recordings.",
-                "Show recording status icons", "RecordingStatusIconsChannel",
-                () => RecordingIndicator.IsEnabled(settings), SetStatusIcons,
-                () => RecordingIndicator.IsEnabled(settings) ? "On" : "Off", false);
+            var layout = new DockPanel();
+            var state = WithState(enabled);
+            DockPanel.SetDock(state, Dock.Right);
+            layout.Children.Add(state);
+            DockPanel.SetDock(test, Dock.Right);
+            layout.Children.Add(test);
+            layout.Children.Add(Words(title, help, FontWeights.SemiBold));
+            var body = new StackPanel();
+            var root = Surface(body, 12, "Raised", "Line", new Thickness(16, 10, 16, 10));
+            root.Margin = new Thickness(0, 0, 0, 16);
+            Put(NewGroup("Clip notifications", root, body, section.Root), body, layout,
+                title + " Preview configured save feedback Master for visual feedback", false, new Thickness(0));
         }
 
         private bool SetSavedImage(bool value) => SetOverlay("Show saved image",
@@ -613,35 +562,36 @@ internal sealed partial class NativeSettingsView
 
         // ------------------------------------------------------------ banner
 
-        private void BuildBanner()
+        private void BuildBanner(NoticeCard card)
         {
-            var header = Switch("In-game banner section: Show a notice in game", "NotificationSectionSwitch:Banner",
-                "Same preference as the In-game banner channel.", () => Overlay().Enabled,
-                v => SetOverlay("Show a notice in game", x => x with { Enabled = v }));
-            var (group, body) = Section("In-game banner", "Saved banner appearance", "Banner", FeedbackIcons.BannerFrame, header, () =>
-            {
-                var o = Overlay().Banner(Overlay().Style == OverlayStyle.Detailed);
-                return $"{(o.Enabled ? "On" : "Off")} · {(o.Style == OverlayStyle.Detailed ? "Detailed" : "Compact")} · " +
-                    $"{NativeFeedbackSample.AnchorWords(o.Anchor.ToString())} · {o.Animation} · {o.Seconds:0.##} s · " +
-                    $"{Math.Round(o.Opacity * 100)}% · size {o.Size:0.##}";
-            });
+            var (row, body) = AddNotice(card, "Banner", Say("banner.title"), "Saved banner appearance",
+                "Show a notice in game. May be visible in display recordings. Feedback channels", FeedbackIcons.BannerFrame,
+                Switch("Show a notice in game", "Showanoticeingame", Say("banner.off"), () => Overlay().Enabled,
+                    v => SetOverlay("Show a notice in game", x => x with { Enabled = v })), () =>
+                {
+                    var o = Overlay().Banner(Overlay().Style == OverlayStyle.Detailed);
+                    return Summary(Overlay().Enabled, true, Say("banner.on", o.Style == OverlayStyle.Detailed ? "Detailed" : "Compact",
+                        NativeFeedbackSample.AnchorWords(o.Anchor.ToString()), o.Seconds.ToString("0.##", CultureInfo.CurrentCulture)),
+                        Say("banner.off"), settings);
+                }, FeedbackLayer.Banner, [BannerKind.Saved]);
+            var group = row.Group;
 
-            AddLocalAppearance(group, body, false);
+            AddLocalAppearance(group, Beside(body, row), false);
 
-            var (top, topRight) = Columns(body);
+            var (left, right) = Columns(body);
             const string recordedHelp = "Off suppresses the saved banner everywhere, including on your screen. " +
                 "Muninn can’t keep a visible banner out of a display recording.";
-            Line(group, top, "Show saved banner in recordings", recordedHelp, Switch("Show saved banner in recordings",
+            Line(group, left, "Show saved banner in recordings", recordedHelp, Switch("Show saved banner in recordings",
                 "Showsavedbannerinrecordings", recordedHelp, () => !Overlay().HideSavedBannerFromCapture,
                 v => SetOverlay("Show saved banner in recordings", x => x with { HideSavedBannerFromCapture = !v })));
             const string styleHelp = "Compact shows one line; Detailed lists the clip details below the title.";
-            Line(group, top, "Style", styleHelp, Segment("Detailed saved banner", "Detailedsavedbanner", new[] { false, true },
+            Line(group, left, "Style", styleHelp, Segment("Detailed saved banner", "Detailedsavedbanner", new[] { false, true },
                 () => Overlay().Style == OverlayStyle.Detailed,
                 v => SetOverlay("Detailed saved banner",
                     x => x with { ImageOnly = x.WantsImage, Style = v ? OverlayStyle.Detailed : OverlayStyle.Compact }),
                 v => v ? "Detailed" : "Compact"), "Detailed saved banner");
 
-            var details = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, MaxWidth = 300 };
+            var details = new WrapPanel { MaxWidth = 560 };
             var labels = new List<string>();
             foreach (var (label, shown, read, update) in new (string, string, Func<ClipOverlayOptions, bool>, Func<ClipOverlayOptions, bool, ClipOverlayOptions>)[]
             {
@@ -664,15 +614,11 @@ internal sealed partial class NativeSettingsView
                 details.Children.Add(chip);
                 labels.Add(label);
             }
-            Line(group, topRight, "Details shown", "Apply to the saved banner in both styles.", details, string.Join(' ', labels), false);
-            topRight.Visibility = Visibility.Visible;
-
-            var (left, right) = Columns(body);
-            Placement(group, left, "Banner placement", "Position on the chosen display. Also selectable on the preview above.",
-                false, () => Overlay().Banner().Anchor, v => SetOverlay("Banner placement", x => x with { Anchor = v }));
-            Line(group, right, "Animation", "Entrance and exit used by the banner.", Choice("Banner animation", "Banneranimation",
+            Line(group, left, "Animation", null, Choice("Banner animation", "Banneranimation",
                 Enum.GetValues<OverlayAnimation>(), () => Overlay().Animation,
-                v => SetOverlay("Banner animation", x => x with { Animation = v })), "Banner animation");
+                v => SetOverlay("Banner animation", x => x with { Animation = v })), "Banner animation", last: true);
+            Placement(group, right, "Banner placement", Say("placement.help"),
+                false, () => Overlay().Banner().Anchor, v => SetOverlay("Banner placement", x => x with { Anchor = v }));
             Line(group, right, "Opacity", null, Opacity("Banner opacity", () => Overlay().Opacity,
                 v => SetOverlay("Banner opacity", x => x with { Opacity = v })), "Banner opacity");
             Number(group, right, "Banner size", "Size", "24–240 DIP", 24, 240, 1, "DIP", () => Overlay().Size,
@@ -682,6 +628,7 @@ internal sealed partial class NativeSettingsView
                 ClipOverlayOptions.MaxSeconds, .1, "s", () => Overlay().Seconds,
                 text => (ClipOverlayOptions.TryParseSeconds(text, out double value), value),
                 v => SetOverlay("Banner duration", x => x with { Seconds = v }), last: true);
+            Line(group, body, "Details shown", "For the saved banner, in both styles.", details, string.Join(' ', labels), stackBelow: 720);
 
             var drawer = Drawer(body, "Display and reset", "BannerDisplayDrawer", () => DisplayName(Overlay().Display),
                 "Banner display Refresh Reset appearance");
@@ -764,31 +711,32 @@ internal sealed partial class NativeSettingsView
 
         // ------------------------------------------------------------ saved image
 
-        private void BuildImage()
+        private void BuildImage(NoticeCard card)
         {
-            var header = Switch("Saved image section: Show saved image", "NotificationSectionSwitch:Image",
-                "Same preference as the Saved image channel.", () => Overlay().WantsImage, SetSavedImage);
-            var (group, body) = Section("Saved image or animation", "Saved image or animation", "Image", FeedbackIcons.Picture, header, () =>
-            {
-                var o = Overlay();
-                var i = o.Image();
-                return $"{(o.WantsImage ? "On" : "Off")} · {AssetName()} · {o.ImageFit} · " +
-                    $"{NativeFeedbackSample.AnchorWords(i.Anchor.ToString())} · {i.Seconds:0.##} s";
-            });
+            var (row, body) = AddNotice(card, "Image", Say("image.title"), "Saved image or animation",
+                "Show saved image Independent of the banner. Feedback channels", FeedbackIcons.Picture,
+                Switch("Show saved image", "Showsavedimage", Say("image.off"), () => Overlay().WantsImage, SetSavedImage), () =>
+                {
+                    var i = Overlay().Image();
+                    return Summary(Overlay().WantsImage, true, Say("image.on", AssetName(),
+                        NativeFeedbackSample.AnchorWords(i.Anchor.ToString()), i.Seconds.ToString("0.##", CultureInfo.CurrentCulture)),
+                        Say("image.off"), settings);
+                }, FeedbackLayer.Image);
+            var group = row.Group;
             AssetCard(group, body);
-            AddLocalAppearance(group, body, true);
+            AddLocalAppearance(group, Beside(body, row), true);
 
             var (left, right) = Columns(body);
             const string fitHelp = "Contain shows the whole image; Cover fills and crops.";
             Line(group, left, "Fit", fitHelp, Segment("Image fit", "Imagefit", Enum.GetValues<OverlayImageFit>(), () => Overlay().ImageFit,
                 v => SetOverlay("Image fit", x => x with { ImageFit = v }), v => v.ToString()), "Image fit");
-            Placement(group, left, "Image placement", "Independent of the banner. Center allowed.", true,
-                () => ImageAppearance().Anchor, v => SetImage("Image placement", x => x with { Anchor = v }));
-            Line(group, right, "Animation", "Entrance and exit. GIF and WebM frames play independently.", Choice("Image animation",
+            Line(group, left, "Animation", "GIF and WebM frames play independently.", Choice("Image animation",
                 "Imageanimation", Enum.GetValues<OverlayAnimation>(), () => ImageAppearance().Animation,
                 v => SetImage("Image animation", x => x with { Animation = v })), "Image animation");
-            Line(group, right, "Opacity", null, Opacity("Image opacity", () => ImageAppearance().Opacity,
-                v => SetImage("Image opacity", x => x with { Opacity = v })), "Image opacity");
+            Line(group, left, "Opacity", null, Opacity("Image opacity", () => ImageAppearance().Opacity,
+                v => SetImage("Image opacity", x => x with { Opacity = v })), "Image opacity", last: true);
+            Placement(group, right, "Image placement", Say("placement.help"), true,
+                () => ImageAppearance().Anchor, v => SetImage("Image placement", x => x with { Anchor = v }));
             Number(group, right, "Image size", "Size", "24–240 DIP", 24, 240, 1, "DIP", () => ImageAppearance().Size,
                 text => (ClipOverlayOptions.TryParseSize(text, out double value), value),
                 v => SetImage("Image size", x => x with { Size = v }));
@@ -942,10 +890,10 @@ internal sealed partial class NativeSettingsView
             RunFrames();
         }
 
-        // Frames follow their own delays, as on screen, only while the page is visible.
+        // Frames follow their own delays, as on screen, only while the page shows one.
         private void RunFrames()
         {
-            if (frames is not { Frames.Length: > 1 } loaded || !section.Root.IsVisible || !SystemParameters.ClientAreaAnimation)
+            if (frames is not { Frames.Length: > 1 } loaded || !StageShown || !section.Root.IsVisible || !SystemParameters.ClientAreaAnimation)
             {
                 StopFrames();
                 return;
@@ -1028,12 +976,13 @@ internal sealed partial class NativeSettingsView
 
         // ------------------------------------------------------------ sound
 
-        private void BuildSound()
+        private void BuildSound(NoticeCard card)
         {
-            var header = Switch("Sound section: Play a sound", "NotificationSectionSwitch:Sound",
-                "Same preference as the Sound channel.", () => settings.ClipSound, SetSound);
-            var (group, body) = Section("Sound", "Notification sound", "Sound", FeedbackIcons.Volume, header, () =>
-                $"{(settings.ClipSound ? "On" : "Off")} · {settings.ClipSoundVolume}% · {SoundName()} · {OutputName()}");
+            var (row, body) = AddNotice(card, "Sound", Say("sound.title"), "Notification sound",
+                "Play a sound Independent of the master switch. Feedback channels", FeedbackIcons.Volume,
+                Switch("Play a sound", "Playasound", Say("sound.off"), () => settings.ClipSound, SetSound),
+                () => Summary(settings.ClipSound, false, Say("sound.on", settings.ClipSoundVolume, SoundName(), OutputName()), Say("sound.off"), settings));
+            var group = row.Group;
 
             var wave = new NativeFeedbackSample("NotificationSoundSample", "Silent notification sound sample", 56);
             var bundled = ClipSound.Load();
@@ -1053,11 +1002,7 @@ internal sealed partial class NativeSettingsView
             updates.Add(Refresh);
             Put(group, body, wave, "Notification sound sample Silent waveform", false);
 
-            var (column, _) = Columns(body);
-            Line(group, column, "Play a sound", "Plays after a clip is saved. Independent of the visual channels.",
-                Switch("Play a sound", "SoundSection:Playasound", "Play the configured chime after successful publication.",
-                    () => settings.ClipSound, SetSound));
-            Volume(group, column);
+            Volume(group, body);
 
             var picker = view.CreateFeedbackAssetPicker("Custom sound", () => host.AssetsAdmitted(view), () => settings.ClipSoundFilePath,
                 () => host.PickFile(view, "Custom sound", "Audio|*.wav;*.mp3;*.flac;*.ogg;*.opus;*.m4a;*.aac;*.aiff;*.aif"),
@@ -1069,9 +1014,9 @@ internal sealed partial class NativeSettingsView
                 updates.Add, path => FeedbackAssets.RejectionReason(path, sound: true));
             Dress(picker);
             picker.MaxWidth = 290;
-            Line(group, column, "Custom sound", "WAV, MP3, FLAC, OGG, OPUS, M4A, AAC, AIFF · up to 16 MiB · first 3 seconds.", picker);
+            Line(group, body, "Custom sound", "WAV, MP3, FLAC, OGG, OPUS, M4A, AAC, AIFF · up to 16 MiB · first 3 seconds.", picker, stackBelow: 520);
 
-            outputPicker = Device(group, column, "Sound output", FeedbackDeviceKind.AudioOutput,
+            outputPicker = Device(group, body, "Sound output", FeedbackDeviceKind.AudioOutput,
                 "Listed when this page opens. Your choice is saved as soon as you pick it.", "Default output",
                 "SettingsUnavailable:Soundoutputandcustomsound", () => settings.ClipSoundOutputId,
                 v => Commit("Sound output", () => settings.ClipSoundOutputId, x => settings.ClipSoundOutputId = x, v));
@@ -1079,7 +1024,7 @@ internal sealed partial class NativeSettingsView
             var routing = Callout(FeedbackIcons.Alert, "Warn",
                 "A recording track also captures this output, so the sound may be heard in a later clip. Choose another output to avoid it.",
                 "SoundRoutingWarning");
-            var routingRow = Put(group, column, routing, "Sound routing recording track captures this output", false);
+            Put(group, body, routing, "Sound routing recording track captures this output", false);
             updates.Add(() => routing.Visibility = SoundIsRecorded() ? Visibility.Visible : Visibility.Collapsed);
 
             BuildAuditions(group, body);
@@ -1157,19 +1102,22 @@ internal sealed partial class NativeSettingsView
 
         // ------------------------------------------------------------ status icons
 
-        private void BuildStatusIcons()
+        private void BuildStatusIcons(NoticeCard card)
         {
-            var header = Switch("Recording status icons section: Show recording status icons", "NotificationSectionSwitch:Hud",
-                "Explicitly allow the icons to appear in display capture.", () => RecordingIndicator.IsEnabled(settings), SetStatusIcons);
-            var (group, body) = Section("Recording status icons", "Recording status icons", "Hud", FeedbackIcons.Record, header, () =>
-                $"{(RecordingIndicator.IsEnabled(settings) ? "Shown in display capture" : "Off")} · " +
-                $"{NativeFeedbackSample.AnchorWords(Anchor(FeedbackLayer.Hud).ToString())} · " +
-                $"mic status {(settings.ShowRecordingMicrophoneIndicator ? "on" : "off")}");
+            string consent = InterfaceText.Get("feedback.hud.consent");
+            var (row, body) = AddNotice(card, "Hud", Say("icons.title"), "Recording status icons",
+                "Show recording status icons " + consent + " Feedback channels", FeedbackIcons.Record,
+                Switch("Show recording status icons", "Showrecordingstatusicons", consent, () => RecordingIndicator.IsEnabled(settings), SetStatusIcons),
+                () => Summary(RecordingIndicator.IsEnabled(settings), false,
+                    Say(settings.ShowRecordingMicrophoneIndicator ? "icons.on.mic" : "icons.on",
+                        NativeFeedbackSample.AnchorWords(Anchor(FeedbackLayer.Hud).ToString())), Say("icons.off"), settings),
+                FeedbackLayer.Hud);
+            var group = row.Group;
 
-            var (left, right) = Columns(body);
+            var side = Beside(body, row);
             var sample = new NativeFeedbackSample("RecordingHudSample", "Recording HUD example", 112, NativeFeedbackSample.Skyline());
             updates.Add(() => sample.UpdateHud(settings, hudWarning, hudQuiet, hudWaiting, hudCamera));
-            Put(group, left, sample, "Recording HUD example Synthetic recording microphone camera state", false);
+            Put(group, side, sample, "Recording HUD example Synthetic recording microphone camera state", false);
 
             var examples = new WrapPanel { Orientation = Orientation.Horizontal };
             KeyboardNavigation.SetDirectionalNavigation(examples, KeyboardNavigationMode.Contained);
@@ -1204,20 +1152,18 @@ internal sealed partial class NativeSettingsView
             exampleLabel.Margin = new Thickness(0, 0, 8, 0);
             exampleRow.Children.Add(exampleLabel);
             exampleRow.Children.Add(Surface(examples, 9, "Sunken", "Line2", new Thickness(2)));
-            Put(group, left, exampleRow, "HUD examples Healthy Mic waiting Mic not heard Missed frames Camera live Camera unavailable", false);
+            Put(group, side, exampleRow, "HUD examples Healthy Mic waiting Mic not heard Missed frames Camera live Camera unavailable", false);
 
-            string consent = InterfaceText.Get("feedback.hud.consent");
-            Line(group, right, "Show recording status icons", consent, Switch("Show recording status icons", "Showrecordingstatusicons",
-                consent, () => RecordingIndicator.IsEnabled(settings), SetStatusIcons));
-            Line(group, right, "Show microphone status", "Adds the microphone signal to the icons.", Switch("Show microphone status",
+            var (left, right) = Columns(body);
+            Line(group, left, "Show microphone status", "Adds the microphone signal to the icons.", Switch("Show microphone status",
                 "Showmicrophonestatus", "Show microphone signal information on the recording HUD.",
                 () => settings.ShowRecordingMicrophoneIndicator, v => SetFlag("Show microphone status",
                     () => settings.ShowRecordingMicrophoneIndicator, x => settings.ShowRecordingMicrophoneIndicator = x, v)));
-            Line(group, right, "Opacity", "Applies to the entire recording HUD.", Opacity("Status icon opacity",
+            Line(group, left, "Opacity", null, Opacity("Status icon opacity",
                 () => settings.GameRecordingIndicatorOpacity, v => Commit("Status icon opacity",
                     () => settings.GameRecordingIndicatorOpacity, x => settings.GameRecordingIndicatorOpacity = x, v,
-                    x => double.IsFinite(x) && x is >= .3 and <= 1)), "Status icon opacity");
-            Placement(group, right, "Status icon placement", "On the recording display.", false,
+                    x => double.IsFinite(x) && x is >= .3 and <= 1)), "Status icon opacity", last: true);
+            Placement(group, right, "Status icon placement", "On the recording display. " + Say("placement.help"), false,
                 () => Anchor(FeedbackLayer.Hud), v => Commit("Status icon placement",
                     () => settings.GameRecordingIndicatorAnchor, x => settings.GameRecordingIndicatorAnchor = x, v), last: true);
 
@@ -1256,8 +1202,6 @@ internal sealed partial class NativeSettingsView
             line.Children.Add(info);
             line.Children.Add(status);
             Put(group, body, Surface(line, 10, "Sunken", null, new Thickness(12, 10, 12, 10)), "Current icon status", false);
-
-
             Put(group, body, Actions(
                 LiveButton("Preview recording icons", "PreviewRecordingIcons", FeedbackIcons.Open, () => ShowIconPreview(false)),
                 LiveButton("Preview capture health warning", "PreviewCaptureHealthWarning", FeedbackIcons.Open, () => ShowIconPreview(true))),
@@ -1272,17 +1216,14 @@ internal sealed partial class NativeSettingsView
 
         // ------------------------------------------------------------ events and problems
 
-        private void BuildEvents()
+        private void BuildEvents(NoticeCard card)
         {
-            var (group, body) = Section("Event notices and problems", "Event notices", "Events", FeedbackIcons.Bell, null, () =>
-            {
-                var e = Events();
-                int on = new[] { e.Saved, e.ReplayEnabled, e.GameStarted, e.DesktopStarted, e.DesktopStopped, e.Failed,
-                    settings.ShowInactiveSaveNotifications,e.JobProgress,e.JobCompletion,e.JobFailure,e.StorageWarnings }.Count(value => value);
-                return $"{on} of 11 on · critical interruption alerts always use the enabled channels";
-            });
+            BannerKind[] recorded = [BannerKind.Saved, BannerKind.ReplayEnabled, BannerKind.GameStarted, BannerKind.DesktopStarted, BannerKind.DesktopStopped],
+                troubles = [BannerKind.Failed, BannerKind.Inactive, BannerKind.Interrupted, BannerKind.Recovered];
+            static string Count(string key, params bool[] on) => Say(key, on.Count(value => value), on.Length);
 
-            void EventRow(Panel parent, BannerKind example, string label, string shown, string help, Func<bool> read,
+            const string actualEvent = "Applies to the actual recorder event.";
+            void EventRow(GroupUi group, Panel parent, BannerKind example, string label, string shown, string help, Func<bool> read,
                 Func<bool, bool> write, string? id = null, bool last = false)
             {
                 var style = BannerStyle.For(example);
@@ -1301,39 +1242,45 @@ internal sealed partial class NativeSettingsView
                     AutomationProperties.SetName(eye,label+shown);
                     Explain(eye,host.Preview.Available?"Explicit sample on the configured display; no recorder event or sound.":"Local illustration only in protected preview.");
                 });
-                eye.Click += (_, _) => { Show(FeedbackLayer.Banner, example); PreviewEventOnDisplay(example); };
+                eye.Click += (_, _) =>
+                {
+                    Show(FeedbackLayer.Banner, example);
+                    if (host.Preview.Available) PreviewEventOnDisplay(example);
+                    else stage.BringIntoView(); // The local sample is below the list in this row.
+                };
                 var controls = new StackPanel { Orientation = Orientation.Horizontal };
                 controls.Children.Add(eye);
                 controls.Children.Add(Switch(label, id ?? label.Replace(" ", ""), help, read, write));
-                Line(group, parent, shown, help, controls, label, false, last, art);
+                Line(group, parent, shown, help == actualEvent ? null : help, controls, label, 260, last, art);
             }
 
             bool SetEvent(string label, Func<ClipEventOptions, bool, ClipEventOptions> update, bool value) =>
                 Commit(label, () => settings.ClipEvents, x => settings.ClipEvents = x, update(Events(), value));
 
-            const string actualEvent = "Applies to the actual recorder event.";
-            var (left, right) = Columns(body);
-            EventRow(left, BannerKind.Saved, "Notify when clip is saved", "Clip Saved",
+            var (eventRow, events) = AddNotice(card, "Events", Say("events.title"), "Event notices", "", FeedbackIcons.Bell, null,
+                () => Count("events.summary", Events().Saved, Events().ReplayEnabled, Events().GameStarted, Events().DesktopStarted, Events().DesktopStopped),
+                FeedbackLayer.Banner, recorded);
+            var (left, right) = Columns(events);
+            EventRow(eventRow.Group, left, BannerKind.Saved, "Notify when clip is saved", "Clip Saved",
                 "Saved text and Windows notice only; sound and image stay independent.", () => Events().Saved,
                 v => SetEvent("Notify when clip is saved", (x, on) => x with { Saved = on }, v));
-            EventRow(left, BannerKind.ReplayEnabled, "Notify when replay is enabled", "Replay enabled", actualEvent,
+            EventRow(eventRow.Group, left, BannerKind.ReplayEnabled, "Notify when replay is enabled", "Replay enabled", actualEvent,
                 () => Events().ReplayEnabled, v => SetEvent("Notify when replay is enabled", (x, on) => x with { ReplayEnabled = on }, v));
-            EventRow(left, BannerKind.GameStarted, "Notify when game recording starts", "Game recording starts", actualEvent,
+            EventRow(eventRow.Group, left, BannerKind.GameStarted, "Notify when game recording starts", "Game recording starts", actualEvent,
                 () => Events().GameStarted, v => SetEvent("Notify when game recording starts", (x, on) => x with { GameStarted = on }, v), last: true);
-            EventRow(right, BannerKind.DesktopStarted, "Notify when desktop recording starts", "Desktop recording starts", actualEvent,
+            EventRow(eventRow.Group, right, BannerKind.DesktopStarted, "Notify when desktop recording starts", "Desktop recording starts", actualEvent,
                 () => Events().DesktopStarted, v => SetEvent("Notify when desktop recording starts", (x, on) => x with { DesktopStarted = on }, v));
-            EventRow(right, BannerKind.DesktopStopped, "Notify when desktop recording stops", "Desktop recording stops", actualEvent,
+            EventRow(eventRow.Group, right, BannerKind.DesktopStopped, "Notify when desktop recording stops", "Desktop recording stops", actualEvent,
                 () => Events().DesktopStopped, v => SetEvent("Notify when desktop recording stops", (x, on) => x with { DesktopStopped = on }, v), last: true);
 
-            var heading = Text("Problems", "Fg1", 13, FontWeights.SemiBold);
-            AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level3);
-            heading.Margin = new Thickness(0, 6, 0, 0);
-            Put(group, body, heading, "Problems", false);
-            var (problems, notes) = Columns(body);
-            EventRow(problems, BannerKind.Failed, "Notify when saving fails", "Saving fails",
+            events.Children.Add(eventRow.Slot);
+
+            var (problemRow, problems) = AddNotice(card, "Problems", Say("problems.title"), "Event notices", "", FeedbackIcons.Alert, null,
+                () => Count("problems.summary", Events().Failed, settings.ShowInactiveSaveNotifications), FeedbackLayer.Banner, troubles);
+            EventRow(problemRow.Group, problems, BannerKind.Failed, "Notify when saving fails", "Saving fails",
                 "Critical capture interruption alerts use their own channel rules.", () => Events().Failed,
                 v => SetEvent("Notify when saving fails", (x, on) => x with { Failed = on }, v), "Notifyoncapturefailure");
-            EventRow(problems, BannerKind.Inactive, "Notify when save is inactive", "Save pressed while inactive",
+            EventRow(problemRow.Group, problems, BannerKind.Inactive, "Notify when save is inactive", "Save pressed while inactive",
                 "Warns when the save shortcut has no active recording.", () => settings.ShowInactiveSaveNotifications,
                 v => SetFlag("Notify when save is inactive", () => settings.ShowInactiveSaveNotifications,
                     x => settings.ShowInactiveSaveNotifications = x, v), last: true);
@@ -1341,10 +1288,12 @@ internal sealed partial class NativeSettingsView
             var interruptions = Sub(UiText.Get("settings.alerts.interruptions"));
             // Keep the existing automation ID and search phrase for older clients.
             AutomationProperties.SetAutomationId(interruptions, "SettingsUnavailable:Alertmeifrecordingstops");
-            Put(group, notes, interruptions, "Alert me if recording stops " + interruptions.Text, false);
-            var jobHeading=Text("Job and storage notices","Fg1",13,FontWeights.SemiBold);
-            Put(group,body,jobHeading,"Job storage notices",false);
-            Put(group,body,Sub("Choose which notices appear as cards in Activity. Jobs and history stay available."),"Job storage notices",false);
+            Put(problemRow.Group, problems, interruptions, "Alert me if recording stops " + interruptions.Text, false);
+            problems.Children.Add(problemRow.Slot);
+
+            var (jobRow, jobs) = AddNotice(card, "Jobs", Say("jobs.title"), "Event notices", "Job and storage notices", FeedbackIcons.Bell, null,
+                () => Count("jobs.summary", Events().JobProgress, Events().JobCompletion, Events().JobFailure, Events().StorageWarnings));
+            Put(jobRow.Group, jobs, Sub("Choose which notices appear as cards in Activity. Jobs and history stay available."), "Job storage notices", false);
             var examples = new StackPanel();
             AutomationProperties.SetAutomationId(examples, "JobStorageBannerPreviews");
             void NoticeSetting(string label, string id, Func<bool> read, Func<ClipEventOptions,bool,ClipEventOptions> change,
@@ -1391,7 +1340,7 @@ internal sealed partial class NativeSettingsView
                 (BannerKind.ProposedJobFailed, "Export failed · Retry in Jobs", "Err"));
             NoticeSetting("Storage warnings","StorageWarningNotices",()=>Events().StorageWarnings,(x,v)=>x with {StorageWarnings=v},
                 (BannerKind.ProposedLowSpace, "Low storage space", "Warn"), (BannerKind.CriticalSpace, "Critical storage space", "Err"));
-            Put(group,body,examples,"Job storage banner previews progress completion cancellation failures recovery storage warnings export running remux completed failed share cancelled critical",false);
+            Put(jobRow.Group,jobs,examples,"Job storage banner previews progress completion cancellation failures recovery storage warnings export running remux completed failed share cancelled critical",false);
         }
 
         // ------------------------------------------------------------ device pickers
@@ -1544,21 +1493,12 @@ internal sealed partial class NativeSettingsView
             return border;
         }
 
-        private GroupUi NewGroup(string label, FrameworkElement root, Panel body, ToggleButton? expansion = null)
+        private GroupUi NewGroup(string label, FrameworkElement root, Panel body, Panel parent)
         {
-            var group = new GroupUi(section, label, root, body) { Expansion = expansion };
+            var group = new GroupUi(section, label, root, body);
             section.Groups.Add(group);
-            section.Root.Children.Add(root);
+            parent.Children.Add(root);
             return group;
-        }
-
-        private (GroupUi Group, StackPanel Body) Card(string label, double radius, Thickness padding,
-            string fill = "Panel", string line = "Line")
-        {
-            var body = new StackPanel();
-            var root = Surface(body, radius, fill, line, padding);
-            root.Margin = new Thickness(0, 0, 0, 12);
-            return (NewGroup(label, root, body), body);
         }
 
         // One searchable row. The shared filter shows it, hides it and draws its divider.
@@ -1570,64 +1510,6 @@ internal sealed partial class NativeSettingsView
             parent.Children.Add(row);
             group.Rows.Add(new RowUi(row, $"{search} {group.Label} {section.Title}", !divider));
             return row;
-        }
-
-        private (GroupUi Group, StackPanel Body) Section(string title, string searchLabel, string id, FeedbackIcons.Icon icon,
-            ToggleButton? toggle, Func<string> summary)
-        {
-            var chevron = Styled(new ToggleButton { IsChecked = true }, "NtChevron");
-            AutomationProperties.SetAutomationId(chevron, "NotificationSection:" + id);
-            AutomationProperties.SetName(chevron, "Expand " + title);
-            var disclosure = Styled(new ToggleButton { IsChecked = true, Padding = new Thickness(14, 12, 4, 12) }, "NtDisclosure");
-            AutomationProperties.SetAutomationId(disclosure, "NotificationSection:" + id + ":Title");
-            AutomationProperties.SetName(disclosure, title);
-
-            var tile = Surface(Glyph(icon, "Fg2", 16), 8, "Raised2", null, new Thickness(7));
-            tile.Margin = new Thickness(0, 0, 12, 0);
-            var name = Text(title, "Fg1", 14, FontWeights.SemiBold);
-            AutomationProperties.SetHeadingLevel(name, AutomationHeadingLevel.Level3);
-            var line = Text("", "Fg3", 12, FontWeights.Normal);
-            line.TextWrapping = TextWrapping.NoWrap;
-            line.TextTrimming = TextTrimming.CharacterEllipsis;
-            AutomationProperties.SetAutomationId(line, "NotificationSection:" + id + ":Summary");
-            var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            words.Children.Add(name);
-            words.Children.Add(line);
-            var titleContent = new DockPanel();
-            titleContent.Children.Add(tile);
-            titleContent.Children.Add(words);
-            disclosure.Content = titleContent;
-            updates.Add(() => line.Text = summary());
-
-            var heading = new DockPanel { Margin = new Thickness(0, 0, 10, 0) };
-            chevron.VerticalAlignment = VerticalAlignment.Center;
-            DockPanel.SetDock(chevron, Dock.Right);
-            heading.Children.Add(chevron);
-            if (toggle != null)
-            {
-                toggle.Margin = new Thickness(8, 0, 10, 0);
-                DockPanel.SetDock(toggle, Dock.Right);
-                heading.Children.Add(toggle);
-            }
-            heading.Children.Add(disclosure);
-
-            var body = new StackPanel { Margin = new Thickness(14, 4, 14, 14) };
-            void Open(bool open)
-            {
-                chevron.IsChecked = disclosure.IsChecked = open;
-                body.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-            }
-            chevron.Checked += (_, _) => Open(true);
-            chevron.Unchecked += (_, _) => Open(false);
-            disclosure.Checked += (_, _) => Open(true);
-            disclosure.Unchecked += (_, _) => Open(false);
-
-            var layout = new StackPanel();
-            layout.Children.Add(heading);
-            layout.Children.Add(body);
-            var root = Surface(layout, 14, "Panel", "Line", new Thickness(0));
-            root.Margin = new Thickness(0, 0, 0, 12);
-            return (NewGroup(searchLabel, root, body, chevron), body);
         }
 
         // A collapsed sub-section inside a section body. Search opens it when a row inside matches.
@@ -1696,7 +1578,7 @@ internal sealed partial class NativeSettingsView
 
         // A labelled control: beside its label when there is room, below it otherwise.
         private Border Line(GroupUi group, Panel parent, string title, string? help, FrameworkElement control,
-            string? search = null, bool stackable = true, bool last = false, FrameworkElement? art = null)
+            string? search = null, double stackBelow = 350, bool last = false, FrameworkElement? art = null)
         {
             var layout = new Grid { MinHeight = 34 };
             layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -1721,7 +1603,7 @@ internal sealed partial class NativeSettingsView
             {
                 if (!e.WidthChanged) return;
                 // Switches and badges stay beside their label; wider controls drop below it.
-                bool narrow = e.NewSize.Width < (stackable && control is not ToggleButton ? 380 : 260);
+                bool narrow = e.NewSize.Width < (control is ToggleButton ? 260 : stackBelow);
                 Grid.SetRow(control, narrow ? 1 : 0);
                 Grid.SetColumn(control, narrow ? 1 : 2);
                 control.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
@@ -1790,7 +1672,8 @@ internal sealed partial class NativeSettingsView
             return combo;
         }
 
-        // The 3 by 3 grid and the exact selector write the same preference.
+        // The selector is the one visible control. The preview stage is the 3 by 3 picker; the grid that duplicated it
+        // stays in the tree, collapsed, because its cells are stable automation IDs for the same preference.
         private void Placement(GroupUi group, Panel parent, string label, string help, bool centreAllowed,
             Func<OverlayAnchor> read, Func<OverlayAnchor, bool> write, bool last = false)
         {
@@ -1810,13 +1693,11 @@ internal sealed partial class NativeSettingsView
                 cell.Click += (_, _) => { if (!refreshing && cell.IsEnabled) write(anchor); };
                 grid.Children.Add(cell);
             }
-            var surface = Surface(grid, 10, "Sunken", "Line2", new Thickness(6));
+            grid.Visibility = Visibility.Collapsed;
             var anchors = Enum.GetValues<OverlayAnchor>().Where(a => centreAllowed || a != OverlayAnchor.Center).ToArray();
             var combo = Choice(label, id, anchors, read, write, new AnchorWordsConverter());
-            combo.Margin = new Thickness(0, 8, 0, 0);
-            combo.HorizontalAlignment = HorizontalAlignment.Right;
             var controls = new StackPanel();
-            controls.Children.Add(surface);
+            controls.Children.Add(grid);
             controls.Children.Add(combo);
             Line(group, parent, "Placement", help, controls, label, last: last);
         }

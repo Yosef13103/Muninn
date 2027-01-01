@@ -91,7 +91,7 @@ public partial class NativeWindow
     {
         var scroll=animatedGalleryScroll;
         if(scroll==null||closed||!IsGallery||!GalleryList.IsVisible){StopGalleryScroll(false);return;}
-        if(!SystemParameters.ClientAreaAnimation){scroll.ScrollToVerticalOffset(galleryScrollTarget);StopGalleryScroll(true);return;}
+        if(LayoutMotion.ReducedMotion){scroll.ScrollToVerticalOffset(galleryScrollTarget);StopGalleryScroll(true);return;}
         long now=Stopwatch.GetTimestamp();
         double dt=(now-galleryScrollTick)/(double)Stopwatch.Frequency;galleryScrollTick=now;
         galleryScrollTarget=Math.Clamp(galleryScrollTarget,0,scroll.ScrollableHeight);
@@ -177,7 +177,7 @@ public partial class NativeWindow
     private static void AnimateGalleryOpacity(FrameworkElement element,bool visible)
     {
         double target=visible?1:0;
-        if(!SystemParameters.ClientAreaAnimation||!element.IsLoaded){element.BeginAnimation(OpacityProperty,null);element.Opacity=target;return;}
+        if(LayoutMotion.ReducedMotion||!element.IsLoaded){element.BeginAnimation(OpacityProperty,null);element.Opacity=target;return;}
         if(Math.Abs((double)element.GetAnimationBaseValue(OpacityProperty)-target)<.01)return;
         var old=element.Opacity;
         element.BeginAnimation(OpacityProperty,null);element.Opacity=target;

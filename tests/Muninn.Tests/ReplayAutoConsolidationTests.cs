@@ -247,6 +247,8 @@ public sealed class ReplayAdmissionOrderTests
     }
 }
 
+// The diagnostics export changes process-wide logging, shared with WebThumbnailTests and LogTests.
+[Collection("media")]
 public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture, Xunit.Abstractions.ITestOutputHelper evidence) : IClassFixture<WaveBContinuityFixture>
 {
     private static int _runId;

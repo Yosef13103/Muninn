@@ -24,7 +24,14 @@ internal sealed class LayoutMotion
     /// <summary>Raised once per rendered frame after all tracks applied their value (and once when tracks finish).</summary>
     internal event Action? Frame;
     internal bool Active=>tracks.Count>0;
-    internal static bool ReducedMotion=>!SystemParameters.ClientAreaAnimation;
+    // WPF can retain the startup value after Windows changes it. Read at transition
+    // boundaries, never from the rendering loop, and keep the WPF fallback.
+    internal static bool ReducedMotion =>
+        SystemParametersInfo(0x1042 /* SPI_GETCLIENTAREAANIMATION */, 0, out int enabled, 0)
+            ? enabled == 0 : !SystemParameters.ClientAreaAnimation;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    private static extern bool SystemParametersInfo(uint action, uint parameter, out int value, uint flags);
     internal double? Current(object key)=>tracks.FirstOrDefault(t=>ReferenceEquals(t.Key,key))?.Value;
 
     internal void Animate(object key,double from,double to,Action<double> apply,Action? done=null,double ms=DefaultMs)

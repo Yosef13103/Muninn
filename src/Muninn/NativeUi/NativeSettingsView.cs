@@ -32,7 +32,7 @@ namespace Muninn.NativeUi;
 internal sealed partial class NativeSettingsView : UserControl
 {
     private const double MinTileWidth = 180;
-    private const double NarrowWidth = 1032;
+    private const double NarrowWidth = 1000;
     private const double StackedRowWidth = 620;
     private const string AllKey = "all";
 
@@ -60,22 +60,21 @@ internal sealed partial class NativeSettingsView : UserControl
     private readonly List<SectionUi> sections = new();
     private readonly List<Border> rowBorders = new();
     private readonly Grid root = new();
-    private readonly Border sidebar = new() { Width = 248 };
+    private readonly Border sidebar = new() { Width = 220 };
     private readonly Border sidebarSearchSlot = new() { Margin = new Thickness(10, 0, 10, 4) };
     private readonly Border narrowSearchSlot = new();
     private readonly DockPanel narrowBar = new() { Margin = new Thickness(20, 0, 16, 0), Height = 52 };
     private readonly Border scrim = new() { Background = System.Windows.Media.Brushes.Transparent };
-    private readonly Button categoriesButton = new() { Width = 32, Height = 32, Padding = new Thickness(0), Margin = new Thickness(0, 0, 8, 0) };
+    private readonly Button categoriesButton = new() { MaxWidth = 190, MinHeight = 32, Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(0, 0, 8, 0) };
     private readonly TextBox search = new() { MaxLength = 128 };
     private readonly ScrollViewer scroller;
-    private readonly TextBlock crumbs = Text("", "Fg3", null, FontWeights.Normal);
     private readonly TextBlock pageTitle = Text("", "Fg1", 22, FontWeights.SemiBold);
     private readonly TextBlock pageDescription = Text("", "Fg2", null, FontWeights.Normal);
     private readonly TextBlock rejection = Text("", "Warn", 12, FontWeights.Normal);
     private readonly StackPanel emptyState = new() { Margin = new Thickness(0, 60, 0, 0) };
     private readonly TextBlock emptyTitle = Text("", "Fg1", 18, FontWeights.SemiBold);
 
-    private string selected = "recording";
+    private string selected = EssentialsKey;
     private readonly Dictionary<string,double> categoryOffsets=new(StringComparer.Ordinal);
     internal sealed record Location(string Category, string Search, double Offset, IReadOnlyDictionary<string,double>? CategoryOffsets=null);
     internal Location RememberLocation()
@@ -121,12 +120,11 @@ internal sealed partial class NativeSettingsView : UserControl
         AutomationProperties.SetName(this, "Settings");
 
         // Page header, status and the section host.
-        var page = new StackPanel { MaxWidth = 900, Margin = new Thickness(20, 16, 16, 48), HorizontalAlignment = HorizontalAlignment.Stretch };
+        var page = new StackPanel { MaxWidth = 840, Margin = new Thickness(20, 16, 16, 48), HorizontalAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetAutomationId(page, "SettingsPage");
         pageTitle.SetResourceReference(TextBlock.FontFamilyProperty, "DisplayFont");
         pageTitle.Margin = new Thickness(0, 2, 0, 4);
         AutomationProperties.SetHeadingLevel(pageTitle, AutomationHeadingLevel.Level1);
-        page.Children.Add(crumbs);
         page.Children.Add(pageTitle);
         page.Children.Add(pageDescription);
 
@@ -136,6 +134,7 @@ internal sealed partial class NativeSettingsView : UserControl
         AutomationProperties.SetAutomationId(rejection, "SettingsStatus");
         page.Children.Add(rejection);
         InitializeSettingSearch(page);
+        BuildEssentials(page, settings);
 
         BuildRecording(page, model, settings, overlap);
         BuildQuality(page, model, settings, fps);
@@ -152,6 +151,7 @@ internal sealed partial class NativeSettingsView : UserControl
         BuildResourceStatus(page);
         BuildDiagnostics(page);
         BuildLabs(page);
+        FinishSections();
 
         emptyTitle.HorizontalAlignment = HorizontalAlignment.Center;
         var emptyHint = Note("Try “frame”, “audio”, “display” or “storage”.");
@@ -175,20 +175,17 @@ internal sealed partial class NativeSettingsView : UserControl
 
         // Sidebar: title, search, categories.
         var nav = new StackPanel { Margin = new Thickness(8, NativeFocusRing.Gutter, 8, 12) };
-        NavItem(nav, AllKey, "All settings", false);
-        NavHead(nav, "Capture");
+        NavItem(nav, EssentialsKey, SettingsLayoutText.Get("nav.essentials"), false);
+        NavHead(nav, SettingsLayoutText.Get("nav.record"));
         AddNav(nav, "recording", "quality", "capture", "audio", "camera");
         nav.Children.Add(GamesEntry());
-        NavHead(nav, "Feedback");
-        AddNav(nav, "notifications");
-        NavHead(nav, "Controls");
-        AddNav(nav, "hotkeys");
-        NavHead(nav, "Library");
-        AddNav(nav, "storage", "sharing");
+        NavHead(nav, SettingsLayoutText.Get("nav.save"));
+        AddNav(nav, "hotkeys", "notifications", "storage", "sharing");
         NavHead(nav, "App");
-        AddNav(nav, "appearance", "general", "labs");
-        NavHead(nav, "Diagnostics");
-        AddNav(nav, "status", "diagnostics");
+        AddNav(nav, "general", "appearance");
+        NavHead(nav, SettingsLayoutText.Get("nav.help"));
+        AddNav(nav, "status", "diagnostics", "labs");
+        NavItem(nav, AllKey, "All settings", false);
 
         search.SetResourceReference(StyleProperty, "SearchTextBox");
         search.Tag = "Search settings";
@@ -240,9 +237,7 @@ internal sealed partial class NativeSettingsView : UserControl
 
         AutomationProperties.SetAutomationId(categoriesButton, "SettingsCategories");
         categoriesButton.SetResourceReference(StyleProperty,"GhostButton");
-        var glyph = new VIcon("menu",16);
-        glyph.SetBinding(VIcon.InkProperty,new System.Windows.Data.Binding(nameof(Control.Foreground)){Source=categoriesButton});
-        categoriesButton.Content = glyph;
+        categoriesButton.Content = SettingsLayoutText.Get("nav.essentials");
         categoriesButton.ToolTip = UiText.Get("settings.categories.open");
         AutomationProperties.SetName(categoriesButton, (string)categoriesButton.ToolTip);
         categoriesButton.Click += (_, _) => SetDrawer(!drawerOpen);
@@ -309,7 +304,7 @@ internal sealed partial class NativeSettingsView : UserControl
 
         ApplyLayoutMode();
         ApplyDensity(model.Dense);
-        var category = location is { } saved && guideCategories.ContainsKey(saved.Category) ? saved.Category : "recording";
+        var category = location is { } saved && guideCategories.ContainsKey(saved.Category) ? saved.Category : EssentialsKey;
         if(location?.CategoryOffsets is {} offsets)foreach(var (key,offset) in offsets)categoryOffsets[key]=offset;
         guideCategories[category].IsChecked = true;
         if (location != null)
@@ -336,7 +331,13 @@ internal sealed partial class NativeSettingsView : UserControl
         ToolTipService.SetShowOnDisabled(enabledToggle,true);enabledToggle.ToolTip=captureReason;AutomationProperties.SetHelpText(enabledToggle,captureReason);
         bool changingMaster=false;
         Action<RecorderState> refreshMaster=_=>Dispatcher.BeginInvoke(new Action(()=>{
-            if(enabledToggle.IsLoaded&&!changingMaster){enabledToggle.IsChecked=settings.RecordingEnabled;enabledToggle.IsEnabled=NativeWindow.LiveRecorderAllowed;}
+            if (!enabledToggle.IsLoaded || changingMaster) return;
+            enabledToggle.IsEnabled = NativeWindow.LiveRecorderAllowed;
+            if (enabledToggle.IsChecked != settings.RecordingEnabled)
+            {
+                enabledToggle.IsChecked = settings.RecordingEnabled;
+                refreshEssentials?.Invoke();
+            }
         }));
         if(live)
         {
@@ -348,23 +349,22 @@ internal sealed partial class NativeSettingsView : UserControl
             changingMaster=true;enabledToggle.IsEnabled=false;
             try{Report("Instant replay",await App.Host!.RequestRecordingEnabledAsync(enabledToggle.IsChecked==true));}
             catch(Exception ex){Log.Failure(DiagnosticCategory.Settings,"Native recording master rejected",ex);Report("Instant replay",false);}
-            finally{changingMaster=false;enabledToggle.IsChecked=settings.RecordingEnabled;enabledToggle.IsEnabled=NativeWindow.LiveRecorderAllowed;}
+            finally{changingMaster=false;enabledToggle.IsChecked=settings.RecordingEnabled;enabledToggle.IsEnabled=NativeWindow.LiveRecorderAllowed;refreshEssentials?.Invoke();}
         };
-        Row(replay,"Instant replay",InterfaceText.Get("recording.replay.help"),enabled,live?null:captureReason,live?null:"Read-only");
+        Row(replay,"Instant replay",InterfaceText.Get("recording.replay.help"),enabled,live?null:captureReason);
 
         string clipLength = live
             ? "How far back Save Clip reaches. Changing the length may restart active replay."
             : "How far back Save Clip reaches. Session preference; no replay buffer runs here.";
         ClipLengthRow(replay, clipLength, settings);
-        BuildMinimizedGameSuspension(replay,settings);
 
-        RecordingSummary(section, settings);
 
         var saved = Group(section, "Saved clips");
         string overlapHelp = InterfaceText.Get("recording.overlap.help");
         var modes = (model.OverlapModes ?? Array.Empty<string>())
             .Distinct(StringComparer.Ordinal)
-            .Select(mode => (mode, mode=="CombineAfterRecording"?"After session":Humanize(mode), true))
+            .Select(mode => (mode, mode == "CombineAfterRecording" ? SettingsLayoutText.Get("row.joinAfter")
+                : mode == "Separate" ? SettingsLayoutText.Get("row.keepSeparate") : Humanize(mode), true))
             .ToList();
         EnsureCurrent(modes, model.OverlapMode, Humanize(model.OverlapMode));
         Row(saved, "Overlapping saves", overlapHelp, Segments("Overlap mode", overlapHelp, modes, model.OverlapMode,
@@ -374,9 +374,10 @@ internal sealed partial class NativeSettingsView : UserControl
                 return settings.OverlapMode.ToString();
             }));
 
-        var companion = Group(section, "Discord clips");
-        BuildDiscordPolicy(companion, settings);
-        BuildUtilityRules(Group(section, "Utility priority"), settings);
+        BuildMinimizedGameSuspension(section, Group(section, SettingsLayoutText.Get("row.minimized")), settings);
+        var apps = Group(section, "Utility priority");
+        BuildDiscordPolicy(apps, settings);
+        BuildUtilityRules(apps, settings);
     }
 
     private static StackPanel UnitInput(TextBox value, string unit, Button apply)
@@ -391,7 +392,7 @@ internal sealed partial class NativeSettingsView : UserControl
         return row;
     }
 
-    private void BuildMinimizedGameSuspension(GroupUi group,AppSettings settings)
+    private void BuildMinimizedGameSuspension(SectionUi section,GroupUi group,AppSettings settings)
     {
         var enabled=SwitchControl("Suspend minimized games","SuspendMinimizedGames",settings.SuspendMinimizedGames,out var enabledToggle);
         var linked=SwitchControl("Match replay duration","LinkMinimizedTimeoutToReplay",settings.LinkMinimizedTimeoutToReplay,out var linkToggle);
@@ -440,9 +441,11 @@ internal sealed partial class NativeSettingsView : UserControl
             custom.Text=settings.MinimizedGameTimeoutSeconds.ToString(CultureInfo.InvariantCulture);Sync();
         };
         Row(group,"Suspend minimized games",InterfaceText.Get("recording.minimized.help"),enabled);
-        Row(group,"Match replay duration","Use the configured replay length as the minimized timeout.",linked);
-        Row(group,"Custom minimized timeout","1 second to 60 minutes. Applies without restarting an active game.",controls);
-        group.Rows[^1] = group.Rows[^1] with { Available = () => !settings.LinkMinimizedTimeoutToReplay };
+        // The timeout follows the replay length unless it was unlinked; only then is it worth a place on the page.
+        var timing=TechnicalGroup(section,"Instant replay",SettingsLayoutText.Get("layout.advanced.minimized"),()=>!settings.LinkMinimizedTimeoutToReplay);
+        Row(timing,"Match replay duration","Use the configured replay length as the minimized timeout.",linked);
+        Row(timing,"Custom minimized timeout","1 second to 60 minutes. Applies without restarting an active game.",controls);
+        timing.Rows[^1] = timing.Rows[^1] with { Available = () => !settings.LinkMinimizedTimeoutToReplay };
         Sync();
     }
 
@@ -451,7 +454,7 @@ internal sealed partial class NativeSettingsView : UserControl
         var section = Section(page, "quality", "Video quality",
             NativeWindow.LiveRecorderAllowed ? InterfaceText.Get("quality.intro") : InterfaceText.Get("quality.intro.preview"));
 
-        BuildRecommendedQuality(Group(section, "Recommended quality"), settings);
+        BuildRecommendedQuality(Group(section, "Recommended quality", showHeading: false), settings);
 
         // V2.2: resolution first, then aspect, then the measured recorded-area illustration.
         var picture = Group(section, "Picture");
@@ -464,17 +467,25 @@ internal sealed partial class NativeSettingsView : UserControl
             RecordingPresets.Resolutions,
             value => value == 0 ? "Native" : string.Create(CultureInfo.CurrentCulture, $"{value}p"),
             () => settings.RecordResolution, value => settings.RecordResolution = value);
-        HeadedRow(picture, "Picture size", sizeHelp, pictureSize, ChoiceTiles(pictureSize, "PicturesizeChoice", "Picture size",
-            RecordingPresets.Resolutions.Select(value => (
-                value.ToString(CultureInfo.InvariantCulture),
-                value == 0 ? "Native" : string.Create(CultureInfo.CurrentCulture, $"{value}p"),
-                value == 0 ? "Recorded area size" : string.Create(CultureInfo.CurrentCulture, $"Up to {value} px"))).ToArray(), 124, 6));
+        Row(picture, "Picture size", sizeHelp, pictureSize);
 
         Row(frame, "Aspect ratio", aspectHelp, Select("Aspect ratio", aspectHelp,
             RecordingPresets.Aspects,
             value => string.IsNullOrEmpty(value) ? "Whole display" : value,
             () => settings.RecordAspect, value => settings.RecordAspect = value));
-        AddRow(frame, areaSample, "Recorded area example", "Aspect ratio and picture size on an example display.", visual: true);
+        var example = new StackPanel();
+        var preview = DetailsToggle("AreaPreviewDetails", SettingsLayoutText.Get("row.preview"), areaSample);
+        string? previousAspect = null;
+        Present(() =>
+        {
+            if (!string.IsNullOrEmpty(settings.RecordAspect) && previousAspect != settings.RecordAspect)
+                preview.IsChecked = true;
+            previousAspect = settings.RecordAspect;
+        });
+        example.Children.Add(preview);
+        example.Children.Add(areaSample);
+        AddRow(frame, example, "Recorded area example", SettingsLayoutText.Get("row.preview") + " Aspect ratio and picture size on an example display.", visual: true);
+        frame.Rows[^1] = frame.Rows[^1] with { Details = preview };
         var details = Group(section, "Motion and detail");
         const string fpsHelp = "Frames per second recorded. Match your game or lower it for a lighter load.";
         var rates = (model.FrameRates ?? Array.Empty<int>())
@@ -482,44 +493,37 @@ internal sealed partial class NativeSettingsView : UserControl
             .Select(rate => (rate, string.Create(CultureInfo.CurrentCulture, $"{rate} fps"), true))
             .ToList();
         EnsureCurrent(rates, model.FrameRate, string.Create(CultureInfo.CurrentCulture, $"{model.FrameRate} fps"));
-        HeadedRow(details, "Frame rate", fpsHelp, null, Segments("Frame rate", fpsHelp, rates, model.FrameRate,
+        var frameRates = Segments("Frame rate", fpsHelp, rates, model.FrameRate,
             (requested, _) =>
             {
                 fps(requested);
                 return settings.RecordFps;
-            },
-            rate => rate > 0 ? string.Create(CultureInfo.CurrentCulture, $"{1000d / rate:0.#} ms") : "", readCurrent: () => settings.RecordFps));
+            }, readCurrent: () => settings.RecordFps);
+        HeadedRow(details, "Frame rate", fpsHelp, frameRates);
 
         const string qualityHelp = "Higher detail makes larger files.";
         var qualities = Enum.GetValues<RecordingQuality>();
         var quality = Select("Recording quality", qualityHelp,
             qualities, RecordingPresets.Label,
             () => settings.RecordQuality, value => settings.RecordQuality = value);
-        HeadedRow(details, "Recording quality", qualityHelp, quality, ChoiceTiles(quality, "RecordingqualityChoice", "Recording quality",
-            qualities.Select(value => (value.ToString(), RecordingPresets.Label(value), RecordingPresets.BasicDetailLabel(value))).ToArray(), 150, 5));
+        HeadedRow(details, "Recording quality", qualityHelp, Chooser(quality, ChoiceTiles(quality, "RecordingqualityChoice", "Recording quality",
+            qualities.Select(value => (value.ToString(), RecordingPresets.Label(value), RecordingPresets.BasicDetailLabel(value))).ToArray(), 5)));
 
-        var advanced = Group(section, "Advanced encoding");
+        var advanced = TechnicalGroup(section, "Advanced encoding", SettingsLayoutText.Get("layout.advanced.encoding"),
+            () => RecordingEncoderPreferences.Read(settings) != RecordingEncoderPreferences.Read(SettingDefaults),
+            () => encoderNeedsAttention);
         BuildEncoderSettings(advanced, settings);
-        var expansion=new System.Windows.Controls.Primitives.ToggleButton{Content="Show advanced encoding",HorizontalAlignment=HorizontalAlignment.Left};
-        AutomationProperties.SetAutomationId(expansion,"AdvancedEncodingExpansion");
-        advanced.Expansion=expansion;
-        if(advanced.Body.Parent is Panel host)
-        {
-            host.Children.Insert(host.Children.IndexOf(advanced.Body),expansion);
-            expansion.Margin=new Thickness(16,4,16,12);
-            advanced.Body.Visibility=Visibility.Collapsed;
-            expansion.Checked+=(_,_)=>{advanced.Body.Visibility=Visibility.Visible;expansion.Content="Hide advanced encoding";};
-            expansion.Unchecked+=(_,_)=>{advanced.Body.Visibility=Visibility.Collapsed;expansion.Content="Show advanced encoding";};
-        }
     }
 
     private void BuildCapture(Panel page, AppSettings settings)
     {
         var section = Section(page, "capture", "Capture & displays", "Where Muninn is allowed to record, and how.");
 
-        BoolRow(Group(section, "Cursor"), "Capture cursor", "Include the mouse pointer in recordings.", () => settings.CaptureCursor, value => settings.CaptureCursor = value);
-        BuildDisplayPermissions(Group(section, "Displays"), settings);
-        BuildDesktopEligibility(Group(section, "Desktop recording"), settings);
+        BoolRow(Group(section, "Cursor", showHeading: false), "Capture cursor", "Include the mouse pointer in recordings.", () => settings.CaptureCursor, value => settings.CaptureCursor = value);
+        BuildDisplayPermissions(Group(section, "Displays", showHeading: false), settings);
+        EssentialsLink(section, settings);
+        // The status line belongs to the switch above it, so both share one card.
+        BuildDesktopEligibility(Group(section, "Desktop recording", grouped: true), settings);
         BuildHrimthur(section);
         BuildCaptureMethods(Group(section, "Capture Methods"), settings);
     }
@@ -532,6 +536,7 @@ internal sealed partial class NativeSettingsView : UserControl
         BuildAudioRouting(sources, settings);
         // The panel supplies separate route, device and apply cards.
         Unframe(sources);
+        EssentialsLink(section, settings);
     }
 
     private void BuildCamera(Panel page,AppSettings settings)
@@ -569,6 +574,7 @@ internal sealed partial class NativeSettingsView : UserControl
                 var binding=RecordingHotkeys.Read(AppSettings.Current,command);
                 assign.Content=Keycaps(binding);clear.IsEnabled=!binding.IsEmpty;
                 AutomationProperties.SetItemStatus(assign,binding.IsEmpty?"Not assigned":binding.ToString());
+                if (command == RecordingCommand.SaveClip) refreshEssentials?.Invoke();
             }
             void End(){if(capturing&&NativeWindow.LiveRecorderAllowed)App.Host?.CaptureShortcut(null);capturing=false;assign.Tag=null;Show();}
             void Apply(Hotkey value){
@@ -606,35 +612,41 @@ internal sealed partial class NativeSettingsView : UserControl
     {
         var section = Section(page, "storage", "Storage & library",
             "Where clips live, how long deleted ones are kept, and tidy-up tools.");
+        var group = Group(section, "Clips folder and exports");
+        const string paths = "Folder paths are not shown or changed in this preview.";
+        if (NativeWindow.LiveRecorderAllowed) BuildRecordingFolder(group, AppSettings.Current);
+        else Unavailable(group, "Clips", null, paths);
+        if (AppProfile.IsPersonal && NativeWindow.LiveRecorderAllowed)
+            BuildReplayStagingFolder(TechnicalGroup(section, "Clips folder and exports", SettingsLayoutText.Get("layout.advanced.staging"),
+                () => AppSettings.Current.ReplayStagingDisabled || AppSettings.Current.ReplayStagingFolder != null), AppSettings.Current);
+        Row(group, "Exports", "New exports save beside the original. Use Save As to choose another folder.", null);
+        if (NativeWindow.LiveRecorderAllowed)
+            BuildExcludedFolders(TechnicalGroup(section, "Clips folder and exports", SettingsLayoutText.Get("layout.advanced.excluded"),
+                () => AppSettings.Current.LibraryExclusions is { Length: > 0 }));
+
+        if (AppProfile.IsPersonal && NativeWindow.LiveRecorderAllowed) BuildCompression(section);
+
         var usage=Group(section,"Storage usage");
         var cards=new StorageUsageCards();
-        var status=SubText("Storage usage updates automatically when this section opens.");
+        var status=SubText("");
+        status.Visibility=Visibility.Collapsed;
+        void Say(string words){status.Text=words;status.Visibility=Visibility.Visible;}
         AutomationProperties.SetAutomationId(status,"StorageUsageResult");
         AutomationProperties.SetLiveSetting(status,AutomationLiveSetting.Polite);
         status.TextWrapping=TextWrapping.Wrap;
         var measure=ActionButton("Refresh","MeasureStorage");
         measure.IsEnabled=readStorage!=null;
+        var breakdown = DetailsToggle("StorageBreakdown", SettingsLayoutText.Get("row.breakdown"), cards);
         HeadedRow(usage,"Verified file lengths",InterfaceText.Get("storage.lengths.help"),
-            measure,cards,status);
-
-        var group = Group(section, "Clips folder and exports");
-        const string paths = "Folder paths are not shown or changed in this preview.";
-        if (NativeWindow.LiveRecorderAllowed) BuildRecordingFolder(group, AppSettings.Current);
-        else Unavailable(group, "Clips", null, paths);
-        if (AppProfile.IsPersonal && NativeWindow.LiveRecorderAllowed) BuildReplayStagingFolder(group, AppSettings.Current);
-        Row(group, "Exports", "New exports save beside the original. Use Save As to choose another folder.", null);
-        if (NativeWindow.LiveRecorderAllowed) BuildExcludedFolders(group);
-
-        if (AppProfile.IsPersonal && NativeWindow.LiveRecorderAllowed) BuildCompression(section);
+            measure,cards.Summary,status,breakdown,cards);
+        usage.Rows[^1] = usage.Rows[^1] with { Details = breakdown };
 
         var retention=Group(section,"Retention");
         var retentionDays=new[]{0}.Concat(Enumerable.Range(7,24)).ToArray();
         static string RetentionLabel(int days)=>days==0?"Disabled":$"{days} days";
         var keep=Select("Trash retention","Recently Deleted retention",retentionDays,
             RetentionLabel,()=>AppSettings.Current.TrashRetentionDays,v=>AppSettings.Current.TrashRetentionDays=v);
-        HeadedRow(retention,"Keep deleted clips",InterfaceText.Get("storage.deleted.help"),
-            keep,QuickChoices(keep,"TrashretentionChoice","Trash retention",new[]{0,7,14,30}.Select(days=>
-                (Array.IndexOf(retentionDays,days),days.ToString(CultureInfo.InvariantCulture),RetentionLabel(days))).ToArray()));
+        Row(retention, "Keep deleted clips", InterfaceText.Get("storage.deleted.help"), keep);
         var originalDays=new[]{-1,0,1,7,30};
         var originalKeep=new ComboBox{MinWidth=170,ItemsSource=new[]{"Never","Immediately","1 day","7 days","30 days"},
             SelectedIndex=Array.IndexOf(originalDays,AppSettings.Current.CombinedOriginalRetentionDays)};
@@ -679,51 +691,51 @@ internal sealed partial class NativeSettingsView : UserControl
             RefreshLimit();
         };
         RefreshLimit();
-        Row(retention, "Storage limit", InterfaceText.Get("storage.limit.help"), warning);
+        Row(usage, "Storage limit", InterfaceText.Get("storage.limit.help"), warning);
         const string percentHelp = "Warn when this much of the clip limit remains.";
         var percent = Select("Clip storage warning percent", percentHelp, new[] { 5, 10, 15, 20, 25 },
             n => n + "%", () => settings.ClipStorageWarningPercent, v => settings.ClipStorageWarningPercent = v);
         AutomationProperties.SetAutomationId(percent, "ClipStorageWarningPercent");
-        Row(retention, "Low storage warning", percentHelp, percent);
+        Row(usage, "Low storage warning", percentHelp, percent);
         CancellationTokenSource? running=null;
         bool autoRequested=false, restartOnReturn=false;
         async Task MeasureAsync(){
             if(readStorage==null||running!=null)return;
             using var cts=new CancellationTokenSource();running=cts;measure.IsEnabled=false;
-            status.Text="Measuring verified files...";cards.Reset();
+            Say("Measuring verified files...");cards.Reset();
             try
             {
                 var result=await readStorage(cts.Token);
-                if(cts.IsCancellationRequested){status.Text="Measurement cancelled.";return;}
+                if(cts.IsCancellationRequested){Say("Measurement cancelled.");return;}
                 cards.Show(result);
-                status.Text=result.Partial
+                Say(result.Partial
                     ? $"Partial: {result.UnavailableEntries} unavailable; {Fmt.Size(result.UnverifiedBytes)} unidentified"+(result.Truncated?"; scan limit reached":"")
-                    : "Measurement up to date.";
+                    : "Measurement up to date.");
             }
-            catch(OperationCanceledException){status.Text="Measurement cancelled.";}
-            catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Storage measurement failed",ex);status.Text="Storage measurement unavailable. Try again.";}
+            catch(OperationCanceledException){Say("Measurement cancelled.");}
+            catch(Exception ex){Log.Failure(DiagnosticCategory.Library,"Storage measurement failed",ex);Say("Storage measurement unavailable. Try again.");}
             finally
             {
                 running=null;measure.IsEnabled=readStorage!=null;
                 if(restartOnReturn)
                 {
                     restartOnReturn=false;
-                    if(cards.IsLoaded&&cards.IsVisible)await MeasureAsync();
+                    if(cards.Summary.IsLoaded&&cards.Summary.IsVisible)await MeasureAsync();
                 }
             }
         }
         async Task AutoMeasureAsync()
         {
-            if(!cards.IsLoaded||!cards.IsVisible||autoRequested)return;
+            if(!cards.Summary.IsLoaded||!cards.Summary.IsVisible||autoRequested)return;
             autoRequested=true;
             if(running!=null){restartOnReturn=running.IsCancellationRequested;return;}
             await MeasureAsync();
         }
         void HideMeasurement(){autoRequested=false;restartOnReturn=false;running?.Cancel();}
         measure.Click+=async(_,_)=>await MeasureAsync();
-        cards.Loaded+=async(_,_)=>await AutoMeasureAsync();
-        cards.IsVisibleChanged+=async(_,_)=>{if(!cards.IsVisible)HideMeasurement();else await AutoMeasureAsync();};
-        cards.Unloaded+=(_,_)=>HideMeasurement();
+        cards.Summary.Loaded+=async(_,_)=>await AutoMeasureAsync();
+        cards.Summary.IsVisibleChanged+=async(_,_)=>{if(!cards.Summary.IsVisible)HideMeasurement();else await AutoMeasureAsync();};
+        cards.Summary.Unloaded+=(_,_)=>HideMeasurement();
     }
 
     internal static bool ApplyShareDefaults(AppSettings settings,Guid id,double? limit)
@@ -745,7 +757,8 @@ internal sealed partial class NativeSettingsView : UserControl
         var export=Group(section,"Sharing and export");
         BuildShareFolder(export,settings);
         BoolRow(export,"Motion blur when sharing",InterfaceText.Get("sharing.blur.help"),()=>settings.ShareMotionBlur,value=>settings.ShareMotionBlur=value);
-        BoolRow(export,"Mix enabled tracks into one audio stream",InterfaceText.Get("sharing.mix.help"),()=>settings.NativeExportMixAudio,value=>settings.NativeExportMixAudio=value);
+        var mix=TechnicalGroup(section,"Sharing and export",SettingsLayoutText.Get("layout.advanced.mix"),()=>settings.NativeExportMixAudio!=SettingDefaults.NativeExportMixAudio);
+        BoolRow(mix,"Mix enabled tracks into one audio stream",InterfaceText.Get("sharing.mix.help"),()=>settings.NativeExportMixAudio,value=>settings.NativeExportMixAudio=value);
         string afterHelp=InterfaceText.Get("sharing.after.help");
         Row(export,"After exporting",afterHelp,Select("After exporting",afterHelp,
             new[]{AppSettings.ExportNothing,AppSettings.ExportReveal,AppSettings.ExportCopy},v=>v,
@@ -795,26 +808,27 @@ internal sealed partial class NativeSettingsView : UserControl
 
         BoolRow(library,"Autoplay editor clips",InterfaceText.Get("library.autoplay.help"),
             ()=>settings.GalleryEditorAutoplay,value=>settings.GalleryEditorAutoplay=value);
-        BoolRow(library,UiText.Get("fit.new"),UiText.Get("fit.new.hint"),
+        var bars = Group(section, SettingsLayoutText.Get("row.bars"));
+        BoolRow(bars,UiText.Get("fit.new"),UiText.Get("fit.new.hint"),
             ()=>settings.AutoCropNewRecordings,value=>settings.AutoCropNewRecordings=value);
-        BoolRow(library,UiText.Get("fit.player"),UiText.Get("fit.player.hint"),
+        BoolRow(bars,UiText.Get("fit.player"),UiText.Get("fit.player.hint"),
             ()=>settings.AutoFitPlayback,value=>settings.AutoFitPlayback=value);
-        BoolRow(library,UiText.Get("fit.hud"),UiText.Get("fit.hud.hint"),
+        BoolRow(bars,UiText.Get("fit.hud"),UiText.Get("fit.hud.hint"),
             ()=>settings.AutoFitPreserveOverlays,value=>settings.AutoFitPreserveOverlays=value);
         string editorHelp = InterfaceText.Get("library.editor.help");
         var editor = Select("Default editor mode", editorHelp,
             new[] { AppSettings.QuickEditDefault, AppSettings.AdvancedEditorMode }, value => value,
             () => settings.NativeDefaultEditorMode, value => settings.NativeDefaultEditorMode = value);
-        HeadedRow(library, "Default editor mode", editorHelp, editor, ChoiceTiles(editor, "DefaulteditormodeChoice", "Default editor mode",
+        HeadedRow(library, "Default editor mode", editorHelp, Chooser(editor, ChoiceTiles(editor, "DefaulteditormodeChoice", "Default editor mode",
             [(AppSettings.QuickEditDefault, "Quick Edit", "Start a new edit in Quick Edit"),
-             (AppSettings.AdvancedEditorMode, "Advanced", "Start a new edit in Advanced")], 200, 2));
+             (AppSettings.AdvancedEditorMode, "Advanced", "Start a new edit in Advanced")], 2)));
         string exportHelp = InterfaceText.Get("library.export.help");
         var export = Select("Default export action", exportHelp,
             new[] { AppSettings.NewClipExport, AppSettings.ReplaceOriginalExport }, value => value,
             () => settings.NativeDefaultExportAction, value => settings.NativeDefaultExportAction = value);
-        HeadedRow(library, "Default export action", exportHelp, export, ChoiceTiles(export, "DefaultexportactionChoice", "Default export action",
-            [(AppSettings.NewClipExport, "Export as new", "Keeps the original clip"),
-             (AppSettings.ReplaceOriginalExport, "Replace original", "Uses the reversible replacement flow")], 200, 2));
+        HeadedRow(library, "Default export action", exportHelp, Chooser(export, ChoiceTiles(export, "DefaultexportactionChoice", "Default export action",
+            [(AppSettings.NewClipExport, "New clip", "Keeps the original clip"),
+             (AppSettings.ReplaceOriginalExport, "Replace original", "Uses the reversible replacement flow")], 2)));
 
         BuildExternalPlayer(Group(section, "Opening clips outside Muninn"), settings);
 
@@ -871,12 +885,13 @@ internal sealed partial class NativeSettingsView : UserControl
             NativeWindow.LiveRecorderAllowed ? "Theme and layout preferences are saved to your profile." : "Theme and layout choices apply to this preview session only.");
 
 
+        var settings = AppSettings.Current;
         var themes = Group(section, "Theme");
         // Built before the custom editor, which extends the tile refresh.
         AddRow(themes, ThemeTiles(model.Theme, theme), "Theme", "Light Dark Onyx colours", visual: true);
 
 
-        var custom = Group(section, "Custom theme", showHeading: false);
+        var custom = Group(section, "Custom theme", showHeading: false, grouped: true);
         BuildCustomThemes(custom, theme);
         var layout = Group(section, "Layout");
         const string densityHelp = "Compact fits more on screen.";
@@ -918,7 +933,8 @@ internal sealed partial class NativeSettingsView : UserControl
                 return NativeWindow.LiveRecorderAllowed?AppSettings.Current.NativeInterfaceScale:requested;
             }));
 
-        BuildSettingsSizing(layout, AppSettings.Current);
+        BuildSettingsSizing(TechnicalGroup(section, "Workspace text and control size", SettingsLayoutText.Get("row.scales"),
+            () => (settings.NativeSettingsScale ?? new InterfaceScale(100, 100)).Normalize() != new InterfaceScale(100, 100)), settings);
 
         if(getThumbnailSize!=null&&setThumbnailSize!=null)
             BuildThumbnailChoice(layout);
@@ -936,14 +952,15 @@ internal sealed partial class NativeSettingsView : UserControl
             "Read recording status and manage diagnostic sampling and logs.");
 
         var connection = Group(section, "Connection");
-        StatusRow(connection, "Connection", "Native window; no web bridge.", () => "Native");
+        var transport = TechnicalGroup(section, "Connection", SettingsLayoutText.Get("layout.advanced.connection"), () => false);
+        StatusRow(transport, "Connection", "Native window; no web bridge.", () => "Native");
         StatusRow(connection, "Capabilities", "How changes on these pages are kept.",
             () => NativeWindow.LiveRecorderAllowed ? "Saved settings" : "Session-only settings");
-        StatusRow(connection, "Protocol", "The native view does not use a connection protocol.", () => "Not used");
+        StatusRow(transport, "Protocol", "The native view does not use a connection protocol.", () => "Not used");
         var logs = Group(section, "Logs");
         if (services is {} diagnosticAccess)
         {
-            BuildDiagnosticBindings(connection, logs, diagnosticAccess);
+            BuildDiagnosticBindings(section, connection, logs, diagnosticAccess);
             return;
         }
 
@@ -970,7 +987,7 @@ internal sealed partial class NativeSettingsView : UserControl
         foreach (var key in keys)
         {
             var section = sections.First(item => item.Key == key);
-            NavItem(nav, key, section.Title, section.Planned);
+            NavItem(nav, key, PageName(section), section.Planned);
         }
     }
 
@@ -1014,19 +1031,7 @@ internal sealed partial class NativeSettingsView : UserControl
     private static DockPanel NavContent(ButtonBase owner, string key, string title, string? tag)
     {
         var content = new DockPanel();
-        var icon = new ShapePath
-        {
-            Data = System.Windows.Media.Geometry.Parse(IconData(key)),
-            Width = 16,
-            Height = 16,
-            Stretch = System.Windows.Media.Stretch.Uniform,
-            StrokeThickness = 1.4,
-            StrokeLineJoin = System.Windows.Media.PenLineJoin.Round,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            StrokeStartLineCap = System.Windows.Media.PenLineCap.Round,
-            StrokeEndLineCap = System.Windows.Media.PenLineCap.Round,
-        };
+        var icon = CategoryIcon(key);
         icon.SetBinding(System.Windows.Shapes.Shape.StrokeProperty,
             new System.Windows.Data.Binding(nameof(Foreground)) { Source = owner });
         var iconSlot = new Grid { Width = 22, Height = 22, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -1068,8 +1073,23 @@ internal sealed partial class NativeSettingsView : UserControl
         return content;
     }
 
+    private static ShapePath CategoryIcon(string key) => new()
+    {
+        Data = System.Windows.Media.Geometry.Parse(IconData(key)),
+        Width = 16,
+        Height = 16,
+        Stretch = System.Windows.Media.Stretch.Uniform,
+        StrokeThickness = 1.4,
+        StrokeLineJoin = System.Windows.Media.PenLineJoin.Round,
+        VerticalAlignment = VerticalAlignment.Center,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        StrokeStartLineCap = System.Windows.Media.PenLineCap.Round,
+        StrokeEndLineCap = System.Windows.Media.PenLineCap.Round,
+    };
+
     private static string IconData(string key) => key switch
     {
+        EssentialsKey => "M4,6 H20 M4,12 H14 M4,18 H10",
         "recording" => "M12,3 A9,9 0 1 1 11.9,3 Z M12,9 A3,3 0 1 1 11.9,9 Z",
         "quality" => "M4,4 H20 V20 H4 Z M8,4 V20 M16,4 V20 M4,12 H20",
         "capture" => "M3,4 H21 V17 H3 Z M8,21 H16 M12,17 V21",
@@ -1104,6 +1124,7 @@ internal sealed partial class NativeSettingsView : UserControl
         if(selected!=key&&string.IsNullOrWhiteSpace(search.Text))categoryOffsets[selected]=scroller.VerticalOffset;
         selected = key;
         if (key is "notifications" or AllKey) notifications.EnsureBuilt();
+        ResetSurfaced();
         RefreshPresentation();
         if (search.Text.Length > 0)
             search.Clear(); // TextChanged applies the filter for the new selection.
@@ -1119,6 +1140,16 @@ internal sealed partial class NativeSettingsView : UserControl
 
     private void ApplyFilter()
     {
+        // Opening or closing Advanced for a search must not start a second filter pass.
+        bool nested = filtering;
+        filtering = true;
+        try { FilterRows(); }
+        finally { filtering = nested; }
+        recordingPageChanged?.Invoke();
+    }
+
+    private void FilterRows()
+    {
         var query = search.Text.Trim();
         var searching = query.Length > 0;
         if (searching) pendingSettingJump?.Cancel();
@@ -1127,31 +1158,57 @@ internal sealed partial class NativeSettingsView : UserControl
         // Advanced areas opened only to show matches close again when the search changes or ends.
         ResetSearchExpansions();
         var jumpRows = BuildSettingJumps(query);
+        bool essentials = !searching && selected == EssentialsKey;
+        essentialsIntro.Visibility = essentials ? Visibility.Visible : Visibility.Collapsed;
 
         foreach (var section in sections)
         {
+            var margin = essentials ? default : new Thickness(0, Carded(section.Key) ? 14 : 0, 0, 0);
+            if (section.Root.Margin != margin) section.Root.Margin = margin;
             var sectionHasRow = false;
             var inCategory = selected == AllKey || selected == section.Key;
             foreach (var group in section.Groups)
             {
                 var groupHasRow = false;
                 var divided = false;
+                UpdateTechnicalState(group);
                 foreach (var row in group.Rows)
                 {
-                    var show = searching
-                        ? jumpRows.Contains(row) || row.Search.Contains(query, StringComparison.OrdinalIgnoreCase)
-                        : inCategory;
+                    bool show = essentials ? IsEssential(group, row)
+                        : !group.EssentialsOnly && (searching
+                            ? jumpRows.Contains(row) || row.Search.Contains(query, StringComparison.OrdinalIgnoreCase)
+                            : inCategory && TechnicalShown(group));
                     if (row.Available?.Invoke() == false || (row.Root == setupReviewRow && canShowSetupReview?.Invoke() != true))
                         show = false;
                     row.Root.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
                     if (!show)
                         continue;
                     // A divider separates rows; the first visible row of a card, and the row after an illustration, have none.
+                    // A setting on its own card keeps that card's outline.
                     row.Root.BorderThickness = new Thickness(0, divided && row.Root.Parent is not NativeFeedbackPairPanel ? 1 : 0, 0, 0);
+                    if (searching && row.Details is { IsChecked: not true } details)
+                    {
+                        searchExpansions.Add(details);
+                        details.IsChecked = true;
+                    }
                     divided = !row.Visual;
                     groupHasRow = true;
                     found++;
                 }
+                if (group.Surface is { } surface)
+                {
+                    group.Root.Margin = essentials ? default : new Thickness(0, 0, 0, 16);
+                    surface.CornerRadius = !essentials ? new CornerRadius(12) : section.Key switch
+                    {
+                        "recording" => new CornerRadius(12, 12, 0, 0),
+                        "general" => new CornerRadius(0, 0, 12, 12),
+                        _ => default,
+                    };
+                    surface.BorderThickness = essentials ? new Thickness(0, section.Key == "recording" ? 0 : 1, 0, 0) : new Thickness(1);
+                }
+                if (group.Heading is { } heading)
+                    heading.Visibility = essentials || group.Rows is [var only] && only.Label == group.Label
+                        ? Visibility.Collapsed : Visibility.Visible;
                 group.Root.Visibility = groupHasRow ? Visibility.Visible : Visibility.Collapsed;
                 if (searching && groupHasRow && group.Expansion is { IsChecked: not true } expansion)
                 {
@@ -1160,14 +1217,18 @@ internal sealed partial class NativeSettingsView : UserControl
                 }
                 sectionHasRow |= groupHasRow;
             }
+            UpdateAdvancedArea(section, searching, inCategory);
             section.Root.Visibility = sectionHasRow ? Visibility.Visible : Visibility.Collapsed;
             section.Heading.Visibility = searching || selected == AllKey ? Visibility.Visible : Visibility.Collapsed;
         }
 
         var current = sections.FirstOrDefault(section => section.Key == selected);
+        string title = selected == EssentialsKey ? SettingsLayoutText.Get("nav.essentials")
+            : current is null ? "All settings" : PageName(current);
+        categoriesButton.Content = SettingsLayoutText.Format("nav.drawer", title);
+        pageDescription.Visibility = Visibility.Visible;
         if (searching)
         {
-            crumbs.Text = "Search";
             pageTitle.Text = $"Results for “{query}”";
             pageDescription.Text = unavailableMatches > 0
                 ? SettingsSearchText.Plural("settings.search.summary.unavailable", found, unavailableMatches)
@@ -1175,14 +1236,12 @@ internal sealed partial class NativeSettingsView : UserControl
         }
         else
         {
-            crumbs.Text = "Settings ›";
-            pageTitle.Text = current is null ? "All settings"
-                : current.Planned ? current.Title + " · Planned" : current.Title;
-            pageDescription.Text = current?.Description ?? "Every category in one list. Pick a category to narrow it.";
+            pageTitle.Text = current?.Planned == true ? title + " · Planned" : title;
+            pageDescription.Text = current?.Description ?? (selected == EssentialsKey ? SettingsLayoutText.Get("page.essentials")
+                : "Every category in one list. Pick a category to narrow it.");
         }
         emptyTitle.Text = $"No settings match “{query}”";
         emptyState.Visibility = searching && found == 0 && settingJumpCard.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
-        recordingPageChanged?.Invoke();
     }
 
     private void SetNarrow(bool value)
@@ -1238,19 +1297,25 @@ internal sealed partial class NativeSettingsView : UserControl
 
     private void ApplyDensity(bool dense)
     {
-        var padding = dense ? new Thickness(14, 8, 14, 8) : new Thickness(16, 12, 16, 12);
-        var feedbackRows = sections.Where(s => Carded(s.Key)).SelectMany(s => s.Groups).SelectMany(g => g.Rows).Select(r => r.Root).ToHashSet();
+        var padding = dense ? new Thickness(14, 6, 14, 6) : new Thickness(16, 10, 16, 10);
         foreach (var row in rowBorders)
         {
-            row.Padding = feedbackRows.Contains(row) ? new Thickness(dense ? 14 : 16, dense ? 5 : 8, dense ? 14 : 16, dense ? 5 : 8) : padding;
-            row.MinHeight = feedbackRows.Contains(row) ? (dense ? 42 : 48) : (dense ? 52 : 60);
+            row.Padding = padding;
+            row.MinHeight = dense ? 40 : 48;
         }
     }
 
     // ---------------------------------------------------------------- building blocks
 
+    private static string PageCopy(string key, string fallback)
+    {
+        string copy = SettingsLayoutText.Get("page." + key);
+        return copy == "page." + key ? fallback : copy;
+    }
+
     private SectionUi Section(Panel page, string key, string title, string description, bool planned = false)
     {
+        description = PageCopy(key, description);
         var body = new StackPanel { Margin = new Thickness(0, Carded(key) ? 14 : 0, 0, 0) };
         var heading = new StackPanel { Margin = new Thickness(0, Carded(key) ? 14 : 28, 0, Carded(key) ? 10 : 0) };
         var headingText = Text(planned ? title + " · Planned" : title, "Fg1", 16, FontWeights.SemiBold);
@@ -1265,8 +1330,24 @@ internal sealed partial class NativeSettingsView : UserControl
         return section;
     }
 
-    private static GroupUi Group(SectionUi section, string label, bool showHeading = true)
+    private static GroupUi Group(SectionUi section, string label, bool showHeading = true, bool grouped = false)
     {
+        if ((RowCards(section.Key) || section.Key == "audio" && !showHeading) && !grouped)
+        {
+            var list = new StackPanel { Margin = new Thickness(0, 0, 0, 16) };
+            var caption = showHeading ? GroupHeading(GroupLabel(label)) : null;
+            if (caption != null) list.Children.Add(caption);
+            var body = new StackPanel();
+            var surface = new Border { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Child = body };
+            surface.SetResourceReference(Border.BackgroundProperty, "Raised");
+            surface.SetResourceReference(Border.BorderBrushProperty, "Line");
+            list.Children.Add(surface);
+            section.Root.Children.Add(list);
+            var groupList = new GroupUi(section, label, list, body) { Heading = caption, Surface = surface };
+            section.Groups.Add(groupList);
+            return groupList;
+        }
+
         // A Grid host stretches its card to the height of a neighbouring card.
         Panel host = Carded(section.Key) && section.Key != "notifications" ? new Grid() : new StackPanel();
         var heading = Text(label, "Fg1", null, FontWeights.SemiBold);
@@ -1306,8 +1387,11 @@ internal sealed partial class NativeSettingsView : UserControl
         border.SetResourceReference(Border.BorderBrushProperty, "Line");
         rowBorders.Add(border);
         group.Body.Children.Add(border);
-        group.Rows.Add(new RowUi(border, $"{label} {description} {group.Label} {group.Section.Title}", visual, Label: label));
+        group.Rows.Add(new RowUi(border, $"{label} {description} {group.Label} {group.Section.Title} {PageName(group.Section)} {GroupLabel(group.Label)} {DisplayLabel(label)}", visual, Label: label));
     }
+
+    private static NativeSettingsInfoButton HelpButton(GroupUi group, string label, string description) =>
+        new($"SettingHelp:{group.Section.Key}:{label}", SettingsLayoutText.Format("row.help", DisplayLabel(label)), description);
 
     private void Row(
         GroupUi group, string label, string? description, FrameworkElement? control,
@@ -1315,7 +1399,7 @@ internal sealed partial class NativeSettingsView : UserControl
     {
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         var title = new WrapPanel();
-        title.Children.Add(Text(label, "Fg1", null, FontWeights.Normal));
+        title.Children.Add(Text(DisplayLabel(label), "Fg1", null, RowTitleWeight(group)));
         if (tag is not null)
         {
             var badge = Text(tag, "Fg3", 11, FontWeights.SemiBold);
@@ -1323,8 +1407,33 @@ internal sealed partial class NativeSettingsView : UserControl
             title.Children.Add(badge);
         }
         words.Children.Add(title);
-        if (description is not null)
-            words.Children.Add(SubText(description));
+        if (!string.IsNullOrWhiteSpace(description))
+        {
+            string? help = label switch
+            {
+                "Instant replay" => NativeWindow.LiveRecorderAllowed ? "row.replayHelp" : "",
+                "Capture cursor" => "row.cursorHelp",
+                "Overlapping saves" => "row.overlapHelp",
+                "Suspend minimized games" => "row.suspendHelp",
+                "Save clip" or "Start with Windows" or "Match replay duration" or "Toggle recording"
+                    or "Toggle desktop recording" or "Switch recording display" or "Toggle camera visibility"
+                    or "After exporting" or "Start in tray" or "When you close the window" or "Open mode" or "Autoplay editor clips" or "Density" or "Picture size" or "Interface scale" => "",
+                _ => null,
+            };
+            string? line = ShortHelp(label);
+            if (line != null)
+            {
+                string words2 = SettingsLayoutText.Get(line);
+                if (description != words2) title.Children.Add(HelpButton(group, label, description));
+                words.Children.Add(SubText(words2));
+            }
+            else if (help != null)
+            {
+                title.Children.Add(HelpButton(group, label, description));
+                if (help.Length > 0) words.Children.Add(SubText(SettingsLayoutText.Get(help)));
+            }
+            else words.Children.Add(SubText(description));
+        }
         if (reason is not null)
             words.Children.Add(SubText(reason));
 
@@ -1362,6 +1471,30 @@ internal sealed partial class NativeSettingsView : UserControl
 
         AddRow(group, layout, label, description);
     }
+
+    private static string? ShortHelp(string label) => label switch
+    {
+        "Instant replay" => NativeWindow.LiveRecorderAllowed ? "help.replay" : null,
+        "Overlapping saves" => "help.overlap",
+        "Suspend minimized games" => "help.suspend",
+        "Match replay duration" => "help.match",
+        "Save clip" => "help.saveClip",
+        "Start or stop recording" => "help.record",
+        "Capture cursor" => "help.cursor",
+        "Motion blur when sharing" => "help.blur",
+        "Mix enabled tracks into one audio stream" => "help.mix",
+        "Exports" => "help.exports",
+        "Discord clips" => "help.discord",
+        "Keep deleted clips" => "help.deleted",
+        "Storage limit" => "help.limit",
+        "Start in tray" => NativeWindow.LiveRecorderAllowed ? "help.startTray" : null,
+        _ when label == UiText.Get("fit.new") => "help.cropNew",
+        _ when label == UiText.Get("fit.hud") => "help.hud",
+        _ when label == UiText.Get("desktop.replay.label") => "help.desktop",
+        _ when label == GuideText.Get("tour.media.name") => "help.tour",
+        "Automatic fallback" => "help.fallback",
+        _ => null,
+    };
 
     private void Unavailable(
         GroupUi group, string label, string? description, string reason,
@@ -1859,14 +1992,19 @@ internal sealed partial class NativeSettingsView : UserControl
         string Key, string Title, string Description, bool Planned, StackPanel Root, FrameworkElement Heading)
     {
         public List<GroupUi> Groups { get; } = new();
+        public AdvancedArea? Advanced { get; set; }
     }
 
     private sealed record GroupUi(SectionUi Section, string Label, FrameworkElement Root, Panel Body)
     {
         public List<RowUi> Rows { get; } = new();
         public System.Windows.Controls.Primitives.ToggleButton? Expansion { get; set; }
+        public FrameworkElement? Heading { get; init; }
+        public Border? Surface { get; init; }
+        public bool EssentialsOnly { get; set; }
+        public TechnicalState? Technical { get; set; }
     }
 
     // Label is the row title as built, used to locate stable setting targets; never shown from here.
-    private sealed record RowUi(Border Root, string Search, bool Visual, Func<bool>? Available = null, string? Label = null);
+    private sealed record RowUi(Border Root, string Search, bool Visual, Func<bool>? Available = null, string? Label = null, ToggleButton? Details = null);
 }

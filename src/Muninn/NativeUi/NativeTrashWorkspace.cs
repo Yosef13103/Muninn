@@ -39,8 +39,9 @@ internal sealed class NativeTrashWorkspace:UserControl
     private readonly Button resetFilters;
     private readonly WrapPanel actions=new();
     private bool filtering, filterAgain;
+    private double viewportWidth;
     private readonly StackPanel confirmation=new(){Visibility=Visibility.Collapsed,Margin=new Thickness(0,8,0,0)};
-    private readonly Grid library=new(){Margin=new Thickness(20)}; private readonly NativeRetainedPlayer preview;
+    private readonly Grid library=new(){Margin=new Thickness(20,14,20,16),MaxWidth=864}; private readonly NativeRetainedPlayer preview;
 
     private readonly Button back,refresh,select,clearSelection,restoreButton,purgeButton,deleteAllButton,clearStaleButton,confirm,keepFiles,cancelOperation;
     private NativeTrashJournal.Entry[] allEntries=[];
@@ -84,7 +85,7 @@ internal sealed class NativeTrashWorkspace:UserControl
         // Everything the user acts on lives in this one header, directly above the cards: there is no footer
         // pinned to the bottom of the window, so a short list never leaves actions and confirmation far from the clips.
         var header=new StackPanel();Grid.SetRow(header,0);root.Children.Add(header);
-        var toolbar=new DockPanel { LastChildFill=true };
+        var toolbar=new NativeReflowRow { MinLead=310,RowGap=0 };
         var tools=new WrapPanel { HorizontalAlignment=HorizontalAlignment.Right };
         back=Button("Back to Clips","TrashBack",backAction);
         refresh=Button("Refresh","TrashRefresh",async()=>await LoadAsync());
@@ -92,11 +93,17 @@ internal sealed class NativeTrashWorkspace:UserControl
         clearSelection=Button("Clear selection","TrashClearSelection",()=>list.SelectedItems.Clear());
         cancelOperation=Button("Cancel operation","TrashCancelOperation",cancelAction);
         tools.Children.Add(back);tools.Children.Add(refresh);tools.Children.Add(cancelOperation);
-        DockPanel.SetDock(tools,Dock.Right);toolbar.Children.Add(tools);
+        var titleLine=new WrapPanel { VerticalAlignment=VerticalAlignment.Center };
         var heading=Text(InterfaceText.Get("trash.title"),"Fg1");
         heading.FontSize=20;heading.FontWeight=FontWeights.SemiBold;heading.VerticalAlignment=VerticalAlignment.Center;
-        toolbar.Children.Add(heading);
+        AutomationProperties.SetHeadingLevel(heading,AutomationHeadingLevel.Level1);
+        titleLine.Children.Add(heading);titleLine.Children.Add(totals);
+        toolbar.Children.Add(titleLine);toolbar.Children.Add(tools);
         header.Children.Add(toolbar);
+        var policy=Text("Clips stay here after retention ends. Permanent deletion skips the Recycle Bin.","Fg2");
+        policy.FontSize=12;policy.Margin=new Thickness(0,0,0,6);
+        AutomationProperties.SetAutomationId(policy,"TrashRetentionPolicy");
+        header.Children.Add(policy);
         var filters=new WrapPanel();
         AutomationProperties.SetAutomationId(search,"TrashSearch");AutomationProperties.SetName(search,"Search retained clips");
         AutomationProperties.SetAutomationId(games,"TrashGameFilter");AutomationProperties.SetName(games,"Filter by game");
@@ -158,22 +165,23 @@ internal sealed class NativeTrashWorkspace:UserControl
         favorite.Unchecked+=async(_,_)=>await ChangeFiltersAsync();
         totals.ToolTip=InterfaceText.Get("trash.intro.help");
         AutomationProperties.SetHelpText(totals,InterfaceText.Get("trash.intro.help"));
-        totals.Margin=new Thickness(0,4,0,0);AutomationProperties.SetAutomationId(totals,"TrashTotals");
+        totals.Margin=new Thickness(10,0,0,0);totals.VerticalAlignment=VerticalAlignment.Center;
+        totals.FontSize=12;AutomationProperties.SetAutomationId(totals,"TrashTotals");
+        AutomationProperties.SetLiveSetting(totals,AutomationLiveSetting.Polite);
         // Selection summary, bulk actions and the one batch confirmation: one grouped bar.
-        var bar=new Border{Margin=new Thickness(0,8,0,0),Padding=new Thickness(12,8,12,8),CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(1)};
-        bar.SetResourceReference(Border.BackgroundProperty,"Panel");bar.SetResourceReference(Border.BorderBrushProperty,"Line");
+        var bar=new Border{Margin=new Thickness(0,4,0,0)};
         AutomationProperties.SetAutomationId(bar,"TrashActionBar");
         var barStack=new StackPanel();bar.Child=barStack;
-        var line=new WrapPanel();barStack.Children.Add(line);
-        var counts=new WrapPanel{VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,16,0)};counts.Children.Add(totals);
-        detail.Margin=new Thickness(12,4,0,0);AutomationProperties.SetAutomationId(detail,"TrashDetails");counts.Children.Add(detail);
-        line.Children.Add(counts);
-        var buttons=actions;line.Children.Add(buttons);
+        detail.Margin=new Thickness(0,0,0,4);detail.TextTrimming=TextTrimming.CharacterEllipsis;detail.TextWrapping=TextWrapping.NoWrap;
+        AutomationProperties.SetAutomationId(detail,"TrashDetails");
+        barStack.Children.Add(detail);
+        var buttons=actions;barStack.Children.Add(buttons);
         restoreButton=Button("Restore selected","TrashRestoreSelected",async()=>await ExecuteAsync(false,SelectedIds()),"PrimaryButton");
         purgeButton=Button("Delete selected","TrashDeletePermanent",()=>Arm(false));
         purgeButton.SetResourceReference(ForegroundProperty,"Err");
         purgeButton.ToolTip="Permanently delete the selected clips after one confirmation. This cannot be undone.";
         deleteAllButton=Button(InterfaceText.Get("trash.review"),"TrashDeleteAll",()=>Arm(true),"StandardButton");
+        deleteAllButton.SetResourceReference(ForegroundProperty,"Err");
         clearStaleButton=Button("Clear stale entries","TrashClearStale",async()=>await ForgetAsync(StaleIds()));
         buttons.Children.Add(select);buttons.Children.Add(clearSelection);buttons.Children.Add(restoreButton);
         buttons.Children.Add(purgeButton);buttons.Children.Add(deleteAllButton);buttons.Children.Add(clearStaleButton);
@@ -205,10 +213,18 @@ internal sealed class NativeTrashWorkspace:UserControl
         // the equal negative margin on the list leaves cards exactly where they were.
         var wrap=new FrameworkElementFactory(typeof(WrapPanel));wrap.SetValue(MarginProperty,new Thickness(NativeFocusRing.Gutter));
         list.ItemsPanel=new ItemsPanelTemplate(wrap);
+        var container=new Style(typeof(ListBoxItem));
+        container.Setters.Add(new Setter(Control.PaddingProperty,new Thickness(0)));
+        container.Setters.Add(new Setter(Control.BorderThicknessProperty,new Thickness(1)));
+        list.ItemContainerStyle=container;
         ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
         list.SelectionChanged+=(_,_)=>{if(!applyingRows){Disarm();Update();}};Grid.SetRow(list,1);root.Children.Add(list);
         list.SizeChanged+=(_,_)=>{ResizeCards();QueueThumbnails();};
-        list.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((_,_)=>QueueThumbnails()));
+        list.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((_,e)=>
+        {
+            if(e.ViewportWidthChange!=0){viewportWidth=e.ViewportWidth;ResizeCards();}
+            QueueThumbnails();
+        }));
         var shell=new Grid();shell.Children.Add(root);shell.Children.Add(preview);Content=shell;
         retentionClock.Tick+=(_,_)=>RefreshRetentionCards();
         Loaded+=(_,_)=>{detached=false;RefreshRetentionCards();if(IsVisible)retentionClock.Start();QueueThumbnails();};
@@ -343,27 +359,32 @@ internal sealed class NativeTrashWorkspace:UserControl
         var words=new StackPanel{VerticalAlignment=VerticalAlignment.Top,Background=Brushes.Transparent};
         words.Children.Add(frame);
         var title=Text(entry.Title,"Fg1");title.TextWrapping=TextWrapping.NoWrap;title.TextTrimming=TextTrimming.CharacterEllipsis;
-        title.FontWeight=FontWeights.SemiBold;title.FontSize=14;title.ToolTip=entry.Title;title.Margin=new Thickness(2,10,2,0);words.Children.Add(title);
+        title.FontWeight=FontWeights.SemiBold;title.FontSize=13;title.ToolTip=entry.Title;title.Margin=new Thickness(0,10,0,0);words.Children.Add(title);
         var facts=new List<string>();
         if(!string.IsNullOrWhiteSpace(entry.Game))facts.Add(entry.Game);
         if(entry.Favorite)facts.Add("Favorite");
-        facts.Add(Fmt.Size(entry.RetainedBytes));
-        var meta=Text(string.Join(" \u00b7 ",facts),"Fg3");meta.FontSize=12;meta.TextWrapping=TextWrapping.NoWrap;meta.TextTrimming=TextTrimming.CharacterEllipsis;words.Children.Add(meta);
+        facts.Add(Size(entry.RetainedBytes));
+        facts.Add($"Deleted {entry.TrashedAt.LocalDateTime:g}");
+        var meta=Text(string.Join(" \u00b7 ",facts),"Fg3");meta.FontSize=12;meta.TextWrapping=TextWrapping.NoWrap;meta.TextTrimming=TextTrimming.CharacterEllipsis;meta.Margin=new Thickness(0,1,0,0);meta.ToolTip=meta.Text;words.Children.Add(meta);
         if(reserveTags)
         {
             var tags=Text(entry.Tags.Length>0?string.Join(" \u00b7 ",entry.Tags):" ","Fg2");tags.FontSize=12;tags.TextWrapping=TextWrapping.NoWrap;tags.TextTrimming=TextTrimming.CharacterEllipsis;
+            tags.Margin=new Thickness(0);tags.ToolTip=tags.Text;
             if(entry.Tags.Length==0)tags.Visibility=Visibility.Hidden;
             words.Children.Add(tags);
         }
-        var deletedOn=Text($"Deleted {entry.TrashedAt.LocalDateTime:g}","Fg2");deletedOn.TextWrapping=TextWrapping.NoWrap;deletedOn.TextTrimming=TextTrimming.CharacterEllipsis;words.Children.Add(deletedOn);
-        var retentionLabel=Text("","Fg1");retentionLabel.FontSize=15;retentionLabel.FontWeight=FontWeights.SemiBold;retentionLabel.Margin=new Thickness(0);
+        var folder=Text(System.IO.Path.GetDirectoryName(entry.Original)??entry.Original,"Fg2");
+        folder.TextWrapping=TextWrapping.NoWrap;folder.TextTrimming=TextTrimming.CharacterEllipsis;
+        folder.Margin=new Thickness(0);folder.FontSize=12;folder.ToolTip=entry.Original;
+        AutomationProperties.SetAutomationId(folder,"TrashFolder:"+entry.Id.ToString("N"));
+        words.Children.Add(folder);
+        var retentionLabel=Text("","Fg1");retentionLabel.FontSize=12;retentionLabel.FontWeight=FontWeights.SemiBold;retentionLabel.Margin=new Thickness(0);
         retentionLabel.TextWrapping=TextWrapping.NoWrap;retentionLabel.TextTrimming=TextTrimming.CharacterEllipsis;
-        var retentionDetail=Text("","Fg2");retentionDetail.FontSize=11;retentionDetail.Margin=new Thickness(0,3,0,0);
+        var retentionDetail=Text("","Fg2");retentionDetail.FontSize=12;retentionDetail.Margin=new Thickness(8,0,0,0);
         retentionDetail.TextWrapping=TextWrapping.NoWrap;retentionDetail.TextTrimming=TextTrimming.CharacterEllipsis;
-        var retentionContent=new StackPanel();retentionContent.Children.Add(retentionLabel);retentionContent.Children.Add(retentionDetail);
-        var retentionCard=new Border{Child=retentionContent,CornerRadius=new CornerRadius(8),Padding=new Thickness(10,8,10,8),
-            Margin=new Thickness(0,5,0,5),BorderThickness=new Thickness(1)};
-        retentionCard.SetResourceReference(Border.BackgroundProperty,"Sunken");
+        var retentionContent=new DockPanel();retentionContent.Children.Add(retentionLabel);retentionContent.Children.Add(retentionDetail);
+        var retentionCard=new Border{Child=retentionContent,Padding=new Thickness(0,4,0,0),
+            Margin=new Thickness(0,5,0,6),BorderThickness=new Thickness(0,1,0,0)};
         AutomationProperties.SetAutomationId(retentionCard,"TrashRetention:"+entry.Id.ToString("N"));
         words.Children.Add(retentionCard);
         // Every card reserves the same rows (tags, reason, actions), so titles, retention boxes and action rows
@@ -379,10 +400,16 @@ internal sealed class NativeTrashWorkspace:UserControl
         words.Children.Add(CardActions(entry,stale));
         var row=new Row(entry,image,placeholder,retentionCard,retentionLabel,retentionDetail);
         PaintRetention(row,DateTimeOffset.UtcNow);
-        var card=new Border{Child=words,Tag=row,ContextMenu=menu,AllowDrop=false,Width=250,Margin=new Thickness(0,0,8,8)};
+        var card=new Border
+        {
+            Child=words,Tag=row,ContextMenu=menu,AllowDrop=false,Width=340,
+            Margin=new Thickness(6),Padding=new Thickness(12),CornerRadius=new CornerRadius(14),BorderThickness=new Thickness(1)
+        };
+        card.SetResourceReference(Border.BackgroundProperty,"Panel");
+        card.SetResourceReference(Border.BorderBrushProperty,"Line");
         card.ContextMenuOpening+=(_,e)=>{if(busy||detached||previewWork!=null){e.Handled=true;return;}menu.PlacementTarget=card;menu.Placement=PlacementMode.MousePoint;};
         AutomationProperties.SetName(card,$"{entry.Title}, {Expiry(entry)}");
-        card.SizeChanged+=(_,_)=>frame.Height=Math.Max(1,card.ActualWidth*9/16);
+        words.SizeChanged+=(_,_)=>frame.Height=Math.Max(1,words.ActualWidth*9/16);
         return card;
     }
     // A clip whose retained media is gone cannot be restored, played or deleted: there is no file left to remove.
@@ -398,14 +425,14 @@ internal sealed class NativeTrashWorkspace:UserControl
     {
         string key=entry.Id.ToString("N");
         var grid=new Grid{Margin=new Thickness(0,2,0,0)};
-        grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
         grid.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});grid.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
         Button ActionButton(string icon,string ink,string label,string id,string name,string tip,bool enabled,Action action)
         {
             var glyph=new VIcon(icon){Width=15,Height=15};glyph.SetResourceReference(VIcon.InkProperty,ink);
             var text=new TextBlock{Text=label,TextTrimming=TextTrimming.CharacterEllipsis,Margin=new Thickness(7,0,0,0),VerticalAlignment=VerticalAlignment.Center};
             text.SetResourceReference(TextBlock.ForegroundProperty,ink);
-            var content=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};content.Children.Add(glyph);content.Children.Add(text);
+            var content=new DockPanel{HorizontalAlignment=HorizontalAlignment.Center};content.Children.Add(glyph);content.Children.Add(text);
             var button=Button("",id,action,icon=="restore"?"StandardButton":"GhostButton");button.Content=content;button.Margin=new Thickness(0);button.HorizontalAlignment=HorizontalAlignment.Stretch;
             button.ToolTip=tip;button.IsEnabled=enabled;ToolTipService.SetShowOnDisabled(button,true);
             AutomationProperties.SetName(button,name);AutomationProperties.SetHelpText(button,tip);return button;
@@ -431,13 +458,20 @@ internal sealed class NativeTrashWorkspace:UserControl
         grid.SizeChanged+=(_,_)=>Arrange(grid.ActualWidth);
         grid.Children.Add(restoreOne);grid.Children.Add(deleteOne);return grid;
     }
+    internal static double DeletedCardWidth(double viewport,int preference)
+    {
+        // Reserve both focus gutters and each item's margin and border. Fill the row at the selected density.
+        const double gap=14;
+        double inner=Math.Max(1,viewport-2*NativeFocusRing.Gutter);
+        double target=preference switch {220=>220,440=>340,660=>560,_=>Math.Clamp(preference,180,800)};
+        int columns=Math.Max(1,(int)(inner/(target+gap)));
+        return Math.Max(1,Math.Floor(inner/columns-gap));
+    }
     private void ResizeCards()
     {
         if(list.ActualWidth<=0)return;
-        var preferred=Math.Clamp(AppSettings.Current.GalleryThumbnailWidth,180,800);
-        double target=preferred switch{220=>190,440=>250,660=>330,_=>preferred};
-        var (_,width)=NativeWindow.GalleryDimensions(Math.Max(1,list.ActualWidth-32),16,target,null);
-        foreach(var item in list.Items.OfType<FrameworkElement>())item.Width=width;
+        double width=DeletedCardWidth(viewportWidth>0?viewportWidth:list.ActualWidth,AppSettings.Current.GalleryThumbnailWidth);
+        foreach(var item in list.Items.OfType<FrameworkElement>())if(item.Width!=width)item.Width=width;
     }
     // A card action applies to that card alone, replacing any multi-selection.
     private bool Only(Guid id)
@@ -542,7 +576,7 @@ internal sealed class NativeTrashWorkspace:UserControl
         clearStaleButton.ToolTip=clearable==0?"No shown stale records can safely be cleared. Check the reason on each card."
             :"Clear the eligible stale records shown. No media files are deleted.";
         ToolTipService.SetShowOnDisabled(clearStaleButton,true);
-        detail.ToolTip=chosen.Length==1?chosen[0].Entry.Original:null;
+        detail.Visibility=chosen.Length==0?Visibility.Collapsed:Visibility.Visible;
         detail.Text=chosen.Length switch
         {
             0=>"",
@@ -554,6 +588,7 @@ internal sealed class NativeTrashWorkspace:UserControl
             _=>InterfaceText.Format("trash.selection",chosen.Length,Size(chosen.Sum(r=>r.Entry.RetainedBytes)),
                 chosen.Count(r=>r.Entry.CanRestore),chosen.Count(r=>r.Entry.CanPurge))
         };
+        detail.ToolTip=chosen.Length==1?detail.Text+Environment.NewLine+chosen[0].Entry.Original:detail.Text;
     }
     private async Task ReadAsync(CancellationToken ct)
     {

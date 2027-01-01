@@ -10,8 +10,8 @@ internal sealed partial class NativeSettingsView
     private void BuildRecommendedQuality(GroupUi group, AppSettings settings)
     {
         var panel = new StackPanel();
-        panel.Children.Add(Text("A good place to start", "Fg1", 15, FontWeights.SemiBold));
-        panel.Children.Add(Note("Clear video with reasonable file sizes. Check your PC to find a supported starting point."));
+        var summary = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        summary.Children.Add(Text(SettingsLayoutText.Get("row.qualityHelp"), "Fg1", null, FontWeights.SemiBold));
         var metrics = new WrapPanel { Margin = new Thickness(0, 8, 0, 6), Visibility = Visibility.Collapsed };
         TextBlock Metric(string label)
         {
@@ -38,8 +38,12 @@ internal sealed partial class NativeSettingsView
         var buttons = new WrapPanel();
         buttons.Children.Add(apply);
         buttons.Children.Add(check);
-        panel.Children.Add(buttons);
-        panel.Children.Add(status);
+        var header = new DockPanel();
+        DockPanel.SetDock(buttons, Dock.Right);
+        header.Children.Add(buttons);
+        summary.Children.Add(status);
+        header.Children.Add(summary);
+        panel.Children.Insert(0, header);
         RecordingQualityPreferences? expected = null, recommendation = null;
         bool busy = false, applied = false;
         string message = status.Text;

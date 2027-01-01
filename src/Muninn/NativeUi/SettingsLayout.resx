@@ -1,0 +1,193 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <!-- English source catalog for the A2 Settings layout and the guided setup sentence. Owned by the Settings page only.
+       Keys are stable identifiers: dotted lowercase. Placeholders are positional ({0}). Translations live in
+       SettingsLayout.<culture>.resx with the same keys and placeholders. -->
+  <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
+    <xsd:element name="root" msdata:IsDataSet="true">
+      <xsd:complexType>
+        <xsd:choice maxOccurs="unbounded">
+          <xsd:element name="data">
+            <xsd:complexType>
+              <xsd:sequence>
+                <xsd:element name="value" type="xsd:string" minOccurs="0" msdata:Ordinal="1" />
+                <xsd:element name="comment" type="xsd:string" minOccurs="0" msdata:Ordinal="2" />
+              </xsd:sequence>
+              <xsd:attribute name="name" type="xsd:string" use="required" msdata:Ordinal="1" />
+              <xsd:attribute name="type" type="xsd:string" msdata:Ordinal="3" />
+              <xsd:attribute name="mimetype" type="xsd:string" msdata:Ordinal="4" />
+            </xsd:complexType>
+          </xsd:element>
+        </xsd:choice>
+      </xsd:complexType>
+    </xsd:element>
+  </xsd:schema>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="layout.advanced.title" xml:space="preserve"><value>Advanced</value><comment>Chevron at the end of a category. Holds technical tuning only.</comment></data>
+  <data name="layout.advanced.name" xml:space="preserve"><value>Advanced settings for {0}</value><comment>Accessible name of the chevron. {0}=category title.</comment></data>
+  <data name="layout.advanced.open" xml:space="preserve"><value>Expanded</value><comment>Accessible state of the chevron.</comment></data>
+  <data name="layout.advanced.closed" xml:space="preserve"><value>Collapsed</value><comment>Accessible state of the chevron.</comment></data>
+  <data name="layout.advanced.encoding" xml:space="preserve"><value>Advanced encoding</value><comment>Heading of the encoder card.</comment></data>
+  <data name="layout.advanced.minimized" xml:space="preserve"><value>Minimized game timeout</value><comment>Heading of the minimized game timing cards.</comment></data>
+  <data name="layout.advanced.staging" xml:space="preserve"><value>Replay staging</value><comment>Heading of the replay staging folder card.</comment></data>
+  <data name="layout.advanced.excluded" xml:space="preserve"><value>Hidden folders</value><comment>Heading of the excluded folders card.</comment></data>
+  <data name="layout.advanced.mix" xml:space="preserve"><value>Shared audio</value><comment>Heading of the shared audio track card.</comment></data>
+  <data name="layout.advanced.connection" xml:space="preserve"><value>Connection details</value><comment>Heading of technical connection readouts.</comment></data>
+  <data name="layout.advanced.timing" xml:space="preserve"><value>Recording timing</value><comment>Heading of the timing sampling cards.</comment></data>
+  <data name="layout.chip.changed" xml:space="preserve"><value>Changed</value><comment>Small tag on a technical setting that differs from its default.</comment></data>
+  <data name="layout.chip.problem" xml:space="preserve"><value>Needs attention</value><comment>Small tag on a technical setting that reports a problem.</comment></data>
+  <data name="layout.games.note" xml:space="preserve"><value>A game can have its own recording settings. While it runs, those replace the ones here.</value><comment>Note at the end of the recording categories.</comment></data>
+  <data name="layout.games.open" xml:space="preserve"><value>Open Games &amp; apps</value><comment>Button that opens the Games workspace.</comment></data>
+  <data name="setup.welcome" xml:space="preserve"><value>Welcome to Muninn. Select anything highlighted to change it.</value><comment>Line above the setup sentence on a first run.</comment></data>
+  <data name="setup.sentence" xml:space="preserve"><value>Keep the last {0} of {1} with {2}. {3} saves it to {4}.</value><comment>What the setup does, as one sentence. Each placeholder is a link to its setup step. {0}=clip length, {1}=setup.token.sources, {2}=an audio phrase, {3}=save shortcut, {4}=folder name.</comment></data>
+  <data name="setup.sentence.noshortcut" xml:space="preserve"><value>Keep the last {0} of {1} with {2}. {3} to save it to {4}.</value><comment>Same sentence when no save shortcut is assigned. {3}=setup.token.noshortcut.</comment></data>
+  <data name="setup.token.sources" xml:space="preserve"><value>the games you allow</value><comment>Link to the games step.</comment></data>
+  <data name="setup.token.noshortcut" xml:space="preserve"><value>Set a shortcut</value><comment>Link to the shortcut step when none is assigned. Starts a sentence.</comment></data>
+  <data name="setup.audio.desktop" xml:space="preserve"><value>desktop audio</value><comment>Audio phrase in the setup sentence.</comment></data>
+  <data name="setup.audio.desktopmic" xml:space="preserve"><value>desktop audio and my microphone</value><comment>Audio phrase in the setup sentence.</comment></data>
+  <data name="setup.audio.none" xml:space="preserve"><value>no sound</value><comment>Audio phrase in the setup sentence.</comment></data>
+  <data name="setup.audio.apps" xml:space="preserve"><value>the apps I chose</value><comment>Audio phrase when selected application audio is on.</comment></data>
+  <data name="setup.audio.devices" xml:space="preserve"><value>the devices I chose</value><comment>Audio phrase when exact audio devices are selected.</comment></data>
+  <data name="setup.token.help" xml:space="preserve"><value>Opens the {0} step.</value><comment>Accessible help of a link in the setup sentence. {0}=step title.</comment></data>
+  <data name="setup.consent" xml:space="preserve"><value>Recording stays off until you choose Enable recording and finish. You can change all of this later.</value><comment>Consent line under the setup sentence on a first run. Matches the button text.</comment></data>
+  <data name="nav.essentials" xml:space="preserve"><value>Essentials</value></data>
+  <data name="nav.record" xml:space="preserve"><value>Record</value></data>
+  <data name="nav.save" xml:space="preserve"><value>Save &amp; share</value></data>
+  <data name="nav.help" xml:space="preserve"><value>Help</value></data>
+  <data name="nav.displays" xml:space="preserve"><value>Displays</value></data>
+  <data name="nav.storage" xml:space="preserve"><value>Storage</value></data>
+  <data name="nav.drawer" xml:space="preserve"><value>{0}  ▾</value></data>
+  <data name="row.overlap" xml:space="preserve"><value>When saves overlap</value></data>
+  <data name="row.suspend" xml:space="preserve"><value>Pause minimized games</value></data>
+  <data name="row.match" xml:space="preserve"><value>Timeout matches clip length</value></data>
+  <data name="row.timeout" xml:space="preserve"><value>Timeout</value></data>
+  <data name="row.size" xml:space="preserve"><value>Resolution</value></data>
+  <data name="row.quality" xml:space="preserve"><value>Detail</value></data>
+  <data name="row.cursor" xml:space="preserve"><value>Show cursor</value></data>
+  <data name="row.folder" xml:space="preserve"><value>Clips folder</value></data>
+  <data name="row.discord" xml:space="preserve"><value>Discord</value></data>
+  <data name="row.nvenc" xml:space="preserve"><value>NVENC speed</value></data>
+  <data name="summary.fps" xml:space="preserve"><value>{0} fps</value></data>
+  <data name="summary.quality" xml:space="preserve"><value>Change quality, {0}, {1} fps, {2}</value></data>
+  <data name="summary.change" xml:space="preserve"><value>Change</value></data>
+  <data name="summary.open" xml:space="preserve"><value>Change {0}, {1}</value></data>
+  <data name="summary.legacy" xml:space="preserve"><value>Automatic display permission is on.</value></data>
+  <data name="summary.permissions" xml:space="preserve"><value>Saved display permissions · {0}</value></data>
+  <data name="row.custom" xml:space="preserve"><value>Custom length</value></data>
+  <data name="row.length" xml:space="preserve"><value>{0} · about {1} of replay memory at 1080p</value></data>
+  <data name="row.lengthHelp" xml:space="preserve"><value>Changing length may restart replay.</value></data>
+  <data name="row.qualityHelp" xml:space="preserve"><value>Recommended quality</value></data>
+  <data name="row.help" xml:space="preserve"><value>More about {0}</value></data>
+  <data name="row.sound" xml:space="preserve"><value>Record sound from</value></data>
+  <data name="row.everything" xml:space="preserve"><value>Everything</value></data>
+  <data name="row.devices" xml:space="preserve"><value>Devices</value></data>
+  <data name="row.apps" xml:space="preserve"><value>Apps</value></data>
+  <data name="row.replayHelp" xml:space="preserve"><value>Keeps recent moments ready to save.</value></data>
+  <data name="row.cursorHelp" xml:space="preserve"><value>Include the pointer in recordings.</value></data>
+  <data name="row.overlapHelp" xml:space="preserve"><value>Joining waits until recording ends. Originals can be recovered.</value></data>
+  <data name="row.suspendHelp" xml:space="preserve"><value>After the timeout, unsaved replay is discarded.</value></data>
+  <data name="row.master" xml:space="preserve"><value>Turn instant replay on or off</value></data>
+  <data name="row.desktop" xml:space="preserve"><value>Start or stop desktop recording</value></data>
+  <data name="row.switch" xml:space="preserve"><value>Switch desktop target</value></data>
+  <data name="row.camera" xml:space="preserve"><value>Show or hide camera</value></data>
+  <data name="row.warning" xml:space="preserve"><value>Warn me at</value></data>
+  <data name="row.exports" xml:space="preserve"><value>New exports</value></data>
+  <data name="row.mix" xml:space="preserve"><value>Mix audio into one track</value></data>
+  <data name="summary.off" xml:space="preserve"><value>Instant replay is off. Turn it on below.</value></data>
+  <data name="summary.video" xml:space="preserve"><value>Video:</value></data>
+  <data name="summary.preview" xml:space="preserve"><value>Clips</value></data>
+  <data name="summary.memory" xml:space="preserve"><value>About {0} of memory.</value></data>
+  <data name="row.preview" xml:space="preserve"><value>Preview area</value></data>
+  <data name="row.desktopCapture" xml:space="preserve"><value>Desktop capture</value></data>
+  <data name="row.fallback" xml:space="preserve"><value>If game capture fails</value></data>
+  <data name="row.areaHelp" xml:space="preserve"><value>Records the centre of the display.</value></data>
+  <data name="row.max" xml:space="preserve"><value>Max</value></data>
+  <data name="row.scales" xml:space="preserve"><value>Text and control size</value></data>
+  <data name="row.compact" xml:space="preserve"><value>Compact layout</value></data>
+  <data name="row.autoplay" xml:space="preserve"><value>Play clips when the editor opens</value></data>
+  <data name="row.exportAs" xml:space="preserve"><value>Export as</value></data>
+  <data name="row.startEdits" xml:space="preserve"><value>Start edits in</value></data>
+  <data name="row.openIn" xml:space="preserve"><value>Open clips in</value></data>
+  <data name="row.offHelp" xml:space="preserve"><value>Off. Saved inputs are kept.</value></data>
+  <data name="row.appUnsupported" xml:space="preserve"><value>Requires Windows build 20348 or later.</value></data>
+  <data name="row.displayWarning" xml:space="preserve"><value>DXGI records everything visible on the allowed display.</value></data>
+  <data name="row.users" xml:space="preserve"><value>Other apps</value></data>
+  <data name="row.saving" xml:space="preserve"><value>Saving</value></data>
+  <data name="row.storage" xml:space="preserve"><value>Space</value></data>
+  <data name="row.folders" xml:space="preserve"><value>Folders</value></data>
+  <data name="row.cleanup" xml:space="preserve"><value>Clean up</value></data>
+  <data name="row.export" xml:space="preserve"><value>Export</value></data>
+  <data name="row.helpTitle" xml:space="preserve"><value>Help</value></data>
+  <data name="row.ready" xml:space="preserve"><value>Configured</value></data>
+  <data name="row.problem" xml:space="preserve"><value>Needs attention · {0}</value></data>
+  <data name="row.openDetails" xml:space="preserve"><value>›  {0}</value></data>
+  <data name="row.closeDetails" xml:space="preserve"><value>⌄  {0}</value></data>
+  <data name="row.bars" xml:space="preserve"><value>Black bars</value></data>
+  <data name="row.used" xml:space="preserve"><value>Used by Muninn</value></data>
+  <data name="page.essentials" xml:space="preserve"><value>What most people change.</value></data>
+  <data name="page.recording" xml:space="preserve"><value>Keep your last moments ready to save.</value></data>
+  <data name="page.quality" xml:space="preserve"><value>Bigger files are not always smoother.</value></data>
+  <data name="page.capture" xml:space="preserve"><value>Choose what Muninn may record.</value></data>
+  <data name="page.audio" xml:space="preserve"><value>Choose the sound in your clips.</value></data>
+  <data name="page.camera" xml:space="preserve"><value>Add your camera to recordings.</value></data>
+  <data name="page.hotkeys" xml:space="preserve"><value>Select a shortcut to change it.</value></data>
+  <data name="page.notifications" xml:space="preserve"><value>How Muninn tells you a clip was saved.</value></data>
+  <data name="page.storage" xml:space="preserve"><value>Where clips live and how long they stay.</value></data>
+  <data name="page.sharing" xml:space="preserve"><value>Your recordings are never changed by sharing.</value></data>
+  <data name="page.general" xml:space="preserve"><value>Startup, updates and opening clips.</value></data>
+  <data name="page.appearance" xml:space="preserve"><value>Theme and size.</value></data>
+  <data name="page.status" xml:space="preserve"><value>What Muninn is doing now.</value></data>
+  <data name="page.diagnostics" xml:space="preserve"><value>Check the recorder and collect logs.</value></data>
+  <data name="page.labs" xml:space="preserve"><value>Experimental tools.</value></data>
+  <data name="help.replay" xml:space="preserve"><value>Keeps recent moments ready to save.</value></data>
+  <data name="help.overlap" xml:space="preserve"><value>Joining waits until recording ends. Originals can be recovered.</value></data>
+  <data name="help.suspend" xml:space="preserve"><value>After the timeout, unsaved replay is discarded.</value></data>
+  <data name="help.match" xml:space="preserve"><value>Uses the clip length as the minimized timeout.</value></data>
+  <data name="help.saveClip" xml:space="preserve"><value>Saves the last moments.</value></data>
+  <data name="help.record" xml:space="preserve"><value>A full recording, separate from Save clip.</value></data>
+  <data name="help.startTray" xml:space="preserve"><value>When Windows starts Muninn.</value></data>
+  <data name="help.cursor" xml:space="preserve"><value>Include the pointer in recordings.</value></data>
+  <data name="help.blur" xml:space="preserve"><value>Blends high frame rates down to 60 fps.</value></data>
+  <data name="help.mix" xml:space="preserve"><value>Most players play only one track.</value></data>
+  <data name="help.exports" xml:space="preserve"><value>Saved beside the original. Use Save As for another folder.</value></data>
+  <data name="help.discord" xml:space="preserve"><value>Choose which Discord windows to record and when.</value></data>
+  <data name="help.deleted" xml:space="preserve"><value>You can restore them from Deleted.</value></data>
+  <data name="help.originals" xml:space="preserve"><value>Permanent. Applies to new automatic joins only.</value></data>
+  <data name="help.limit" xml:space="preserve"><value>When full, new saves stop. 0 means no limit.</value></data>
+  <data name="help.fps" xml:space="preserve"><value>Lower it for a lighter load.</value></data>
+  <data name="help.tour" xml:space="preserve"><value>Uses a silent sample. Your clips stay untouched.</value></data>
+  <data name="help.editor.new" xml:space="preserve"><value>Keeps the original clip.</value></data>
+  <data name="help.editor.replace" xml:space="preserve"><value>You can undo the replacement.</value></data>
+  <data name="help.route.simple" xml:space="preserve"><value>All desktop sound in one track.</value></data>
+  <data name="help.route.exact" xml:space="preserve"><value>One track for each Windows device you choose.</value></data>
+  <data name="help.route.apps" xml:space="preserve"><value>Only the apps you choose.</value></data>
+  <data name="help.route.reset" xml:space="preserve"><value>Changing tracks resets replay.</value></data>
+  <data name="help.micRecord" xml:space="preserve"><value>Each microphone is recorded once.</value></data>
+  <data name="help.micTest" xml:space="preserve"><value>Records 5 seconds and plays it back. Nothing is saved.</value></data>
+  <data name="help.cropNew" xml:space="preserve"><value>Adds a crop you can edit. The original stays.</value></data>
+  <data name="help.hud" xml:space="preserve"><value>This can limit the crop.</value></data>
+  <data name="row.keepSeparate" xml:space="preserve"><value>Keep separate</value></data>
+  <data name="row.joinAfter" xml:space="preserve"><value>Join after session</value></data>
+  <data name="row.minimized" xml:space="preserve"><value>Minimized games</value></data>
+  <data name="row.pauseMinimized" xml:space="preserve"><value>Pause minimized games</value></data>
+  <data name="row.micTest" xml:space="preserve"><value>Test microphone</value></data>
+  <data name="row.micOptions" xml:space="preserve"><value>Microphone options</value></data>
+  <data name="row.setUp" xml:space="preserve"><value>Set up</value></data>
+  <data name="row.discordSetUp" xml:space="preserve"><value>Set up Discord clips</value></data>
+  <data name="row.cropNew" xml:space="preserve"><value>Crop on new clips</value></data>
+  <data name="row.zoom" xml:space="preserve"><value>Zoom past in Player</value></data>
+  <data name="row.hud" xml:space="preserve"><value>Keep chat and HUD visible</value></data>
+  <data name="row.originals" xml:space="preserve"><value>Delete originals after joining</value></data>
+  <data name="help.desktop" xml:space="preserve"><value>Keeps replay of your desktop target when no game is recording.</value></data>
+  <data name="help.fallback" xml:space="preserve"><value>A whole display also records anything else on it.</value></data>
+  <data name="help.tour" xml:space="preserve"><value>Uses a silent sample. Your clips stay untouched.</value></data>
+  <data name="help.camera" xml:space="preserve"><value>The camera opens only while recording.</value></data>
+  <data name="help.gameAuto" xml:space="preserve"><value>Best for most games.</value></data>
+  <data name="help.gameObs" xml:space="preserve"><value>Records only the game. Never falls back.</value></data>
+  <data name="row.breakdown" xml:space="preserve"><value>Breakdown</value></data>
+  <data name="summary.noMic" xml:space="preserve"><value>{0}, no microphone</value></data>
+  <data name="row.microphone" xml:space="preserve"><value>Microphone</value></data>
+</root>

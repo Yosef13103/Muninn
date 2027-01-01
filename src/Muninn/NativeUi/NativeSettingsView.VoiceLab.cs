@@ -31,6 +31,7 @@ internal sealed partial class NativeSettingsView
 
         var consent = new CheckBox { Content = VoiceText("consent") };
         AutomationProperties.SetAutomationId(consent, "VoiceMicConsent");
+        consent.SetResourceReference(ForegroundProperty, "Fg1");
         Row(group, VoiceText("mic"), VoiceText("privacy"), consent);
 
         var enroll = ActionButton(VoiceText("enroll"), "VoiceEnroll");

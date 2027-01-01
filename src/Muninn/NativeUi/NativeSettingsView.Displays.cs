@@ -37,7 +37,7 @@ internal sealed partial class NativeSettingsView
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         defaultStatus.Visibility = Visibility.Collapsed;
         panel.Children.Add(status);
-        panel.Children.Add(refresh);
+        DockPanel.SetDock(refresh, Dock.Right);
         panel.Children.Add(cards);
         panel.Children.Add(defaultStatus);
         bool VisibleNow() => panel.IsLoaded && panel.IsVisible && NativeWindow.LiveRecorderAllowed;
@@ -205,9 +205,7 @@ internal sealed partial class NativeSettingsView
             }
             if (displays.Count == 0)
                 cards.Children.Add(Note("No recording-capable displays found. Reconnect a monitor or refresh."));
-            var grid = new NativeSettingsColumnsPanel { MinColumnWidth = 255, MaxColumns = 3, ColumnGap = 12, RowGap = 12,
-                Margin = new Thickness(0, 8, 0, 8) };
-            cards.Children.Add(grid);
+
             string targetGroup = "ManualDisplay:" + Guid.NewGuid().ToString("N");
             for (int i = 0; i < displays.Count; i++)
             {
@@ -220,8 +218,8 @@ internal sealed partial class NativeSettingsView
                 card.SetResourceReference(Border.BackgroundProperty, "Raised");
                 card.SetResourceReference(Border.BorderBrushProperty, "Line");
                 var content = new StackPanel();
-                card.Child = content;
-                grid.Children.Add(card);
+                card.Margin = new Thickness(0, 8, 0, 0);
+                cards.Children.Add(card);
                 string name = string.IsNullOrWhiteSpace(display.FriendlyName) ? "Monitor" : display.FriendlyName;
                 string number = Muninn.Views.SettingsView.DisplayNumber(display.DeviceName, i + 1);
                 content.Children.Add(Text("Display " + number + (display.IsPrimary ? " · Main" : ""), "Fg1", 14, FontWeights.SemiBold));
@@ -232,20 +230,15 @@ internal sealed partial class NativeSettingsView
                 label.Margin = new Thickness(0, 3, 0, 0);
                 content.Children.Add(label);
                 content.Children.Add(SubText($"{display.Width} × {display.Height}"));
-                var illustration = new System.Windows.Controls.Button { Content = DisplayIllustration(display, number, allowed, out var face), IsEnabled = allowed, Height = 160, MinHeight = 0, MinWidth = 0, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center,
+                var illustration = new System.Windows.Controls.Button { Content = DisplayIllustration(display, number, allowed, out var face), IsEnabled = allowed, Width = 84, Height = 58, MinHeight = 0, MinWidth = 0, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center,
                     ToolTip = "Choose this display for desktop recording.", Padding = new Thickness(0),
                     BorderThickness = new Thickness(0), Background = System.Windows.Media.Brushes.Transparent,
                     Margin = new Thickness(0, 9, 0, 9) };
                 ToolTipService.SetShowOnDisabled(illustration, true);
-                illustration.SizeChanged += (_, e) =>
-                {
-                    if (e.WidthChanged && e.NewSize.Width > 0)
-                        illustration.Height = DisplayIllustrationHeight(e.NewSize.Width);
-                };
                 AutomationProperties.SetAutomationId(illustration, "ManualDisplayIllustration:" + i);
                 AutomationProperties.SetName(illustration, "Set display " + number + " as manual default");
                 illustration.Click += async (_, _) => { if (identity != null) await SaveDefaultAsync(identity); };
-                content.Children.Add(illustration);
+                var controls = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 var permission = SwitchControl(legacy ? "Explicitly allow here" : "Allow recording here",
                     "DisplayPermission:" + i, allowed, out var toggle);
                 AutomationProperties.SetName(toggle, $"Allow recording on display {number}");
@@ -266,9 +259,9 @@ internal sealed partial class NativeSettingsView
                 permissionRow.Children.Add(permissionLabel);
                 Grid.SetColumn(permission, 1);
                 permissionRow.Children.Add(permission);
-                content.Children.Add(permissionRow);
+                controls.Children.Add(permissionRow);
                 var permissionStatus = SubText(allowed ? "Allowed" : "Not allowed");
-                content.Children.Add(permissionStatus);
+                controls.Children.Add(permissionStatus);
                 var target = new RadioButton { Content = new TextBlock { Text = "Record this display", TextWrapping = TextWrapping.Wrap },
                     GroupName = targetGroup,
                     Margin = new Thickness(0, 7, 0, 0),
@@ -276,7 +269,22 @@ internal sealed partial class NativeSettingsView
                 AutomationProperties.SetAutomationId(target, "ManualDisplayTarget:" + i);
                 AutomationProperties.SetName(target, $"Default for manual capture, display {number}");
                 target.Click += async (_, _) => { if (identity != null) await SaveDefaultAsync(identity); };
-                content.Children.Add(target);
+                controls.Children.Add(target);
+                var row = new DockPanel();
+                DockPanel.SetDock(illustration, Dock.Left);
+                illustration.Margin = new Thickness(0, 0, 14, 0);
+                row.Children.Add(illustration);
+                content.VerticalAlignment = VerticalAlignment.Center;
+                row.Children.Add(controls);
+                row.Children.Add(content);
+                void Place(bool narrow)
+                {
+                    DockPanel.SetDock(controls, narrow ? Dock.Bottom : Dock.Right);
+                    controls.Margin = narrow ? new Thickness(0, 8, 0, 0) : new Thickness(14, 0, 0, 0);
+                }
+                Place(true);
+                row.SizeChanged += (_, e) => { if (e.WidthChanged) Place(e.NewSize.Width < 530); };
+                card.Child = row;
                 var warning = Note("");
                 content.Children.Add(warning);
                 defaults.Add((display, target, face, card, illustration, toggle, permissionStatus, warning));
@@ -312,7 +320,10 @@ internal sealed partial class NativeSettingsView
         ManualDefaultChanged += () => { if (VisibleNow() && !savingDefault) UpdateDefaults(); };
         refresh.Click += async (_, _) => await RefreshAsync();
         var layout = new StackPanel();
-        layout.Children.Add(Text("Allowed displays", "Fg1", null, FontWeights.SemiBold));
+        var title = new DockPanel();
+        title.Children.Add(refresh);
+        title.Children.Add(Text("Allowed displays", "Fg1", null, FontWeights.SemiBold));
+        layout.Children.Add(title);
         layout.Children.Add(Note("Allow recording only on displays you intend to capture, then choose which one to record."));
         layout.Children.Add(panel);
         AddRow(group, layout, "Allowed displays", "Capture permission, manual target, connected displays");
@@ -416,11 +427,13 @@ internal sealed partial class NativeSettingsView
                 feedback.Text = "Could not change desktop recording. Check your display connection and try again.";
                 feedback.Visibility = Visibility.Visible;
             }
-            finally { pending = false; Update(); }
+            finally { pending = false; Update(); ApplyFilter(); }
         };
         Update();
         Row(group, label, help, toggle);
         AddRow(group, feedback, "Desktop recording status", null);
+        // No empty strip under the switch while there is nothing to report.
+        group.Rows[^1] = group.Rows[^1] with { Available = () => feedback.Visibility == Visibility.Visible };
     }
 
 }

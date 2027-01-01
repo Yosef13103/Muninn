@@ -401,10 +401,10 @@ public sealed class NativeAudioSourcesTests
                 Assert.Equal(Visibility.Visible, Measure("hotkeys").Bar);
                 Find<System.Windows.Controls.TextBox>(view, "KeysSearch").Text = "Focus search";
                 var hotkeys = Measure("hotkeys");
-                var notifications = Measure("notifications");
+                var general = Measure("general");
                 Assert.Equal(Visibility.Collapsed, hotkeys.Bar);
-                Assert.Equal(Visibility.Visible, notifications.Bar);
-                Assert.Equal(hotkeys.Left, notifications.Left, 1);
+                Assert.Equal(Visibility.Visible, general.Bar);
+                Assert.Equal(hotkeys.Left, general.Left, 1);
                 Assert.Equal(hotkeys.Left, Measure("hotkeys").Left, 1);
             }
             finally

@@ -130,7 +130,7 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
             if(!available.Contains(encoder))throw new ExportException("The selected encoder is unavailable on this computer.");
             selection=selection with{NativeEncoder=encoder};
         }
-        string stem = ClipNaming.Stem(AppSettings.Current.ClipFilenameTemplate, details.Game, details.CapturedAt, details.Title);
+        string stem = ClipNaming.Stem(AppSettings.Current.ClipFilenameTemplate, details.Game, details.CapturedAt.ToLocalTime(), details.Title);
         if (partNumber is int part && (part < 1 || part > MediaRanges.MaxCount || selection.Ranges.Length != 1 || share))
             throw new ExportException("Invalid separate-part export.");
         int ordinal = 0;
@@ -310,7 +310,7 @@ internal sealed class WebEditorService(LibraryPageService library, MediaJobs job
         var game = ordered.All(x => x.Details.Game == ordered[0].Details.Game) ? ordered[0].Details.Game : "Montage";
         var detailsOut = new ClipDetails(DateTimeOffset.UtcNow, game, title);
         var destination = ClipNaming.AvailablePath(directory,
-            ClipNaming.Stem(AppSettings.Current.ClipFilenameTemplate, game, detailsOut.CapturedAt, title), ".mp4");
+            ClipNaming.Stem(AppSettings.Current.ClipFilenameTemplate, game, detailsOut.CapturedAt.ToLocalTime(), title), ".mp4");
         bool Allowed() => ordered.All(x => library.CanEditPath(x.Source.Path)) && library.CanUseSharedSources(sources);
         if (!Allowed()) throw new ExportException("A selected source is outside the configured library.");
         token.ThrowIfCancellationRequested();

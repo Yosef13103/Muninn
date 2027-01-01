@@ -91,7 +91,15 @@ public partial class NativeWindow
                 sounds.Add(sound);
             }
             token.ThrowIfCancellationRequested();
-            if(!closed&&ReferenceEquals(edit,view)&&activeClip?.Id==clip.Id&&view.AddSounds(sounds))Notify("Sounds added. Select a sound in Audio to adjust placement, trim and gain.");
+            if(!closed && ReferenceEquals(edit,view) && activeClip?.Id==clip.Id && view.AddSounds(sounds))
+            {
+                if (mode == "Advanced")
+                {
+                    watch?.ShowInspector();
+                    view.RevealImportedSound(view.Selection.ExternalSounds.Count - sounds.Count);
+                }
+                Notify(UiText.Get("editor.audio.added"));
+            }
         }
         catch(OperationCanceledException){}
         catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Added sound import failed",ex);Notify(ex is ExportException?ex.Message:"The selected audio could not be opened.");}

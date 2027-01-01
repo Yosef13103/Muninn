@@ -143,8 +143,10 @@ public sealed partial class NativeSettingsPresentationTests
             settings.NativeSettingsScale=new(100,100);
             var view=View();
             Find<RadioButton>(view,"SettingsCategory:appearance").IsChecked=true;
+            Find<ToggleButton>(view, "SettingsAdvanced:appearance").IsChecked = true;
             Arrange(view,1212);
             var text=Find<ComboBox>(view,"SettingsTextScale");
+            Assert.True(VisibleLayout(text));
             var controls=Find<ComboBox>(view,"SettingsControlScale");
             var together=Find<ComboBox>(view,"SettingsScaleTogether");
             var summary=Find<TextBlock>(view,"SettingsSizingSummary");
@@ -209,16 +211,16 @@ public sealed partial class NativeSettingsPresentationTests
     });
 
     [Fact]
-    public Task Feedback_group_follows_capture_and_preserves_notification_navigation() => WithSettings(_ =>
+    public Task Save_group_follows_record_and_preserves_notification_navigation() => WithSettings(_ =>
     {
         var view = View();
         var capture = Find<RadioButton>(view, "SettingsCategory:capture");
         var feedback = Find<RadioButton>(view, "SettingsCategory:notifications");
         var nav = Assert.IsType<StackPanel>(capture.Parent);
         Assert.Same(nav, feedback.Parent);
-        Assert.Equal(new[] { "Capture", "Feedback", "Controls", "Library", "App", "Diagnostics" },
+        Assert.Equal(new[] { "Record", "Save & share", "App", "Help" },
             nav.Children.OfType<TextBlock>().Select(header => header.Text).ToArray());
-        var diagnosticsHeader = Assert.Single(nav.Children.OfType<TextBlock>().Where(header => header.Text == "Diagnostics"));
+        var diagnosticsHeader = Assert.Single(nav.Children.OfType<TextBlock>().Where(header => header.Text == "Help"));
         Assert.True(nav.Children.IndexOf(Find<RadioButton>(view, "SettingsCategory:status")) > nav.Children.IndexOf(diagnosticsHeader));
         Assert.True(nav.Children.IndexOf(Find<RadioButton>(view, "SettingsCategory:diagnostics")) > nav.Children.IndexOf(diagnosticsHeader));
         var games = Find<Button>(view, "SettingsCategory:games");
@@ -231,15 +233,14 @@ public sealed partial class NativeSettingsPresentationTests
     public Task Tiles_slider_and_exact_selectors_share_one_preference_and_update_the_summary() => WithSettings(settings =>
     {
         var view = View();
-        Find<RadioButton>(view, "PicturesizeChoice:1080").IsChecked = true;
+        Find<ComboBox>(view, "Picturesize").SelectedIndex = Array.IndexOf(RecordingPresets.Resolutions, 1080);
         Assert.Equal(1080, settings.RecordResolution);
         Assert.Equal(Array.IndexOf(RecordingPresets.Resolutions, 1080), Find<ComboBox>(view, "Picturesize").SelectedIndex);
         Assert.Equal("1080p", Find<TextBlock>(view, "SummaryPicture").Text);
 
         Find<ComboBox>(view, "Picturesize").SelectedIndex = Array.IndexOf(RecordingPresets.Resolutions, 720);
         Assert.Equal(720, settings.RecordResolution);
-        Assert.True(Find<RadioButton>(view, "PicturesizeChoice:720").IsChecked);
-        Assert.False(Find<RadioButton>(view, "PicturesizeChoice:1080").IsChecked);
+        Assert.Equal("720p", Find<TextBlock>(view, "SummaryPicture").Text);
 
         Find<RadioButton>(view, "RecordingqualityChoice:Ultra").IsChecked = true;
         Assert.Equal(RecordingQuality.Ultra, settings.RecordQuality);
@@ -266,7 +267,7 @@ public sealed partial class NativeSettingsPresentationTests
         Assert.Equal(10, settings.BufferSeconds);
         Assert.Equal(0, slider.Value);
         Assert.Equal("10 seconds", AutomationProperties.GetItemStatus(slider));
-        Assert.Contains("Estimate", Find<TextBlock>(view, "ClipLengthEstimate").Text);
+        Assert.Contains("MB", Find<TextBlock>(view, "ClipLengthEstimate").Text);
 
         Click(view, "SummaryOpenQuality");
         Assert.True(Find<RadioButton>(view, "SettingsCategory:quality").IsChecked);
@@ -297,14 +298,15 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.Equal("1 min 17 s", Find<TextBlock>(view, "SummaryLength").Text);
             Assert.Equal(RecordingPresets.DurationLabel(77), AutomationProperties.GetItemStatus(Find<Slider>(view, "CliplengthSlider")));
             Assert.Equal(RecordingPresets.BufferSteps.Length, Find<ComboBox>(view, "Cliplength").SelectedIndex);
-            var zeroAudio = Find<TextBlock>(view, "ClipLengthEstimate").Text;
+            var estimate = Find<TextBlock>(view, "ClipLengthEstimate");
+            var zeroAudio = AutomationProperties.GetHelpText(estimate);
             Assert.Contains("0 planned audio", zeroAudio);
             new AudioRoutingPreferences(true, false, false, [], [new(EndpointFlow.Playback, "fixture-output", "Game"),
                 new(EndpointFlow.Microphone, "fixture-input", "Mic")]).Write(settings);
             Find<RadioButton>(view, "SettingsCategory:audio").IsChecked = true;
             Find<RadioButton>(view, "SettingsCategory:recording").IsChecked = true;
-            Assert.Contains("2 planned audio", Find<TextBlock>(view, "ClipLengthEstimate").Text);
-            Assert.NotEqual(zeroAudio, Find<TextBlock>(view, "ClipLengthEstimate").Text);
+            Assert.Contains("2 planned audio", AutomationProperties.GetHelpText(estimate));
+            Assert.NotEqual(zeroAudio, AutomationProperties.GetHelpText(estimate));
             Arrange(view, 1212);
             var slider = Find<Slider>(view, "CliplengthSlider");
             slider.ApplyTemplate();
@@ -341,13 +343,12 @@ public sealed partial class NativeSettingsPresentationTests
         AppSettings.SaveDisabled = false;
         try
         {
-            Find<RadioButton>(view, "PicturesizeChoice:720").IsChecked = true;
+            Find<ComboBox>(view, "Picturesize").SelectedIndex = Array.IndexOf(RecordingPresets.Resolutions, 720);
             Find<Slider>(view, "CliplengthSlider").Value = 0;
         }
         finally { AppSettings.SaveDisabled = true; }
         Assert.Equal(0, settings.RecordResolution);
-        Assert.True(Find<RadioButton>(view, "PicturesizeChoice:0").IsChecked);
-        Assert.False(Find<RadioButton>(view, "PicturesizeChoice:720").IsChecked);
+        Assert.Equal(Array.IndexOf(RecordingPresets.Resolutions, 0), Find<ComboBox>(view, "Picturesize").SelectedIndex);
         Assert.Equal(60, settings.BufferSeconds);
         Assert.Equal(Array.IndexOf(RecordingPresets.BufferSteps, 60), Find<Slider>(view, "CliplengthSlider").Value);
         Assert.Contains("was not changed", Find<TextBlock>(view, "SettingsStatus").Text);
@@ -358,7 +359,8 @@ public sealed partial class NativeSettingsPresentationTests
         Assert.Equal(77, settings.BufferSeconds);
         Assert.Equal(600, settings.RecordResolution);
         Assert.Equal(Array.IndexOf(RecordingPresets.BufferSteps, 90), Find<Slider>(custom, "CliplengthSlider").Value);
-        Assert.All(RecordingPresets.Resolutions, value => Assert.False(Find<RadioButton>(custom, "PicturesizeChoice:" + value).IsChecked));
+        Assert.False(Assert.IsType<ComboBoxItem>(Find<ComboBox>(custom, "Picturesize").SelectedItem).IsEnabled);
+        Assert.True(Find<ToggleButton>(custom, "CustomLengthDetails").IsChecked);
         Assert.Equal("600p", Find<TextBlock>(custom, "SummaryPicture").Text);
     });
 
@@ -391,7 +393,7 @@ public sealed partial class NativeSettingsPresentationTests
         var sample = Find<NativeRecordingAreaSample>(view, "RecordingAreaSample");
         Assert.Contains("your displays are not read", string.Join(' ', Walk(sample).OfType<TextBlock>().Select(t => t.Text)));
         Find<ComboBox>(view, "Aspectratio").SelectedIndex = Array.IndexOf(RecordingPresets.Aspects, "16:9");
-        Find<RadioButton>(view, "PicturesizeChoice:1080").IsChecked = true;
+        Find<ComboBox>(view, "Picturesize").SelectedIndex = Array.IndexOf(RecordingPresets.Resolutions, 1080);
         foreach (var (width, height) in NativeRecordingAreaSample.Examples)
         {
             Find<RadioButton>(view, $"AreaExample:{width}x{height}").IsChecked = true;
@@ -509,18 +511,19 @@ public sealed partial class NativeSettingsPresentationTests
     {
         var categories = new Dictionary<string, string[]>
         {
-            ["recording"] = ["Cliplength", "CliplengthSlider", "SummaryPicture", "SummaryOpenQuality", "OpenDiscordRecordingSettings", "Overlapmode:Separate"],
-            ["quality"] = ["RecordingAreaSample", "Aspectratio", "Picturesize", "PicturesizeChoice:720", "Framerate:240", "RecordingqualityChoice:Indistinguishable", "NVENCpreset"],
-            ["capture"] = ["SettingsUnavailable:Alloweddisplays", "Capturemethod", "CapturemethodChoice:DesktopDuplication", "GameCaptureMethodChoice:ObsGameHook", "GameCaptureMethodChoice:DisplayDuplication", "Capturecursor"],
+            ["essentials"] = ["CliplengthSlider", "SummaryPicture", "SummaryOpenQuality", "SummaryOpenCapture", "SummaryOpenAudio", "HotkeyAssign:SaveClip", "CheckRecommendedQuality"],
+            ["recording"] = ["CliplengthSlider", "OpenDiscordRecordingSettings", "Overlapmode:Separate"],
+            ["quality"] = ["RecordingAreaSample", "Aspectratio", "Picturesize", "Framerate:240", "RecordingqualityChoice:Indistinguishable", "NVENCpreset"],
+            ["capture"] = ["SettingsUnavailable:Alloweddisplays", "CapturemethodChoice:DesktopDuplication", "GameCaptureMethodChoice:ObsGameHook", "GameCaptureMethodChoice:DisplayDuplication", "Capturecursor"],
             ["camera"] = ["CameraLayoutSample", "Mirrorcamera", "Cropcameratoframe", "CameraPlacement"],
-            ["notifications"] = ["SavedBannerSample", "PlayBannerSample", "PreviewSavedBanner"],
-            ["audio"] = ["AudioRoutingMode", "AudioRouteChoice:Simple", "AudioRouteChoice:Exact", "AudioRefreshDevices", "AudioRoutingStatus", "AudioDraftSummary"],
+            ["notifications"] = ["NotificationStage", "LocalBannerAppearance", "PlayBannerSample", "PreviewSavedBanner"],
+            ["audio"] = [ "AudioRouteChoice:Simple", "AudioRouteChoice:Exact", "AudioRefreshDevices"],
             ["hotkeys"] = ["HotkeyAssign:SaveClip", "HotkeyClear:ToggleMaster", "HotkeyReset:ToggleCameraVisibility", "KeysSearch", "KeysResults"],
-            ["storage"] = ["MeasureStorage", "ClipStorageLimitGB", "ClipStorageWarningPercent", "StorageUsageCards", "StorageUsageResult", "Trashretention", "TrashretentionChoice:30"],
+            ["storage"] = ["MeasureStorage", "ClipStorageLimitGB", "ClipStorageWarningPercent", "StorageBreakdown", "Trashretention"],
             ["sharing"] = ["ShareProfileName", "ShareProfileLimit", "ShareProfileNew", "ShareProfileOrder", "ShareProfileEdit", "ShareProfileDestination", "ChooseShareFolder", "ResetShareFolder", "Motionblurwhensharing"],
             ["appearance"] = ["ImportThemeJson", "ExportThemeJson", "NewThemeJson", "CopyThemePrompt", "Theme:Onyx", "ThemeAdvancedJson",
                 "SavedCustomThemes", "ThemeColorHex", "SaveCustomTheme", "Denselayout", "Interfacescale:1"],
-            ["general"] = ["Startintray", "Openmode:Watch", "Defaulteditormode", "DefaulteditormodeChoice:Advanced",
+            ["general"] = ["Startintray", "Openmode:Watch", "DefaulteditormodeChoice:Advanced",
                 "DefaultexportactionChoice:New clip", "ExternalPlayerPreferences", "SettingsVersion", "SettingsBrandTagline"],
             ["diagnostics"] = ["DiagnosticsStatus:Capture", "DiagnosticsStatus:Capabilities", "SettingsUnavailable:Diagnosticbundle"],
         };
@@ -535,7 +538,13 @@ public sealed partial class NativeSettingsPresentationTests
                 {
                     Find<RadioButton>(view, "SettingsCategory:" + category).IsChecked = true;
                     if (category == "appearance") Find<ToggleButton>(view, "CustomThemeExpansion").IsChecked = true;
-                    if (category == "quality") Find<ToggleButton>(view, "AdvancedEncodingExpansion").IsChecked = true;
+                    if (category == "quality")
+                    {
+                        Find<ToggleButton>(view, "AdvancedEncodingExpansion").IsChecked = true;
+                        Find<ToggleButton>(view, "AreaPreviewDetails").IsChecked = true;
+                    }
+                    if (category == "capture") Find<ToggleButton>(view, "SettingsAdvanced:capture").IsChecked = true;
+                    if (category == "notifications") Find<ToggleButton>(view, "NotificationSection:Banner").IsChecked = true;
                     Arrange(view, width);
                     foreach (string id in ids)
                     {
@@ -630,6 +639,9 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.DoesNotContain(Walk(view).OfType<TextBlock>(), x => x.Text == UiText.Get("border.title"));
             return;
         }
+        // The add-on lives under Advanced on the Displays page.
+        Find<ToggleButton>(view, "SettingsAdvanced:capture").IsChecked = true;
+        Arrange(view, 640);
         var install = Find<Button>(view, "HrimthurInstall");
         Assert.True(VisibleLayout(install));
         Assert.False(install.IsEnabled);
@@ -751,11 +763,13 @@ public sealed partial class NativeSettingsPresentationTests
         int days = settings.TrashRetentionDays;
         try
         {
-            Find<RadioButton>(view, "TrashretentionChoice:14").IsChecked = true;
+            var retention = Find<ComboBox>(view, "Trashretention");
+            Assert.Equal(25, retention.Items.Count);
+            retention.SelectedIndex = 8;
             Assert.Equal(14, settings.TrashRetentionDays);
             Find<ComboBox>(view, "Trashretention").SelectedIndex = 2;
             Assert.Equal(8, settings.TrashRetentionDays);
-            Assert.False(Find<RadioButton>(view, "TrashretentionChoice:14").IsChecked);
+            Assert.Equal("8 days", Assert.IsType<ComboBoxItem>(retention.SelectedItem).Content);
         }
         finally { settings.TrashRetentionDays = days; }
     });
@@ -1040,7 +1054,7 @@ public sealed partial class NativeSettingsPresentationTests
         var search = Find<TextBox>(view, "SettingsSearch");
         foreach (var (query, id) in new[]
         {
-            ("Audio routing", "AudioRoutingMode"), ("Keep deleted clips", "Trashretention"), ("Default profile", "ShareProfileOrder"),
+            ("Audio routing", "AudioRouteChoice:Simple"), ("Keep deleted clips", "Trashretention"), ("Default profile", "ShareProfileOrder"),
             ("Export JSON", "ExportThemeJson"), ("External player", "ExternalPlayerPreferences"), ("Shortcut guide", "KeysSearch"),
         })
         {

@@ -74,6 +74,9 @@ function Read-OwnedFiles([string]$Root, [string[]]$AllowedExtra = @()) {
             if (!$files.Contains($relative) -and !$dirs.Contains($relative) -and !$extra.Contains($relative)) {
                 # During post-install validation the previous inventory is already in
                 # $extra, so the transaction retires obsolete files after setup succeeds.
+                # Setup leaves this beside a file that a running program still had loaded.
+                # It is tolerated and never deleted here, so a repair is not blocked by it.
+                if ($relative -match '^(.+)~RF[0-9A-F]+\.TMP$' -and $files.Contains($Matches[1])) { continue }
                 if (Test-LegacyPayload $relative $entry) {
                     $null = $files.Add($relative)
                     continue
@@ -103,10 +106,25 @@ function Copy-OwnedFiles([string]$From, [string]$To, [string[]]$Files, [bool]$Ov
             try { $copied.Flush($true) } finally { $copied.Dispose() }
             continue
         }
+        # A file Setup never replaced needs no restore, and may still be loaded by a game.
+        if ([IO.File]::Exists($target) -and (Get-OwnedFileDigest $target) -eq (Get-OwnedFileDigest $source)) { continue }
         $staged = Join-Path ([IO.Path]::GetDirectoryName($target)) ('.muninn-restore-' + [Guid]::NewGuid().ToString('N'))
         [IO.File]::Copy($source, $staged, $false)
         try {
-            if ([IO.File]::Exists($target)) { [IO.File]::Replace($staged, $target, [NullString]::Value) }
+            if ([IO.File]::Exists($target)) {
+                try { [IO.File]::Replace($staged, $target, [NullString]::Value) }
+                catch {
+                    # A loaded binary can be moved but not overwritten. Keep it outside the
+                    # installation, beside the backup it is being restored from.
+                    # Only a move within one drive moves a loaded file, so fall back beside the installation.
+                    $aside = [IO.Path]::GetDirectoryName($From)
+                    if ([IO.Path]::GetPathRoot($aside) -ne [IO.Path]::GetPathRoot($target)) {
+                        $aside = [IO.Path]::GetDirectoryName($To.TrimEnd('\'))
+                    }
+                    [IO.File]::Move($target, (Join-Path $aside ('Muninn-locked-' + [Guid]::NewGuid().ToString('N'))))
+                    [IO.File]::Move($staged, $target)
+                }
+            }
             else { [IO.File]::Move($staged, $target) }
         } finally { [IO.File]::Delete($staged) }
     }

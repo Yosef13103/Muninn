@@ -82,13 +82,11 @@ public partial class NativeWindow
         StopDiscoveryView();queryGeneration++;queryLifetime?.Cancel();
         PauseGalleryChanges();
         page=target;
-        bool showHeader=target=="Recently Deleted";
-        GalleryHeader.Visibility=showHeader?Visibility.Visible:Visibility.Collapsed;
-        Grid.SetRow(OtherWorkspace,showHeader?1:0);Grid.SetRowSpan(OtherWorkspace,showHeader?1:2);
+        GalleryHeader.Visibility=Visibility.Collapsed;
+        Grid.SetRow(OtherWorkspace,0);Grid.SetRowSpan(OtherWorkspace,2);
         GalleryList.Visibility=Visibility.Collapsed;
         SelectionBar.Visibility=Visibility.Collapsed;OtherWorkspace.Visibility=Visibility.Visible;
         Heading.Children.Clear();GalleryActions.Children.Clear();
-        if(showHeader)Append(Heading,T(target,16,"Fg1",true));
         if(target=="Editor")
         {
             var content=new StackPanel

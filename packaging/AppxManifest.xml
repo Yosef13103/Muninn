@@ -15,7 +15,7 @@
   IgnorableNamespaces="uap uap10 desktop4 desktop5 com rescap">
   <Identity Name="Muninn.ContextMenu"
             Publisher="CN=Muninn Local"
-            Version="0.7.2.0"
+            Version="0.8.0.0"
             ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>Muninn</DisplayName>

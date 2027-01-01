@@ -22,6 +22,7 @@ public partial class NativeWindow
     private TextBlock? jobsPageSummary;
     private IInputElement? jobsPageReturn;
     private bool jobsPageKeyHooked;
+    private double jobsSidebarMaxWidth;
 
     internal bool JobsPageOpen => jobsPageLayer != null;
     internal Grid? JobsPageLayerForTest => jobsPageLayer;
@@ -60,33 +61,31 @@ public partial class NativeWindow
 
         var back = jobsPageBack = Btn(RecordingText.Get("jobs.page.back"), () => session.RequestDismiss(false), "back", "StandardButton", 32, "JobsPageBack");
         Auto(back, "JobsPageBack", RecordingText.Get("jobs.page.back.name"));
-        var header = new Grid { Margin = new Thickness(20, 8, 16, 6) };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        back.VerticalAlignment = VerticalAlignment.Top;
-        back.Margin = new Thickness(0, 2, 12, 0);
-        header.Children.Add(back);
-        var heading = new StackPanel();
-        Grid.SetColumn(heading, 1);
-        var title = T(RecordingText.Get("jobs.page.title"), 18, "Fg1", true);
+        var header = new NativeReflowRow { MinLead = 340, MaxWidth = 1320, Margin = new Thickness(20, 14, 20, 12) };
+        var heading = new DockPanel();
+        back.Margin = new Thickness(0, 0, 12, 0);
+        heading.Children.Add(back);
+        var title = T(RecordingText.Get("jobs.page.title"), 20, "Fg1", true);
         Auto(title, "JobsPageTitle", RecordingText.Get("jobs.page.title"));
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
+        title.ToolTip = RecordingText.Get("jobs.page.intro");
+        AutomationProperties.SetHelpText(title, RecordingText.Get("jobs.page.intro"));
         heading.Children.Add(title);
         var summary = jobsPageSummary = T("", 12, "Fg2");
+        summary.Margin = new Thickness(10, 0, 0, 0);
+        summary.TextWrapping = TextWrapping.Wrap;
         Auto(summary, "JobsPageSummary", RecordingText.Get("jobs.popout.summary.name"));
         AutomationProperties.SetLiveSetting(summary, AutomationLiveSetting.Polite);
         heading.Children.Add(summary);
-        var intro = T(RecordingText.Get("jobs.page.intro"), 12, "Fg3");
-        intro.TextWrapping = TextWrapping.Wrap;
-        intro.Margin = new Thickness(0, 2, 0, 0);
-        heading.Children.Add(intro);
+        var commands = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
         header.Children.Add(heading);
+        header.Children.Add(commands);
         layer.Children.Add(header);
 
-        var content = BuildJobsWorkspace(session, back);
+        var content = BuildJobsWorkspace(session, back, commands);
         Grid.SetRow(content, 1);
-        content.Margin = new Thickness(20, 4, 16, 14);
-        content.MaxWidth = 1040;
+        content.Margin = new Thickness(20, 0, 20, 14);
+        content.MaxWidth = 1320;
         content.HorizontalAlignment = HorizontalAlignment.Stretch;
         layer.Children.Add(content);
         // The workspace builds its own scrolling regions; the layer only bounds them.
@@ -94,6 +93,9 @@ public partial class NativeWindow
         if (!jobsPageKeyHooked) { PreviewKeyDown += OnJobsPageKey; jobsPageKeyHooked = true; }
         Panel.SetZIndex(Toast, 30); // a job action's confirmation must stay visible above the page
         StopGalleryHover();
+        // Reserve the sidebar for Jobs while leaving the gallery's requested width and drawer state intact.
+        jobsSidebarMaxWidth = SidebarColumn.MaxWidth;
+        SidebarColumn.MaxWidth = 0;
         Workspace.Children.Add(layer);
         UpdateJobsPageSummary(MediaJobs.Current.Snapshot());
         UpdateRailSelection(true);
@@ -144,6 +146,7 @@ public partial class NativeWindow
             while (focused is FrameworkContentElement content) focused = content.Parent;
             if (focused is Visual visual && layer.IsAncestorOf(visual)) FocusManager.SetFocusedElement(this, null);
             Workspace.Children.Remove(layer);
+            SidebarColumn.MaxWidth = jobsSidebarMaxWidth;
         }
         if (closed) return;
         UpdateRailSelection(true);

@@ -412,7 +412,7 @@ internal sealed class NativeFeedbackStage : Border
 /// no dead column.</summary>
 internal sealed class NativeFeedbackSplitPanel : Panel
 {
-    internal const double Breakpoint = 800, Gap = 14;
+    internal const double Breakpoint = 680, Gap = 14;
 
     // At the page's full width the default 72-DIP banner (380 wide) fits the side panel unscaled.
     internal static double Aside(double width) => Math.Max(320, Math.Ceiling(width * .4875));

@@ -38,6 +38,8 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.19045
 CloseApplications=yes
+; The capture hook is loaded by games. Never ask to close them: it is moved aside instead.
+CloseApplicationsFilterExcludes=graphics-hook*.dll
 RestartApplications=no
 SetupMutex=Local\Muninn.Setup
 #ifdef HrimthurTest
@@ -66,12 +68,16 @@ Source: "{#SourceDir}\quickclip-install-files.txt"; DestDir: "{app}"; Flags: ign
 Source: "{#OutputDir}\standard-install-files.txt"; DestDir: "{app}"; DestName: "quickclip-install-files.txt"; Flags: ignoreversion; Check: not CanUseHrimthur
 Source: "{#SourceDir}\Muninn*.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 ; Keep frequently rebuilt binaries out of the dependency stream so a patch can reuse its compressed bytes.
-Source: "{#SourceDir}\*"; Excludes: "\Muninn.exe,\Muninn*.dll,\Hrimthur,\Hrimthur\*,\quickclip-install-files.txt"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs solidbreak
+Source: "{#SourceDir}\*"; Excludes: "\Muninn.exe,\Muninn*.dll,\Hrimthur,\Hrimthur\*,\quickclip-install-files.txt"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs solidbreak; BeforeInstall: MoveLockedFileAside
 #else
 Source: "{#SourceDir}\Muninn.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\Muninn*.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "{#SourceDir}\*"; Excludes: "\Muninn.exe,\Muninn*.dll"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs solidbreak
+Source: "{#SourceDir}\*"; Excludes: "\Muninn.exe,\Muninn*.dll"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs solidbreak; BeforeInstall: MoveLockedFileAside
 #endif
+
+[InstallDelete]
+; Files moved aside by an earlier Setup. Any still loaded stay until the next one.
+Type: filesandordirs; Name: "{localappdata}\Muninn\updates\locked"
 
 [Icons]
 Name: "{autoprograms}\Muninn"; Filename: "{app}\Muninn.exe"
@@ -295,6 +301,25 @@ begin
       Result := False;
     end;
   end;
+end;
+
+{ The capture hook stays loaded in a game after Muninn has closed. Windows will not
+  overwrite a loaded file but will move it, so move it out of the installation first.
+  Nothing is left inside the folder, which older update workers would reject. }
+procedure MoveLockedFileAside;
+var
+  Target, Folder, Name: String;
+begin
+  Target := ExpandConstant(CurrentFileName);
+  if not FileExists(Target) or DeleteFile(Target) then exit;
+  Folder := ExpandConstant('{localappdata}\Muninn\updates\locked');
+  ForceDirectories(Folder);
+  Name := GetDateTimeString('yyyymmddhhnnss', #0, #0) + '-' + IntToStr(Random(1000000)) + '-' + ExtractFileName(Target);
+  { Across drives Windows copies instead, reports success and leaves the loaded file behind. }
+  if RenameFile(Target, Folder + '\' + Name) and not FileExists(Target) then exit;
+  { Installed on another drive: park it beside the installation folder instead. }
+  if not RenameFile(Target, ExtractFileDir(RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) + '\Muninn-locked-' + Name) then
+    Log('Could not move a loaded file aside: ' + Target);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

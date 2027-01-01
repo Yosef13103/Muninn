@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <!-- English source catalog for native interface copy that is being moved out of code. Keys are stable identifiers: dotted lowercase, area.thing. Placeholders are positional ({0}); sentences are whole strings. Translations live in InterfaceStrings.<culture>.resx with the same keys and placeholders. -->
   <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">
@@ -24,12 +24,9 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
-  <data name="audio.desktop.help" xml:space="preserve"><value>All system audio in one track. On Windows builds before 20348, or without process loopback, this records the default playback device, including Muninn previews.</value></data>
   <data name="audio.exact.count" xml:space="preserve"><value>{0} of {1} devices configured. Disabled devices keep their settings.</value></data>
   <data name="audio.exact.help" xml:space="preserve"><value>Only enabled devices are recorded; no other desktop or microphone audio is added. With none enabled, recordings are video only.</value></data>
-  <data name="audio.mic.help" xml:space="preserve"><value>Optional. Use the Windows default, specific microphones, or both. Each device is recorded only once.</value></data>
   <data name="audio.miccheck.help" xml:space="preserve"><value>Activity shows audio the recorder already receives. Testing opens only the chosen microphone, records up to five seconds and plays it on the Windows default output. Nothing is saved. You can test while nothing is recording, even with Instant Replay armed. A new recording cancels the test.</value></data>
-  <data name="audio.miccheck.intro" xml:space="preserve"><value>See input activity, or record and play back a five-second sample. Nothing is saved.</value></data>
   <data name="audio.simple.alias" xml:space="preserve"><value> Windows default matched a microphone you selected, so that device is recorded only once. If the default changes, it is added when recording reactivates.</value></data>
   <data name="audio.simple.unchecked" xml:space="preserve"><value> Devices are not checked yet.</value></data>
   <data name="camera.lock.help" xml:space="preserve"><value>Keeps the frame shape when you pick a preset or type a size. Corners drag proportionally; hold Shift to free them.</value></data>

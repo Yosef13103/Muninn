@@ -169,7 +169,7 @@ public sealed partial class NativeSettingsPresentationTests
             if (!category.IsVisible)
             {
                 var menu = Find<Button>(view, "SettingsCategories");
-                Assert.IsType<VIcon>(menu.Content);
+                Assert.Equal(SettingsLayoutText.Format("nav.drawer", SettingsLayoutText.Get("nav.essentials")), Assert.IsType<string>(menu.Content));
                 Assert.Equal("Settings categories", AutomationProperties.GetName(menu));
                 Click(view, "SettingsCategories");
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -205,9 +205,16 @@ public sealed partial class NativeSettingsPresentationTests
             // A real enabled control in another category.
             Assert.Equal(SettingNavigationResult.Focused, await view.OpenSetting("recording.replay"));
             var focused = Assert.IsAssignableFrom<FrameworkElement>(Keyboard.FocusedElement);
+            Assert.Same(Find<Slider>(view, "CliplengthSlider"), focused);
             Assert.True(focused.IsVisible && focused.IsEnabled);
             AssertRingInside(focused, scroller);
             Assert.False(VisibleLayout(Find<TextBlock>(view, "SettingsStatus")));
+
+            Assert.Equal(SettingNavigationResult.Focused, await view.OpenSetting("recording.audio"));
+            var selectedRoute = Assert.IsType<RadioButton>(Keyboard.FocusedElement);
+            Assert.StartsWith("AudioRouteChoice:", AutomationProperties.GetAutomationId(selectedRoute));
+            Assert.True(selectedRoute.IsChecked);
+            AssertRingInside(selectedRoute, scroller);
 
             // A newer request wins; the older one reports Busy instead of stealing focus later.
             var first = view.OpenSetting("recording.capture.displays");

@@ -1650,6 +1650,16 @@ public sealed class WebEditorExportTests(MediaFixture media)
                     mute.IsChecked=false;Assert.Equal(edited,view.Selection.ExternalSounds[1]);
                     Click("RemoveExternalSound");Assert.Single(view.Selection.ExternalSounds);
                     view.Undo();Assert.Equal([first,edited],view.Selection.ExternalSounds);
+                    var addFromTimeline = All<System.Windows.Controls.Button>(timeline).Single(
+                        c => System.Windows.Automation.AutomationProperties.GetAutomationId(c) == "TimelineAddAudio");
+                    var addFromInspector = Find<System.Windows.Controls.Button>("AddExternalSound");
+                    Assert.True(view.AddSounds(Enumerable.Repeat(first, EditorSound.MaxCount - 2).ToArray()));
+                    Assert.False(addFromTimeline.IsEnabled);
+                    Assert.False(addFromInspector.IsEnabled);
+                    view.Undo();
+                    Assert.True(addFromTimeline.IsEnabled);
+                    Assert.True(addFromInspector.IsEnabled);
+                    Assert.Equal([first,edited],view.Selection.ExternalSounds);
                     Assert.Equal(parts.Parts,view.Parts.Parts);
                     done.SetResult(view.Selection);
                 }

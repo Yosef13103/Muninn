@@ -51,7 +51,7 @@
       <Grid x:Name="Rail" Grid.Column="0" Margin="0,6,0,10">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <StackPanel x:Name="RailTop"/><StackPanel Grid.Row="2" x:Name="RailBottom"/>
-        <Border x:Name="RailIndicator" Width="3" Height="32" HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="0,3,3,0" Background="{DynamicResource Fg1}" IsHitTestVisible="False">
+        <Border x:Name="RailIndicator" Width="3" Height="32" HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="0,3,3,0" Background="{DynamicResource AccentFg}" IsHitTestVisible="False">
           <Border.RenderTransform><TranslateTransform/></Border.RenderTransform>
           <Border.Style>
             <Style TargetType="Border">
@@ -75,10 +75,12 @@
             </Style.Triggers>
           </Style>
         </Border.Style>
-        <Grid><Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-          <DockPanel Margin="14,8,10,2" x:Name="SideHeader"/>
-          <ScrollViewer Grid.Row="1" x:Name="SideScroll" Focusable="False" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="8,4,8,8"><StackPanel x:Name="SideItems" Margin="0,4,0,4"/></ScrollViewer>
-          <Border Grid.Row="2" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="14,10,14,12"><StackPanel x:Name="SideFoot"/></Border>
+        <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="48"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <!-- The live replay status on Clips. Every other page uses the compact status in TitleActions. -->
+          <Border x:Name="ReplayDashboardHost" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="14,8,12,12"/>
+          <DockPanel Grid.Row="1" Margin="14,8,10,2" x:Name="SideHeader"/>
+          <ScrollViewer Grid.Row="2" x:Name="SideScroll" Focusable="False" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="8,4,8,8"><StackPanel x:Name="SideItems" Margin="0,4,0,4"/></ScrollViewer>
+          <Border Grid.Row="3" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="14,10,14,12"><StackPanel x:Name="SideFoot"/></Border>
         </Grid>
       </Border>
       <Border Grid.Column="2" x:Name="ContentPanel" Background="{DynamicResource WorkspaceCanvas}" BorderBrush="{DynamicResource Line}" BorderThickness="1,1,0,0" ClipToBounds="True">

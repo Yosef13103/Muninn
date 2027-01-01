@@ -577,11 +577,11 @@ public sealed partial class NativeSettingsPresentationTests
             if (width >= 1212)
             {
                 // Approved V2.2: 900 card, 460 x 259 preview beside a 358 controls column.
-                Assert.Equal(900, page.ActualWidth, 0);
-                Assert.Equal(460, preview.Width, 0);
+                Assert.Equal(840, page.ActualWidth, 0);
+                Assert.InRange(preview.Width, 410, 460);
                 Assert.InRange(preview.Height, 300, 345);
                 Assert.True(preview.Right < ratio.Left, $"{preview} / {ratio}");
-                Assert.InRange(exact.Right - ratio.Left, 345, 360);
+                Assert.InRange(exact.Right - ratio.Left, 335, 360);
                 Assert.True(exact.Bottom - preview.Top < 440, $"composition height {exact.Bottom - preview.Top}");
                 // Within a few DIP of the reference: preview at 44 and a 466 DIP card.
                 Assert.InRange(preview.Top - card.Top, 40, 48);

@@ -25,7 +25,7 @@ public sealed partial class NativeSettingsPresentationTests
         foreach (var c in choices) picker.Items.Add(new ComboBoxItem { Tag = c.Value, Content = c.Label });
         picker.SelectedIndex = 3;
         var tiles = view.ChoiceTiles(picker, "GameCaptureMethodChoice", "Game capture",
-            choices.Select(c => (c.Value.ToString(), c.Label, c.Hint)).ToArray(), 155, 4);
+            choices.Select(c => (c.Value.ToString(), c.Label, c.Hint)).ToArray(), 4);
         var wgc = (System.Windows.Controls.RadioButton)tiles.Children[2];
         int changes = 0;
         picker.SelectionChanged += (_, _) => changes++;

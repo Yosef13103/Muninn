@@ -38,9 +38,9 @@ public partial class App
         {
             if (!PersonalInstaller.CanStartInstalledApp()) return false;
             if (PersonalInstaller.PendingRecoveryScript() is null) return true;
-            if (!args.Contains("--windows-startup"))
-                MessageBox.Show($"An update was interrupted. Close Setup, then run the latest {AppProfile.Name} installer from GitHub in the same folder. Keep the update files and backup until the repair finishes.",
-                    AppProfile.Name + " update", MessageBoxButton.OK, MessageBoxImage.Warning);
+            // Shown at Windows startup too: not starting without a word looks like a broken install.
+            MessageBox.Show($"An update was interrupted. Close Setup, then run the latest {AppProfile.Name} installer from GitHub in the same folder. Keep the update files and backup until the repair finishes.",
+                AppProfile.Name + " update", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {

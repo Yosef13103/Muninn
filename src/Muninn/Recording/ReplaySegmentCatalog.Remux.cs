@@ -29,14 +29,18 @@ internal sealed partial class ReplaySegmentCatalog
     }
 
     // Unlike the optional proof naming helper, dependency admission must fail closed.
+    // A different file at a registered path, such as an edit saved over the clip, is not
+    // that replay: the proof stays with the retained original and this file converts alone.
     internal bool HasRemuxDependency(MediaSource source)
     {
         lock (_gate)
         {
             using var db = Open();
             using var query = Command(db, null, """
-                SELECT 1 FROM sources WHERE path=$path OR file_identity=$identity LIMIT 1;
-                """, ("$path", source.Path), ("$identity", source.Stamp.Identity!));
+                SELECT 1 FROM sources WHERE file_identity=$identity
+                    OR (path=$path AND bytes=$bytes AND modified_ticks=$modified) LIMIT 1;
+                """, ("$path", source.Path), ("$identity", source.Stamp.Identity!),
+                ("$bytes", source.Stamp.Bytes), ("$modified", source.Stamp.Modified));
             return query.ExecuteScalar() != null;
         }
     }

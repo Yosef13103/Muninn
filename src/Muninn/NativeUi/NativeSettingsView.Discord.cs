@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 
 namespace Muninn.NativeUi;
 
@@ -6,7 +7,8 @@ internal sealed partial class NativeSettingsView
 {
     private void BuildDiscordPolicy(GroupUi group, AppSettings settings)
     {
-        var action = ActionButton("Discord clips settings", "OpenDiscordRecordingSettings");
+        var action = ActionButton(SettingsLayoutText.Get("row.setUp"), "OpenDiscordRecordingSettings");
+        AutomationProperties.SetName(action, SettingsLayoutText.Get("row.discordSetUp"));
         action.Click += async (_, _) =>
         {
             if (Window.GetWindow(this) is NativeWindow owner)

@@ -31,7 +31,7 @@ internal static class ReplayOverlap
                 const string suffix = "__Combined";
                 var latest = Latest;
                 string stem = latest.IsStandard ? Path.GetFileNameWithoutExtension(latest.Media.Path)
-                    : ClipNaming.Stem(null, latest.Manifest.Game, latest.Manifest.CapturedAt, latest.Row.Details.Title);
+                    : ClipNaming.Stem(null, latest.Manifest.Game, latest.Manifest.CapturedAt.ToLocalTime(), latest.Row.Details.Title);
                 return ClipNaming.SafeComponent(stem, 200 - suffix.Length) + suffix;
             }
         }

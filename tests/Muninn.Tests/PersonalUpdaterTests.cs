@@ -509,6 +509,35 @@ public sealed class PersonalUpdaterTests : IDisposable
             }
             """);
 
+    // A capture hook loaded in a game once broke an update and then blocked its repair.
+    [Fact]
+    public Task A_loaded_binary_neither_blocks_restore_nor_the_manual_repair_check() => RunWorkerFixtureAsync("""
+            $root = Join-Path $Scratch 'app'; $backup = Join-Path $Scratch 'work\backup'
+            New-Item -ItemType Directory -Force $root, $backup | Out-Null
+            foreach ($dir in $root, $backup) {
+                [IO.File]::WriteAllLines((Join-Path $dir 'quickclip-install-files.txt'), [string[]]@('Muninn.exe', 'hook.dll', 'same.dll'))
+                foreach ($name in 'Muninn.exe', 'unins000.exe') { Set-Content (Join-Path $dir $name) $name }
+            }
+            $system = [Environment]::SystemDirectory
+            Copy-Item (Join-Path $system 'version.dll') (Join-Path $root 'hook.dll')
+            Copy-Item (Join-Path $system 'winmm.dll') (Join-Path $backup 'hook.dll')
+            foreach ($dir in $root, $backup) { Copy-Item (Join-Path $system 'version.dll') (Join-Path $dir 'same.dll') }
+            Add-Type -Name Loader -Namespace Fixture -MemberDefinition '[DllImport("kernel32", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibrary(string path);'
+            foreach ($name in 'hook.dll', 'same.dll') {
+                if ([Fixture.Loader]::LoadLibrary((Join-Path $root $name)) -eq [IntPtr]::Zero) { throw "Could not load $name" }
+            }
+
+            Copy-OwnedFiles $backup $root @('hook.dll', 'same.dll') $true
+            if ((Get-OwnedFileDigest (Join-Path $root 'hook.dll')) -ne (Get-OwnedFileDigest (Join-Path $backup 'hook.dll'))) { throw 'Not restored' }
+
+            Set-Content (Join-Path $root 'hook.dll~RF1A2B3C.TMP') 'leftover'
+            $null = Read-OwnedFiles $root
+            Set-Content (Join-Path $root 'other.dll~RF1A2B3C.TMP') 'unknown'
+            $rejected = $false
+            try { $null = Read-OwnedFiles $root } catch { $rejected = $true }
+            if (!$rejected) { throw 'An unknown file was accepted' }
+            """);
+
     private async Task RunWorkerFixtureAsync(string fixture)
     {
         string worker = Path.Combine(_scratch, "worker.ps1");
