@@ -6,6 +6,34 @@ namespace Muninn.Tests;
 public sealed class MediaJobsTests(MediaFixture media)
 {
     [Fact]
+    public async Task A_failed_dismissal_keeps_the_row_until_the_receipt_can_be_updated()
+    {
+        var jobs = new MediaJobs(new MediaOwnership(), () => 1);
+        var source = MediaSource.Capture(media.TwoTracks);
+        int attempts = 0;
+        try
+        {
+            var job = jobs.Submit(new MediaJobRequest("Remux", false, [source], media.Out("dismissal.mp4"),
+                (_, _) => throw new ExportException("Fixture failed"))
+            {
+                DismissFailure = item =>
+                {
+                    Assert.Equal(source, item);
+                    if (++attempts == 1) throw new IOException("Fixture unavailable");
+                }
+            });
+            Assert.Equal(MediaJobState.Failed, (await job.Completion).State);
+            await Assert.ThrowsAsync<IOException>(() => jobs.DismissTerminalAsync(job.Id));
+            Assert.Equal(job.Id, Assert.Single(jobs.Snapshot()).Id);
+            Assert.True(await jobs.DismissTerminalAsync(job.Id));
+            Assert.False(await jobs.DismissTerminalAsync(job.Id));
+            Assert.Empty(jobs.Snapshot());
+            Assert.Equal(2, attempts);
+        }
+        finally { await jobs.StopAsync(); }
+    }
+
+    [Fact]
     public async Task Replay_union_job_does_not_reveal_a_replaced_commit_output()
     {
         var jobs = new MediaJobs(new MediaOwnership(), () => 1);

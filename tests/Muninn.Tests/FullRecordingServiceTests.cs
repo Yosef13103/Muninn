@@ -19,9 +19,9 @@ public sealed class FullRecordingServiceTests : IDisposable
         try { Directory.Delete(root, true); } catch (IOException) { }
     }
 
-    private FullRecordingService Service()
+    private FullRecordingService Service(Func<string, long>? fileSize = null)
     {
-        var storage = new FullRecordingStorage(() => Path.Combine(root, "Recordings"), Path.Combine(root, "journal"), () => freeBytes);
+        var storage = new FullRecordingStorage(() => Path.Combine(root, "Recordings"), Path.Combine(root, "journal"), () => freeBytes, fileSize);
         backend.Folder = Path.Combine(root, "Recordings");
         return new(backend, storage, () => admission, () => hostEpoch, () =>
         {
@@ -136,6 +136,30 @@ public sealed class FullRecordingServiceTests : IDisposable
         Assert.False(service.Status.Active);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Unreadable_final_metadata_preserves_journal_and_releases_writer(bool poll)
+    {
+        var service = Service(_ => throw (poll ? new UnauthorizedAccessException() : new IOException()));
+        service.Start();
+        if (poll)
+        {
+            backend.WriteFinal();
+            backend.Native = backend.Native!.Value with { Phase = 4 };
+        }
+        var failed = poll ? service.Poll() : service.Stop();
+        Assert.Equal(FullRecordingPhase.Failed, failed.Phase);
+        Assert.Equal(FullRecordingEnd.VerifyFailed, failed.End);
+        Assert.Null(failed.Path);
+        Assert.True(backend.Cleared);
+        Assert.True(File.Exists(backend.StartedPath));
+        Assert.Single(Directory.EnumerateFiles(Path.Combine(root, "journal")));
+        service.Acknowledge();
+        Assert.True(service.Start().Active);
+        service.Stop();
+    }
+
     [Fact]
     public void A_forced_end_is_announced_with_its_reason_and_the_file_is_kept()
     {
@@ -151,6 +175,33 @@ public sealed class FullRecordingServiceTests : IDisposable
         var view = FullRecordingPresenter.Present(ended, FullRecordingAdmission.Yes);
         Assert.Contains("the capture source changed", view.Label);
         Assert.Equal(FullRecordingInk.Warn, view.Ink);
+    }
+
+    [Fact]
+    public void Startup_recovery_cannot_claim_an_already_active_writer()
+    {
+        var service = Service();
+        service.Start();
+        backend.WritePart();
+        var part = backend.StartedPath + ".part";
+        var before = File.ReadAllBytes(part);
+        Assert.Null(service.RecoverInterrupted());
+        Assert.True(service.Status.Active);
+        Assert.Equal(before, File.ReadAllBytes(part));
+        Assert.Single(Directory.EnumerateFiles(Path.Combine(root, "journal")));
+        Assert.Equal(FullRecordingPhase.Saved, service.Stop().Phase);
+    }
+
+    [Fact]
+    public void Failed_writer_without_visible_partial_keeps_the_journal_until_recovery()
+    {
+        var service = Service();
+        service.Start();
+        backend.Native = backend.Native!.Value with { Phase = 5, Reason = (int)FullRecordingEnd.WriteFailed };
+        Assert.Equal(FullRecordingPhase.Failed, service.Poll().Phase);
+        Assert.Single(Directory.EnumerateFiles(Path.Combine(root, "journal")));
+        Assert.Null(service.RecoverInterrupted());
+        Assert.Empty(Directory.EnumerateFiles(Path.Combine(root, "journal")));
     }
 
     [Fact]

@@ -51,7 +51,8 @@ internal static class MediaRemux
 
     internal static string[] Args(MediaInfo source, string destination) => Args(source, destination, verify: false);
 
-    private static string[] Args(MediaInfo source, string destination, bool verify, int reservedMoovBytes = 0)
+    private static string[] Args(MediaInfo source, string destination, bool verify, int reservedMoovBytes = 0,
+        int movieOffsetMs = 0)
     {
         if (Path.GetExtension(source.Path).ToLowerInvariant() != ".mkv" ||
             Path.GetExtension(destination).ToLowerInvariant() != ".mp4" ||
@@ -73,6 +74,8 @@ internal static class MediaRemux
         if (verify)
         {
             args.AddRange(["-avoid_negative_ts", "disabled", "-use_editlist", "1", "-movie_timescale", "1000000"]);
+            if (movieOffsetMs != 0)
+                args.AddRange(["-output_ts_offset", (movieOffsetMs / 1000m).ToString(CultureInfo.InvariantCulture)]);
             if (reservedMoovBytes > 0)
                 args.AddRange(["-moov_size", reservedMoovBytes.ToString(CultureInfo.InvariantCulture)]);
             if (source.EmbeddedCreationTime is { } captured)
@@ -196,7 +199,8 @@ internal static class MediaRemux
     // replacement, not the intermediate staged file. The callback owns the
     // exclusive library/journal reservation after queue read handles are released.
     internal static async Task<MediaJobView> ReplaceOneAsync(Candidate candidate,string sourceSha256,MediaJobs jobs,
-        Func<StagedRemux,MediaJobContext,CancellationToken,Task<string>> commit,CancellationToken ct,bool automatic=false)
+        Func<StagedRemux,MediaJobContext,CancellationToken,Task<string>> commit,CancellationToken ct,bool automatic=false,
+        Action<MediaSource>? dismissFailure=null)
     {
         StagedRemux? staged=null;
         MediaJobContext? publication=null;
@@ -216,6 +220,7 @@ internal static class MediaRemux
                 })
                 {
                     ActivityName="Remuxing clip",AllowRetry=false,CommitWithOwnReservation=true,
+                    DismissFailure=dismissFailure,
                     Replace=async (_,token)=>
                     {
                         await ReplayDiskAdmission.Current.WaitForBackgroundAsync(sourceDirectory, "remux commit", token, deferUntilIdle:automatic).ConfigureAwait(false);
@@ -249,7 +254,8 @@ internal static class MediaRemux
         try
         {
             using var pin = staging.HoldForExternalWrite();
-            await ExportRunner.RunAsync(Args(candidate.Info, staging.Path, verify: true, verification.ReservedMoovBytes), staging.Path,
+            await ExportRunner.RunAsync(Args(candidate.Info, staging.Path, verify: true, verification.ReservedMoovBytes,
+                verification.MovieOffsetMs), staging.Path,
                 candidate.Info.Duration, new ProgressCallback<double>(p => job.Progress(attempt, p)), ct, deletePartial: false)
                 .ConfigureAwait(false);
             job.Validating();

@@ -132,7 +132,9 @@ internal sealed class GameCaptureSessions(
                 Log.Event(DiagnosticCategory.Capture, "OBS game capture adopted");
             Graph++;
             _lossSince = -1;
-            var notice = _noticeShown ? CaptureFallbackNotice.None : outcome.Notice;
+            // A retry plan omits retired routes. Compare scope against the original preference.
+            var notice = _noticeShown ? CaptureFallbackNotice.None :
+                PreferredCaptureAttempt.NoticeFor(explicitPreference.HasValue, preferred, outcome.Active);
             if (notice != CaptureFallbackNotice.None) _noticeShown = true;
             return new(null, outcome.Active, preferred, notice, hook);
         }

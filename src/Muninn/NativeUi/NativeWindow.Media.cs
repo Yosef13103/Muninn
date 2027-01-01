@@ -1050,11 +1050,12 @@ public partial class NativeWindow
         if(share&&edit.Selection.Ranges.Length>1&&!await ConfirmOperationOverlayAsync("Share one combined clip?","The share copy joins every part in order and repeats overlapping footage.","Prepare share copy",confirmId:"ConfirmCombinedShare"))return;
         if(closed||edit==null||activeClip==null||transition)return;
         var origin=edit;
-        var copyRequest = profile?.Destination == ShareDestination.Clipboard ? ClipSharing.BeginClipboardCopy() : null;
+        var afterExport=share?AppSettings.ExportNothing:AppSettings.Current.NativeAfterExport;
+        var copyRequest = (share ? profile?.Destination == ShareDestination.Clipboard : afterExport == AppSettings.ExportCopy)
+            ? ClipSharing.BeginClipboardCopy() : null;
         transition=true;origin.FlushGesture();origin.IsEnabled=false;
         bool holdsEditor=true;
         int queued=0;
-        var afterExport=share?AppSettings.ExportNothing:AppSettings.Current.NativeAfterExport;
         var exportedJobs=new List<Guid>();
         void ReleaseEditor()
         {
@@ -1101,7 +1102,7 @@ public partial class NativeWindow
             }
             if(closed)return;
             if(share&&profile!=null)_=CompleteDestinationAsync(exportedJobs.ToArray(),profile,copyRequest);
-            if(afterExport!=AppSettings.ExportNothing)_=CompleteExportActionAsync(exportedJobs.ToArray(),afterExport);
+            if(afterExport!=AppSettings.ExportNothing)_=CompleteExportActionAsync(exportedJobs.ToArray(),afterExport,copyRequest);
             Notify($"{queued} {(share?"share":"export")} job(s) queued. Open Jobs for actual status.");
         }
         catch(OperationCanceledException)when(lifetime.IsCancellationRequested){}
@@ -1112,7 +1113,7 @@ public partial class NativeWindow
         }
         finally{ReleaseEditor();}
     }
-    private async Task CompleteExportActionAsync(Guid[] ids,string action)
+    private async Task CompleteExportActionAsync(Guid[] ids,string action,Func<bool>? copyRequest)
     {
         // A queued job is not a publication receipt. Wait for every member of
         // this export gesture, then hold exact output identities through handoff.
@@ -1126,12 +1127,8 @@ public partial class NativeWindow
                 results.Any(r=>r.State!=MediaJobState.Completed||!r.CanReveal))return;
             if(!MediaJobs.Current.TryRevealOutputs(ids,paths=>{
                 if(action==AppSettings.ExportReveal)MediaJobReveal.Open(paths[0]);
-                else if(action==AppSettings.ExportCopy)
-                {
-                    var files=new System.Collections.Specialized.StringCollection();
-                    files.AddRange(paths);
-                    System.Windows.Clipboard.SetFileDropList(files);
-                }
+                else if(action==AppSettings.ExportCopy && !ClipSharing.TryCopyExport(paths,copyRequest,System.Windows.Clipboard.SetFileDropList))
+                    Notify("Export saved. A newer clipboard action took priority.");
             }))Notify("Export saved, but the verified files are no longer available for the selected action.");
         }
         catch(OperationCanceledException)when(lifetime.IsCancellationRequested){}

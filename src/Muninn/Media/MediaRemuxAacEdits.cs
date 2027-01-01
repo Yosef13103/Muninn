@@ -4,7 +4,8 @@ namespace Muninn.Media;
 
 /// <summary>
 /// Repairs only the FFmpeg-created, reserved-moov MP4 of a verified AAC-LC
-/// source with a single initial 1024-sample skip and contiguous 48 kHz packets.
+/// source with contiguous 48 kHz packets and either one initial 1024-sample
+/// skip or a verified delayed, untrimmed timeline.
 /// No media bytes or chunk offsets move. The caller must subsequently verify
 /// every encoded packet, timestamp, skip boundary and decoded PCM hash.
 /// </summary>
@@ -12,7 +13,8 @@ internal static class MediaRemuxAacEdits
 {
     internal const int SampleRate = 48_000, FrameSamples = 1024, MovieScale = 1_000_000;
     internal const int MaxMoovBytes = 96 * 1024 * 1024;
-    internal sealed record Track(int Ordinal, int Packets, double FirstPts, long FirstSample, bool LeadGap = false);
+    internal sealed record Track(int Ordinal, int Packets, double FirstPts, long FirstSample, bool LeadGap = false,
+        bool Untrimmed = false);
 
     internal static int ReserveBytes(int packets) =>
         checked(Math.Max(64 * 1024, packets * 40 + 64 * 1024));
@@ -238,7 +240,9 @@ internal static class MediaRemuxAacEdits
         // coded 1024 samples remain skipped; every audible PTS is unchanged.
         Require(!edit.LeadGap || edit.FirstSample is > 0 and < FrameSamples);
         uint leadingGap = edit.LeadGap ? checked((uint)edit.FirstSample) : 0;
-        uint newEmpty = ToMovieTicks(edit.FirstSample - leadingGap + FrameSamples);
+        Require(!edit.Untrimmed || (!edit.LeadGap && edit.FirstSample >= FrameSamples));
+        uint skip = edit.Untrimmed ? 0u : (uint)FrameSamples;
+        uint newEmpty = ToMovieTicks(edit.FirstSample - leadingGap + skip);
         duration = ToMovieTicks(edit.FirstSample + fullSamples);
         Require(duration > newEmpty);
         byte[] revisedElst = new byte[preroll ? 20 : 32];
@@ -251,7 +255,7 @@ internal static class MediaRemuxAacEdits
         }
         int playable = revisedElst.Length - 12;
         Write(revisedElst, playable, duration - newEmpty);
-        Write(revisedElst, playable + 4, FrameSamples);
+        Write(revisedElst, playable + 4, skip);
         Write(revisedElst, playable + 8, 0x10000);
         Replace(editChildren, elst, new("elst", revisedElst));
         Replace(children, edts, new("edts", Join(editChildren)));

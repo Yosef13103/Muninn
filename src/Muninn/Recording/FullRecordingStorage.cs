@@ -30,15 +30,18 @@ internal sealed partial class FullRecordingStorage
 
     private readonly Func<string> recordingsFolder;
     private readonly Func<long?>? freeBytes;
+    private readonly Func<string, long> fileSize;
     private readonly string journal;
     private string recordings => recordingsFolder();
 
     /// <summary>The folder is read at each start so a changed clips folder is honoured without restarting.</summary>
-    internal FullRecordingStorage(Func<string> recordingsFolder, string journalFolder, Func<long?>? freeBytes = null)
+    internal FullRecordingStorage(Func<string> recordingsFolder, string journalFolder, Func<long?>? freeBytes = null,
+        Func<string, long>? fileSize = null)
     {
         this.recordingsFolder = recordingsFolder;
         journal = journalFolder;
         this.freeBytes = freeBytes;
+        this.fileSize = fileSize ?? PlainFileSize;
     }
 
     internal sealed record JournalEntry(string FinalPath, DateTimeOffset StartedAt, long Session, long Source, int Version = JournalVersion);
@@ -118,7 +121,7 @@ internal sealed partial class FullRecordingStorage
     /// journal, a folder that is missing, linked or elsewhere, a name collision, bytes that are not Matroska) is left
     /// untouched and counted as unresolved.
     /// </summary>
-    internal RecoveryReport RecoverInterrupted()
+    internal RecoveryReport RecoverInterrupted(string? activePath = null)
     {
         if (!Directory.Exists(journal)) return RecoveryReport.Empty;
         var recovered = new List<RecoveredRecording>();
@@ -126,8 +129,10 @@ internal sealed partial class FullRecordingStorage
         string[] files;
         try { files = Directory.EnumerateFiles(journal, "*.json").ToArray(); }
         catch (Exception ex) when (IsFileSystemFailure(ex)) { return new(recovered, 1); }
+        string? activeJournal = activePath == null ? null : JournalPath(activePath);
         foreach (var file in files)
         {
+            if (string.Equals(file, activeJournal, StringComparison.OrdinalIgnoreCase)) continue;
             try
             {
                 switch (RecoverOne(file, out var found))
@@ -157,8 +162,8 @@ internal sealed partial class FullRecordingStorage
         var finalInfo = new FileInfo(final);
         var partInfo = new FileInfo(part);
         if (!OwnedFolderIsUsable(Path.GetDirectoryName(final)!)) return Recovery.Unresolved;
-        bool hasFinal = finalInfo.Exists || finalInfo.LinkTarget != null || Directory.Exists(final);
-        bool hasPart = partInfo.Exists || partInfo.LinkTarget != null || Directory.Exists(part);
+        bool hasFinal = ExistsForRecovery(finalInfo);
+        bool hasPart = ExistsForRecovery(partInfo);
         if (hasFinal && !IsPlainFile(finalInfo)) return Recovery.Unresolved;
         if (hasPart && !IsPlainFile(partInfo)) return Recovery.Unresolved;
         if (hasFinal && hasPart) return Recovery.Unresolved; // two candidates for one recording: keep both, decide nothing
@@ -226,8 +231,30 @@ internal sealed partial class FullRecordingStorage
 
     private static bool IsLink(FileSystemInfo info) => info.LinkTarget != null;
 
+    private static bool ExistsForRecovery(FileInfo info)
+    {
+        // File.Exists folds access errors into "missing". Only a definite absence can retire a journal.
+        try { _ = File.GetAttributes(info.FullName); return true; }
+        catch (FileNotFoundException) { return IsLink(info); }
+    }
+
     private static bool IsPlainFile(FileInfo info) =>
         info.Exists && info.LinkTarget == null && (info.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) == 0;
+
+    private static long PlainFileSize(string path)
+    {
+        var info = new FileInfo(path);
+        // Length surfaces access failures that Exists would silently report as a missing file.
+        long size = info.Length;
+        return IsPlainFile(info) ? size : 0;
+    }
+
+    internal long? FinalSize(string path)
+    {
+        try { return fileSize(path); }
+        catch (FileNotFoundException) { return 0; }
+        catch (Exception ex) when (IsFileSystemFailure(ex)) { return null; }
+    }
 
     private static bool StartsWithEbml(string path)
     {

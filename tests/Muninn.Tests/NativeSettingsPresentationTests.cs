@@ -666,14 +666,34 @@ public sealed partial class NativeSettingsPresentationTests
         Assert.Empty(Walk(guide).OfType<ScrollViewer>());
         Assert.DoesNotContain(Walk(view), e => AutomationProperties.GetAutomationId(e) == "OpenKeysWorkspace");
         bool Shows(string text) => Walk(guide).OfType<TextBlock>().Any(t => t.Text == text);
+        var results = Find<StackPanel>(guide, "KeysResults");
+        TextBlock[] Lines() => Walk(results).OfType<TextBlock>().ToArray();
+        var original = Lines();
+        var summary = AutomationProperties.GetName(results);
         Assert.True(Shows("Rename selected clip"));
+        search.Text = "  LiBrArY  ";
+        Assert.True(Shows("Rename selected clip"));
+        Assert.False(Shows("Toggle fullscreen"));
+        search.Text = "F2";
+        Assert.True(Shows("Rename selected clip"));
+        Assert.True(Shows("Edit clip details"));
+        Assert.False(Shows("Timeline"));
+        Assert.Equal(UiText.Plural("settings.shortcuts.matches", 2), AutomationProperties.GetName(results));
         search.Text = "fullscreen";
         Assert.True(Shows("Toggle fullscreen"));
         Assert.False(Shows("Rename selected clip"));
         search.Text = "__unknown__";
         Assert.True(Shows("No shortcuts match."));
+        search.Text = "__still_unknown__";
+        Assert.Single(Lines());
+        search.Text = "Ctrl";
+        Assert.False(Shows("No shortcuts match."));
+        Assert.True(Shows("Focus search"));
+        Assert.False(Shows("Rename selected clip"));
         search.Clear();
         Assert.True(Shows("Rename selected clip"));
+        Assert.Equal(original, Lines());
+        Assert.Equal(summary, AutomationProperties.GetName(results));
     });
 
     [Fact]

@@ -380,8 +380,9 @@ public partial class NativeWindow
                 var export=Btn(OrganizeText.Get("projects.export"),async()=>await Perform(ct=>{
                     if(project==null||workspace==null){status.Text=OrganizeText.Get("projects.status.select");return Task.CompletedTask;}
                     var afterExport=AppSettings.Current.NativeAfterExport;
+                    var copyRequest=afterExport==AppSettings.ExportCopy ? ClipSharing.BeginClipboardCopy() : null;
                     var job=session.ExportProject(workspace,project,software.IsChecked==true,ct);
-                    if(afterExport!=AppSettings.ExportNothing)_=CompleteExportActionAsync([job],afterExport);
+                    if(afterExport!=AppSettings.ExportNothing)_=CompleteExportActionAsync([job],afterExport,copyRequest);
                     status.Text=OrganizeText.Get("projects.status.exportqueued");
                     return Task.CompletedTask;
                 }),"export","PrimaryButton",32,"ProjectExport");Append(layout.Actions,export);

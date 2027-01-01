@@ -33,6 +33,7 @@ internal static class MediaRemuxVerification
         internal MediaRemuxAacEdits.Track[] PrimingEdits { get; }
         internal Dictionary<int, int> UntrimmedTails { get; } = [];
         internal int ReservedMoovBytes { get; }
+        internal int MovieOffsetMs { get; }
 
         private SourceSnapshot(MediaInfo original, PacketStreams source)
         {
@@ -72,9 +73,33 @@ internal static class MediaRemuxVerification
                 bool leadGap = recordingClock && firstSample is > 0 and < MediaRemuxAacEdits.FrameSamples;
                 edits.Add(new(i, track.Count, track.Times[0].Pts, firstSample, leadGap));
             }
+            if (edits.Count == 0 && original.StartTime == 0 &&
+                original.Audio.All(a => a is { Profile: "LC", SampleRate: 48000, TimeBase: "1/1000" }))
+                MovieOffsetMs = PlanDelayedAudio(source.Tracks[1..], edits);
             PrimingEdits = edits.ToArray();
             ReservedMoovBytes = edits.Count == 0 ? 0 :
                 MediaRemuxAacEdits.ReserveBytes(source.Tracks.Sum(t => t.Count));
+        }
+
+        // For a positive gap shorter than one AAC frame the MOV reader can subtract
+        // the gap from the last packet. Move the entire movie origin just far enough
+        // to avoid that cut. Never slide audio relative to the picture.
+        private static int PlanDelayedAudio(Track[] audio, List<MediaRemuxAacEdits.Track> edits)
+        {
+            const int samplesPerMs = MediaRemuxAacEdits.SampleRate / 1000;
+            const int lastPartialMs = MediaRemuxAacEdits.FrameSamples / samplesPerMs;
+            if (!audio.Any(t => t.Count > 0 && t.Times[0].ProofPts is > 0 and <= lastPartialMs) ||
+                audio.Any(t => t.Count < 2 || t.FirstSkip != 0 || t.LastPadding != 0 ||
+                    t.Times[0].ProofPts is null or < 0 || !ContiguousAac(t))) return 0;
+
+            var starts = audio.Select(t => ResolveMatroskaAacPhase(t,
+                checked(t.Times[0].ProofPts!.Value * samplesPerMs))).ToArray();
+            int offset = checked((int)((MediaRemuxAacEdits.FrameSamples - starts.Min() + samplesPerMs - 1) / samplesPerMs));
+            if (offset <= 0) return 0;
+            for (int i = 0; i < audio.Length; i++)
+                edits.Add(new(i, audio[i].Count, audio[i].Times[0].Pts + offset / 1000d,
+                    starts[i] + offset * samplesPerMs, Untrimmed: true));
+            return offset;
         }
 
         private static bool IsExactPreroll(Track track)
@@ -143,14 +168,14 @@ internal static class MediaRemuxVerification
         }
 
         internal Task VerifyAsync(string path, CancellationToken ct, bool exactProofClock = false) =>
-            VerifyOutputAsync(original, path, source, PrimingEdits, UntrimmedTails, ct, exactProofClock);
+            VerifyOutputAsync(original, path, source, PrimingEdits, UntrimmedTails, MovieOffsetMs, ct, exactProofClock);
 
         public void Dispose() => source.Dispose();
     }
 
     private static async Task VerifyOutputAsync(MediaInfo original, string path, PacketStreams source,
         IReadOnlyList<MediaRemuxAacEdits.Track> primingEdits, IReadOnlyDictionary<int, int> untrimmedTails,
-        CancellationToken ct, bool exactProofClock)
+        int movieOffsetMs, CancellationToken ct, bool exactProofClock)
     {
         var output = await MediaInfo.ProbeAsync(path, ct, localOnly: true, formatWhitelist: Mp4, verifyCodecData: true).ConfigureAwait(false);
         if (original.Video is not { } before || output.Video is not { } after ||
@@ -179,12 +204,14 @@ internal static class MediaRemuxVerification
                 throw new ExportException("Remux verification failed: audio tracks, labels or default playback changed.");
         }
 
+        if (movieOffsetMs != 0 && output.StartTime != movieOffsetMs / 1000d)
+            throw new ExportException("Remux verification failed: unexpected MP4 timeline origin.");
         if (exactProofClock && (before.TimeBase != "1/1000" ||
             original.Audio.Any(a => a.TimeBase != "1/1000" || a.Profile != "LC" ||
                 a.SampleRate != MediaRemuxAacEdits.SampleRate) ||
-            original.StartTime != 0 || output.StartTime != 0))
+            original.StartTime != 0 || output.StartTime != movieOffsetMs / 1000d))
             throw new ExportException("This capture proof clock is not qualified for cross-container equivalence.");
-        using var target = new PacketStreams(output, source, exactProofClock, primingEdits);
+        using var target = new PacketStreams(output, source, exactProofClock || movieOffsetMs != 0, primingEdits, movieOffsetMs);
         await ReadPacketsAsync(path, Mp4, target, ct).ConfigureAwait(false);
         for (int i = 0; i < source.Tracks.Length; i++)
         {
@@ -206,7 +233,7 @@ internal static class MediaRemuxVerification
             var b = target.Tracks[ordinal + 1];
             if (a.FirstSkip != b.FirstSkip || a.LastPadding != b.LastPadding || b.InteriorTrim)
                 throw new ExportException("Remux verification failed: AAC priming or decoded samples changed.");
-            if (exactProofClock || a.FirstSkip != 0 || a.LastPadding != 0 || untrimmedTails.ContainsKey(ordinal))
+            if (exactProofClock || movieOffsetMs != 0 || a.FirstSkip != 0 || a.LastPadding != 0 || untrimmedTails.ContainsKey(ordinal))
                 verify.Add(ordinal);
         }
         if (verify.Count == 0) return;
@@ -309,7 +336,7 @@ internal static class MediaRemuxVerification
     }
 
     private sealed class PacketStreams(MediaInfo info, PacketStreams? expected = null, bool exactProofClock = false,
-        IReadOnlyList<MediaRemuxAacEdits.Track>? primingEdits = null) : IDisposable
+        IReadOnlyList<MediaRemuxAacEdits.Track>? primingEdits = null, int movieOffsetMs = 0) : IDisposable
     {
         private readonly int[] indices = [info.Video!.Index, .. info.Audio.Select(a => a.Index)];
         private readonly Clock?[] clocks = [Clock.Parse(info.Video!.TimeBase), .. info.Audio.Select(a => Clock.Parse(a.TimeBase))];
@@ -357,7 +384,7 @@ internal static class MediaRemuxVerification
             bytes[64] = index == 0 && key ? (byte)1 : (byte)0;
             track.Hash.AppendData(bytes);
             var timing = new Timing(pts - info.StartTime, dts - info.StartTime, duration,
-                clocks[index]?.ToMatroskaTick(packetPts), clocks[index]?.ToMatroskaTick(packetDts));
+                clocks[index]?.ToMatroskaTick(packetPts, movieOffsetMs), clocks[index]?.ToMatroskaTick(packetDts, movieOffsetMs));
             if (expected == null)
                 track.Times.Add(timing);
             else
@@ -429,10 +456,10 @@ internal static class MediaRemuxVerification
                 int.TryParse(fields[1], out int den) && den > 0 ? new Clock(num, den) : null;
         }
 
-        internal long? ToMatroskaTick(long? timestamp)
+        internal long? ToMatroskaTick(long? timestamp, int movieOffsetMs)
         {
             if (timestamp is not long ts) return null;
-            Int128 scaled = (Int128)ts * Num * 1000;
+            Int128 scaled = (Int128)ts * Num * 1000 - (Int128)movieOffsetMs * Den;
             Int128 magnitude = (Int128.Abs(scaled) + Den / 2) / Den;
             Int128 result = scaled < 0 ? -magnitude : magnitude;
             return result < long.MinValue || result > long.MaxValue ? null : (long)result;

@@ -301,6 +301,25 @@ public sealed class GameCaptureRoutingTests
     }
 
     [Fact]
+    public void Exhausted_retry_after_hook_retirement_still_announces_display_scope_once()
+    {
+        var rig = new Rig();
+        Assert.Equal(B.ObsGame, rig.Run(Key(), window: false).Adopted);
+        Assert.Null(rig.Loss(0));
+        Assert.Equal(B.ObsGame, rig.Loss(10_000));
+        rig.Denied.Add(B.MonitorOnlyDuplication);
+        Assert.NotNull(rig.Run(Key(), window: false).Error);
+        Assert.DoesNotContain("start:MonitorOnlyDuplication", rig.Log);
+        rig.Denied.Clear();
+        var retry = rig.Run(Key(), window: false);
+        Assert.Equal(B.MonitorOnlyDuplication, retry.Adopted);
+        Assert.Equal(B.ObsGame, retry.Preferred);
+        Assert.Equal(CaptureFallbackNotice.WholeDisplayFallback, retry.Notice);
+        rig.Sessions.Detach();
+        Assert.Equal(CaptureFallbackNotice.None, rig.Run(Key(), window: false).Notice);
+    }
+
+    [Fact]
     public void Windows_10_delivery_loss_cannot_retire_obs_for_a_denied_display()
     {
         var rig = new Rig { Denied = { B.MonitorOnlyDuplication } };

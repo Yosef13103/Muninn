@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Muninn.Gallery;
 using Muninn.Library;
 using Muninn.Media;
@@ -8,6 +9,12 @@ namespace Muninn.Recording;
 internal sealed record ReplayPolicy(Guid SaveId, string Root, int Limit, bool Desktop, long FirstUs = 0, Guid Process = default)
 {
     internal static readonly Guid CurrentProcess = Guid.NewGuid();
+    // The archive verifies the exact serialized receipt, including omitted fields on older builds.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RemuxDismissed { get; init; }
+    // Older tickets have no capture kind. They can combine but must keep the original layout.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Discord { get; init; }
 }
 
 internal sealed partial class ReplaySegmentCatalog
@@ -64,6 +71,22 @@ internal sealed partial class ReplaySegmentCatalog
             var id = Guid.ParseExact(value, "N");
             return LibraryFiles.InspectPath(Path.Combine(_archiveRoot, "jobs", $"{id:N}.json"),
                 directory: false) != ClipAvailability.Missing;
+        }
+    }
+
+    // The same receipt can still be needed for overlap recovery. Suppress only the
+    // remux offer and only for the original file identity, never for a reused path.
+    internal void DismissAutomaticRemux(MediaSource media)
+    {
+        lock (_gate)
+        {
+            if (!File.Exists(_database)) return;
+            using var db = Open();
+            using var command = Command(db, null, """
+                UPDATE automatic_replays SET policy=json_set(policy,'$.RemuxDismissed',json('true'))
+                WHERE media=$media;
+                """, ("$media", JsonSerializer.Serialize(media)));
+            command.ExecuteNonQuery();
         }
     }
 
