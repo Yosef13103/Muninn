@@ -71,7 +71,11 @@ internal readonly record struct FullRecordingAdmission(bool Allowed, string? Rea
 internal readonly record struct FullRecordingIntent(long Token, long? ReadyEpoch);
 
 internal sealed record FullRecordingPresentation(string Label, FullRecordingInk Ink, FullRecordingMark Mark, bool CanStart,
-    bool CanStop, string? Detail);
+    bool CanStop, string? Detail)
+{
+    /// <summary>Running time of the recording, only while one is starting, running or finishing.</summary>
+    internal string? Elapsed { get; init; }
+}
 
 /// <summary>Pure projection from facts to words. Mirrors the replay lane's <c>PresentReplay</c>.</summary>
 internal static class FullRecordingPresenter
@@ -83,15 +87,15 @@ internal static class FullRecordingPresenter
         switch (status.Phase)
         {
             case FullRecordingPhase.Starting:
-                return new(RecordingText.Get("recording.lane.starting"), FullRecordingInk.Accent, FullRecordingMark.Starting, false, true, null);
+                return new(RecordingText.Get("recording.lane.starting"), FullRecordingInk.Accent, FullRecordingMark.Starting, false, true, null) { Elapsed = Clock(status.Elapsed) };
             case FullRecordingPhase.Recording:
                 if (status.Stalled)
                     return new(RecordingText.Format("recording.lane.stalled", status.StalledSeconds), FullRecordingInk.Warn,
-                        FullRecordingMark.Stalled, false, true, RecordingText.Get("recording.lane.stalled.detail"));
+                        FullRecordingMark.Stalled, false, true, RecordingText.Get("recording.lane.stalled.detail")) { Elapsed = Clock(status.Elapsed) };
                 return new(RecordingText.Format("recording.lane.recording", Clock(status.Elapsed), Size(status.Bytes)),
-                    FullRecordingInk.Rec, FullRecordingMark.Live, false, true, null);
+                    FullRecordingInk.Rec, FullRecordingMark.Live, false, true, null) { Elapsed = Clock(status.Elapsed) };
             case FullRecordingPhase.Stopping:
-                return new(RecordingText.Get("recording.lane.stopping"), FullRecordingInk.Accent, FullRecordingMark.Finishing, false, false, null);
+                return new(RecordingText.Get("recording.lane.stopping"), FullRecordingInk.Accent, FullRecordingMark.Finishing, false, false, null) { Elapsed = Clock(status.Elapsed) };
             case FullRecordingPhase.Saved:
                 return status.End is FullRecordingEnd.UserStop or FullRecordingEnd.None
                     ? new(RecordingText.Format("recording.lane.saved", Clock(status.Elapsed), Size(status.Bytes)), FullRecordingInk.Ok,
