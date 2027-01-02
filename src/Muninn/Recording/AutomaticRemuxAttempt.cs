@@ -36,8 +36,15 @@ internal sealed class AutomaticRemuxAttempt((long Capture, long Save) idle) : IA
 
     internal bool RecorderBusy => Volatile.Read(ref _phase) == Busy;
 
+    // The clip was open and could not be closed without losing edits.
+    private volatile bool _viewerOpen;
+    internal void WaitForViewer() => _viewerOpen = true;
+    internal bool ViewerOpen => _viewerOpen;
+    // Neither is a failure: the receipt stays queued.
+    internal bool Postponed => RecorderBusy || ViewerOpen;
+
     internal bool ShouldRetry(LibraryIndex.RemuxResult? result) =>
-        RecorderBusy && result is { RecoveryPending: false } &&
+        Postponed && result is { RecoveryPending: false } &&
         (result.Status == LibraryIndex.RemuxStatus.NotStarted ||
          result is { Status: LibraryIndex.RemuxStatus.Cancelled, Deferred: true });
 
@@ -97,8 +104,11 @@ internal sealed class AutomaticRemuxScheduler
     private (ReplaySaveReceipt Receipt, long Queued) _running;
     private bool _stopped;
     internal AutomaticRemuxAttempt? Active { get; private set; }
+    // How long a clip that would not close is left alone before it is tried again.
+    internal static readonly TimeSpan ViewerRetry = TimeSpan.FromMinutes(1);
+    internal Func<long> Clock { get; init; } = () => Environment.TickCount64;
+    private readonly Dictionary<MediaSource, long> _notBefore = [];
     internal int Count => _accepted.Count;
-    internal MediaSource? Running => Active == null ? null : _running.Receipt.PublishedMedia;
 
     internal bool TryEnqueue(ReplaySaveReceipt receipt, long queued)
     {
@@ -114,20 +124,23 @@ internal sealed class AutomaticRemuxScheduler
     }
 
     internal AutomaticRemuxAttempt? TryStart((long Capture, long Save)? idle,
-        out (ReplaySaveReceipt Receipt, long Queued) work, Func<Guid, bool>? ready = null,
-        Func<MediaSource, bool>? viewed = null)
+        out (ReplaySaveReceipt Receipt, long Queued) work, Func<ReplaySaveReceipt, bool>? ready = null)
     {
         work = default;
-        if (Active != null || !_queue.TryTake(idle, out work, entry => (ready == null || ready(entry.Receipt.SessionId)) &&
-            viewed?.Invoke(entry.Receipt.PublishedMedia!) != true) || idle is not { } stamp) return null;
+        if (Active != null || !_queue.TryTake(idle, out work, entry =>
+                (!_notBefore.TryGetValue(entry.Receipt.PublishedMedia!, out long at) || Clock() >= at) &&
+                (ready == null || ready(entry.Receipt))) || idle is not { } stamp) return null;
         _running = work;
         return Active = new AutomaticRemuxAttempt(stamp);
     }
 
     internal void Finish(bool retry)
     {
-        if (!_stopped && retry && Active!.RecorderBusy)
+        var media = _running.Receipt.PublishedMedia!;
+        _notBefore.Remove(media);
+        if (!_stopped && retry && Active!.Postponed)
         {
+            if (Active.ViewerOpen) _notBefore[media] = Clock() + (long)ViewerRetry.TotalMilliseconds;
             if (!_queue.TryEnqueue(_running, active: false))
                 throw new InvalidOperationException("Lost the reserved automatic remux slot.");
         }
@@ -142,6 +155,7 @@ internal sealed class AutomaticRemuxScheduler
         _stopped = true;
         _queue.Clear();
         _accepted.Clear();
+        _notBefore.Clear();
         Active?.Interrupt();
     }
 }

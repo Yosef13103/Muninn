@@ -568,7 +568,11 @@ public sealed partial class ReplayOverlapMediaTests(MediaFixture media)
         var repaired = Assert.Single(await index.ReadGalleryAsync(rootId, b));
         Assert.Equal(captured, repaired.Details.CapturedAt);
         Assert.Equal(session, repaired.Details.RecordingSessionId);
-        Assert.Equal(4, repaired.Duration);
+        // The index reads MKV lengths from the container, which outranks the sidecar's video span
+        // (4s here): the audio tail makes the published file a little longer.
+        var published = (await MediaInfo.ProbeAsync(b)).Duration;
+        Assert.InRange(published, 4, 4.1);
+        Assert.Equal(published, repaired.Duration!.Value, 3);
         Assert.Equal(1, Assert.Single(repaired.Details.Bookmarks).Seconds);
         var service = new ReplayOverlapService(index, catalog);
         var group = Assert.Single(await service.FindAsync([.. originals, fallback, noProof], default));

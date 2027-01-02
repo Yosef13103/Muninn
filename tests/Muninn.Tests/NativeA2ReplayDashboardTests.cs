@@ -137,6 +137,60 @@ public sealed class NativeA2ReplayDashboardTests
     public void Exactly_one_live_status_is_on_screen(string page, bool dashboard, bool live, bool title) =>
         Assert.Equal(title, NativeWindow.ShowsTitleStatus(page, dashboard, live));
 
+    private static ManualDesktopStatus Desktop(ManualDesktopAvailability availability, bool requested = false) =>
+        new(true, true, availability, "Display 1", requested, requested, requested,
+            requested ? ManualDesktopPhase.Ready : ManualDesktopPhase.Idle,
+            !requested && availability == ManualDesktopAvailability.Eligible, requested,
+            availability == ManualDesktopAvailability.Eligible ? null : "Reason.");
+
+    [Fact]
+    public void Desktop_clipping_is_offered_without_a_source_and_can_be_stopped()
+    {
+        DesktopOfferView? Offer(ManualDesktopStatus? status, bool live = false, bool on = true) =>
+            NativeWindow.PresentDesktopOffer(on, live, status);
+        Assert.Equal(DesktopOfferAction.Start, Offer(Desktop(ManualDesktopAvailability.Eligible))!.Action);
+        Assert.Equal(DesktopOfferAction.Stop, Offer(Desktop(ManualDesktopAvailability.Eligible, requested: true), live: true)!.Action);
+        Assert.Equal(DesktopOfferAction.Settings, Offer(Desktop(ManualDesktopAvailability.DisplayPermissionRequired))!.Action);
+        Assert.Equal(DesktopOfferAction.Enable, Offer(Desktop(ManualDesktopAvailability.DesktopDisabled))!.Action);
+        Assert.Equal(DesktopOfferAction.None, Offer(Desktop(ManualDesktopAvailability.EngineUnavailable))!.Action);
+        Assert.Null(Offer(Desktop(ManualDesktopAvailability.Eligible), live: true));
+        Assert.Null(Offer(Desktop(ManualDesktopAvailability.Eligible), on: false));
+        Assert.Null(Offer(Desktop(ManualDesktopAvailability.HostUnavailable)));
+        Assert.Null(Offer(null));
+    }
+
+    [Fact]
+    public Task Recording_looks_unlike_replay_keeps_Save_and_pulses_only_while_shown() => NativeOverlayTests.Sta(async () =>
+    {
+        var window = new NativeWindow { Width = 1440, Height = 900 };
+        try
+        {
+            Call(window, "ApplyViewport", false);
+            window.Show();
+            var ready = Present(Running(), new(NativeWindow.ReplaySource.Game, 47, 60));
+            window.ApplyReplayDashboard(ready);
+            var live = new FullRecordingPresentation("Recording 01:02", FullRecordingInk.Rec, FullRecordingMark.Live, false, true, null) { Elapsed = "01:02" };
+            window.ShowRecordLaneForTest(live);
+            window.UpdateLayout();
+            Assert.Equal("Recording", Field<TextBlock>(window, "dashboardHeading").Text);
+            Assert.Equal("01:02", Find<TextBlock>(window, "DashboardRecordElapsed").Text);
+            Assert.False(Field<TextBlock>(window, "dashboardTime").IsVisible);
+            var save = Find<Button>(window, "DashboardSaveClip");
+            Assert.True(save.IsVisible && save.IsEnabled);
+            Assert.Equal(!LayoutMotion.ReducedMotion, window.DashboardPulsingForTest);
+
+            ((Border)window.FindName("ReplayDashboardHost")).Visibility = Visibility.Collapsed;
+            window.UpdateLayout();
+            Assert.False(window.DashboardPulsingForTest);
+
+            window.ShowRecordLaneForTest(new FullRecordingPresentation("", FullRecordingInk.Quiet, FullRecordingMark.Hollow, true, false, null));
+            Assert.Equal(ready.Heading, Field<TextBlock>(window, "dashboardHeading").Text);
+            Assert.False(window.DashboardPulsingForTest);
+            await Task.CompletedTask;
+        }
+        finally { Call(window, "DisposeWindow"); }
+    });
+
     [Fact]
     public Task Dashboard_sits_in_the_Clips_sidebar_and_leaves_with_it() => NativeOverlayTests.Sta(async () =>
     {

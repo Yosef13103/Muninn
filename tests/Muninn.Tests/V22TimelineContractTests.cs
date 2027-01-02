@@ -217,7 +217,7 @@ public sealed class V22TimelineContractTests
         // No file is opened: this detached lane is purely an added-sound
         // geometry fixture sharing the production timeline model.
         using var added=new NativeExternalSoundLane(model,2);
-        added.SetSound(new EditorSound(new MediaSource(System.IO.Path.Combine(System.IO.Path.GetTempPath(),"detached.wav"),default),0,12,1,0,10,1));
+        added.SetSounds([new EditorSound(new MediaSource(System.IO.Path.Combine(System.IO.Path.GetTempPath(),"detached.wav"),default),0,12,1,0,10,1)]);
         added.Measure(new Size(a.ActualWidth,54));added.Arrange(new Rect(0,0,a.ActualWidth,54));added.UpdateLayout();
         var qb=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
         var ab=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
@@ -253,11 +253,13 @@ public sealed class V22TimelineContractTests
             {
                 double x=model.TimeToX(expected.Start,lane.ActualWidth),y=model.TimeToX(expected.End,lane.ActualWidth);
                 var ink=EditorPalette.Range(parts.Selected.Color,lane);
+                // An added sound's lower strip is file time, so clip boundaries stop above it.
+                double height=lane.ActualHeight-(lane is NativeExternalSoundLane?NativeExternalSoundLane.StripHeight:0);
                 var drawings=Drawings(lane);
-                Assert.Contains(drawings,d=>Filled(d,new Rect(x,0,2,lane.ActualHeight),ink));
-                Assert.Contains(drawings,d=>Filled(d,new Rect(y-2,0,2,lane.ActualHeight),ink));
+                Assert.Contains(drawings,d=>Filled(d,new Rect(x,0,2,height),ink));
+                Assert.Contains(drawings,d=>Filled(d,new Rect(y-2,0,2,height),ink));
                 Assert.Equal(2,drawings.Count(d=>d.Geometry is RectangleGeometry g&&
-                    Math.Abs(g.Rect.Width-2)<.0001&&Math.Abs(g.Rect.Height-lane.ActualHeight)<.0001&&
+                    Math.Abs(g.Rect.Width-2)<.0001&&Math.Abs(g.Rect.Height-height)<.0001&&
                     Filled(d,g.Rect,ink)));
             }
         }

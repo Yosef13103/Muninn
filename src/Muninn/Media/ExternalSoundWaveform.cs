@@ -6,7 +6,7 @@ namespace Muninn.Media;
 internal static class ExternalSoundWaveform
 {
     internal const int PeaksPerSecond=50,SampleRate=16000,SamplesPerPeak=SampleRate/PeaksPerSecond;
-    internal static EditorSound Key(EditorSound sound)=>sound with{Offset=0,TrimStart=0,TrimLength=sound.SourceDuration,Gain=1,Muted=false};
+    internal static EditorSound Key(EditorSound sound)=>sound with{Offset=0,TrimStart=0,TrimLength=sound.SourceDuration,Gain=1,Muted=false,Lane=null};
     internal static async Task<float[]> ExtractAsync(EditorSound sound,CancellationToken ct)
     {
         sound=Key(sound);

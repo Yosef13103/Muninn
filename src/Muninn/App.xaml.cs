@@ -448,6 +448,9 @@ public partial class App : Application
     {
         if (_quitting) return true;
         _quitting = true;
+        // Asked before the windows close: an update applied on a tray exit stays out of sight unless it fails.
+        bool windowOpen = _native is { IsVisible: true, WindowState: not WindowState.Minimized } ||
+            _main is { IsVisible: true, WindowState: not WindowState.Minimized };
         if (_main is { IsLoaded: true } window && !await window.RequestCloseAsync())
         {
             _quitting = false; // the user kept the window open
@@ -497,7 +500,7 @@ public partial class App : Application
             Log.Essential(DiagnosticCategory.Library, "Archive pending for next startup");
         }
         using var automatic = allowAutomaticUpdate && beforeExit == null && pendingSaves.IsCompletedSuccessfully
-            ? await PrepareExitUpdateAsync() : null;
+            ? await PrepareExitUpdateAsync(windowOpen) : null;
         Host?.Dispose();
         AppSettings.Current.Save();
         ShellClipboard.KeepAfterExit();

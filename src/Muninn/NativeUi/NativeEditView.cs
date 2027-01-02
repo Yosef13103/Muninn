@@ -30,7 +30,7 @@ internal sealed partial class NativeEditView : IDisposable
     private readonly NativeTimeline quickRuler,advancedRuler;
     private readonly List<NativeWaveformLane> lanes=new();
     private readonly List<Grid> stemRows=new();
-    private readonly List<(RowDefinition Row,Button Header,NativeExternalSoundLane Lane)> soundRows=new();
+    private readonly List<(RowDefinition Row,Grid Head,Button Header,NativeExternalSoundLane Lane)> soundRows=new();
     private ComboBox? soundPicker;
 
     private readonly Stack<EditSelection> undo=new(),redo=new();
@@ -82,8 +82,9 @@ internal sealed partial class NativeEditView : IDisposable
                 .Select(t=>selection.Tracks.SingleOrDefault(s=>s.Index==t.Index)??
                     new EditTrack(t.Index,selection.DisabledTrackGains.GetValueOrDefault(t.Index,1))).ToArray()};
             if(selection.Sounds==null&&soloSounds.Contains(0))return Parts.Single(preview,SelectedPart);
-            return Parts.Single(preview.WithSounds(selection.ExternalSounds.Where((s,i)=>soloSounds.Contains(i))
-                .Select(s=>s with{Muted=false})),SelectedPart);
+            var rows=EditorSound.Lanes(selection.ExternalSounds);
+            return Parts.Single(preview.WithSounds(rows.Where((_,i)=>soloSounds.Contains(i)).SelectMany(r=>r)
+                .Select(i=>selection.ExternalSounds[i] with{Muted=false})),SelectedPart);
         }
     }
     internal bool SeparateOutputs=>selection.Ranges.Length>1&&separate.IsChecked==true;
@@ -130,7 +131,7 @@ internal sealed partial class NativeEditView : IDisposable
     internal NativeEditView(EditSourceInfo source,EditSelection selection,NativeLibrarySession session,string id,CancellationToken token,WebEditorService? standaloneEditor=null)
     {
         this.standaloneEditor=standaloneEditor;
-        this.source=source;this.selection=(selection.NativeParts??EditorParts.FromLegacy(selection.Ranges,selection.Crop)).Project(selection);this.session=session;this.id=id;life=CancellationTokenSource.CreateLinkedTokenSource(token);
+        this.source=source;this.selection=Fitted((selection.NativeParts??EditorParts.FromLegacy(selection.Ranges,selection.Crop)).Project(selection),source.Duration);this.session=session;this.id=id;life=CancellationTokenSource.CreateLinkedTokenSource(token);
         stemIcons=new string[source.Tracks.Length];stemShort=new string[source.Tracks.Length];
         for(int i=0;i<source.Tracks.Length;i++){stemIcons[i]=StemIcon(source.Tracks[i].Name);stemShort[i]=ShortName(source.Tracks[i].Name);}
         model.SetDuration(source.Duration);model.SetParts(Parts);
@@ -139,6 +140,16 @@ internal sealed partial class NativeEditView : IDisposable
         AdvancedTimeline=BuildAdvancedTimeline();
         Inspector=BuildInspector();
         Update();
+    }
+    // The timeline only ever holds added sounds that lie inside the clip.
+    private static EditSelection Fitted(EditSelection value,double duration)
+    {
+        if(value.Sounds is {} many)
+        {
+            var fitted=many.Select(s=>s.Fit(duration)).ToArray();
+            return fitted.SequenceEqual(many)?value:value with{Sounds=fitted};
+        }
+        return value.Sound is {} one&&one.Fit(duration) is var next&&next!=one?value with{Sound=next}:value;
     }
     private NativeTimeline Ruler()
     {
@@ -618,39 +629,67 @@ internal sealed partial class NativeEditView : IDisposable
     }
     private static string[] DroppedFiles(System.Windows.IDataObject data)=>data.GetDataPresent(DataFormats.FileDrop,false)&&data.GetData(DataFormats.FileDrop,false) is string[] paths?paths:[];
     internal bool CanDropSounds(string[] paths)=>!disposed&&IsEnabled&&source.Duration<=EditorSound.MaxDuration&&paths.Length>0&&
-        paths.Length+selection.ExternalSounds.Count<=EditorSound.MaxCount&&paths.All(p=>!string.IsNullOrWhiteSpace(p)&&Path.IsPathFullyQualified(p)&&EditorSound.AllowedFile(p));
+        paths.Length+SoundRowCount<=EditorSound.MaxCount&&paths.All(p=>!string.IsNullOrWhiteSpace(p)&&Path.IsPathFullyQualified(p)&&EditorSound.AllowedFile(p));
     internal double DropSoundTime(double x,double width)=>width>0&&x>=0&&x<=width?model.XToTime(x,width):model.Position;
+    internal int SoundRowCount=>EditorSound.Lanes(selection.ExternalSounds).Length;
+    private int RowOf(int piece)=>Array.FindIndex(EditorSound.Lanes(selection.ExternalSounds),r=>r.Contains(piece));
+    private EditorSound[] RowPieces(int row)
+    {
+        var rows=EditorSound.Lanes(selection.ExternalSounds);
+        return row<rows.Length?rows[row].Select(i=>selection.ExternalSounds[i]).ToArray():[];
+    }
     private void SelectExternalSound(int index)
     {
         SelectTab("Audio");
-        if(soundPicker!=null&&index<soundPicker.Items.Count)soundPicker.SelectedIndex=index;
+        if(soundPicker!=null&&index>=0&&index<soundPicker.Items.Count)soundPicker.SelectedIndex=index;
     }
-    internal void RevealImportedSound(int index)
+    private void SelectSoundPiece(int row,int piece)
     {
-        SelectExternalSound(index);
-        soundRows[index].Header.BringIntoView();
+        var rows=EditorSound.Lanes(selection.ExternalSounds);
+        if(row>=rows.Length)return;
+        SelectExternalSound(rows[row][Math.Clamp(piece,0,rows[row].Length-1)]);
+    }
+    internal void RevealImportedSound(int row)
+    {
+        SelectSoundPiece(row,0);
+        soundRows[row].Header.BringIntoView();
         soundPicker?.BringIntoView();
     }
     private void AddSoundRow(int index)
     {
         int row=tracks.RowDefinitions.Count;
         var definition=new RowDefinition{Height=new GridLength(0)};tracks.RowDefinitions.Add(definition);
-        var head=Action(null,"",()=>SelectExternalSound(index),"ExternalSoundHeader"+index,"EdSmallGhostButton");
-        head.HorizontalContentAlignment=HorizontalAlignment.Left;head.Margin=new Thickness(0,3,0,0);
         var lane=new NativeExternalSoundLane(model,source.Tracks.Length+index){Margin=new Thickness(0,3,0,0)};
+        var head=new Grid{Margin=new Thickness(0,3,0,0)};
+        head.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+        head.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+        head.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+        var name=Action(null,"",()=>SelectSoundPiece(index,lane.Active),"ExternalSoundHeader"+index,"EdSmallGhostButton");
+        name.HorizontalContentAlignment=HorizontalAlignment.Left;name.HorizontalAlignment=HorizontalAlignment.Stretch;
+        head.Children.Add(name);
+        Button Tool(string icon,string tip,Action action,string id,int column)
+        {
+            var button=Action(icon,"",action,id+index,"EdSmallGhostButton",tip:tip);
+            button.Width=button.Height=26;button.Padding=new Thickness(0);Grid.SetColumn(button,column);head.Children.Add(button);return button;
+        }
+        Tool("scissors","Split at playhead (S)",()=>lane.SplitAt(Position),"SplitSound",1);
+        Tool("trash","Delete selected piece (Del)",lane.DeleteActive,"DeleteSound",2);
         Grid.SetRow(head,row);Grid.SetRow(lane,row);Grid.SetColumn(lane,2);tracks.Children.Add(head);tracks.Children.Add(lane);
-        lane.Selected+=()=>SelectExternalSound(index);lane.Moved+=offset=>MoveExternalSound(index,offset);
-        soundRows.Add((definition,head,lane));
+        lane.Selected+=piece=>SelectSoundPiece(index,piece);
+        lane.Changed+=pieces=>ChangeSoundRow(index,pieces);
+        lane.Scrubbed+=t=>{model.SetPosition(t);Scrub?.Invoke(t,true);};
+        soundRows.Add((definition,head,name,lane));
     }
     private void SyncSoundRows()
     {
-        var sounds=selection.ExternalSounds;
+        var sounds=selection.ExternalSounds;var rows=EditorSound.Lanes(sounds);
         for(int i=0;i<soundRows.Count;i++)
         {
-            var row=soundRows[i];var sound=i<sounds.Count?sounds[i]:null;
-            row.Row.Height=new GridLength(sound!=null?laneHeight+3:0);
-            row.Header.Visibility=row.Lane.Visibility=sound!=null?Visibility.Visible:Visibility.Collapsed;
-            row.Lane.SetSound(sound);
+            var row=soundRows[i];var pieces=i<rows.Length?rows[i].Select(k=>sounds[k]).ToArray():[];
+            var sound=pieces.Length>0?pieces[0]:null;
+            row.Row.Height=new GridLength(sound!=null?laneHeight+3+NativeExternalSoundLane.StripHeight:0);
+            row.Head.Visibility=row.Lane.Visibility=sound!=null?Visibility.Visible:Visibility.Collapsed;
+            row.Lane.SetSounds(pieces);
             row.Lane.SetSoloState(soloSounds.Contains(i),AnySolo&&!soloSounds.Contains(i));
             if(showAdvanced&&sound!=null&&ExternalSoundWaveform.Key(sound) is {} key&&
                 visibleSoundWaves.Contains(key)&&soundWaves.TryGetValue(key,out var peaks))row.Lane.SetPeaks(peaks);
@@ -719,11 +758,23 @@ internal sealed partial class NativeEditView : IDisposable
     internal void MoveExternalSound(int index,double offset)
     {
         if(disposed||index<0||index>=selection.ExternalSounds.Count||!double.IsFinite(offset))return;
-        var sounds=selection.ExternalSounds.ToArray();
-        var moved=sounds[index] with{Offset=NativeExternalSoundLane.ClampOffset(sounds[index],source.Duration,offset)};
-        if(moved==sounds[index])return;
-        if(selection.Sounds==null){SetSound(moved);return;}
-        sounds[index]=moved;Commit(selection.WithSounds(sounds));
+        int row=RowOf(index),piece=Array.IndexOf(EditorSound.Lanes(selection.ExternalSounds)[row],index);
+        var pieces=RowPieces(row);
+        ChangeSoundRow(row,SoundPieces.Move(pieces,piece,offset-pieces[piece].Offset,source.Duration));
+    }
+    // Replaces one row's pieces, keeping the other rows' order.
+    private void ChangeSoundRow(int row,EditorSound[] pieces)
+    {
+        var rows=EditorSound.Lanes(selection.ExternalSounds);
+        if(disposed||row>=rows.Length)return;
+        var next=new List<EditorSound>();
+        for(int i=0;i<rows.Length;i++)
+            if(i==row)next.AddRange(pieces);else next.AddRange(rows[i].Select(k=>selection.ExternalSounds[k]));
+        if(next.SequenceEqual(selection.ExternalSounds))return;
+        if(next.Count>EditorSound.MaxPieces){Report?.Invoke($"Keep at most {EditorSound.MaxPieces} sound pieces.");return;}
+        if(pieces.Length==0)soloSounds.Clear();
+        if(selection.Sounds==null&&next.Count<=1){SetSound(next.Count==0?null:next[0]);return;}
+        Commit(selection.WithSounds(next));
     }
     private void AlignScrollbar()
     {
@@ -742,7 +793,7 @@ internal sealed partial class NativeEditView : IDisposable
             if(top<=0)top=timelineTop.DesiredSize.Height;
             else if(advancedRuler.ActualHeight>0)top+=advancedRuler.Height-advancedRuler.ActualHeight;
             var c=timelineCard!;
-            return c.Margin.Top+c.Margin.Bottom+c.Padding.Top+c.Padding.Bottom+top;
+            return c.Margin.Top+c.Margin.Bottom+c.Padding.Top+c.Padding.Bottom+top+SoundRowCount*NativeExternalSoundLane.StripHeight;
         }
     }
     private void AddStemRow(int ordinal)
@@ -985,7 +1036,7 @@ internal sealed partial class NativeEditView : IDisposable
         ToolTipService.SetShowOnDisabled(button, true);
         syncControls.Add(() =>
         {
-            button.IsEnabled = source.Duration <= EditorSound.MaxDuration && selection.ExternalSounds.Count < EditorSound.MaxCount;
+            button.IsEnabled = source.Duration <= EditorSound.MaxDuration && SoundRowCount < EditorSound.MaxCount;
             button.ToolTip = button.IsEnabled ? (compact ? label : InterfaceText.Get("editor.sounds.tip"))
                 : source.Duration > EditorSound.MaxDuration ? UiText.Get("editor.audio.toolong") : UiText.Get("editor.audio.full");
         });
@@ -1004,7 +1055,13 @@ internal sealed partial class NativeEditView : IDisposable
             if(CurrentSound()==null)return;
             if(selection.Sounds==null&&value?.Muted!=true){SetSound(value);return;}
             var sounds=selection.ExternalSounds.ToList();
-            if(value==null)sounds.RemoveAt(selectedSound);else sounds[selectedSound]=value;
+            if(value==null)sounds.RemoveAt(selectedSound);
+            else
+            {
+                // Volume and mute belong to the whole row, not one piece of it.
+                foreach(int i in EditorSound.Lanes(selection.ExternalSounds)[RowOf(selectedSound)])sounds[i]=sounds[i] with{Gain=value.Gain,Muted=value.Muted};
+                sounds[selectedSound]=value;
+            }
             Commit(selection.WithSounds(sounds));
         }
         TextBox Field(string id,string label)
@@ -1034,20 +1091,32 @@ internal sealed partial class NativeEditView : IDisposable
             try{
             var sounds=selection.ExternalSounds;
             selectedSound=Math.Clamp(selectedSound,0,Math.Max(0,sounds.Count-1));
-            var labels=sounds.Select((s,i)=>$"{i+1}. {Path.GetFileName(s.Source.Path)}").ToArray();
+            var rows=EditorSound.Lanes(sounds);
+            var labels=sounds.Select((s,i)=>
+            {
+                int row=RowOf(i);
+                return $"{row+1}. {Path.GetFileName(s.Source.Path)}"+(rows[row].Length>1?$" · {Array.IndexOf(rows[row],i)+1}/{rows[row].Length}":"");
+            }).ToArray();
             if(!picker.Items.Cast<string>().SequenceEqual(labels)){picker.Items.Clear();foreach(var label in labels)picker.Items.Add(label);}
             picker.SelectedIndex=sounds.Count==0?-1:selectedSound;picker.Visibility=sounds.Count>0?Visibility.Visible:Visibility.Collapsed;
             var sound=CurrentSound();
             fields.Visibility=sound!=null?Visibility.Visible:Visibility.Collapsed;
             name.Text=sound!=null?Path.GetFileName(sound.Source.Path)+" · "+Number(sound.SourceDuration)+" s":"No added sound";
-            if(sound!=null){offset.Text=Number(sound.Offset);start.Text=Number(sound.TrimStart);length.Text=Number(sound.TrimLength);gain.Text=Number(sound.Gain*100);muted.IsChecked=sound.Muted;solo.IsChecked=soloSounds.Contains(selectedSound);}
+            if(sound!=null){offset.Text=Number(sound.Offset);start.Text=Number(sound.TrimStart);length.Text=Number(sound.TrimLength);gain.Text=Number(sound.Gain*100);muted.IsChecked=sound.Muted;solo.IsChecked=soloSounds.Contains(RowOf(selectedSound));}
             }finally{updatingSound=false;}
         }
-        picker.SelectionChanged+=(_,_)=>{if(!updatingSound&&picker.SelectedIndex>=0){selectedSound=picker.SelectedIndex;SyncSound();}};
+        picker.SelectionChanged+=(_,_)=>
+        {
+            if(updatingSound||picker.SelectedIndex<0)return;
+            selectedSound=picker.SelectedIndex;
+            int row=RowOf(selectedSound);
+            if(row>=0&&row<soundRows.Count)soundRows[row].Lane.Select(Array.IndexOf(EditorSound.Lanes(selection.ExternalSounds)[row],selectedSound));
+            SyncSound();
+        };
         muted.Checked+=(_,_)=>{if(!updatingSound&&CurrentSound() is {} s)ChangeSound(s with{Muted=true});};
         muted.Unchecked+=(_,_)=>{if(!updatingSound&&CurrentSound() is {} s)ChangeSound(s with{Muted=false});};
-        solo.Checked+=(_,_)=>{if(!updatingSound)ToggleSoundSolo(selectedSound,true);};
-        solo.Unchecked+=(_,_)=>{if(!updatingSound)ToggleSoundSolo(selectedSound,false);};
+        solo.Checked+=(_,_)=>{if(!updatingSound)ToggleSoundSolo(RowOf(selectedSound),true);};
+        solo.Unchecked+=(_,_)=>{if(!updatingSound)ToggleSoundSolo(RowOf(selectedSound),false);};
         syncControls.Add(SyncSound);
         return Stack(8,GroupTitle("Added sounds"),picker,name,fields,soundStatus,
             Callout(InterfaceText.Get("editor.sounds.help")));
@@ -1056,6 +1125,7 @@ internal sealed partial class NativeEditView : IDisposable
     internal bool SetSound(EditorSound? sound)
     {
         if(disposed)return false;
+        sound=sound?.Fit(source.Duration);
         if(sound!=null&&!sound.Valid(source.Duration))
         {Report?.Invoke("Choose valid sound placement, trim and gain.");return false;}
         bool resume=sound!=null&&!previewEdits;
@@ -1069,7 +1139,7 @@ internal sealed partial class NativeEditView : IDisposable
     internal bool AddSounds(IReadOnlyList<EditorSound> sounds)
     {
         if(disposed||sounds.Count==0)return false;
-        var next=selection.ExternalSounds.Concat(sounds).ToArray();
+        var next=selection.ExternalSounds.Concat(sounds.Select(s=>s.Fit(source.Duration))).ToArray();
         if(!EditorSound.ValidCollection(next,source.Duration)){Report?.Invoke("Choose up to eight valid sounds.");return false;}
         bool resume=!previewEdits;
         if(resume)SetPreview(true,false);
@@ -1264,13 +1334,13 @@ internal sealed partial class NativeEditView : IDisposable
     }
 
     // ---------- state ----------
-    internal int StemCount=>source.Tracks.Length+selection.ExternalSounds.Count;
+    internal int StemCount=>source.Tracks.Length+SoundRowCount;
     /// <summary>Stem row height (original 54 DIP); compressed only when the stage would fall below its minimum.</summary>
     internal void SetLaneHeight(double value)
     {
         value=Math.Round(Math.Clamp(value,MinStemRow,MaxStemRow));if(Math.Abs(value-laneHeight)<.5)return;laneHeight=value;
         for(int i=0;i<source.Tracks.Length;i++)tracks.RowDefinitions[i].Height=new GridLength(value+3);
-        for(int i=0;i<soundRows.Count;i++)soundRows[i].Row.Height=new GridLength(i<selection.ExternalSounds.Count?value+3:0);
+        for(int i=0,rows=SoundRowCount;i<soundRows.Count;i++)soundRows[i].Row.Height=new GridLength(i<rows?value+3+NativeExternalSoundLane.StripHeight:0);
         foreach(var level in stemRows)level.Visibility=value<46?Visibility.Collapsed:Visibility.Visible;
     }
     /// <summary>Largest stem row when the timeline divider enlarges the editing area.</summary>
@@ -1287,6 +1357,7 @@ internal sealed partial class NativeEditView : IDisposable
     private void Commit(EditSelection next,string? coalesce=null)
     {
         if(disposed)return;
+        next=Fitted(next,source.Duration);
         var parts=next.NativeParts??Parts;
         // Range/crop gestures update the selected identity, not its neighbours.
         // Add/remove/reset/history carry an explicit replacement snapshot.
@@ -1305,7 +1376,8 @@ internal sealed partial class NativeEditView : IDisposable
         coalesceKey=coalesce;coalesceUntil=now+700;
         if(!restoring&&!merge){undo.Push(selection);redo.Clear();if(undo.Count>50){var keep=undo.Take(50).Reverse().ToArray();undo.Clear();foreach(var v in keep)undo.Push(v);}}
         bool rangesChanged=!next.Ranges.SequenceEqual(selection.Ranges)||parts.SelectedId!=Parts.SelectedId;
-        if(!selection.ExternalSounds.Select(ExternalSoundWaveform.Key).SequenceEqual(next.ExternalSounds.Select(ExternalSoundWaveform.Key)))soloSounds.Clear();
+        static IEnumerable<EditorSound> RowKeys(EditSelection s)=>EditorSound.Lanes(s.ExternalSounds).Select(r=>ExternalSoundWaveform.Key(s.ExternalSounds[r[0]]));
+        if(!RowKeys(selection).SequenceEqual(RowKeys(next)))soloSounds.Clear();
         selection=next;Update();Changed?.Invoke();HistoryChanged?.Invoke();if(rangesChanged)RangeSelectionChanged?.Invoke();
     }
     private void SyncAll(){syncing=true;try{foreach(var sync in syncControls)sync();SyncResolutionChoices();}finally{syncing=false;}SyncSoundRows();RefreshEstimate();}
@@ -1332,7 +1404,7 @@ internal sealed partial class NativeEditView : IDisposable
     {
         double kept=MediaRanges.TotalDuration(selection.Ranges);int parts=selection.Ranges.Length;
         bool split=SeparateOutputs;
-        var (w,h)=Parts.Canvas(source.Width,source.Height);int stems=selection.Tracks.Length+selection.ExternalSounds.Count(s=>!s.Muted);
+        var (w,h)=Parts.Canvas(source.Width,source.Height);int stems=selection.Tracks.Length+EditorSound.Lanes(selection.ExternalSounds).Count(r=>r.Any(i=>!selection.ExternalSounds[i].Muted));
         var container=EditorExportService.OutputContainer(selection.Format,source.SourceExtension);
         string dimensions=container.IsAudioOnly?"audio only":split?"individual crop sizes":$"{w} × {h}";
         string files=split?$"{parts} files":"1 file";

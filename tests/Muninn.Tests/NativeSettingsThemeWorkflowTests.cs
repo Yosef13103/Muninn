@@ -187,6 +187,7 @@ public sealed partial class NativeSettingsPresentationTests
 
             // Reconstruct the Settings controls with the committed document.
             var reopened=View();
+            reopened.SelectFromShell("appearance");
             Assert.Equal("Saved themes 1",AutomationProperties.GetName(Find<ToggleButton>(reopened,"SavedCustomThemes")));
             Assert.Equal(settings.CustomThemeJson,Find<TextBox>(reopened,"CustomThemeJson").Text);
             chosenImport=null;chosenExport=null;

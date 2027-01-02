@@ -140,6 +140,10 @@ internal sealed class ShellActivityHistory(int capacity=ShellActivityHistory.Def
     {
         foreach(var job in jobs)RecordJob(job);
     }
+    internal void ResolveJob(Guid job)
+    {
+        lock(gate)entries.RemoveAll(e=>e.Source==ShellEventSource.Job&&e.JobId==job);
+    }
     internal void RecordJob(MediaJobView job)
     {
         if(job.Active)return;
@@ -193,6 +197,10 @@ internal sealed class ShellActivityHistory(int capacity=ShellActivityHistory.Def
             storageEventId=Add(ShellEventSource.Storage,notice.Important?ShellEventOutcome.Attention:ShellEventOutcome.Notice,
                 notice.Title,notice.Detail,ShellActivityTarget.Storage,banner:notice.Kind);
         }
+    }
+    internal void RecordInstalledUpdate(string version)
+    {
+        lock(gate)Add(ShellEventSource.Update,ShellEventOutcome.Notice,$"Muninn updated to {version}",null,ShellActivityTarget.ReleaseNotes);
     }
     internal long? ObserveUpdate(string? version,string? error)
     {
@@ -489,7 +497,14 @@ public partial class NativeWindow
     }
     private void NavigateActivity(ShellActivityTarget target)
     {
-        switch(target){case ShellActivityTarget.Recording:OpenPopoverSettings("recording");break;case ShellActivityTarget.Storage:OpenPopoverSettings("storage");break;case ShellActivityTarget.Updates:OpenPopoverSettings("updates");break;case ShellActivityTarget.Library:Navigate("Clips");break;default:OpenJobsPageFrom(titleJobsButton);break;}
+        switch(target){case ShellActivityTarget.Recording:OpenPopoverSettings("recording");break;case ShellActivityTarget.Storage:OpenPopoverSettings("storage");break;case ShellActivityTarget.Updates:OpenPopoverSettings("updates");break;case ShellActivityTarget.Library:Navigate("Clips");break;case ShellActivityTarget.ReleaseNotes:OpenReleaseNotes();break;default:OpenJobsPageFrom(titleJobsButton);break;}
+    }
+    private static void OpenReleaseNotes()
+    {
+        var page=Muninn.Updates.MuninnReleaseFeed.Page($"v{Muninn.Updates.AppVersion.Current}");
+        try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(page){UseShellExecute=true})?.Dispose();}
+        catch(Exception ex)when(ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {Log.Failure(DiagnosticCategory.Updater,"Could not open the release notes",ex);}
     }
     private FrameworkElement BuildJobsRailGlyph(VIcon glyph)
     {

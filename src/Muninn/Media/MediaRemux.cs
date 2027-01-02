@@ -34,6 +34,11 @@ internal static class MediaRemux
         // LIB must hash its flushed durable copy and compare to this receipt.
         internal string Sha256 { get; } = sha256;
 
+        // Started while the stage was being verified; the commit takes ownership of it.
+        private RemuxTransfer? _transfer;
+        internal void Attach(RemuxTransfer? transfer) => _transfer = transfer;
+        internal RemuxTransfer? TakeTransfer() => Interlocked.Exchange(ref _transfer, null);
+
         internal FileStream OpenVerifiedOutput()
         {
             var handle = Output.OpenVerified();
@@ -46,7 +51,11 @@ internal static class MediaRemux
             catch { handle.Dispose(); throw; }
         }
 
-        public void Dispose() => staging.Dispose();
+        public void Dispose()
+        {
+            TakeTransfer()?.Dispose();
+            staging.Dispose();
+        }
     }
 
     internal static string[] Args(MediaInfo source, string destination) => Args(source, destination, verify: false);
@@ -137,8 +146,8 @@ internal static class MediaRemux
                 if (plannedDestination != null && !IsSibling(source.Path, destination))
                     throw new ExportException("The planned MP4 is not a sibling of this MKV.");
                 RequireAvailableDestination(destination);
-                var info = await MediaInfo.ProbeAsync(source.Path, ct, localOnly: true, formatWhitelist: Matroska, verifyCodecData: true)
-                    .ConfigureAwait(false);
+                var info = await MediaInfo.ProbeAsync(source.Path, ct, localOnly: true, formatWhitelist: Matroska, verifyCodecData: true,
+                    background: true).ConfigureAwait(false);
                 if (info.Video is not { Codec: "h264" or "hevc" or "av1", Width: > 0, Height: > 0 } ||
                     info.StreamCount != 1 + info.Audio.Count || info.Audio.Count > 16 ||
                     info.Audio.Any(a => a.Codec != "aac" || a.Title is { } title &&
@@ -200,9 +209,11 @@ internal static class MediaRemux
     // exclusive library/journal reservation after queue read handles are released.
     internal static async Task<MediaJobView> ReplaceOneAsync(Candidate candidate,string sourceSha256,MediaJobs jobs,
         Func<StagedRemux,MediaJobContext,CancellationToken,Task<string>> commit,CancellationToken ct,bool automatic=false,
-        Action<MediaSource>? dismissFailure=null)
+        Action<MediaSource>? dismissFailure=null,Func<string,long,CancellationToken,RemuxTransfer>? transfer=null,
+        Action? clipStillOpen=null)
     {
         StagedRemux? staged=null;
+        IDisposable? claim=null;
         MediaJobContext? publication=null;
         string sourceDirectory = Path.GetDirectoryName(candidate.Source.Path)!;
         try
@@ -212,10 +223,19 @@ internal static class MediaRemux
                 {
                     publication=job;
                     await ReplayDiskAdmission.Current.WaitForBackgroundAsync(sourceDirectory, "remux", token, deferUntilIdle:automatic).ConfigureAwait(false);
+                    // Claimed only once this job runs, so a queued clip stays open and usable. Viewers
+                    // let go before the file is read for conversion or replaced.
+                    try { claim=await ClipProcessing.ClaimAsync(candidate.Source.Path,token).ConfigureAwait(false); }
+                    catch(ClipProcessing.StillOpenException) when(automatic)
+                    {
+                        clipStillOpen?.Invoke();
+                        throw new AutomaticRemuxDeferredException();
+                    }
+                    catch(ClipProcessing.StillOpenException ex){throw new ExportException(ex.Message);}
                     using var source=candidate.Source.OpenVerified(sequential: true);
                     if(!LibraryFiles.HasSingleLink(source) || LibraryFiles.HashMedia(source,token)!=sourceSha256)
                         throw new ExportException("The original bytes changed since remux planning.");
-                    staged=await ProduceStageAsync(candidate,job,token).ConfigureAwait(false);
+                    staged=await ProduceStageAsync(candidate,job,token,transfer).ConfigureAwait(false);
                     return staged.Output.Path;
                 })
                 {
@@ -228,19 +248,21 @@ internal static class MediaRemux
                             publication??throw new ExportException("Remux publication context is unavailable."),token).ConfigureAwait(false); }
                         catch(LibraryConflictException ex){throw new ExportException(ex.Message);}
                     },
-                    Cleanup=()=>staged?.Dispose()
+                    Cleanup=()=>{staged?.Dispose();claim?.Dispose();}
                 });
             using var cancellation=ct.Register(()=>jobs.Cancel(submission.Id, defer: automatic));
             var completed=await submission.Completion.ConfigureAwait(false);
             return completed;
         }
-        finally { staged?.Dispose(); }
+        finally { staged?.Dispose(); claim?.Dispose(); }
     }
 
-    private static Task<StagedRemux> ProduceStageAsync(Candidate candidate, MediaJobContext job, CancellationToken ct) =>
-        job.RetryBusyFileAsync(attempt => ProduceStageAttemptAsync(candidate, job, attempt, ct), ct);
+    private static Task<StagedRemux> ProduceStageAsync(Candidate candidate, MediaJobContext job, CancellationToken ct,
+        Func<string, long, CancellationToken, RemuxTransfer>? transfer = null) =>
+        job.RetryBusyFileAsync(attempt => ProduceStageAttemptAsync(candidate, job, attempt, ct, transfer), ct);
 
-    private static async Task<StagedRemux> ProduceStageAttemptAsync(Candidate candidate, MediaJobContext job, int attempt, CancellationToken ct)
+    private static async Task<StagedRemux> ProduceStageAttemptAsync(Candidate candidate, MediaJobContext job, int attempt,
+        CancellationToken ct, Func<string, long, CancellationToken, RemuxTransfer>? transfer)
     {
         RequireAvailableDestination(candidate.Destination);
         string directory = Path.Combine(AppProfile.LocalDirectory, "media-staging", "remux");
@@ -251,6 +273,7 @@ internal static class MediaRemux
         SharedReplaySourceProtection.RequireMutableDirectory(directory);
         Directory.CreateDirectory(directory);
         var staging = MediaStaging.Reserve(directory, ".mp4");
+        RemuxTransfer? copy = null;
         try
         {
             using var pin = staging.HoldForExternalWrite();
@@ -268,19 +291,33 @@ internal static class MediaRemux
             if (!LibraryFiles.HasSingleLink(read))
                 throw new ExportException("The staged media has another link.");
             var stamp = staging.ReadCompletedStamp();
-            await verification.VerifyAsync(staging.Path, ct).ConfigureAwait(false);
+            // The bytes are final: copy them to the destination drive while they are verified.
+            copy = transfer?.Invoke(staging.Path, stamp.Bytes, ct);
             // Keep the same verified read handle open while binding the exact bytes
             // to the handoff. Library may not substitute an unverified stage copy.
+            // Writers are already denied, so the bytes are hashed beside their verification.
             using var bytes = new FileStream(read, FileAccess.Read);
-            string sha256 = Convert.ToHexString(await SHA256.HashDataAsync(bytes, ct).ConfigureAwait(false));
+            using var unneeded = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var hashing = SHA256.HashDataAsync(bytes, unneeded.Token).AsTask();
+            try { await verification.VerifyAsync(staging.Path, ct).ConfigureAwait(false); }
+            catch
+            {
+                unneeded.Cancel();
+                await Task.WhenAny(hashing).ConfigureAwait(false);
+                throw;
+            }
+            string sha256 = Convert.ToHexString(await hashing.ConfigureAwait(false));
             if (LibraryFiles.ReadStamp(read) != stamp || !LibraryFiles.HasSingleLink(read))
                 throw new ExportException("The staged media changed during verification.");
             RequireAvailableDestination(candidate.Destination);
             ct.ThrowIfCancellationRequested();
-            return new(candidate, staging, stamp, sha256);
+            var verified = new StagedRemux(candidate, staging, stamp, sha256);
+            verified.Attach(copy);
+            return verified;
         }
         catch
         {
+            copy?.Dispose();
             staging.Dispose();
             throw;
         }
@@ -304,19 +341,19 @@ internal static class MediaRemux
             {
                 if (Deps.FFmpeg == null || Deps.FFprobe == null)
                     throw new ExportException("FFmpeg and FFprobe are required for MP4 remuxing.");
-                var original = await MediaInfo.ProbeAsync(source, ct, localOnly: true);
+                var original = await MediaInfo.ProbeAsync(source, ct, localOnly: true, background: true);
                 MediaProcessing.CheckFreeSpace(Path.GetDirectoryName(destination)!, media.Stamp.Bytes);
                 return await MediaProcessing.PublishAsync(destination, ".mp4", details,
                     async staged =>
                     {
                         var (code, _, error) = await Proc.RunAsync(Deps.FFmpeg,
-                            Args(original, staged), ct);
+                            Args(original, staged), ct, background: true);
                         if (code != 0)
                             throw new ExportException("Remux failed: " +
                                 (string.IsNullOrWhiteSpace(error) ? "FFmpeg rejected the source." :
                                 error.Trim()[..Math.Min(error.Trim().Length, 800)]));
                         job.Validating();
-                        var result = await MediaInfo.ProbeAsync(staged, ct, localOnly: true);
+                        var result = await MediaInfo.ProbeAsync(staged, ct, localOnly: true, background: true);
                         if (original.Video?.Codec != result.Video?.Codec ||
                             result.Video?.Width != original.Video?.Width ||
                             result.Video?.Height != original.Video?.Height ||

@@ -249,7 +249,7 @@ internal static class ClipLibrary
         return clips.Order(GalleryDayFeed.NewestSaved).ToList();
     }
 
-    private static ClipHeader ReadHeader(string path)
+    internal static ClipHeader ReadHeader(string path)
     {
         if (AppProfile.IsPersonal && Recording.SharedReplayManifest.IsManifest(path))
         {

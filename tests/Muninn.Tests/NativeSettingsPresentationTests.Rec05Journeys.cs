@@ -26,7 +26,8 @@ public sealed partial class NativeSettingsPresentationTests
             settings.Theme = "Custom";
             settings.CustomThemeJson = SavedThemes.Encode(first);
             settings.SavedCustomThemes = [SavedThemes.Encode(first), SavedThemes.Encode(second)];
-            var view = View();
+            var view=View();
+            view.SelectFromShell("appearance");
             view.ThemeFileAccess = new NativeThemeFileAccess(_ => {}, () => null, () => null,
                 () => { writes++; return accept; }, (_, _, _) => Task.FromResult(true), RenameText: _ => requested);
             Find<ToggleButton>(view, "CustomThemeExpansion").IsChecked = true;
@@ -75,7 +76,8 @@ public sealed partial class NativeSettingsPresentationTests
         try
         {
             settings.CheckForUpdates = true;
-            var view = View();
+            var view=View();
+            view.SelectFromShell("appearance");
             view.AttachUpdateSettings(false);
             string installed = Muninn.Updates.AppVersion.InstalledDisplay;
             Assert.Equal(installed, Find<TextBlock>(view, "SettingsVersion").Text);

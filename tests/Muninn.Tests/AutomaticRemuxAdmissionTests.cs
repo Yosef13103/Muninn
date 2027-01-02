@@ -144,25 +144,98 @@ public sealed class AutomaticRemuxAdmissionTests
     }
 
     [Fact]
-    public async Task A_clip_that_is_open_waits_without_blocking_the_rest_of_the_queue()
+    public async Task A_conversion_claims_its_file_only_after_viewers_let_go_of_it()
     {
-        var scheduler = new AutomaticRemuxScheduler();
-        var open = Saved(1);
-        Assert.True(scheduler.TryEnqueue(open, 1));
-        Assert.True(scheduler.TryEnqueue(Saved(2), 2));
-        bool Viewed(MediaSource media) => media == open.PublishedMedia;
-        Assert.Null(scheduler.TryStart((1, 1), out _, viewed: Viewed));
-        var other = Assert.IsType<AutomaticRemuxAttempt>(scheduler.TryStart((1, 1), out var work, viewed: Viewed));
-        Assert.Equal(2, work.Queued);
-        Assert.Equal(Saved(2).PublishedMedia, scheduler.Running);
-        await other.DisposeAsync();
-        scheduler.Finish(retry: false);
+        var path = $"Fixture/{Guid.NewGuid():N}.mkv";
+        var closed = new TaskCompletionSource();
+        bool claimedWhileReleasing = false;
+        Task Release(string file, CancellationToken token)
+        {
+            if (file != path) return Task.CompletedTask;
+            claimedWhileReleasing = ClipProcessing.IsClaimed(file);
+            return closed.Task;
+        }
+        ClipProcessing.Releasing += Release;
+        try
+        {
+            var claiming = ClipProcessing.ClaimAsync(path, CancellationToken.None);
+            Assert.False(claiming.IsCompleted);
+            closed.SetResult();
+            using (await claiming)
+                Assert.True(claimedWhileReleasing && ClipProcessing.IsClaimed(path.ToUpperInvariant()));
+            Assert.False(ClipProcessing.IsClaimed(path));
+        }
+        finally { ClipProcessing.Releasing -= Release; }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_queued_conversion_claims_only_when_it_runs_and_gives_up_on_a_clip_that_stays_open(bool automatic)
+    {
+        var folder = Directory.CreateTempSubdirectory("muninn-claim-");
+        var jobs = new MediaJobs(new MediaOwnership(), () => 1);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string source = Path.Combine(folder.FullName, "clip.mkv");
+        int asked = 0;
+        Task Release(string file, CancellationToken token)
+        {
+            if (file != source) return Task.CompletedTask;
+            asked++;
+            throw new ClipProcessing.StillOpenException();
+        }
+        ClipProcessing.Releasing += Release;
+        try
+        {
+            File.WriteAllBytes(source, [1, 2, 3, 4]);
+            jobs.Submit(new("Blocker", false, [], Path.Combine(folder.FullName, "other.mp4"),
+                async (_, _) => { await release.Task; return ""; }) { PublishesOutput = false });
+            bool postponed = false;
+            var conversion = MediaRemux.ReplaceOneAsync(
+                new(MediaSource.Capture(source), Path.ChangeExtension(source, ".mp4"), null!), "", jobs,
+                (_, _, _) => throw new InvalidOperationException("Nothing may be committed."), default,
+                automatic: automatic, clipStillOpen: () => postponed = true);
+            await Task.Delay(100);
+            Assert.False(ClipProcessing.IsClaimed(source));
+            Assert.Equal(0, asked);
+            release.SetResult();
+            var done = await conversion.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Equal(1, asked);
+            Assert.False(ClipProcessing.IsClaimed(source));
+            Assert.Equal(automatic, postponed);
+            Assert.Equal(automatic, done.Deferred);
+            Assert.Equal(automatic ? MediaJobState.Cancelled : MediaJobState.Failed, done.State);
+            if (!automatic) Assert.Contains("still open", done.Message);
+            Assert.Equal(automatic ? 1 : 2, jobs.Snapshot().Length);
+        }
+        finally
+        {
+            ClipProcessing.Releasing -= Release;
+            release.TrySetResult();
+            await jobs.StopAsync();
+            folder.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task A_clip_that_would_not_close_stays_queued_and_is_left_alone_for_a_while()
+    {
+        long now = 0;
+        var scheduler = new AutomaticRemuxScheduler { Clock = () => now };
+        Assert.True(scheduler.TryEnqueue(Saved(1), 1));
+        Assert.Null(scheduler.TryStart((1, 1), out _));
+        var attempt = Assert.IsType<AutomaticRemuxAttempt>(scheduler.TryStart((1, 1), out _));
+        attempt.WaitForViewer();
+        Assert.True(attempt.ShouldRetry(new(Guid.Empty, "clip.mkv", null, "Conversion cancelled.")
+            { Status = LibraryIndex.RemuxStatus.Cancelled, Deferred = true }));
+        await attempt.DisposeAsync();
+        scheduler.Finish(true);
         Assert.Equal(1, scheduler.Count);
-        // Closed again: the open clip is converted.
-        Assert.Null(scheduler.TryStart((2, 2), out _));
-        var resumed = Assert.IsType<AutomaticRemuxAttempt>(scheduler.TryStart((2, 2), out work));
-        Assert.Equal(1, work.Queued);
-        await resumed.DisposeAsync();
+        Assert.Null(scheduler.TryStart((1, 1), out _));
+        Assert.Null(scheduler.TryStart((1, 1), out _));
+        now = (long)AutomaticRemuxScheduler.ViewerRetry.TotalMilliseconds;
+        Assert.Null(scheduler.TryStart((1, 1), out _));
+        await using var again = Assert.IsType<AutomaticRemuxAttempt>(scheduler.TryStart((1, 1), out _));
     }
 
     [Theory]
@@ -220,13 +293,13 @@ public sealed class AutomaticRemuxAdmissionTests
         game = game with { SessionId = ended, PublishedDetails = game.PublishedDetails! with { RecordingSessionId = ended } };
         Assert.True(scheduler.TryEnqueue(active, 1));
         Assert.True(scheduler.TryEnqueue(game, 2));
-        Assert.Null(scheduler.TryStart((2, 3), out _, id => id == ended));
-        var attempt = Assert.IsType<AutomaticRemuxAttempt>(scheduler.TryStart((2, 3), out var first, id => id == ended));
+        Assert.Null(scheduler.TryStart((2, 3), out _, receipt => receipt.SessionId == ended));
+        var attempt = Assert.IsType<AutomaticRemuxAttempt>(scheduler.TryStart((2, 3), out var first, receipt => receipt.SessionId == ended));
         Assert.Same(game, first.Receipt);
         await attempt.DisposeAsync();
         scheduler.Finish(false);
         for (int i = 0; i < 6; i++)
-            Assert.Null(scheduler.TryStart((2, 3), out _, id => id == ended));
+            Assert.Null(scheduler.TryStart((2, 3), out _, receipt => receipt.SessionId == ended));
         Assert.Equal(1, scheduler.Count);
         Assert.Null(scheduler.TryStart((3, 3), out _));
         var next = Assert.IsType<AutomaticRemuxAttempt>(scheduler.TryStart((3, 3), out var second));

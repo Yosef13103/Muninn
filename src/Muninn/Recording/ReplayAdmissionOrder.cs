@@ -14,15 +14,28 @@ internal interface IReplayAdmissionQueue
     void Break(Guid session, long version);
     void End(Guid session);
     void Abort(Guid session);
-    void AdvanceDiscord(DiscordReplayFrontier frontier);
+    void Advance(ReplayFrontier frontier);
+    /// <summary>A saved clip that no later save can combine with.</summary>
+    void Closed(Guid session, MediaSource media, Task<MediaSource?>? placement);
 }
 
 // Equality can still share the last video packet. The retained start must be strictly later.
-internal readonly record struct DiscordReplayFrontier(Guid Session, long Epoch, long RetainedStartUs)
+internal readonly record struct ReplayFrontier(Guid Session, long Epoch, long RetainedStartUs, long NowUs = 0)
 {
-    internal bool Closes(SharedReplayManifest interval) =>
-        Session != Guid.Empty && Epoch > 0 && interval.Session == Session && interval.Epoch == Epoch &&
-        interval.LastUs < RetainedStartUs;
+    // The combine limit is only passed once the newest captured frame is clearly beyond it,
+    // so a save requested just before this sample still finds its group open.
+    private const long LimitMarginUs = 2_000_000;
+
+    /// <summary>
+    /// True once no later save can combine with a group captured from <paramref name="firstUs"/> to
+    /// <paramref name="lastUs"/>: the source restarted, the replay buffer has dropped its last moment,
+    /// or its first moment is further back than a combined clip may reach. Capture time only.
+    /// </summary>
+    internal bool ClosesGroup(long epoch, long firstUs, long lastUs, int limitSeconds) =>
+        Session != Guid.Empty && epoch > 0 && (Epoch > epoch || Epoch == epoch &&
+            (RetainedStartUs >= 0 && lastUs < RetainedStartUs ||
+             NowUs - firstUs > limitSeconds * 1_000_000L + LimitMarginUs));
+
 }
 
 /// <summary>
@@ -46,10 +59,13 @@ internal sealed class ReplayAdmissionOrder(IReplayAdmissionQueue queue)
         internal bool Discord { get; init; }
         internal Guid DiagnosticId { get; } = Guid.NewGuid();
         internal bool Combines => Indexed && Mode == ReplayOverlapMode.CombineAfterRecording;
+        // A staged save is followed to its archived file when it can join later saves (which needs its
+        // packet proof) or when it never can, so that it closes on the final file.
+        internal bool TracksPlacement(bool proof) => !Combines || proof;
     }
 
     private readonly HashSet<Guid> _queued = [];
-    private DiscordReplayFrontier? _discordFrontier;
+    private ReplayFrontier? _frontier;
     // Generations increase monotonically. Keep only outstanding sessions, never a
     // tombstone per graph for the lifetime of the tray process.
     private long _closedThrough = -1;
@@ -98,6 +114,10 @@ internal sealed class ReplayAdmissionOrder(IReplayAdmissionQueue queue)
         if (media == null || details == null || !boundary.Combines ||
             details.RecordingSessionId != boundary.Session)
         {
+            // Saved with combining off: nothing will ever join it, so it is closed as soon as published.
+            if (media != null && details != null && !boundary.Combines &&
+                details.RecordingSessionId == boundary.Session)
+                queue.Closed(boundary.Session, media, placement);
             Trace(boundary, media == null ? "media-unverified" : details == null ? "metadata-unavailable" :
                 !boundary.Indexed ? "index-disabled" : !boundary.Combines ? "mode-separate" : "session-mismatch");
             Refused(boundary, active);
@@ -114,16 +134,18 @@ internal sealed class ReplayAdmissionOrder(IReplayAdmissionQueue queue)
     }
 
     // Called after the save gate confirms no accepted snapshot is still in flight.
-    internal bool AdvanceDiscord(DiscordReplayFrontier next)
+    internal bool Advance(ReplayFrontier next)
     {
         if (next.Epoch <= 0 || next.RetainedStartUs < 0 || !_queued.Contains(next.Session) ||
             _closing.Contains(next.Session) || _pending.ContainsKey(next.Session) ||
-            _discordFrontier is { } prior && prior.Session == next.Session &&
-                (prior.Epoch > next.Epoch || prior.Epoch == next.Epoch && prior.RetainedStartUs >= next.RetainedStartUs))
+            _frontier is { } prior && prior.Session == next.Session &&
+                (prior.Epoch > next.Epoch || prior.Epoch == next.Epoch &&
+                    (next.RetainedStartUs < prior.RetainedStartUs ||
+                     next.RetainedStartUs == prior.RetainedStartUs && next.NowUs - prior.NowUs < 1_000_000)))
             return false;
 
-        _discordFrontier = next;
-        queue.AdvanceDiscord(next);
+        _frontier = next;
+        queue.Advance(next);
         return true;
     }
 
@@ -158,7 +180,7 @@ internal sealed class ReplayAdmissionOrder(IReplayAdmissionQueue queue)
     {
         if (_generations.Remove(session, out long generation))
             _closedThrough = Math.Max(_closedThrough, generation);
-        if (_discordFrontier?.Session == session) _discordFrontier = null;
+        if (_frontier?.Session == session) _frontier = null;
         if (!_queued.Remove(session)) return;
         if (stopped) queue.End(session);
         else queue.Abort(session);

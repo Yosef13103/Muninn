@@ -61,7 +61,7 @@ internal sealed class MediaStaging(string path, string receipt, FileStamp initia
     private static string Journal => System.IO.Path.Combine(AppProfile.LocalDirectory, "media-staging");
     internal string Path => path;
 
-    private sealed record Receipt(string Path, long Created, string Identity);
+    private sealed record Receipt(string Path, long Created, string Identity, string? Owner = null);
 
     internal static MediaStaging Reserve(string directory, string extension)
     {
@@ -72,12 +72,16 @@ internal sealed class MediaStaging(string path, string receipt, FileStamp initia
 
     // The receipt binds the very handle that created the stage, not a later
     // occupant reopened by path. Copy operations may retain the writer.
-    internal static (MediaStaging Stage, FileStream Writer) ReserveOpen(string directory, string extension)
+    // An owner is a storage receipt that may take over the file: while it exists, the stage is kept.
+    // Only such a stage may be created in protected replay storage, where the storage journal works.
+    internal static (MediaStaging Stage, FileStream Writer) ReserveOpen(string directory, string extension,
+        string? owner = null)
     {
         if (!NativeUi.NativePreviewGate.PermitsPath(directory, directory: true, allowMissing: true))
             throw new ExportException("Preview staging must remain inside its disposable profile or media.");
         Recover();
-        SharedReplaySourceProtection.RequireMutableDirectory(directory);
+        if (owner != null && IsReplayStorage(directory)) MediaProcessing.RequireSafeDirectory(directory);
+        else SharedReplaySourceProtection.RequireMutableDirectory(directory);
         Directory.CreateDirectory(Journal);
         var (staged, writer) = ClipNaming.OpenStagingFile(directory, extension);
         string receipt = System.IO.Path.Combine(Journal, System.IO.Path.GetFileNameWithoutExtension(staged) + ".json");
@@ -89,7 +93,7 @@ internal sealed class MediaStaging(string path, string receipt, FileStamp initia
             if (created.Identity == null)
                 throw new ExportException("Choose an export drive that can identify staged files.");
             using var stream = new FileStream(receipt, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            JsonSerializer.Serialize(stream, new Receipt(staged, created.Created, created.Identity));
+            JsonSerializer.Serialize(stream, new Receipt(staged, created.Created, created.Identity, owner));
             stream.Flush(flushToDisk: true);
             return (new(staged, receipt, created), writer);
         }
@@ -97,7 +101,7 @@ internal sealed class MediaStaging(string path, string receipt, FileStamp initia
         {
             writer.Dispose();
             if (stamp?.Identity is string identity)
-                try { RemoveOwned(staged, stamp.Value.Created, identity); }
+                try { RemoveOwned(staged, stamp.Value.Created, identity, owner != null); }
                 catch (Exception ex) when (LibraryFiles.IsAccessError(ex) || ex is ExportException) { }
             throw;
         }
@@ -137,7 +141,8 @@ internal sealed class MediaStaging(string path, string receipt, FileStamp initia
 
     internal static void Recover() => _ = Recovery.Value;
 
-    private static bool RecoverEntries()
+    // Startup runs this once, before this process reserves a stage.
+    internal static bool RecoverEntries()
     {
         try
         {
@@ -152,7 +157,12 @@ internal sealed class MediaStaging(string path, string receipt, FileStamp initia
     }
 
     // Keep recovery evidence when an occupant is foreign, locked or unverifiable.
-    private static bool RemoveOwned(string path, long created, string identity)
+    private static bool IsReplayStorage(string directory) => System.IO.Path.GetFileName(directory)
+        .Equals(ReplayStorageJournal.Folder, StringComparison.OrdinalIgnoreCase);
+
+    // A journal-bound stage lives in protected replay storage. Its receipt names this exact
+    // file identity, which is what makes removing it there safe.
+    private static bool RemoveOwned(string path, long created, string identity, bool journalStage)
     {
         var availability = LibraryFiles.InspectPath(path, directory: false);
         if (availability == ClipAvailability.Missing) return true;
@@ -163,8 +173,10 @@ internal sealed class MediaStaging(string path, string receipt, FileStamp initia
             stamp = LibraryFiles.ReadStamp(handle);
             if (stamp.Created != created || stamp.Identity != identity) return false;
         }
-        SharedReplaySourceProtection.RequireMutable(path);
-        return LibraryFiles.TryDeleteVerified(path, stamp);
+        bool replayStorage = journalStage && IsReplayStorage(System.IO.Path.GetDirectoryName(path)!);
+        if (replayStorage) MediaProcessing.RequireSafeDirectory(System.IO.Path.GetDirectoryName(path)!);
+        else SharedReplaySourceProtection.RequireMutable(path);
+        return LibraryFiles.TryDeleteVerified(path, stamp, requireSingleLink: replayStorage);
     }
 
     private static void Clean(string receipt)
@@ -177,10 +189,12 @@ internal sealed class MediaStaging(string path, string receipt, FileStamp initia
             json.Close();
             if (entry == null || !System.IO.Path.IsPathFullyQualified(entry.Path) || ClipLibrary.IsMomentsPath(entry.Path)) return;
             if (!NativeUi.NativePreviewGate.PermitsPath(entry.Path, directory: false, allowMissing: true)) return;
+            if (entry.Owner != null && LibraryFiles.InspectPath(entry.Owner, directory: false) != ClipAvailability.Missing &&
+                LibraryFiles.InspectPath(entry.Path, directory: false) != ClipAvailability.Missing) return;
             string name = System.IO.Path.GetFileNameWithoutExtension(entry.Path);
             if (!ClipNaming.IsStagingStem(name) ||
                 name != System.IO.Path.GetFileNameWithoutExtension(receipt)) return;
-            if (RemoveOwned(entry.Path, entry.Created, entry.Identity)) File.Delete(receipt);
+            if (RemoveOwned(entry.Path, entry.Created, entry.Identity, entry.Owner != null)) File.Delete(receipt);
         }
         catch (Exception ex) when (LibraryFiles.IsAccessError(ex) || ex is ExportException or JsonException or ArgumentException)
         { Log.Event(DiagnosticCategory.Editor, "A media staging entry could not be cleaned", DiagnosticSeverity.Warning); }

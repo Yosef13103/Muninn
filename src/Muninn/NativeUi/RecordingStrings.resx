@@ -85,6 +85,13 @@
   <data name="jobs.filter.empty.done" xml:space="preserve"><value>No finished jobs yet.</value><comment>Empty Jobs list while Done is selected.</comment></data>
   <data name="jobs.filter.selected" xml:space="preserve"><value>Selected</value><comment>Item status of the chosen Jobs filter.</comment></data>
   <data name="jobs.filter.unselected" xml:space="preserve"><value>Not selected</value><comment>Item status of an unchosen Jobs filter.</comment></data>
+  <data name="jobs.filter.status" xml:space="preserve"><value>Status</value><comment>Sidebar group of the Jobs state filters.</comment></data>
+  <data name="jobs.kind.group" xml:space="preserve"><value>Type</value><comment>Sidebar group of the Jobs type filters.</comment></data>
+  <data name="jobs.kind.export" xml:space="preserve"><value>Exports</value><comment>Jobs type filter.</comment></data>
+  <data name="jobs.kind.share" xml:space="preserve"><value>Shares</value><comment>Jobs type filter.</comment></data>
+  <data name="jobs.kind.import" xml:space="preserve"><value>Imports</value><comment>Jobs type filter.</comment></data>
+  <data name="jobs.kind.combine" xml:space="preserve"><value>Combined clips</value><comment>Jobs type filter.</comment></data>
+  <data name="jobs.kind.empty" xml:space="preserve"><value>No jobs match these filters.</value><comment>Empty Jobs list while a type filter is chosen.</comment></data>
   <data name="jobs.page.name" xml:space="preserve"><value>Jobs history</value><comment>Accessible name of the in-window Jobs page.</comment></data>
   <data name="jobs.page.title" xml:space="preserve"><value>Jobs</value><comment>Heading of the Jobs page.</comment></data>
   <data name="jobs.page.summary" xml:space="preserve"><value>{0} active · {1} need attention</value><comment>Live summary under the Jobs heading. {0} running or queued jobs, {1} jobs needing attention.</comment></data>

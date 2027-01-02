@@ -316,7 +316,7 @@ public sealed class NativeTrashWorkspaceTests
                 Assert.True(control.TransformToAncestor(h.View).Transform(new Point(0,0)).Y<listTop,id+" must sit above the cards at width "+width);
             }
             // Filter strip: every control shares one centre line per wrapped row.
-            var strip=new FrameworkElement[]{Find<TextBox>(h.View,"TrashSearch"),Find<ComboBox>(h.View,"TrashGameFilter"),Find<ComboBox>(h.View,"TrashDateFilter"),Find<ComboBox>(h.View,"TrashSort"),Find<CheckBox>(h.View,"TrashFavorites")};
+            var strip=new FrameworkElement[]{Find<TextBox>(h.View,"TrashSearch"),Find<ListBox>(h.View,"TrashGameFilter"),Find<ListBox>(h.View,"TrashDateFilter"),Find<ComboBox>(h.View,"TrashSort"),Find<CheckBox>(h.View,"TrashFavorites")};
             foreach(var row in strip.GroupBy(e=>Math.Round(e.TransformToAncestor(h.View).Transform(new Point(0,0)).Y)))
                 Assert.Single(row.Select(e=>Math.Round(e.TransformToAncestor(h.View).Transform(new Point(0,e.ActualHeight/2)).Y)).Distinct());
         }

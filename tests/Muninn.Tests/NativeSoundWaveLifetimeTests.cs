@@ -14,7 +14,7 @@ public sealed class NativeSoundWaveLifetimeTests
     private static T Field<T>(NativeEditView edit,string name)=>(T)typeof(NativeEditView).GetField(name,Private)!.GetValue(edit)!;
     private static Dictionary<EditorSound,float[]> Cache(NativeEditView edit)=>Field<Dictionary<EditorSound,float[]>>(edit,"soundWaves");
     private static NativeExternalSoundLane Lane(NativeEditView edit)=>
-        Field<List<(RowDefinition Row,Button Header,NativeExternalSoundLane Lane)>>(edit,"soundRows")[0].Lane;
+        Field<List<(RowDefinition Row,Grid Head,Button Header,NativeExternalSoundLane Lane)>>(edit,"soundRows")[0].Lane;
     private static Task Drain(NativeEditView edit)=>Field<Task?>(edit,"soundWaveTask")??Task.CompletedTask;
     private static void AssertReleased(string path){using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None);}
     private static NativeEditView Edit(EditorSound sound)=>new(new EditSourceInfo(6,640,360,[]),

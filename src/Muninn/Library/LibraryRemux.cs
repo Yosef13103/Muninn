@@ -139,8 +139,21 @@ internal sealed partial class LibraryIndex
         return new(eligible.ToArray(), rejected.ToArray());
     }
 
+    private Task<LibraryRoot> ReadRemuxRootAsync(RemuxCandidate item, ReplaySegmentCatalog catalog,
+        Func<AppSettings> settings, CancellationToken token) => Run(token, _ =>
+    {
+        using var db = _database.Open();
+        using var tx = db.BeginTransaction(deferred: true);
+        return RequireRemuxPlan(db, tx, item, catalog, GalleryReadScope.ForSettings(settings(), settings));
+    });
+
+    private RemuxTransfer StartRemuxTransfer(LibraryRoot root, string stage, long bytes, bool background,
+        CancellationToken token) => RemuxTransfer.Start(stage, bytes,
+        ReplayStorageJournal.PrepareManagedDirectory(root.Directory), NewReplayJournal().PathName, background, token);
+
     internal async IAsyncEnumerable<RemuxResult> RemuxBatchAsync(RemuxPlan plan, ReplaySegmentCatalog catalog,
-        Func<AppSettings> settings, MediaJobs jobs, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token, Action? beginAutomaticCommit = null)
+        Func<AppSettings> settings, MediaJobs jobs, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token, Action? beginAutomaticCommit = null,
+        Func<CancellationToken, Task>? awaitSaves = null, Action? clipStillOpen = null)
     {
         string? stopped = null;
         foreach (var item in plan.Eligible)
@@ -157,17 +170,15 @@ internal sealed partial class LibraryIndex
             {
                 if (RemuxRecoveryPending)
                     throw new LibraryConflictException("Storage recovery is pending; resolve it before remuxing.");
-                await Run(token, _ =>
-                {
-                    using var db = _database.Open();
-                    using var tx = db.BeginTransaction(deferred: true);
-                    return RequireRemuxPlan(db, tx, item, catalog, GalleryReadScope.ForSettings(settings(), settings));
-                }).ConfigureAwait(false);
+                var root = await ReadRemuxRootAsync(item, catalog, settings, token).ConfigureAwait(false);
                 jobStarted = true;
                 var completed=await MediaRemux.ReplaceOneAsync(item.Media,item.SourceSha256,jobs,
                     (stage,job,ct)=>CommitRemuxAsync(item,stage,catalog,settings,ct,publication:job,
-                        beginAutomaticCommit:beginAutomaticCommit),token,
-                    automatic:beginAutomaticCommit != null, dismissFailure:catalog.DismissAutomaticRemux).ConfigureAwait(false);
+                        beginAutomaticCommit:beginAutomaticCommit,awaitSaves:awaitSaves),token,
+                    automatic:beginAutomaticCommit != null, dismissFailure:catalog.DismissAutomaticRemux,
+                    clipStillOpen:clipStillOpen,
+                    transfer:(stage,bytes,ct)=>StartRemuxTransfer(root,stage,bytes,beginAutomaticCommit != null,ct))
+                    .ConfigureAwait(false);
                 result = RemuxJobResult(item, completed);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -193,7 +204,8 @@ internal sealed partial class LibraryIndex
 
     internal async Task<RemuxResult?> RemuxFreshRecordingAsync(MediaSource media, ClipDetails details,
         ReplaySegmentCatalog catalog, Func<AppSettings> settings, MediaJobs jobs,
-        CancellationToken token, Action? beginAutomaticCommit = null)
+        CancellationToken token, Action? beginAutomaticCommit = null, Func<CancellationToken, Task>? awaitSaves = null,
+        Action? clipStillOpen = null)
     {
         var current = settings();
         if (!current.EnableLibraryIndex || !SavedRecordingFolders.ContainsMedia(current, media.Path) ||
@@ -227,7 +239,7 @@ internal sealed partial class LibraryIndex
                 { Status = RemuxStatus.Rejected };
 
         await foreach (var result in RemuxBatchAsync(plan, catalog, settings, jobs, token,
-            beginAutomaticCommit).ConfigureAwait(false))
+            beginAutomaticCommit, awaitSaves, clipStillOpen).ConfigureAwait(false))
             return result;
         return null;
     }

@@ -94,10 +94,12 @@ internal sealed class MediaJobs
 {
     internal static MediaJobs Current { get; } = CreateCurrent();
     internal event Action<MediaJobView>? Terminal;
+    internal event Action<Guid>? Superseded;
     private static MediaJobs CreateCurrent()
     {
         var queue=new MediaJobs(MediaOwnership.Current,()=>AppSettings.Current.MediaJobConcurrency,()=>Recorder.Instance.IsRunning);
         queue.Terminal+=Muninn.NativeUi.ShellActivityHistory.Current.RecordJob;
+        queue.Superseded+=Muninn.NativeUi.ShellActivityHistory.Current.ResolveJob;
         return queue;
     }
 
@@ -413,9 +415,26 @@ internal sealed class MediaJobs
         }
     }
 
+    // A later success answers an earlier failed or cancelled conversion of the same file.
+    private void DismissSuperseded(Entry done)
+    {
+        if (done.Request.ActivityName != "Remuxing clip" || done.Request.Replace == null) return;
+        foreach (var old in _entries)
+            if (old != done && !old.Active && !old.Dismissed &&
+                old.State is MediaJobState.Failed or MediaJobState.Cancelled &&
+                old.Request.ActivityName == done.Request.ActivityName && old.Request.Replace != null &&
+                old.Request.Sources[0].Path.Equals(done.Request.Sources[0].Path, StringComparison.OrdinalIgnoreCase))
+            {
+                old.Dismissed = true;
+                try { Superseded?.Invoke(old.Id); }
+                catch (Exception ex) { Log.Failure(DiagnosticCategory.Editor, "Job feedback", ex); }
+            }
+    }
+
     private void Finish(Entry entry, MediaJobState state)
     {
         entry.State = state;
+        if (state == MediaJobState.Completed) DismissSuperseded(entry);
         entry.Finished = Environment.TickCount64;
         entry.Reservation?.Dispose();
         entry.SourceHold?.Dispose();

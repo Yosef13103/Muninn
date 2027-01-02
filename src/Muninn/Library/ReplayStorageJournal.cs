@@ -16,7 +16,7 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
     internal sealed record FolderMoveDecision(Guid ClipId, ClipDetails Details, Guid? ReplaySourceId, RemuxFolderBinding? Remux = null, MediaSource? LegacyProof = null);
     internal sealed record Intent(Guid ResultId, bool ActiveAfter, Move[] Moves, RemuxDecision? Remux = null,
         FolderMoveDecision[]? FolderMoves = null);
-    private string PathName => database.PathName + ".replay-storage.json";
+    internal string PathName => database.PathName + ".replay-storage.json";
     // In-memory authority belongs only to the instance that published this
     // exact receipt. Restarted and unrelated operations must re-admit it.
     private MediaSource? ownedReceipt;
@@ -86,7 +86,7 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
             : new[] { m }).ToArray();
 
     internal void Apply(Intent intent, CancellationToken token, Action<string>? describeStage = null,
-        GalleryReadScope? scope = null)
+        GalleryReadScope? scope = null, bool hashPinned = false)
     {
         describeStage?.Invoke("validating the journal intent");
         if (!Valid(intent) || Pending) throw new IOException("Replay storage has an unresolved transaction.");
@@ -124,7 +124,8 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
             move.Source.Verify();
             if (LibraryFiles.InspectPath(move.Destination, false) != ClipAvailability.Missing ||
                 !LibraryFiles.TryPlaceReplayMedia(move.Source.Path, move.Destination, move.Source.Stamp, sha256: move.Sha256, token: token,
-                    folderMoveRoot: intent.FolderMoves == null || !LibraryFiles.EligibleFile(move.Source.Path) ? null : move.Root))
+                    folderMoveRoot: intent.FolderMoves == null || !LibraryFiles.EligibleFile(move.Source.Path) ? null : move.Root,
+                    hashPinned: hashPinned))
                 throw new IOException("A replay media file is locked, shared, or its destination is occupied.");
         }
     }

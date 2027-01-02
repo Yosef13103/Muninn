@@ -41,7 +41,7 @@ With **Parts**, you can turn a single clip into a little highlight reel. Keep th
 
 ![One 30-second recording, edited into a 19-second cut with an intentional replay and a different crop.](docs/assets/parts.svg)
 
-Add up to **10 color-coded Parts** in Quick Edit or Advanced. In the editor, the **+** beside Audio Tracks adds your own music or sound. Set the edges with <kbd>I</kbd> and <kbd>O</kbd>, snap them together or type exact times. Move the punchline to the front. Give each Part its own crop or copy one across the edit.
+Add up to **10 color-coded Parts** in Quick Edit or Advanced. In the editor, the **+** beside Audio Tracks adds your own music or sound: trim it, cut it up and pick which part of a long track plays. Set the edges with <kbd>I</kbd> and <kbd>O</kbd>, snap them together or type exact times. Move the punchline to the front. Give each Part its own crop or copy one across the edit.
 
 **Export one cut in the order you chose, or save every Part as a separate file.** Overlap here is intentional. You get the replay, sound and all.
 
@@ -76,6 +76,10 @@ Play the full mix in a regular media player, or open the individual recorded tra
 A small pill appears over your game: **Clip saved**, what you were playing and how long it is. It turns amber if the clip came out shorter than you asked for, and red if it didn't save. Want more? Add resolution and frame rate in **Settings → Notifications**, or swap in your own image or sound.
 
 In-game notices can't draw over exclusive fullscreen. Use borderless mode if you want to see them, or turn on a notification sound.
+
+## No game? Clip the desktop
+
+When nothing is being recorded, the status card offers **Clip the desktop**. A full recording looks like one, with a red timer, and you can still save clips while it runs.
 
 ## Settings that start simple
 
@@ -115,7 +119,7 @@ Muninn includes discovery providers for Steam, Epic Games, GOG, Xbox, EA, Riot, 
 | Run setup for your Windows account. Launch **Muninn** from Start. | Extract the entire ZIP to a writable folder. Run **Launch-Muninn-Portable.cmd**. |
 | Installs to `%LOCALAPPDATA%\Programs\Muninn` by default. | Settings, cache and default recordings live under `Data` beside the app. Back it up before replacing the folder. |
 
-Installed copies offer **Check automatically**, **Download automatically** and **Install when I quit** in **Settings → General → Updates**. Only checking is on by default. Turn it off to update manually. Portable copies use manual installation.
+Updating an installed copy shows a small window while Muninn swaps itself out, with **Try again** if something goes wrong. Installed copies offer **Check automatically**, **Download automatically** and **Install when I quit** in **Settings → General → Updates**. Only checking is on by default. Turn it off to update manually. Portable copies use manual installation.
 
 Windows 11 Setup includes [Hrimthur](docs/help.md#optional-hrimthur-add-on-for-windows-11), an optional add-on for requesting borderless window capture. It is off by default. Installing it requires administrator approval to trust a self-signed certificate for all users. Windows asks separately about border permission.
 

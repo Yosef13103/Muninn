@@ -7,7 +7,6 @@ NativeBannerSample.cs=1
 NativeCropEditor.cs=4
 NativeDiscordSettings.cs=24
 NativeEditView.cs=2
-NativeExternalSoundLane.cs=1
 NativeGamesView.cs=4
 NativeRecordingPreviewPopover.Presentation.cs=0
 NativeSettingsView.FeedbackSamples.cs=6

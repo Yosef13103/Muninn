@@ -44,7 +44,9 @@ internal sealed class WebEditDraftService(LibraryPageService library, WebEditorS
             crop = new(Math.Clamp(Even(c.X), 0, info.Width / 2 * 2 - w),
                 Math.Clamp(Even(c.Y), 0, info.Height / 2 * 2 - h), w, h);
         }
-        if(state.Sound is {} sound&&!sound.Valid(info.Duration)||state.Sounds is {} sounds&&!EditorSound.ValidCollection(sounds,info.Duration))
+        // Saved positions that reach past the clip are brought back inside it.
+        var single=state.Sound?.Fit(info.Duration);var many=state.Sounds?.Select(s=>s?.Fit(info.Duration)!).ToArray();
+        if(single!=null&&!single.Valid(info.Duration)||many!=null&&!EditorSound.ValidCollection(many,info.Duration))
             throw new BridgeException(BridgeError.Unavailable("Saved added sound placement no longer fits the clip."));
         var tracks = info.Tracks.Select(t => (Info: t, Draft: state.Tracks.SingleOrDefault(d => d.Index == t.Index))).ToArray();
         if (state.Tracks.Any(t => !info.Tracks.Any(i => i.Index == t.Index)))
@@ -55,7 +57,7 @@ internal sealed class WebEditDraftService(LibraryPageService library, WebEditorS
         var selection = new WebDraftSelection(parts?.Ranges??MediaRanges.Normalize(state.KeptRanges, info.Duration), parts!=null?parts.Selected.Crop:crop,
             tracks.Where(t => t.Draft?.Include != false).Select(t => new EditTrack(t.Info.Index, t.Draft?.Volume ?? 1)).ToArray())
         {
-            NativeParts=parts,Sound=state.Sound,Sounds=state.Sounds,
+            NativeParts=parts,Sound=single,Sounds=many,
             DisabledTrackGains = tracks.Where(t => t.Draft?.Include == false)
                 .ToDictionary(t => t.Info.Index, t => t.Draft!.Volume)
         };

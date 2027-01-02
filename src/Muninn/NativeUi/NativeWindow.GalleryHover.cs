@@ -22,6 +22,8 @@ public partial class NativeWindow
     private HoverRequest? galleryHover=>hoverLifetime?.Current;
     private Task hoverDrain=>hoverLifetime?.Drain??Task.CompletedTask;
     private long galleryHoverSuppressedUntil;
+    // The one decoder currently reading a clip, including one already told to stop.
+    private (string Path,Task Finished)? hoverReading;
     private void AttachGalleryHover(FrameworkElement card,Grid poster,ClipDto clip)
     {
         if(clip.ThumbnailUrl==null)return;
@@ -48,6 +50,13 @@ public partial class NativeWindow
     private async Task RenderGalleryHoverAsync(HoverRequest request,CancellationToken token)
     {
         if(!ReferenceEquals(galleryHover,request)||!HoverAllowed(request.HitRegion,request.Qualification))return;
+        // A preview would hold a file that is about to be replaced.
+        var file=HoverFile(request.Id);
+        if(file!=null&&Muninn.Media.ClipProcessing.IsClaimed(file))return;
+        var finished=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if(file!=null)hoverReading=(file,finished.Task);
+        try
+        {
         await session.RunHoverAsync(request.Id,frame=>{
             // At most one publication queued. Wait only on worker,
             // never on UI. Cancellation unblocks a pending dispatch.
@@ -60,6 +69,16 @@ public partial class NativeWindow
                 request.Target.Opacity=1;request.Frames++;
             },DispatcherPriority.Background,token).Task.GetAwaiter().GetResult();
         },token,request.QualificationPositions is {} samples?pos=>{if(samples.Count<1024)samples.Enqueue(pos);}:null);
+        }
+        finally{finished.SetResult();}
+    }
+    private string? HoverFile(string id)=>
+        session.Library.Registry.TryGetBinding(id,out _,out var binding)&&binding is Muninn.Media.MediaSource media?media.Path:null;
+    // A preview already playing on the clip's card holds its file like a viewer does.
+    private async Task ReleaseHoverForProcessingAsync(string path)
+    {
+        if(galleryHover is {} request&&string.Equals(HoverFile(request.Id),path,StringComparison.OrdinalIgnoreCase))StopGalleryHover();
+        if(hoverReading is {} reading&&string.Equals(reading.Path,path,StringComparison.OrdinalIgnoreCase))await reading.Finished;
     }
     // Clicking the favorite star is a metadata-only operation. Do not
     // retire the decoder underneath the pointer for that one card action.

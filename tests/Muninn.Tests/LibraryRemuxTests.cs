@@ -66,6 +66,80 @@ public sealed class LibraryRemuxTests(MediaFixture media)
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
 
     [Theory]
+    [InlineData("cancel")]
+    [InlineData("crash")]
+    [InlineData("crash-owned")]
+    [InlineData("crash-foreign")]
+    public async Task An_interrupted_early_copy_leaves_nothing_but_what_it_cannot_prove_is_its_own(string interruption)
+    {
+        var f = await Fixture();
+        string directory = Directory.CreateDirectory(Path.Combine(f.Root, "transfer", ReplayStorageJournal.Folder)).FullName;
+        string owner = Path.Combine(directory, "storage-receipt.json");
+        long bytes = new FileInfo(f.Source).Length;
+        using var cancellation = new CancellationTokenSource();
+        if (interruption == "cancel") cancellation.Cancel();
+        var transfer = RemuxTransfer.Start(f.Source, bytes, directory, owner, background: false, cancellation.Token);
+        if (interruption == "cancel")
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => transfer.Completion);
+            transfer.Dispose();
+            Assert.Empty(Directory.GetFiles(directory));
+            return;
+        }
+
+        // A crash never disposes: only the on-disk receipt is left to identify the copy.
+        var (copy, hash) = await transfer.Completion;
+        Assert.Equal(Hash(f.Source), hash);
+        if (interruption == "crash-owned") File.WriteAllText(owner, "pending");
+        if (interruption == "crash-foreign")
+        {
+            File.Delete(copy.Path);
+            File.WriteAllText(copy.Path, "someone else's file");
+        }
+        MediaStaging.RecoverEntries();
+        Assert.Equal(interruption != "crash", File.Exists(copy.Path));
+        if (interruption != "crash-owned") return;
+        File.Delete(owner);
+        MediaStaging.RecoverEntries();
+        Assert.False(File.Exists(copy.Path));
+        Assert.True(File.Exists(f.Source));
+    }
+
+    [Fact]
+    public async Task A_save_arriving_mid_conversion_keeps_the_work_and_the_commit_waits_for_it()
+    {
+        var f = await Fixture();
+        var source = MediaSource.Capture(f.Source);
+        var details = ClipDetailsStore.Read(new FileInfo(f.Source), "", null);
+        var gate = new ReplaySaveGate();
+        var saving = new TaskCompletionSource<int?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reachedCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var jobs = new MediaJobs(MediaOwnership.Current, () => 1);
+        try
+        {
+            await using var attempt = new AutomaticRemuxAttempt((1, 1));
+            var save = gate.RunAsync<int>(() => saving.Task, default);
+            var conversion = f.Index.RemuxFreshRecordingAsync(source, details, f.Catalog, () => f.Settings,
+                jobs, attempt.Token, beginAutomaticCommit: () => attempt.RequireAdmission(attempt.TryBeginCommit()),
+                awaitSaves: cancel => { reachedCommit.TrySetResult(); return gate.WhenIdleAsync().WaitAsync(cancel); });
+            await reachedCommit.Task.WaitAsync(TimeSpan.FromSeconds(60));
+            await Task.Delay(250);
+            Assert.False(conversion.IsCompleted);
+            source.Verify();
+            Assert.False(File.Exists(Path.ChangeExtension(f.Source, ".mp4")));
+
+            saving.SetResult(1);
+            await save;
+            var completed = await conversion.WaitAsync(TimeSpan.FromSeconds(60));
+            Assert.Equal(LibraryIndex.RemuxStatus.Completed, completed?.Status);
+            Assert.True(File.Exists(completed!.Output));
+            Assert.False(File.Exists(f.Source));
+            Assert.True(Assert.Single(await f.Index.RemuxInventoryAsync(f.Settings, default)).CanUndo);
+        }
+        finally { saving.TrySetResult(1); await jobs.StopAsync(); }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Recorder_refusal_at_handoff_defers_quietly_then_commits_exactly_once(bool occupiedName)
@@ -956,6 +1030,50 @@ public sealed class LibraryRemuxTests(MediaFixture media)
         Assert.NotNull(catalog.Register(new ReplaySaveReceipt(path, "Fixture", Guid.NewGuid(), 1,
             TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TimeSpan.Zero, TimeSpan.FromSeconds(1),
             1, 1, DateTimeOffset.UtcNow, []) { VideoOutput = new(640, 360, 30) }));
+    }
+
+    // A save registering its replay waits for the catalog lock, so nothing may be hashed under it.
+    [Fact]
+    public async Task Commit_hashes_before_the_catalog_lock_and_keeps_writers_out()
+    {
+        var f = await Fixture();
+        var plan = await f.Index.PlanRemuxAsync(f.Catalog, () => f.Settings, null, default);
+        var item = Assert.Single(plan.Eligible);
+        var jobs = new MediaJobs(MediaOwnership.Current, () => 1);
+        try
+        {
+            await foreach (var staged in MediaRemux.StageBatchAsync(new([item.Media], []), jobs, default))
+            {
+                Assert.True(staged.Stage != null, staged.Message);
+                using var stage = staged.Stage!;
+                stage.Attach(RemuxTransfer.Start(stage.Output.Path, stage.Output.Stamp.Bytes,
+                    ReplayStorageJournal.PrepareManagedDirectory(f.Root), f.Db + ".replay-storage.json", false, default));
+                using var locked = new ManualResetEventSlim();
+                using var unlock = new ManualResetEventSlim();
+                var holder = new Thread(() =>
+                {
+                    using var admission = f.Catalog.ReserveRemuxAdmission();
+                    locked.Set();
+                    unlock.Wait(TimeSpan.FromMinutes(2));
+                });
+                holder.Start();
+                locked.Wait();
+                var hashed = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Task<string> commit;
+                try
+                {
+                    commit = Task.Run(() => f.Index.CommitRemuxAsync(item, stage, f.Catalog, () => f.Settings, default,
+                        hashed: () => hashed.TrySetResult(Record.Exception(() => File.OpenWrite(f.Source).Dispose()))));
+                    Assert.IsType<IOException>(await hashed.Task.WaitAsync(TimeSpan.FromSeconds(60)));
+                    Assert.False(commit.IsCompleted);
+                }
+                finally { unlock.Set(); holder.Join(); }
+                string destination = await commit.WaitAsync(TimeSpan.FromSeconds(60));
+                Assert.Equal(stage.Sha256, Hash(destination));
+                Assert.False(File.Exists(f.Source));
+            }
+        }
+        finally { await jobs.StopAsync(); }
     }
 
     [Fact]

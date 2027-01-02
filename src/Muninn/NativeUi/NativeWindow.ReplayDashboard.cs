@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Muninn.Recording;
@@ -12,7 +13,15 @@ namespace Muninn.NativeUi;
 /// <summary>What the Clips replay dashboard says, projected only from facts the recorder already reported.</summary>
 internal sealed record ReplayDashboardView(string Heading, string Ink, string? Time, string Caption, double Fill,
     string Scope, string Headline, string Hint, ReplayPopoverAction Fix, string FixLabel, bool FixEnabled,
-    bool SaveFailed, bool CanSave);
+    bool SaveFailed, bool CanSave)
+{
+    /// <summary>A source is feeding replay, even before a held length is known.</summary>
+    internal bool SourceLive { get; init; }
+}
+
+/// <summary>The dashboard's offer to clip the desktop, or to stop doing so.</summary>
+internal sealed record DesktopOfferView(DesktopOfferAction Action, string Label, string Note);
+internal enum DesktopOfferAction { None, Start, Stop, Settings, Enable }
 
 // A2 shows one live status at a time: the dashboard on Clips, the compact title bar everywhere else. Both are views of
 // UpdateCaptureChrome's single reading and call the same commands. Nothing here owns a timer, a capture session or a
@@ -28,6 +37,16 @@ public partial class NativeWindow
     private Button? dashboardSave, dashboardRecord, dashboardFix, dashboardRetry;
     private ReplayRibbon? dashboardRibbon;
     private ReplayDashboardView? dashboardView;
+    private FrameworkElement? dashboardRecording;
+    private TextBlock? dashboardElapsed, dashboardStillClips, dashboardDesktopNote;
+    private Button? dashboardDesktop;
+    private DesktopOfferView? desktopOffer;
+    private ManualDesktopStatus? desktopStatus;
+    private FullRecordingPresentation? dashboardRecordView;
+    private bool desktopReading, desktopChanging, dashboardPulsing;
+    private long desktopReadAt;
+    private string? desktopFailure;
+    internal bool DashboardPulsingForTest => dashboardPulsing;
     private NativeCaptureStatus? liveStatusAnchor;
     private bool repinRecordingPreview;
 
@@ -80,7 +99,7 @@ public partial class NativeWindow
         return new(heading, chrome.Ink, held is double seconds ? ReplayClock(seconds) : null, caption, ReplayFill(facts),
             scope, snapshot.Title, snapshot.Description,
             fixable ? snapshot.Action : ReplayPopoverAction.None, fixable ? snapshot.ActionLabel : "",
-            fixable && snapshot.ActionEnabled, snapshot.Live && facts.SaveSucceeded == false, chrome.CanSave);
+            fixable && snapshot.ActionEnabled, snapshot.Live && facts.SaveSucceeded == false, chrome.CanSave) { SourceLive = snapshot.Live };
     }
 
     private void BuildReplayDashboard()
@@ -133,6 +152,21 @@ public partial class NativeWindow
         dashboardIdle = idle;
         layout.Children.Add(idle);
 
+        // Full recording replaces the replay clock: it is writing a file, not holding a buffer to clip from.
+        var recording = new StackPanel { Margin = new Thickness(0, 2, 0, 0), Visibility = Visibility.Collapsed };
+        dashboardElapsed = T("", 40, "Err", true);
+        Res(dashboardElapsed, TextBlock.FontFamilyProperty, "DisplayFont");
+        System.Windows.Documents.Typography.SetNumeralAlignment(dashboardElapsed, FontNumeralAlignment.Tabular);
+        dashboardElapsed.LineHeight = 46;
+        dashboardElapsed.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+        Auto(dashboardElapsed, "DashboardRecordElapsed", "Recording time");
+        recording.Children.Add(dashboardElapsed);
+        dashboardStillClips = T("", 12, "Fg2");
+        dashboardStillClips.TextWrapping = TextWrapping.Wrap;
+        recording.Children.Add(dashboardStillClips);
+        dashboardRecording = recording;
+        layout.Children.Add(recording);
+
         // The same status control as the title bar, so the details popover, keyboard and automation behave identically.
         dashboardStatus = new NativeCaptureStatus { CornerRadius = new CornerRadius(7), Padding = new Thickness(6, 0, 4, 0),
             Margin = new Thickness(-6, 6, -4, 6), Height = 28, Background = System.Windows.Media.Brushes.Transparent };
@@ -163,6 +197,16 @@ public partial class NativeWindow
         dashboardFix = Btn("Turn on instant replay", RunDashboardFix, null, "PrimaryButton", 36, "DashboardFixReplay");
         layout.Children.Add(Wide(dashboardFix));
 
+        dashboardDesktop = Btn("Clip the desktop", RunDesktopOffer, null, "PrimaryButton", 36, "DashboardDesktopClip");
+        dashboardDesktop.Visibility = Visibility.Collapsed;
+        layout.Children.Add(Wide(dashboardDesktop));
+        dashboardDesktopNote = T("", 12, "Fg2");
+        dashboardDesktopNote.TextWrapping = TextWrapping.Wrap;
+        dashboardDesktopNote.Margin = new Thickness(0, 4, 0, 8);
+        dashboardDesktopNote.Visibility = Visibility.Collapsed;
+        Auto(dashboardDesktopNote, "DashboardDesktopNote", "Desktop clipping status");
+        layout.Children.Add(dashboardDesktopNote);
+
         dashboardSave = Btn("Save clip", async () => await SaveRecordingAsync(), "save", "PrimaryButton", 36, "DashboardSaveClip");
         dashboardKeycap = new Border();
         Res(dashboardKeycap, StyleProperty, "ShellKeycap");
@@ -183,6 +227,9 @@ public partial class NativeWindow
         dashboardResources.Margin = new Thickness(0, 8, 0, 0);
         layout.Children.Add(dashboardResources);
         ReplayDashboardHost.Child = layout;
+        // The pulse only runs while its dot can be seen.
+        dashboardDot.IsVisibleChanged += (_, _) => ApplyRecordingLook();
+        StateChanged += (_, _) => ApplyRecordingLook();
 
         static Button Wide(Button button, double before = 0)
         {
@@ -225,13 +272,143 @@ public partial class NativeWindow
         dashboardResources!.Text = liveResourceLabel?.Text ?? "";
         dashboardResources.Visibility = Shown(width >= 1500 && LiveRecorderAllowed);
         ApplyReplayDashboard(view);
+        RefreshDesktopOffer(on);
+    }
+
+    internal static DesktopOfferView? PresentDesktopOffer(bool on, bool replayLive, ManualDesktopStatus? status)
+    {
+        if (!on || status == null || status.Availability == ManualDesktopAvailability.HostUnavailable) return null;
+        if (status.Requested && status.CanStop)
+            return new(DesktopOfferAction.Stop, "Stop clipping desktop", !status.Running ? status.Reason ?? "Waiting for the display."
+                : status.ReplayReady ? "Clipping your desktop." : "Desktop replay is filling.");
+        if (replayLive) return null; // a game or app is already being clipped
+        if (status.CanStart)
+            return new(DesktopOfferAction.Start, "Clip the desktop",
+                $"Keeps a replay of {status.DefaultDisplayLabel ?? "your display"}. Nothing is saved until you save a clip.");
+        // One click turns desktop recording on and starts it. A display that still needs
+        // permission then shows up as the next offer.
+        if (status.Availability == ManualDesktopAvailability.DesktopDisabled)
+            return new(DesktopOfferAction.Enable, "Clip the desktop",
+                "Turns on desktop recording and keeps a replay of your screen. Nothing is saved until you save a clip.");
+        string reason = status.Reason ?? "Desktop clipping is unavailable.";
+        return status.Availability == ManualDesktopAvailability.EngineUnavailable
+            ? new(DesktopOfferAction.None, "", reason)
+            : new(DesktopOfferAction.Settings, "Desktop capture settings", reason);
+    }
+
+    // Read on the existing capture tick, only while the offer could be shown. The read is never a command.
+    private async void RefreshDesktopOffer(bool on)
+    {
+        bool wanted = on && LiveRecorderAllowed && DashboardVisible && App.Host != null &&
+            (dashboardView?.SourceLive != true || desktopStatus?.Requested == true ||
+             Recorder.Instance.State.Mode == RecordingMode.ManualDesktop);
+        if (!wanted) { ApplyDesktopOffer(false, null); return; }
+        ApplyDesktopOffer(true, desktopStatus);
+        if (desktopReading || desktopChanging || Environment.TickCount64 - desktopReadAt < 2000) return;
+        desktopReading = true;
+        desktopReadAt = Environment.TickCount64;
+        try
+        {
+            var status = await App.Host!.ReadManualDesktopStatusAsync();
+            if (!closed) ApplyDesktopOffer(AppSettings.Current.RecordingEnabled, desktopStatus = status);
+        }
+        catch (Exception ex) { Log.Failure(DiagnosticCategory.Capture, "Could not read desktop capture status", ex); }
+        finally { desktopReading = false; }
+    }
+
+    internal void ApplyDesktopOffer(bool on, ManualDesktopStatus? status)
+    {
+        if (dashboardDesktop == null) return;
+        var offer = PresentDesktopOffer(on, dashboardView?.SourceLive == true, status);
+        if (offer?.Action != desktopOffer?.Action) desktopFailure = null;
+        desktopOffer = offer;
+        dashboardDesktop.Visibility = Shown(offer is { Action: not DesktopOfferAction.None });
+        dashboardDesktopNote!.Visibility = Shown(offer != null);
+        if (offer == null) return;
+        dashboardDesktopNote.Text = desktopFailure ?? offer.Note;
+        dashboardDesktop.IsEnabled = !desktopChanging;
+        Res(dashboardDesktop, StyleProperty, offer.Action is DesktopOfferAction.Start or DesktopOfferAction.Enable ? "PrimaryButton" : "StandardButton");
+        ((StackPanel)dashboardDesktop.Content).Children.OfType<TextBlock>().Single().Text = offer.Label;
+        AutomationProperties.SetName(dashboardDesktop, offer.Label);
+    }
+
+    private async void RunDesktopOffer()
+    {
+        if (closed || desktopChanging || desktopOffer is not { } offer) return;
+        if (offer.Action == DesktopOfferAction.Settings) { OpenPopoverSettings("capture"); return; }
+        if (App.Host is not { } host) return;
+        desktopChanging = true;
+        desktopFailure = null;
+        dashboardDesktop!.IsEnabled = false;
+        try
+        {
+            bool done;
+            if (offer.Action == DesktopOfferAction.Enable)
+                done = await host.RequestDesktopCaptureEnabledAsync(true) &&
+                    (!(await host.ReadManualDesktopStatusAsync()).CanStart || await host.RequestManualDesktopAsync(true));
+            else done = await host.RequestManualDesktopAsync(offer.Action == DesktopOfferAction.Start);
+            if (!done)
+                desktopFailure = "Desktop clipping could not be changed. Check Desktop capture settings.";
+        }
+        catch (Exception ex)
+        {
+            Log.Failure(DiagnosticCategory.Capture, "Desktop capture request rejected", ex);
+            desktopFailure = "Desktop clipping request failed.";
+        }
+        finally
+        {
+            desktopChanging = false;
+            desktopReadAt = 0;
+            if (!closed)
+            {
+                dashboardDesktop.IsEnabled = true;
+                if (desktopFailure != null) dashboardDesktopNote!.Text = desktopFailure;
+                UpdateCaptureChrome();
+            }
+        }
+    }
+
+    // Recording has its own heading, colour, clock and pulse, laid over whatever replay is doing underneath.
+    private void ApplyRecordingLook()
+    {
+        if (dashboardStatus == null || dashboardView is not { } view) return;
+        var record = dashboardRecordView;
+        bool active = record?.Elapsed != null;
+        dashboardHeading!.Text = !active ? view.Heading : record!.Mark switch
+        {
+            FullRecordingMark.Starting => "Starting recording",
+            FullRecordingMark.Finishing => "Finishing recording",
+            FullRecordingMark.Stalled => "Recording stalled",
+            _ => "Recording",
+        };
+        Res(dashboardDot!, Shape.FillProperty, !active ? view.Ink : record!.Mark == FullRecordingMark.Stalled ? "Warn" : "Err");
+        dashboardRecording!.Visibility = Shown(active);
+        dashboardLive!.Visibility = Shown(!active && view.Time != null);
+        dashboardIdle!.Visibility = Shown(!active && view.Time == null);
+        if (active)
+        {
+            dashboardElapsed!.Text = record!.Elapsed;
+            dashboardStillClips!.Text = view.CanSave
+                ? view.Time != null ? $"You can still clip: {view.Time} of replay ready." : "You can still save a clip."
+                : "No replay to clip right now.";
+        }
+        bool pulse = active && record!.Mark == FullRecordingMark.Live && dashboardDot!.IsVisible &&
+            WindowState != WindowState.Minimized && !LayoutMotion.ReducedMotion;
+        if (pulse == dashboardPulsing) return;
+        dashboardPulsing = pulse;
+        DoubleAnimation? animation = null;
+        if (pulse)
+        {
+            animation = new DoubleAnimation(1, .2, TimeSpan.FromSeconds(.8)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
+            Timeline.SetDesiredFrameRate(animation, 20);
+        }
+        dashboardDot!.BeginAnimation(OpacityProperty, animation);
     }
 
     internal void ApplyReplayDashboard(ReplayDashboardView view)
     {
         if (dashboardStatus == null || dashboardView == view) return;
         dashboardView = view;
-        bool live = view.Time != null;
         Res(dashboardDot!, Shape.FillProperty, view.Ink);
         dashboardHeading!.Text = view.Heading;
         dashboardTime!.Text = view.Time ?? "";
@@ -240,8 +417,6 @@ public partial class NativeWindow
         dashboardScope!.Text = view.Scope;
         dashboardHeadline!.Text = view.Headline;
         dashboardHint!.Text = view.Hint;
-        dashboardLive!.Visibility = Shown(live);
-        dashboardIdle!.Visibility = Shown(!live);
         dashboardFailure!.Visibility = Shown(view.SaveFailed);
         dashboardRetry!.IsEnabled = dashboardSave!.IsEnabled = view.CanSave;
         bool fix = view.Fix != ReplayPopoverAction.None;
@@ -253,6 +428,7 @@ public partial class NativeWindow
             ((StackPanel)dashboardFix.Content).Children.OfType<TextBlock>().Single().Text = view.FixLabel;
             AutomationProperties.SetName(dashboardFix, view.FixLabel);
         }
+        ApplyRecordingLook();
     }
 
     private static Visibility Shown(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
@@ -270,15 +446,21 @@ public partial class NativeWindow
         else dashboardRecord.ClearValue(Control.BorderBrushProperty);
         dashboardRecordLabel!.Text = view.Label;
         dashboardRecordLabel.ToolTip = view.Detail;
-        Res(dashboardRecordLabel, TextBlock.ForegroundProperty, RecordInkKey(view.Ink));
+        Res(dashboardRecordLabel, TextBlock.ForegroundProperty, view.Mark == FullRecordingMark.Live ? "Fg2" : RecordInkKey(view.Ink));
+        // The large clock already says it while recording; the line stays for the size.
         dashboardRecordLabel.Visibility = Shown(view.Mark != FullRecordingMark.Hollow);
+        dashboardRecordView = view;
+        ApplyRecordingLook();
     }
 
     private void ShowDashboardRecord(bool available)
     {
         if (dashboardRecord == null) return;
         dashboardRecord.Visibility = Shown(available);
-        if (!available) dashboardRecordLabel!.Visibility = Visibility.Collapsed;
+        if (available) return;
+        dashboardRecordLabel!.Visibility = Visibility.Collapsed;
+        dashboardRecordView = null;
+        ApplyRecordingLook();
     }
 
     /// <summary>Moves the live status between the dashboard and the title bar after navigation, a viewport change or the
@@ -287,7 +469,7 @@ public partial class NativeWindow
     {
         if (capturePill == null || captureSave == null || dashboardStatus == null) return;
         ReplayDashboardHost.Visibility = Shown(IsGallery && !JobsPageOpen);
-        dashboardTime!.FontSize = height <= 760 ? 34 : 40;
+        dashboardTime!.FontSize = dashboardElapsed!.FontSize = height <= 760 ? 34 : 40;
         ShowTitleStatus();
         bool title = TitleStatusVisible;
         // Only the surface on screen announces changes.

@@ -119,7 +119,7 @@ internal sealed class MediaInfo
         "L-SMASH Audio Handler", "Stereo", "Mono",
     ];
 
-    public static async Task<MediaInfo> ProbeAsync(string path, CancellationToken ct = default, bool localOnly = false, string? formatWhitelist = null, bool verifyCodecData = false)
+    public static async Task<MediaInfo> ProbeAsync(string path, CancellationToken ct = default, bool localOnly = false, string? formatWhitelist = null, bool verifyCodecData = false, bool background = false)
     {
         if (AppProfile.IsPersonal && Recording.SharedReplayManifest.IsManifest(path))
         {
@@ -147,7 +147,7 @@ internal sealed class MediaInfo
             ["-v", "error", "-print_format", "json", "-show_format", "-show_streams",
                 .. localOnly ? new[] { "-protocol_whitelist", "file" } : Array.Empty<string>(),
                 .. formatWhitelist != null ? new[] { "-format_whitelist", formatWhitelist } : Array.Empty<string>(),
-                .. verifyCodecData ? new[] { "-show_data_hash", "sha256" } : Array.Empty<string>(), path], ct);
+                .. verifyCodecData ? new[] { "-show_data_hash", "sha256" } : Array.Empty<string>(), path], ct, background);
         if (code != 0 || string.IsNullOrWhiteSpace(stdout))
             throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? "ffprobe could not read this file." : stderr.Trim());
 

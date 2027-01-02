@@ -383,6 +383,18 @@ internal sealed class NativeTimeline : FrameworkElement
     }
     // The same projected endpoints connect the ruler to every source-aligned
     // audio lane. Draw the selected boundary last when parts overlap.
+    /// <summary>Dims a stem row's clip time that no kept part covers.</summary>
+    internal static void ShadeOutsideRanges(DrawingContext dc,TimelineModel model,double width,double height)
+    {
+        double from=0;
+        void Shade(double to)
+        {
+            if(to<=from)return;double a=Math.Clamp(model.TimeToX(from,width),0,width),b=Math.Clamp(model.TimeToX(to,width),0,width);
+            if(b>a)dc.DrawRectangle(OutsideShade,null,new Rect(a,0,b-a,height));
+        }
+        foreach(var r in model.VisualRanges.OrderBy(r=>r.Start)){Shade(r.Start);from=Math.Max(from,r.End);}
+        Shade(model.Duration);
+    }
     internal static void DrawLaneBoundaries(DrawingContext dc,TimelineModel model,FrameworkElement scope,double width,double height)
     {
         var ranges=model.VisualRanges;
@@ -717,16 +729,9 @@ internal sealed class NativeWaveformLane : FrameworkElement
         if(model.Duration<=0)return;
         dc.DrawLine(new Pen(Ink("Line2",Brushes.DimGray),1),new Point(0,h/2),new Point(w,h/2));
         if(Geometry(w,h) is {} g)dc.DrawGeometry(included?ink:Ink("Fg3",Brushes.Gray),null,g);
-        var ranges=model.VisualRanges;double gapStart=0;
-        foreach(var r in ranges.OrderBy(r=>r.Start)){Shade(dc,gapStart,r.Start,w,h);gapStart=Math.Max(gapStart,r.End);}
-        Shade(dc,gapStart,model.Duration,w,h);
+        NativeTimeline.ShadeOutsideRanges(dc,model,w,h);
         NativeTimeline.DrawLaneBoundaries(dc,model,this,w,h);
         DrawPlayhead();
-    }
-    private void Shade(DrawingContext dc,double from,double to,double w,double h)
-    {
-        if(to<=from)return;double a=Math.Clamp(model.TimeToX(from,w),0,w),b=Math.Clamp(model.TimeToX(to,w),0,w);
-        if(b>a)dc.DrawRectangle(OutsideShade,null,new Rect(a,0,b-a,h));
     }
     private void DrawPlayhead()
     {

@@ -11,7 +11,8 @@ internal sealed partial class LibraryIndex
 {
     internal async Task<string> CommitRemuxAsync(RemuxCandidate item, MediaRemux.StagedRemux stage,
         ReplaySegmentCatalog catalog, Func<AppSettings> settings, CancellationToken token, Action? beforeCommit = null,
-        MediaJobContext? publication = null, Action? beginAutomaticCommit = null)
+        MediaJobContext? publication = null, Action? beginAutomaticCommit = null,
+        Func<CancellationToken, Task>? awaitSaves = null, Action? hashed = null)
     {
         var configured = GalleryReadScope.ForSettings(settings(), settings);
         var scope = CaptureGalleryReadScope() ?? configured;
@@ -29,8 +30,25 @@ internal sealed partial class LibraryIndex
             if (proofReceipt.OriginalSha256 != item.SourceSha256 || proofReceipt.StageSha256 != stage.Sha256)
                 throw new LibraryConflictException("The replay proof receipt does not match the remux plan.");
         }
+        // The copy runs outside the library lock. Direct callers without one start it here.
+        using var copying = stage.TakeTransfer() ?? StartRemuxTransfer(
+            await ReadRemuxRootAsync(item, catalog, settings, token).ConfigureAwait(false),
+            stage.Output.Path, stage.Output.Stamp.Bytes, beginAutomaticCommit != null, token);
+        var (transfer, copiedHash) = await copying.Completion.ConfigureAwait(false);
+        if (copiedHash != stage.Sha256 || transfer.Stamp.Bytes != stage.Output.Stamp.Bytes)
+            throw new LibraryConflictException("The durable MP4 copy differs from the verified stage.");
+        // A save in progress finishes first. Waiting happens before the library is locked.
+        if (awaitSaves != null) await awaitSaves(token).ConfigureAwait(false);
+        // A save registering its replay waits for the catalog lock, so every file the commit trusts is
+        // hashed here, through pins that keep writers out until the commit has ended.
+        using var pins = await Task.Run(() => RemuxPins.Hash(item, transfer, stage.Sha256, proofReceipt, token), token)
+            .ConfigureAwait(false);
+        hashed?.Invoke();
+        if (awaitSaves != null) await awaitSaves(token).ConfigureAwait(false);
         return await RunReplayStorageChange(token, (journal, cancellation) =>
         {
+            // A rollback moves the media back, so the pins end with this attempt, before recovery runs.
+            using var held = pins;
             var source = item.Media.Source;
             string destination = item.Media.Destination;
             if (stage.Candidate != item.Media || !MediaRemux.IsSibling(source.Path, destination))
@@ -47,122 +65,112 @@ internal sealed partial class LibraryIndex
             using var publicParent = LibraryFiles.OpenSafeDirectory(Path.GetDirectoryName(source.Path)!);
             string storage = ReplayStorageJournal.PrepareManagedDirectory(root.Directory);
             using var pinned = LibraryFiles.OpenSafeDirectory(storage);
-            string scratch = Path.Combine(storage, ClipNaming.StagingPrefix + Guid.NewGuid().ToString("N") + ".mp4");
-            string physicalScratch = Path.Combine(LibraryFiles.StablePath(pinned), Path.GetFileName(scratch));
-            MediaProcessing.CheckFreeSpace(storage, stage.Output.Stamp.Bytes);
             string retained = ReplayStorageJournal.AllocateManaged(root.Directory, source.Path);
-            MediaSource? transfer = null;
-            FileStamp? created = null;
+            // The copy was made before the lock: confirm it is still that file, in this root.
+            if (!SavedRecordingFolders.Paths.Equals(Path.GetDirectoryName(transfer.Path), storage))
+                throw new LibraryConflictException("The recording folder changed during remux.");
+            transfer.Verify();
+            cancellation.ThrowIfCancellationRequested();
+            using var proofAdmission = catalog.ReserveRemuxAdmission();
+            scope.RequireCurrent();
+            RequireRemuxPlan(db, tx, item, catalog, configured);
+            // All expensive reversible staging above is still cancellable.
+            // From durable journal intent onward, automatic interruption must
+            // not compete with placement/recovery. Explicit cancellation retains
+            // the existing transaction and rollback semantics.
+            cancellation.ThrowIfCancellationRequested();
+            beginAutomaticCommit?.Invoke();
+            cancellation.ThrowIfCancellationRequested();
+            var operation = Guid.NewGuid();
+            journal.Apply(new(item.ClipId, true,
+                [new(root.Directory, source, retained, item.SourceSha256),
+                 new(root.Directory, transfer, destination, stage.Sha256)],
+                new(operation, details)), cancellation, scope: scope, hashPinned: true);
+            var stamp2 = transfer.Stamp;
+            Execute(db, tx, """
+                INSERT INTO remux_retained_media(operation_id,clip_id,original_path,retained_path,original_stamp,
+                    original_sha256,output_path,output_stamp,output_sha256)
+                VALUES($operation,$id,$original,$retained,$before,$hash,$output,$after,$outputHash);
+                UPDATE clips SET path=$output,path_key=$key,file_id=$identity,created_ticks=$created,
+                    modified_ticks=$modified,bytes=$bytes,revision=revision+1 WHERE id=$id;
+                UPDATE roots SET scan_revision=scan_revision+1 WHERE id=$root;
+                """, ("$operation", Id(operation)), ("$id", id), ("$original", source.Path), ("$retained", retained),
+                ("$before", JsonSerializer.Serialize(source.Stamp)), ("$hash", item.SourceSha256),
+                ("$output", destination), ("$after", JsonSerializer.Serialize(stamp2)), ("$outputHash", stage.Sha256),
+                ("$key", LibraryFiles.PathKey(destination)), ("$identity", stamp2.Identity), ("$created", stamp2.Created),
+                ("$modified", stamp2.Modified), ("$bytes", stamp2.Bytes), ("$root", Id(root.Id)));
+            Execute(db, tx, "UPDATE physical_folder_tags SET current_path=$new WHERE clip_id=$id AND current_path=$old;",
+                ("$new", destination), ("$id", id), ("$old", source.Path));
+            if (proofReceipt != null)
+                Execute(db, tx, """
+                    INSERT INTO remux_proof_bindings(operation_id,source_id,receipt) VALUES($operation,$source,$receipt);
+                    """, ("$operation", Id(operation)), ("$source", Id(item.Proof!.Packets.Source.Id)),
+                    ("$receipt", JsonSerializer.Serialize(proofReceipt)));
+            // Preserve the original draft for recovery and bind an exact copy to the new stamp.
+            Execute(db, tx, $"""
+                INSERT INTO edit_drafts(file_id,created_ticks,modified_ticks,bytes,version,start,end,payload)
+                SELECT $newId,$newCreated,$newModified,$newBytes,version,start,end,payload
+                FROM edit_drafts WHERE {MatchDraft};
+                """, [.. DraftKey(source.Stamp), ("$newId", stamp2.Identity), ("$newCreated", stamp2.Created),
+                    ("$newModified", stamp2.Modified), ("$newBytes", stamp2.Bytes)]);
+            beforeCommit?.Invoke();
+            cancellation.ThrowIfCancellationRequested();
+            // Pin both final files through commit against outside replacement. Their bytes were
+            // hashed before the lock and no writer could open them since: identity is what remains.
+            using var finalRead = (transfer with { Path = destination }).OpenVerified();
+            using var originalRead = (source with { Path = retained }).OpenVerified();
+            if (LibraryFiles.InspectPath(source.Path, false) != ClipAvailability.Missing)
+                throw new LibraryConflictException("Media placement changed before remux commit.");
+            // If the folder was removed or excluded during the transfer,
+            // roll back even after successful physical placement.
+            scope.RequireCurrent();
+            var currentSettings = settings();
+            if (!currentSettings.EnableLibraryIndex || !SavedRecordingFolders.ContainsMedia(currentSettings, source.Path) ||
+                !SavedRecordingFolders.ContainsMedia(currentSettings, destination))
+                throw new LibraryConflictException("The recording folder changed during remux.");
+            proofReceipt?.Proof.Verify();
+            // Bind queue completion to the verified final file while it is
+            // still pinned. A later path occupant must never become success.
+            var committed = new MediaSource(destination, LibraryFiles.ReadStamp(finalRead));
+            tx.Commit();
+            publication?.Published(committed);
+            return destination;
+        }).ConfigureAwait(false);
+    }
+
+    // Read handles that refuse writers but allow the journal to rename what they hold.
+    private sealed class RemuxPins : IDisposable
+    {
+        private readonly List<Microsoft.Win32.SafeHandles.SafeFileHandle> _handles = [];
+
+        internal static RemuxPins Hash(RemuxCandidate item, MediaSource transfer, string stageSha256,
+            MediaRemuxProof.Receipt? proof, CancellationToken token)
+        {
+            var pins = new RemuxPins();
             try
             {
-                using (var input = stage.OpenVerifiedOutput())
-                using (var output = new FileStream(physicalScratch, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
-                {
-                    created = LibraryFiles.ReadStamp(output.SafeFileHandle);
-                    using var copiedHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                    byte[] buffer = new byte[1024 * 1024];
-                    int count;
-                    while ((count = input.Read(buffer)) != 0)
-                    {
-                        cancellation.ThrowIfCancellationRequested();
-                        output.Write(buffer, 0, count);
-                        copiedHash.AppendData(buffer, 0, count);
-                    }
-                    output.Flush(flushToDisk: true);
-                    var stamp = LibraryFiles.ReadStamp(output.SafeFileHandle);
-                    transfer = new(scratch, stamp);
-                    if (Convert.ToHexString(copiedHash.GetHashAndReset()) != stage.Sha256 ||
-                        stamp.Bytes != stage.Output.Stamp.Bytes)
-                        throw new LibraryConflictException("The durable MP4 copy differs from the verified stage.");
-                }
-                // Capture the finalized write stamp after closing the output handle.
-                var finished = MediaSource.Capture(scratch);
-                if (transfer == null || !transfer.Stamp.SameOccupant(finished.Stamp) ||
-                    finished.Stamp.Bytes != stage.Output.Stamp.Bytes)
-                    throw new LibraryConflictException("The durable MP4 copy changed.");
-                transfer = finished;
-                cancellation.ThrowIfCancellationRequested();
-                using var proofAdmission = catalog.ReserveRemuxAdmission();
-                scope.RequireCurrent();
-                RequireRemuxPlan(db, tx, item, catalog, configured);
-                using var proofRead = proofReceipt?.Proof.OpenVerified();
-                if (proofReceipt != null && LibraryFiles.HashMedia(proofRead!, cancellation) != proofReceipt.ProofSha256)
-                    throw new LibraryConflictException("The verified replay proof changed.");
-                // All expensive reversible staging above is still cancellable.
-                // From durable journal intent onward, automatic interruption must
-                // not compete with placement/recovery. Explicit cancellation retains
-                // the existing transaction and rollback semantics.
-                cancellation.ThrowIfCancellationRequested();
-                beginAutomaticCommit?.Invoke();
-                cancellation.ThrowIfCancellationRequested();
-                var operation = Guid.NewGuid();
-                journal.Apply(new(item.ClipId, true,
-                    [new(root.Directory, source, retained, item.SourceSha256),
-                     new(root.Directory, transfer, destination, stage.Sha256)],
-                    new(operation, details)), cancellation, scope: scope);
-                var stamp2 = transfer.Stamp;
-                Execute(db, tx, """
-                    INSERT INTO remux_retained_media(operation_id,clip_id,original_path,retained_path,original_stamp,
-                        original_sha256,output_path,output_stamp,output_sha256)
-                    VALUES($operation,$id,$original,$retained,$before,$hash,$output,$after,$outputHash);
-                    UPDATE clips SET path=$output,path_key=$key,file_id=$identity,created_ticks=$created,
-                        modified_ticks=$modified,bytes=$bytes,revision=revision+1 WHERE id=$id;
-                    UPDATE roots SET scan_revision=scan_revision+1 WHERE id=$root;
-                    """, ("$operation", Id(operation)), ("$id", id), ("$original", source.Path), ("$retained", retained),
-                    ("$before", JsonSerializer.Serialize(source.Stamp)), ("$hash", item.SourceSha256),
-                    ("$output", destination), ("$after", JsonSerializer.Serialize(stamp2)), ("$outputHash", stage.Sha256),
-                    ("$key", LibraryFiles.PathKey(destination)), ("$identity", stamp2.Identity), ("$created", stamp2.Created),
-                    ("$modified", stamp2.Modified), ("$bytes", stamp2.Bytes), ("$root", Id(root.Id)));
-                Execute(db, tx, "UPDATE physical_folder_tags SET current_path=$new WHERE clip_id=$id AND current_path=$old;",
-                    ("$new", destination), ("$id", id), ("$old", source.Path));
-                if (proofReceipt != null)
-                    Execute(db, tx, """
-                        INSERT INTO remux_proof_bindings(operation_id,source_id,receipt) VALUES($operation,$source,$receipt);
-                        """, ("$operation", Id(operation)), ("$source", Id(item.Proof!.Packets.Source.Id)),
-                        ("$receipt", JsonSerializer.Serialize(proofReceipt)));
-                // Preserve the original draft for recovery and bind an exact copy to the new stamp.
-                Execute(db, tx, $"""
-                    INSERT INTO edit_drafts(file_id,created_ticks,modified_ticks,bytes,version,start,end,payload)
-                    SELECT $newId,$newCreated,$newModified,$newBytes,version,start,end,payload
-                    FROM edit_drafts WHERE {MatchDraft};
-                    """, [.. DraftKey(source.Stamp), ("$newId", stamp2.Identity), ("$newCreated", stamp2.Created),
-                        ("$newModified", stamp2.Modified), ("$newBytes", stamp2.Bytes)]);
-                beforeCommit?.Invoke();
-                cancellation.ThrowIfCancellationRequested();
-                // Pin both final files through commit against outside replacement.
-                using var finalRead = (transfer with { Path = destination }).OpenVerified();
-                using var originalRead = (source with { Path = retained }).OpenVerified();
-                if (LibraryFiles.InspectPath(source.Path, false) != ClipAvailability.Missing ||
-                    LibraryFiles.HashMedia(finalRead, cancellation) != stage.Sha256 ||
-                    LibraryFiles.HashMedia(originalRead, cancellation) != item.SourceSha256)
-                    throw new LibraryConflictException("Media placement changed before remux commit.");
-                // If the folder was removed or excluded during the transfer,
-                // roll back even after successful physical placement.
-                scope.RequireCurrent();
-                var currentSettings = settings();
-                if (!currentSettings.EnableLibraryIndex || !SavedRecordingFolders.ContainsMedia(currentSettings, source.Path) ||
-                    !SavedRecordingFolders.ContainsMedia(currentSettings, destination))
-                    throw new LibraryConflictException("The recording folder changed during remux.");
-                if (proofReceipt != null && LibraryFiles.HashMedia(proofRead!, cancellation) != proofReceipt.ProofSha256)
-                    throw new LibraryConflictException("The replay proof changed before commit.");
-                // Bind queue completion to the verified final file while it is
-                // still pinned. A later path occupant must never become success.
-                var committed = new MediaSource(destination, LibraryFiles.ReadStamp(finalRead));
-                tx.Commit();
-                publication?.Published(committed);
-                return destination;
+                pins.Add(item.Media.Source, item.SourceSha256, "Media placement changed before remux commit.", token);
+                pins.Add(transfer, stageSha256, "Media placement changed before remux commit.", token);
+                if (proof != null)
+                    pins.Add(proof.Proof, proof.ProofSha256, "The verified replay proof changed.", token);
+                return pins;
             }
-            finally
+            catch
             {
-                // The journal owns any transferred scratch after intent publication.
-                if (!journal.Pending && created != null && LibraryFiles.InspectPath(scratch, false) == ClipAvailability.Available)
-                {
-                    var current = MediaSource.Capture(scratch);
-                    if (created.Value.SameOccupant(current.Stamp))
-                        LibraryFiles.TryDeleteVerified(scratch, current.Stamp, requireSingleLink: true);
-                }
+                pins.Dispose();
+                throw;
             }
-        }).ConfigureAwait(false);
+        }
+
+        private void Add(MediaSource media, string sha256, string changed, CancellationToken token)
+        {
+            var handle = LibraryFiles.OpenPinned(media.Path);
+            _handles.Add(handle);
+            if (LibraryFiles.ReadStamp(handle) != media.Stamp || LibraryFiles.HashMedia(handle, token) != sha256)
+                throw new LibraryConflictException(changed);
+        }
+
+        public void Dispose() => _handles.ForEach(handle => handle.Dispose());
     }
 
     private static ClipDetails ReadRemuxDetails(Microsoft.Data.Sqlite.SqliteConnection db,Microsoft.Data.Sqlite.SqliteTransaction tx,string id,string sourcePath)

@@ -122,8 +122,9 @@ public sealed class NativeJobsPageTests
             var button = Assert.IsType<Border>(filter.Template.FindName("Bd", filter));
             Assert.Equal(new CornerRadius(8), surface.CornerRadius);
             Assert.Equal(surface.CornerRadius, button.CornerRadius);
-            Assert.Equal(new Thickness(1, 1, 1, 2), button.BorderThickness);
-            Assert.Equal(surface.BorderThickness, button.BorderThickness);
+            // The filters are sidebar rows like the Clips sidebar's, left of the page content.
+            var side = Find<FrameworkElement>(layer, "JobsSidebar");
+            Assert.Equal(0, side.TranslatePoint(new Point(), layer).X);
             Assert.False(string.IsNullOrWhiteSpace(Find<TextBlock>(layer, "JobsPageSummary").Text));
 
             // A second open (rail again, or the Activity action) finds the page rather than stacking another.

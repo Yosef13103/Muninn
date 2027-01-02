@@ -1,4 +1,4 @@
-param([switch]$Recover, [string]$ConfirmVersion, [string]$RepairSetup)
+param([switch]$Recover, [string]$ConfirmVersion, [string]$RepairSetup, [switch]$Retry)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
@@ -287,10 +287,43 @@ function Restore-UninstallRegistration([string]$BackupFile) {
     } finally { $key.Dispose() }
 }
 
-function Invoke-PersonalSetup([string]$Setup, [string]$Work, [string]$Root, [string]$Previous) {
+# The update window is a separate process that only watches. Nothing here may fail or wait on it.
+function Start-UpdateWindow([string]$Work) {
+    try {
+        $script = Join-Path $Work 'window.ps1'
+        if (![IO.File]::Exists($script)) { return }
+        $start = [Diagnostics.ProcessStartInfo]::new(
+            (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'),
+            ('-NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File "{0}" -WorkerId {1}' -f $script, $PID))
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.WorkingDirectory = $Work
+        [Diagnostics.Process]::Start($start).Dispose()
+    } catch { }
+}
+
+function Test-UpdateWindow([string]$Work) {
+    try {
+        $window = [Diagnostics.Process]::GetProcessById([int][IO.File]::ReadAllText((Join-Path $Work 'window-ready')))
+        try { return !$window.HasExited -and $window.ProcessName -eq 'powershell' } finally { $window.Dispose() }
+    } catch { return $false }
+}
+
+function Write-UpdateResult([string]$Work, [string]$State, [string]$Kind = '') {
+    try {
+        $result = Join-Path $Work 'result.json'
+        [IO.File]::WriteAllText("$result.new", (ConvertTo-Json @{ State = $State; Kind = $Kind } -Compress))
+        if ([IO.File]::Exists($result)) { [IO.File]::Delete($result) }
+        [IO.File]::Move("$result.new", $result)
+    } catch { }
+}
+
+function Invoke-PersonalSetup([string]$Setup, [string]$Work, [string]$Root, [string]$Previous, [switch]$Quiet) {
     $setupLog = Join-Path $Work 'setup.log'
     $update = if ($Previous) { " /QCUPDATE=$Previous" } else { '' }
-    $arguments = '/SP- /SILENT /SUPPRESSMSGBOXES /NOCANCEL /NORESTART /RESTARTEXITCODE=20 /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS{0} /DIR="{1}" /LOG="{2}"' -f $update, $Root, $setupLog
+    # The update window replaces Setup's progress window only when it is actually running.
+    $mode = if ($Quiet) { '/VERYSILENT' } else { '/SILENT' }
+    $arguments = '/SP- {3} /SUPPRESSMSGBOXES /NOCANCEL /NORESTART /RESTARTEXITCODE=20 /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS{0} /DIR="{1}" /LOG="{2}"' -f $update, $Root, $setupLog, $mode
     $start = [Diagnostics.ProcessStartInfo]::new($Setup, $arguments)
     $start.WorkingDirectory = $Work
     $start.UseShellExecute = $false
@@ -422,6 +455,8 @@ function Invoke-PersonalInstall {
     $restart = $false
     $onExit = $false
     $failure = $null
+    # Set once Muninn has closed: from here the update window reports failures.
+    $handedOver = [bool]$Retry
 
     try {
         Assert-OrdinaryPath $work
@@ -472,12 +507,24 @@ function Invoke-PersonalInstall {
         Assert-Version $installed $plan.CurrentVersion 'Muninn'
         $null = Read-OwnedFiles $root
         Save-UninstallRegistration $registration $root $plan.CurrentVersion
-        $exitCode = Wait-ForMuninnExit $plan.ParentId ([long]$plan.ParentStart) $installed (Join-Path $work 'ready') 300000
-        Confirm-ApprovedExit $exitCode (Join-Path $work 'commit')
+        if ($Retry) {
+            # A retry has no Muninn to wait for, so it must find none running.
+            if (Get-Process -Name Muninn -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $installed }) {
+                throw 'Muninn is open. Quit it before trying the update again.'
+            }
+            # No pending marker: the installation was restored and verified, so the old copy is spare.
+            Assert-OrdinaryPath $backup
+            if ([IO.Directory]::Exists($backup)) { [IO.Directory]::Delete($backup, $true) }
+        } else {
+            Start-UpdateWindow $work
+            $exitCode = Wait-ForMuninnExit $plan.ParentId ([long]$plan.ParentStart) $installed (Join-Path $work 'ready') 300000
+            $handedOver = $true
+            Confirm-ApprovedExit $exitCode (Join-Path $work 'commit')
+        }
 
         Assert-Version $installed $plan.CurrentVersion 'Muninn'
         Invoke-InstallTransaction $root $backup $pending ([IO.Path]::GetFileName($work)) $plan.CurrentVersion $plan.Version {
-            Invoke-PersonalSetup $setup $work $root $plan.CurrentVersion
+            Invoke-PersonalSetup $setup $work $root $plan.CurrentVersion -Quiet:(Test-UpdateWindow $work)
         } { Restore-UninstallRegistration $registration }
         $restart = $true
     } catch {
@@ -487,7 +534,9 @@ function Invoke-PersonalInstall {
         if ($packageLock) { $packageLock.Dispose() }
         if ($recoveryMutex) { $recoveryMutex.Dispose() }
         if ($lease) { $lease.Dispose() }
-        if ($restart -and !$onExit) {
+        # Someone who pressed Try again is waiting for Muninn, whichever way the update began.
+        if ($restart -and (!$onExit -or $Retry)) {
+            Write-UpdateResult $work 'installed'
             try {
                 $application = Start-Process -FilePath $installed -WorkingDirectory $root -PassThru
                 try {
@@ -498,7 +547,12 @@ function Invoke-PersonalInstall {
                 try { [IO.File]::WriteAllText((Join-Path $work 'error.txt'), $failure + ' ' + $_.Exception.Message) } catch { }
             }
         }
-        if ($failure -and ($Recover -or [IO.File]::Exists((Join-Path $work 'ready')))) {
+        $inWindow = $handedOver -and (Test-UpdateWindow $work)
+        if ($failure -and $inWindow) {
+            $kind = if ($restart) { 'restart' } elseif ([IO.File]::Exists($pending)) { 'interrupted' } else { 'restored' }
+            Write-UpdateResult $work 'failed' $kind
+        } elseif (!$failure -and $restart) { Write-UpdateResult $work 'done' }
+        if ($failure -and !$inWindow -and ($Recover -or [IO.File]::Exists((Join-Path $work 'ready')))) {
             Add-Type -AssemblyName System.Windows.Forms
             [Windows.Forms.MessageBox]::Show("$failure" + [Environment]::NewLine + [Environment]::NewLine +
                 "Update files: $work", 'Muninn update') | Out-Null

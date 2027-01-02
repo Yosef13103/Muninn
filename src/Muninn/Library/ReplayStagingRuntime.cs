@@ -307,6 +307,17 @@ internal sealed class ReplayStagingRuntime(ReplayArchiveStore store, Action<Repl
         }
     }
 
+    // For a clip that only needs its final file reported: shutdown never fails the save for that.
+    internal Task<MediaSource?>? FollowPlacement(Guid id, Action install)
+    {
+        lock (_gate)
+        {
+            if (!_shutdown.IsCancellationRequested) return TrackPlacement(id, install);
+            install();
+            return null;
+        }
+    }
+
     internal void Wake()
     {
         lock (_gate)
