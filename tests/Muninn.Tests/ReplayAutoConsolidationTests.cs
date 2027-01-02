@@ -828,13 +828,13 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         queue.Advance(frontier with { Epoch = frontier.Epoch - 1, RetainedStartUs = frontier.RetainedStartUs + 1 });
         await run.Queue.WhenIdle();
         Assert.Empty(results);
-        Assert.False(run.Queue.IsClosedClip(a.Media.Path));
+        Assert.False(run.Queue.IsClosedClip(a.Media));
         if (!enabled) run.Settings.OverlapMode = ReplayOverlapMode.Separate;
         queue.Advance(frontier with { RetainedStartUs = frontier.RetainedStartUs + 1 });
         await run.Queue.WhenIdle();
         if (!enabled)
         {
-            Assert.False(run.Queue.IsClosedClip(a.Media.Path));
+            Assert.False(run.Queue.IsClosedClip(a.Media));
             Assert.Empty(results);
             Assert.Equal(2, (await run.Index.ReadGalleryAsync(null, null)).Count);
             return;
@@ -847,8 +847,8 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         Assert.Equal(0, decode.ExitCode);
         run.AssertRetained(a.Media);
         run.AssertRetained(b.Media);
-        Assert.True(run.Queue.IsClosedClip(a.Media.Path));
-        Assert.True(run.Queue.IsClosedClip(b.Media.Path));
+        Assert.True(run.Queue.IsClosedClip(a.Media));
+        Assert.True(run.Queue.IsClosedClip(b.Media));
         run.Queue.End(run.Session);
         await run.Queue.WhenIdle();
         Assert.Single(results);
@@ -867,7 +867,7 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         run.Send(a);
         queue.Advance(new(run.Session, a.Manifest.Epoch, a.Manifest.LastUs + beyondUs, a.Manifest.LastUs));
         await run.Queue.WhenIdle();
-        Assert.Equal(closed, run.Queue.IsClosedClip(a.Media.Path));
+        Assert.Equal(closed, run.Queue.IsClosedClip(a.Media));
         Assert.True(run.Queue.BlocksSession(run.Session));
     }
 
@@ -883,7 +883,7 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         long edge = a.Manifest.FirstUs + a.Limit * 1_000_000L + 2_000_000;
         queue.Advance(new(run.Session, a.Manifest.Epoch, 0, edge + beyondUs));
         await run.Queue.WhenIdle();
-        Assert.Equal(closed, run.Queue.IsClosedClip(a.Media.Path));
+        Assert.Equal(closed, run.Queue.IsClosedClip(a.Media));
     }
 
     [Fact]
@@ -898,13 +898,13 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         run.Send(a);
         run.Send(b);
         await run.Queue.WhenIdle();
-        Assert.False(run.Queue.IsClosedClip(a.Media.Path));
+        Assert.False(run.Queue.IsClosedClip(a.Media));
         run.Send(c);
         await run.Queue.WhenIdle();
         Assert.Single(results);
-        Assert.True(run.Queue.IsClosedClip(a.Media.Path));
-        Assert.True(run.Queue.IsClosedClip(b.Media.Path));
-        Assert.False(run.Queue.IsClosedClip(c.Media.Path));
+        Assert.True(run.Queue.IsClosedClip(a.Media));
+        Assert.True(run.Queue.IsClosedClip(b.Media));
+        Assert.False(run.Queue.IsClosedClip(c.Media));
     }
 
     [Fact]

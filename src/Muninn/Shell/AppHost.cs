@@ -469,7 +469,7 @@ internal sealed partial class AppHost : IDisposable
             recorder.TryWithAutomaticRemuxIdle(null, observed => { idle = observed; return true; });
         // A clip converts once no later save can combine with it; otherwise after its session.
         if (_autoRemux.TryStart(idle, out var queued, receipt =>
-            ReplayAutoConsolidation.Current.IsClosedClip(receipt.PublishedMedia!.Path) ||
+            ReplayAutoConsolidation.Current.IsClosedClip(receipt.PublishedMedia!) ||
             !recorder.IsRecordingSession(receipt.SessionId) &&
             !ReplayAutoConsolidation.Current.BlocksSession(receipt.SessionId)) is { } attempt)
         {

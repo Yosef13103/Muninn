@@ -89,8 +89,8 @@ internal sealed class ReplayAutoConsolidation(
     private readonly List<Work> _queue = [];
     private TaskCompletionSource? _wake;
     private readonly HashSet<Guid> _admitted = [];
-    // Clips no later save can combine with, by path. A clip not listed here waits for its session to end.
-    private readonly Dictionary<string, Guid> _closedClips = new(SavedRecordingFolders.Paths);
+    // Exact files no later save can combine with. Any other clip waits for its session to end.
+    private readonly HashSet<MediaSource> _closedClips = [];
     private readonly HashSet<Guid> _ended = [];
     private readonly Dictionary<string, long> _deleted = new(SavedRecordingFolders.Paths);
     private readonly CancellationTokenSource _shutdown = new();
@@ -167,35 +167,35 @@ internal sealed class ReplayAutoConsolidation(
     void IReplayAdmissionQueue.Advance(ReplayFrontier frontier) =>
         Enqueue(new(frontier.Session, null, Version, false, Frontier: frontier));
     void IReplayAdmissionQueue.Closed(Guid session, MediaSource media, Task<MediaSource?>? placement) =>
-        Closed(session, media, placement);
+        Closed(media, placement);
 
     /// <summary>Whether no later save can combine with this clip, so it may be converted now.</summary>
-    internal bool IsClosedClip(string path)
+    internal bool IsClosedClip(MediaSource media)
     {
-        lock (_queueGate) return _closedClips.ContainsKey(path);
+        lock (_queueGate) return _closedClips.Contains(media);
     }
 
-    private void Closed(Guid session, MediaSource media, Task<MediaSource?>? placement)
+    private void Closed(MediaSource media, Task<MediaSource?>? placement)
     {
-        if (placement == null) Release(session, media.Path);
+        if (placement == null) Release(media);
         else _ = placement.ContinueWith(placed =>
         {
-            if (placed.IsCompletedSuccessfully && placed.Result is { } final) Release(session, final.Path);
+            if (placed.IsCompletedSuccessfully && placed.Result is { } final) Release(final);
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
-    private void Release(Guid session, string path)
+    private void Release(MediaSource media)
     {
         lock (_queueGate)
         {
             if (_closedClips.Count >= 4096) _closedClips.Clear(); // those clips wait for their session instead
-            _closedClips[path] = session;
+            _closedClips.Add(media);
         }
     }
 
     private void Release(Group group)
     {
-        foreach (var save in group.Saves) Release(group.Session, save.Media.Path);
+        foreach (var save in group.Saves) Release(save.Media);
     }
 
     // Called after delete confirmation, before the shell job or any await.
@@ -414,7 +414,7 @@ internal sealed class ReplayAutoConsolidation(
         {
             TraceSave(next, WasInvalidated(work.Version, [next.Media.Path]) ? "invalidated" : EligibilityReason(next) ?? "eligibility-changed");
             _breaks.Add(work.Session);
-            Release(work.Session, next.Media.Path);
+            Release(next.Media);
             return;
         }
         bool indexed;
@@ -432,7 +432,7 @@ internal sealed class ReplayAutoConsolidation(
         {
             TraceSave(next, "index-registration-refused");
             _breaks.Add(work.Session);
-            Release(work.Session, next.Media.Path);
+            Release(next.Media);
             return;
         }
         if (!_sessions.TryGetValue(work.Session, out var groups))
