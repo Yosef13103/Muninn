@@ -11,7 +11,8 @@ internal sealed partial class LibraryIndex
 {
     internal async Task<string> CommitRemuxAsync(RemuxCandidate item, MediaRemux.StagedRemux stage,
         ReplaySegmentCatalog catalog, Func<AppSettings> settings, CancellationToken token, Action? beforeCommit = null,
-        MediaJobContext? publication = null, Action? beginAutomaticCommit = null)
+        MediaJobContext? publication = null, Action? beginAutomaticCommit = null,
+        Func<CancellationToken, Task>? awaitSaves = null)
     {
         var configured = GalleryReadScope.ForSettings(settings(), settings);
         var scope = CaptureGalleryReadScope() ?? configured;
@@ -29,6 +30,8 @@ internal sealed partial class LibraryIndex
             if (proofReceipt.OriginalSha256 != item.SourceSha256 || proofReceipt.StageSha256 != stage.Sha256)
                 throw new LibraryConflictException("The replay proof receipt does not match the remux plan.");
         }
+        // A save in progress finishes first. Waiting happens before the library is locked.
+        if (awaitSaves != null) await awaitSaves(token).ConfigureAwait(false);
         return await RunReplayStorageChange(token, (journal, cancellation) =>
         {
             var source = item.Media.Source;

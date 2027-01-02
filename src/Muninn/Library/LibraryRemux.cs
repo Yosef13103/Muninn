@@ -140,7 +140,8 @@ internal sealed partial class LibraryIndex
     }
 
     internal async IAsyncEnumerable<RemuxResult> RemuxBatchAsync(RemuxPlan plan, ReplaySegmentCatalog catalog,
-        Func<AppSettings> settings, MediaJobs jobs, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token, Action? beginAutomaticCommit = null)
+        Func<AppSettings> settings, MediaJobs jobs, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token, Action? beginAutomaticCommit = null,
+        Func<CancellationToken, Task>? awaitSaves = null)
     {
         string? stopped = null;
         foreach (var item in plan.Eligible)
@@ -166,7 +167,7 @@ internal sealed partial class LibraryIndex
                 jobStarted = true;
                 var completed=await MediaRemux.ReplaceOneAsync(item.Media,item.SourceSha256,jobs,
                     (stage,job,ct)=>CommitRemuxAsync(item,stage,catalog,settings,ct,publication:job,
-                        beginAutomaticCommit:beginAutomaticCommit),token,
+                        beginAutomaticCommit:beginAutomaticCommit,awaitSaves:awaitSaves),token,
                     automatic:beginAutomaticCommit != null, dismissFailure:catalog.DismissAutomaticRemux).ConfigureAwait(false);
                 result = RemuxJobResult(item, completed);
             }
@@ -193,7 +194,7 @@ internal sealed partial class LibraryIndex
 
     internal async Task<RemuxResult?> RemuxFreshRecordingAsync(MediaSource media, ClipDetails details,
         ReplaySegmentCatalog catalog, Func<AppSettings> settings, MediaJobs jobs,
-        CancellationToken token, Action? beginAutomaticCommit = null)
+        CancellationToken token, Action? beginAutomaticCommit = null, Func<CancellationToken, Task>? awaitSaves = null)
     {
         var current = settings();
         if (!current.EnableLibraryIndex || !SavedRecordingFolders.ContainsMedia(current, media.Path) ||
@@ -227,7 +228,7 @@ internal sealed partial class LibraryIndex
                 { Status = RemuxStatus.Rejected };
 
         await foreach (var result in RemuxBatchAsync(plan, catalog, settings, jobs, token,
-            beginAutomaticCommit).ConfigureAwait(false))
+            beginAutomaticCommit, awaitSaves).ConfigureAwait(false))
             return result;
         return null;
     }

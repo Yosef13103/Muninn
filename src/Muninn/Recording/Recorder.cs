@@ -249,6 +249,9 @@ internal sealed partial class Recorder
 
     internal ReadyCapture? Feedback => IsRunning && AppSettings.Current.RecordingEnabled ? Volatile.Read(ref _readyCapture) : null;
 
+    // Automatic conversion waits for saves already in progress before it replaces a clip.
+    internal Task WhenSavesIdleAsync() => _saveGate.WhenIdleAsync();
+
     internal bool IsRecordingSession(Guid session)
     {
         lock (_gate) return session != Guid.Empty && session == _replaySession;
@@ -263,8 +266,7 @@ internal sealed partial class Recorder
 
         try
         {
-            // The scheduler excludes the owning session. A new capture generation or save
-            // still interrupts reversible work before publication.
+            // Lets the scheduler start between saves, on a settled capture generation.
             return _saveGate.TryWithRemuxIdleVersion(save =>
             {
                 var idle = (Capture: _replayGeneration, Save: save);
@@ -963,12 +965,13 @@ internal sealed partial class Recorder
                     : _readiness.ObserveQuietWindow(MaySaveActiveDisplay(s), status);
         }
         Volatile.Write(ref _quietReplay, quiet);
-        // The graph UUID is renewed at native start. Only a Discord graph supplies this
-        // watermark. Hold the save admission gate so a pinned old snapshot cannot pass it.
-        if (epoch.HasValue && _discordActive &&
-            s.OverlapMode == ReplayOverlapMode.CombineAfterRecording && position is { } discordPosition)
+        // How far the replay buffer has moved on, in capture time: overlap groups it has left behind
+        // can be combined and converted without waiting for the session to end. Hold the save
+        // admission gate so a pinned old snapshot cannot pass it.
+        if (epoch.HasValue &&
+            s.OverlapMode == ReplayOverlapMode.CombineAfterRecording && position is { } buffered)
             _saveGate.TryWithRemuxIdleVersion(_ =>
-                _admission.AdvanceDiscord(new(_replaySession, discordPosition.Source, retainedStart)));
+                _admission.Advance(new(_replaySession, buffered.Source, retainedStart, buffered.FrameUs)));
         UpdatePollCadence();
     }
 

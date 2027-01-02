@@ -223,13 +223,13 @@ public sealed class AutomaticRemuxAdmissionTests
         game = game with { SessionId = ended, PublishedDetails = game.PublishedDetails! with { RecordingSessionId = ended } };
         Assert.True(scheduler.TryEnqueue(active, 1));
         Assert.True(scheduler.TryEnqueue(game, 2));
-        Assert.Null(scheduler.TryStart((2, 3), out _, id => id == ended));
-        var attempt = Assert.IsType<AutomaticRemuxAttempt>(scheduler.TryStart((2, 3), out var first, id => id == ended));
+        Assert.Null(scheduler.TryStart((2, 3), out _, receipt => receipt.SessionId == ended));
+        var attempt = Assert.IsType<AutomaticRemuxAttempt>(scheduler.TryStart((2, 3), out var first, receipt => receipt.SessionId == ended));
         Assert.Same(game, first.Receipt);
         await attempt.DisposeAsync();
         scheduler.Finish(false);
         for (int i = 0; i < 6; i++)
-            Assert.Null(scheduler.TryStart((2, 3), out _, id => id == ended));
+            Assert.Null(scheduler.TryStart((2, 3), out _, receipt => receipt.SessionId == ended));
         Assert.Equal(1, scheduler.Count);
         Assert.Null(scheduler.TryStart((3, 3), out _));
         var next = Assert.IsType<AutomaticRemuxAttempt>(scheduler.TryStart((3, 3), out var second));

@@ -454,8 +454,9 @@ internal sealed partial class AppHost : IDisposable
         bool allowed = RecorderCommandsAllowed;
         if (_autoRemux.Active is { } active)
         {
-            if (!allowed || !recorder.TryWithAutomaticRemuxIdle(active.Idle, _ => true))
-                active.Interrupt(recorderBusy: allowed);
+            // Only a finished, closed clip is converted, so a new save or recording does not undo
+            // the work: saves keep disk priority and the commit waits for them. Shutdown stops it.
+            if (!allowed) active.Interrupt();
             return;
         }
         if (_autoRemux.Count == 0)
@@ -466,8 +467,11 @@ internal sealed partial class AppHost : IDisposable
         (long Capture, long Save)? idle = null;
         if (allowed)
             recorder.TryWithAutomaticRemuxIdle(null, observed => { idle = observed; return true; });
-        if (_autoRemux.TryStart(idle, out var queued, session =>
-            !recorder.IsRecordingSession(session) && !ReplayAutoConsolidation.Current.BlocksSession(session)) is { } attempt)
+        // A clip converts once no later save can combine with it; otherwise after its session.
+        if (_autoRemux.TryStart(idle, out var queued, receipt =>
+            ReplayAutoConsolidation.Current.IsClosedClip(receipt.PublishedMedia!.Path) ||
+            !recorder.IsRecordingSession(receipt.SessionId) &&
+            !ReplayAutoConsolidation.Current.BlocksSession(receipt.SessionId)) is { } attempt)
         {
             var completion = _autoRemuxTail = RunAutomaticRemuxAsync(recorder, queued.Receipt, queued.Queued, attempt);
             var original = queued.Receipt.PublishedMedia;
@@ -487,11 +491,10 @@ internal sealed partial class AppHost : IDisposable
                 receipt.SessionId, saveId = receipt.FollowUp?.SaveId, receipt.ArchiveJobId });
             var result = await Task.Run(async () =>
             {
-                attempt.RequireAdmission(recorder.TryWithAutomaticRemuxIdle(attempt.Idle, _ => true));
                 token.ThrowIfCancellationRequested();
                 return await Library.PersonalLibrary.Current.RemuxFreshRecordingAsync(receipt, token,
-                    beginAutomaticCommit: () => attempt.RequireAdmission(
-                        recorder.TryWithAutomaticRemuxIdle(attempt.Idle, _ => attempt.TryBeginCommit())))
+                    beginAutomaticCommit: () => attempt.RequireAdmission(attempt.TryBeginCommit()),
+                    awaitSaves: cancel => recorder.WhenSavesIdleAsync().WaitAsync(cancel))
                     .ConfigureAwait(false);
             }, token);
             retry = attempt.ShouldRetry(result);

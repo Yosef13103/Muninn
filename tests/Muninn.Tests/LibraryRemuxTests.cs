@@ -65,6 +65,40 @@ public sealed class LibraryRemuxTests(MediaFixture media)
 
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
 
+    [Fact]
+    public async Task A_save_arriving_mid_conversion_keeps_the_work_and_the_commit_waits_for_it()
+    {
+        var f = await Fixture();
+        var source = MediaSource.Capture(f.Source);
+        var details = ClipDetailsStore.Read(new FileInfo(f.Source), "", null);
+        var gate = new ReplaySaveGate();
+        var saving = new TaskCompletionSource<int?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reachedCommit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var jobs = new MediaJobs(MediaOwnership.Current, () => 1);
+        try
+        {
+            await using var attempt = new AutomaticRemuxAttempt((1, 1));
+            var save = gate.RunAsync<int>(() => saving.Task, default);
+            var conversion = f.Index.RemuxFreshRecordingAsync(source, details, f.Catalog, () => f.Settings,
+                jobs, attempt.Token, beginAutomaticCommit: () => attempt.RequireAdmission(attempt.TryBeginCommit()),
+                awaitSaves: cancel => { reachedCommit.TrySetResult(); return gate.WhenIdleAsync().WaitAsync(cancel); });
+            await reachedCommit.Task.WaitAsync(TimeSpan.FromSeconds(60));
+            await Task.Delay(250);
+            Assert.False(conversion.IsCompleted);
+            source.Verify();
+            Assert.False(File.Exists(Path.ChangeExtension(f.Source, ".mp4")));
+
+            saving.SetResult(1);
+            await save;
+            var completed = await conversion.WaitAsync(TimeSpan.FromSeconds(60));
+            Assert.Equal(LibraryIndex.RemuxStatus.Completed, completed?.Status);
+            Assert.True(File.Exists(completed!.Output));
+            Assert.False(File.Exists(f.Source));
+            Assert.True(Assert.Single(await f.Index.RemuxInventoryAsync(f.Settings, default)).CanUndo);
+        }
+        finally { saving.TrySetResult(1); await jobs.StopAsync(); }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

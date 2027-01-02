@@ -113,10 +113,10 @@ internal sealed class AutomaticRemuxScheduler
     }
 
     internal AutomaticRemuxAttempt? TryStart((long Capture, long Save)? idle,
-        out (ReplaySaveReceipt Receipt, long Queued) work, Func<Guid, bool>? ready = null)
+        out (ReplaySaveReceipt Receipt, long Queued) work, Func<ReplaySaveReceipt, bool>? ready = null)
     {
         work = default;
-        if (Active != null || !_queue.TryTake(idle, out work, entry => ready == null || ready(entry.Receipt.SessionId)) || idle is not { } stamp) return null;
+        if (Active != null || !_queue.TryTake(idle, out work, entry => ready == null || ready(entry.Receipt)) || idle is not { } stamp) return null;
         _running = work;
         return Active = new AutomaticRemuxAttempt(stamp);
     }

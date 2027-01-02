@@ -18,7 +18,9 @@ public sealed class ReplayAdmissionOrderTests
         public void Break(Guid session, long version) => Calls.Add($"break:{session}:{version}");
         public void End(Guid session) => Calls.Add($"end:{session}");
         public void Abort(Guid session) => Calls.Add($"abort:{session}");
-        public void AdvanceDiscord(DiscordReplayFrontier frontier) => Calls.Add($"frontier:{frontier.RetainedStartUs}");
+        public void Advance(ReplayFrontier frontier) => Calls.Add($"frontier:{frontier.RetainedStartUs}");
+        public List<string> ClosedClips { get; } = [];
+        public void Closed(Guid session, MediaSource media, Task<MediaSource?>? placement) => ClosedClips.Add(media.Path);
     }
 
     private static ReplayAdmissionOrder.Boundary Boundary(Guid session, long generation = 1,
@@ -65,17 +67,17 @@ public sealed class ReplayAdmissionOrderTests
         var order = new ReplayAdmissionOrder(queue);
         var session = Guid.NewGuid();
         var request = Boundary(session) with { Discord = true };
-        var frontier = new DiscordReplayFrontier(session, 17, 100);
-        Assert.False(order.AdvanceDiscord(frontier));
+        var frontier = new ReplayFrontier(session, 17, 100);
+        Assert.False(order.Advance(frontier));
         Assert.True(order.Saved(request, true, Media("a.mkv"), Details(session)));
         order.RegisterPending(request);
-        Assert.False(order.AdvanceDiscord(frontier));
+        Assert.False(order.Advance(frontier));
         order.SettlePending(request);
-        Assert.True(order.AdvanceDiscord(frontier));
-        Assert.False(order.AdvanceDiscord(frontier with { RetainedStartUs = 99 }));
-        Assert.False(order.AdvanceDiscord(frontier with { Epoch = 16, RetainedStartUs = 101 }));
+        Assert.True(order.Advance(frontier));
+        Assert.False(order.Advance(frontier with { RetainedStartUs = 99 }));
+        Assert.False(order.Advance(frontier with { Epoch = 16, RetainedStartUs = 101 }));
         order.Ended(session, stopped: true);
-        Assert.False(order.AdvanceDiscord(frontier with { RetainedStartUs = 101 }));
+        Assert.False(order.Advance(frontier with { RetainedStartUs = 101 }));
         Assert.Equal("frontier:100", queue.Calls[1]);
         Assert.Equal($"end:{session}", queue.Calls[2]);
     }
@@ -802,7 +804,7 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
     [InlineData(true, true)]
     [InlineData(false, true)]
     [InlineData(true, false)]
-    public async Task Only_discord_groups_can_combine_after_the_exact_retained_interval_closes(bool discord, bool enabled)
+    public async Task Overlap_groups_combine_and_release_once_the_buffer_leaves_them_behind(bool discord, bool enabled)
     {
         var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording, simulateActiveSession: true);
         run.Settings.CombinedOriginalRetentionDays = 0;
@@ -814,23 +816,25 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
             run.Queue.SavedStandard(run.Session, save.Media, save.Details, save.Mode, save.Limit, save.Root,
                 run.Queue.Version, discord: discord);
         var queue = (IReplayAdmissionQueue)run.Queue;
-        var frontier = new DiscordReplayFrontier(run.Session, b.Manifest.Epoch, b.Manifest.LastUs);
-        queue.AdvanceDiscord(frontier with { Session = Guid.NewGuid(), RetainedStartUs = frontier.RetainedStartUs + 1 });
-        queue.AdvanceDiscord(frontier);
+        var frontier = new ReplayFrontier(run.Session, b.Manifest.Epoch, b.Manifest.LastUs);
+        queue.Advance(frontier with { Session = Guid.NewGuid(), RetainedStartUs = frontier.RetainedStartUs + 1 });
+        queue.Advance(frontier);
         await run.Queue.WhenIdle();
         Assert.Equal(2, (await run.Index.ReadGalleryAsync(null, null)).Count);
         Assert.Empty(results);
         var selection = await run.ReadRecordedAsync([a, b]);
         await Assert.ThrowsAsync<LibraryConflictException>(() => run.Service.CombineAsync(selection, run.Settings, a.Limit, default));
 
-        queue.AdvanceDiscord(frontier with { Epoch = frontier.Epoch + 1, RetainedStartUs = frontier.RetainedStartUs + 1 });
+        queue.Advance(frontier with { Epoch = frontier.Epoch - 1, RetainedStartUs = frontier.RetainedStartUs + 1 });
         await run.Queue.WhenIdle();
         Assert.Empty(results);
+        Assert.False(run.Queue.IsClosedClip(a.Media.Path));
         if (!enabled) run.Settings.OverlapMode = ReplayOverlapMode.Separate;
-        queue.AdvanceDiscord(frontier with { RetainedStartUs = frontier.RetainedStartUs + 1 });
+        queue.Advance(frontier with { RetainedStartUs = frontier.RetainedStartUs + 1 });
         await run.Queue.WhenIdle();
-        if (!discord || !enabled)
+        if (!enabled)
         {
+            Assert.False(run.Queue.IsClosedClip(a.Media.Path));
             Assert.Empty(results);
             Assert.Equal(2, (await run.Index.ReadGalleryAsync(null, null)).Count);
             return;
@@ -843,11 +847,64 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         Assert.Equal(0, decode.ExitCode);
         run.AssertRetained(a.Media);
         run.AssertRetained(b.Media);
+        Assert.True(run.Queue.IsClosedClip(a.Media.Path));
+        Assert.True(run.Queue.IsClosedClip(b.Media.Path));
         run.Queue.End(run.Session);
         await run.Queue.WhenIdle();
         Assert.Single(results);
-        run.AssertRetained(a.Media);
-        run.AssertRetained(b.Media);
+        // Discord originals are kept; elsewhere immediate retention removes them only once the session ends.
+        if (discord) { run.AssertRetained(a.Media); run.AssertRetained(b.Media); }
+    }
+
+    [Theory]
+    [InlineData(-1, false)]
+    [InlineData(1, true)]
+    public async Task A_lone_clip_is_released_only_once_the_replay_buffer_has_passed_it(int beyondUs, bool closed)
+    {
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording, simulateActiveSession: true);
+        var queue = (IReplayAdmissionQueue)run.Queue;
+        var a = run.Standard(0, 2).Save!;
+        run.Send(a);
+        queue.Advance(new(run.Session, a.Manifest.Epoch, a.Manifest.LastUs + beyondUs, a.Manifest.LastUs));
+        await run.Queue.WhenIdle();
+        Assert.Equal(closed, run.Queue.IsClosedClip(a.Media.Path));
+        Assert.True(run.Queue.BlocksSession(run.Session));
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    public async Task A_group_past_the_combine_limit_is_released_in_capture_time(int beyondUs, bool closed)
+    {
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording, simulateActiveSession: true);
+        var queue = (IReplayAdmissionQueue)run.Queue;
+        var a = run.Standard(0, 2).Save!;
+        run.Send(a);
+        long edge = a.Manifest.FirstUs + a.Limit * 1_000_000L + 2_000_000;
+        queue.Advance(new(run.Session, a.Manifest.Epoch, 0, edge + beyondUs));
+        await run.Queue.WhenIdle();
+        Assert.Equal(closed, run.Queue.IsClosedClip(a.Media.Path));
+    }
+
+    [Fact]
+    public async Task A_newer_group_releases_and_combines_the_earlier_one_while_recording()
+    {
+        var run = await NewRunAsync(ReplayOverlapMode.CombineAfterRecording, simulateActiveSession: true);
+        var a = run.Standard(0, 2).Save!;
+        var b = run.Standard(1, 3).Save!;
+        var c = run.Standard(0, 2, epoch: 18).Save!;
+        var results = new List<string>();
+        run.Queue.Combined += results.Add;
+        run.Send(a);
+        run.Send(b);
+        await run.Queue.WhenIdle();
+        Assert.False(run.Queue.IsClosedClip(a.Media.Path));
+        run.Send(c);
+        await run.Queue.WhenIdle();
+        Assert.Single(results);
+        Assert.True(run.Queue.IsClosedClip(a.Media.Path));
+        Assert.True(run.Queue.IsClosedClip(b.Media.Path));
+        Assert.False(run.Queue.IsClosedClip(c.Media.Path));
     }
 
     [Fact]
@@ -967,8 +1024,9 @@ public sealed class ReplayAutoConsolidationTests(WaveBContinuityFixture fixture,
         run.Send(c);
         run.Send(d);
         await run.Queue.WhenIdle();
-        Assert.Empty(results);
-        Assert.Equal(4, (await run.Index.ReadGalleryAsync(null, null)).Count);
+        // The newer capture source closes the first group; the second can still grow.
+        Assert.Single(results);
+        Assert.Equal(3, (await run.Index.ReadGalleryAsync(null, null)).Count);
         run.Queue.End(run.Session);
         await run.Queue.WhenIdle();
         Assert.Equal(2, results.Count);
