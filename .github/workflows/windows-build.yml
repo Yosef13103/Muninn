@@ -1,0 +1,98 @@
+name: Windows build and release candidate
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, ci/hosted-release]
+  workflow_dispatch:
+    inputs:
+      prepare_release:
+        description: Create a new draft release (not public or OTA)
+        type: boolean
+        default: false
+      version:
+        description: Exact new version, e.g. 0.1.1 (required for draft)
+        type: string
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: windows-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: pwsh
+env:
+  DOTNET_ADD_GLOBAL_TOOLS_TO_PATH: 'false'
+  DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  MSBUILDDISABLENODEREUSE: '1'
+  DOTNET_CLI_USE_MSBUILD_SERVER: '0'
+  QUICKCLIP_CI: '1'
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install pinned .NET SDK
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '10.0.403'
+      - name: Prepare verified dependencies
+        run: .\scripts\get-deps.ps1
+      - name: Run native and managed tests
+        run: |
+          dotnet test Muninn.slnx -c Release -p:MuninnProfile=Personal -p:RequireCaptureEngine=true --logger "trx;LogFilePrefix=windows" --results-directory TestResults
+          if ($LASTEXITCODE) { throw 'Windows tests failed.' }
+      - name: Test upgrade worker using disposable applications
+        run: .\scripts\test-personal-upgrade.ps1 -AcceptedInstallerAppId '{6E0B7C3A-52D8-4B1F-9A64-C3F18D2E75B9}'
+      - name: Package exact tested source
+        run: .\scripts\ci-package.ps1 -AcceptedInstallerAppId '{6E0B7C3A-52D8-4B1F-9A64-C3F18D2E75B9}'
+      - name: Smoke-test the real installer
+        run: .\scripts\test-personal-installer.ps1
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-test-results
+          path: TestResults/*.trx
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload verified installer and portable ZIP
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: muninn-windows-candidate
+          path: |
+            publish-personal/Muninn-*-setup.exe
+            publish-personal/Muninn-*-win-x64.zip
+            publish-personal/SHA256SUMS.txt
+            publish-personal/build-provenance.json
+            publish-personal/payload-manifest.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+  draft-release:
+    name: Prepare draft for owner review
+    needs: windows
+    if: github.event_name == 'workflow_dispatch' && inputs.prepare_release && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: muninn-windows-candidate
+          path: release-candidate
+      - name: Create a draft from verified artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: .\scripts\ci-draft-release.ps1 -Version $env:RELEASE_VERSION -CandidateDirectory release-candidate
