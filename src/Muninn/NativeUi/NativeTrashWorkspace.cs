@@ -41,17 +41,27 @@ internal sealed class NativeTrashWorkspace:UserControl
     private bool filtering, filterAgain;
     private double viewportWidth;
     private readonly StackPanel confirmation=new(){Visibility=Visibility.Collapsed,Margin=new Thickness(0,8,0,0)};
-    private readonly Grid library=new(){Margin=new Thickness(20,14,20,16),MaxWidth=864}; private readonly NativeRetainedPlayer preview;
+    private readonly Grid library=new(){Margin=new Thickness(20,14,20,16)};
+    private readonly NativeSideBar side=new("Filters","TrashSidebar",AppSettings.Current.NativeDenseLayout?228:248); private readonly NativeRetainedPlayer preview;
 
     private readonly Button back,refresh,select,clearSelection,restoreButton,purgeButton,deleteAllButton,clearStaleButton,confirm,keepFiles,cancelOperation;
     private NativeTrashJournal.Entry[] allEntries=[];
     // One row height and rhythm for every control of the filter strip, so labels, boxes and checkboxes share a centre line.
     private const double ControlHeight=32;
-    private readonly TextBox search=new(){Width=180,Height=ControlHeight,MaxLength=128,VerticalContentAlignment=VerticalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,4,8,4)};
-    private readonly ComboBox games=new(){MinWidth=140,Height=ControlHeight,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,4,8,4)};
-    private readonly ComboBox dates=new(){MinWidth=125,Height=ControlHeight,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,4,8,4)};
-    private readonly ComboBox order=new(){MinWidth=110,Height=ControlHeight,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,4,8,4)};
-    private readonly CheckBox favorite=new(){Content="Favorites",Height=ControlHeight,VerticalContentAlignment=VerticalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,4,8,4)};
+    private readonly TextBox search=new(){Height=ControlHeight,MaxLength=128,VerticalContentAlignment=VerticalAlignment.Center};
+    private readonly ListBox games=FilterList();
+    private readonly ListBox dates=FilterList();
+    private readonly ComboBox order=new(){MinWidth=0,Height=ControlHeight};
+    private readonly CheckBox favorite=new(){Content="Favorites only",Height=ControlHeight,VerticalContentAlignment=VerticalAlignment.Center,Margin=new Thickness(6,6,0,0)};
+    // Sidebar choices that read like the Clips sidebar rows.
+    private static ListBox FilterList()
+    {
+        var result=new ListBox{Background=Brushes.Transparent,BorderThickness=new Thickness(0),Padding=new Thickness(0)};
+        result.SetResourceReference(ItemsControl.ItemContainerStyleProperty,"SidebarListItem");
+        ScrollViewer.SetHorizontalScrollBarVisibility(result,ScrollBarVisibility.Disabled);
+        ScrollViewer.SetVerticalScrollBarVisibility(result,ScrollBarVisibility.Disabled);
+        return result;
+    }
     private bool updatingFilters;
     private ComboBox? retentionChoice;
     private bool updatingRetention;
@@ -94,6 +104,7 @@ internal sealed class NativeTrashWorkspace:UserControl
         cancelOperation=Button("Cancel operation","TrashCancelOperation",cancelAction);
         tools.Children.Add(back);tools.Children.Add(refresh);tools.Children.Add(cancelOperation);
         var titleLine=new WrapPanel { VerticalAlignment=VerticalAlignment.Center };
+        titleLine.Children.Add(side.Toggle);
         var heading=Text(InterfaceText.Get("trash.title"),"Fg1");
         heading.FontSize=20;heading.FontWeight=FontWeights.SemiBold;heading.VerticalAlignment=VerticalAlignment.Center;
         AutomationProperties.SetHeadingLevel(heading,AutomationHeadingLevel.Level1);
@@ -104,7 +115,7 @@ internal sealed class NativeTrashWorkspace:UserControl
         policy.FontSize=12;policy.Margin=new Thickness(0,0,0,6);
         AutomationProperties.SetAutomationId(policy,"TrashRetentionPolicy");
         header.Children.Add(policy);
-        var filters=new WrapPanel();
+        var filters=side.Items;
         AutomationProperties.SetAutomationId(search,"TrashSearch");AutomationProperties.SetName(search,"Search retained clips");
         AutomationProperties.SetAutomationId(games,"TrashGameFilter");AutomationProperties.SetName(games,"Filter by game");
         AutomationProperties.SetAutomationId(dates,"TrashDateFilter");AutomationProperties.SetName(dates,"Deleted date");
@@ -122,7 +133,10 @@ internal sealed class NativeTrashWorkspace:UserControl
         search.ToolTip=hint.Text;
         search.TextChanged+=(_,_)=>hint.Visibility=search.Text.Length==0?Visibility.Visible:Visibility.Collapsed;
         searchBox.Children.Add(search);searchBox.Children.Add(hint);
-        filters.Children.Add(searchBox);filters.Children.Add(games);filters.Children.Add(dates);filters.Children.Add(order);filters.Children.Add(favorite);
+        filters.Children.Add(searchBox);filters.Children.Add(favorite);
+        filters.Children.Add(NativeSideBar.Section("Deleted"));filters.Children.Add(dates);
+        filters.Children.Add(NativeSideBar.Section("Games"));filters.Children.Add(games);
+        filters.Children.Add(NativeSideBar.Section(InterfaceText.Get("trash.sort")));filters.Children.Add(order);
         resetFilters=Button(InterfaceText.Get("trash.reset"),"TrashResetFilters",async()=>
         {
             if (busy && !filtering) return;
@@ -132,14 +146,12 @@ internal sealed class NativeTrashWorkspace:UserControl
             search.Focus();
             await ChangeFiltersAsync();
         });
-        filters.Children.Add(resetFilters);
+        resetFilters.Margin=new Thickness(0,8,0,0);filters.Children.Add(resetFilters);
         if(readRetention!=null&&changeRetention!=null)
         {
-            // Label and box stay together when the strip wraps, and share one centre line.
-            var keep=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,0)};
-            var keepLabel=Text("Keep deleted clips:","Fg2");keepLabel.VerticalAlignment=VerticalAlignment.Center;keepLabel.Margin=new Thickness(0,4,8,4);
-            keep.Children.Add(keepLabel);
-            retentionChoice=new ComboBox{MinWidth=100,Height=ControlHeight,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,4,0,4),
+            var keep=filters;
+            keep.Children.Add(NativeSideBar.Section("Keep deleted clips"));
+            retentionChoice=new ComboBox{MinWidth=0,Height=ControlHeight,
                 ItemsSource=Enumerable.Range(7,24).Select(days=>$"{days} days").ToArray(),
                 SelectedIndex=readRetention() is >=7 and <=30?readRetention()-7:-1};
             AutomationProperties.SetAutomationId(retentionChoice,"TrashRetentionInline");
@@ -154,12 +166,13 @@ internal sealed class NativeTrashWorkspace:UserControl
                 if(accepted)await LoadAsync();
                 else feedback.Text="Retention preference could not be saved.";
             };
-            keep.Children.Add(retentionChoice);filters.Children.Add(keep);
+            keep.Children.Add(retentionChoice);
         }
-        header.Children.Add(filters);
         search.TextChanged+=async(_,_)=>await ChangeFiltersAsync();
         games.SelectionChanged+=async(_,_)=>await ChangeFiltersAsync();
         dates.SelectionChanged+=async(_,_)=>await ChangeFiltersAsync();
+        games.SelectionChanged+=(_,_)=>{if(!updatingFilters&&games.IsKeyboardFocusWithin)side.Close();};
+        dates.SelectionChanged+=(_,_)=>{if(dates.IsKeyboardFocusWithin)side.Close();};
         order.SelectionChanged+=async(_,_)=>await ChangeFiltersAsync();
         favorite.Checked+=async(_,_)=>await ChangeFiltersAsync();
         favorite.Unchecked+=async(_,_)=>await ChangeFiltersAsync();
@@ -225,7 +238,9 @@ internal sealed class NativeTrashWorkspace:UserControl
             if(e.ViewportWidthChange!=0){viewportWidth=e.ViewportWidth;ResizeCards();}
             QueueThumbnails();
         }));
-        var shell=new Grid();shell.Children.Add(root);shell.Children.Add(preview);Content=shell;
+        var page=new DockPanel();DockPanel.SetDock(side,Dock.Left);page.Children.Add(side);page.Children.Add(root);
+        var shell=new Grid();shell.Children.Add(page);shell.Children.Add(preview);Content=shell;
+        SizeChanged+=(_,e)=>side.Fit(e.NewSize.Width);
         retentionClock.Tick+=(_,_)=>RefreshRetentionCards();
         Loaded+=(_,_)=>{detached=false;RefreshRetentionCards();if(IsVisible)retentionClock.Start();QueueThumbnails();};
         Unloaded+=(_,_)=>{detached=true;retentionClock.Stop();thumbnailWork?.Cancel();previewWork?.Cancel();};

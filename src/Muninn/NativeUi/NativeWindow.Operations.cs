@@ -370,6 +370,38 @@ public partial class NativeWindow
 
     private sealed class SemanticStack : StackPanel
     {
+        /// <summary>Above zero: rows sit side by side in as many columns of at least this width as fit.</summary>
+        internal double ColumnWidth { get; init; }
+        private int Columns(double width) => ColumnWidth > 0 && double.IsFinite(width) && InternalChildren.Count > 1
+            ? Math.Max(1, (int)(width / ColumnWidth)) : 1;
+        protected override Size MeasureOverride(Size available)
+        {
+            int columns = Columns(available.Width);
+            if (columns == 1) return base.MeasureOverride(available);
+            double width = available.Width / columns, height = 0, row = 0;
+            for (int i = 0; i < InternalChildren.Count; i++)
+            {
+                InternalChildren[i].Measure(new Size(width - 8, double.PositiveInfinity));
+                row = Math.Max(row, InternalChildren[i].DesiredSize.Height);
+                if (i % columns == columns - 1 || i == InternalChildren.Count - 1) { height += row; row = 0; }
+            }
+            return new Size(available.Width, height);
+        }
+        protected override Size ArrangeOverride(Size size)
+        {
+            int columns = Columns(size.Width);
+            if (columns == 1) return base.ArrangeOverride(size);
+            double width = size.Width / columns, y = 0;
+            for (int start = 0; start < InternalChildren.Count; start += columns)
+            {
+                int count = Math.Min(columns, InternalChildren.Count - start);
+                double row = 0;
+                for (int i = 0; i < count; i++) row = Math.Max(row, InternalChildren[start + i].DesiredSize.Height);
+                for (int i = 0; i < count; i++) InternalChildren[start + i].Arrange(new Rect(i * width, y, width - 8, row));
+                y += row;
+            }
+            return size;
+        }
         protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer()=>new SemanticPeer(this);
         private sealed class SemanticPeer(SemanticStack owner):System.Windows.Automation.Peers.FrameworkElementAutomationPeer(owner)
         {
@@ -657,29 +689,14 @@ public partial class NativeWindow
         }
     }
 
-    private static void StyleJobsTabs(TabControl tabs, FrameworkElement? navigation)
+    private static void StyleJobsTabs(TabControl tabs)
     {
         var panel=new FrameworkElementFactory(typeof(DockPanel));
         var headers=new FrameworkElementFactory(typeof(WrapPanel));
         headers.SetValue(Panel.IsItemsHostProperty,true);
         headers.SetValue(DockPanel.DockProperty,Dock.Top);
         headers.SetValue(MarginProperty,new Thickness(0,0,0,12));
-        if (navigation == null) panel.AppendChild(headers);
-        else
-        {
-            // Keep real TabItems and the selected content host across compact and wide layouts.
-            var sidebar = new FrameworkElementFactory(typeof(StackPanel), "JobsNavigation");
-            sidebar.SetValue(DockPanel.DockProperty, Dock.Top);
-            sidebar.AppendChild(headers);
-            tabs.Tag = navigation;
-            var filters = new FrameworkElementFactory(typeof(ContentPresenter));
-            filters.SetBinding(ContentPresenter.ContentProperty, new System.Windows.Data.Binding(nameof(Tag))
-            {
-                RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent
-            });
-            sidebar.AppendChild(filters);
-            panel.AppendChild(sidebar);
-        }
+        panel.AppendChild(headers);
         var content=new FrameworkElementFactory(typeof(ContentPresenter),"PART_SelectedContentHost");
         content.SetValue(ContentPresenter.ContentSourceProperty,"SelectedContent");
         panel.AppendChild(content);
@@ -700,7 +717,7 @@ public partial class NativeWindow
 
     // pageBack: when the workspace is hosted by the in-window Jobs page, the page owns the heading and its Back button
     // takes the place of the dialog's close button (same dismissal, same focus fallback); the dialog keeps its own header.
-    private FrameworkElement BuildJobsWorkspace(NativeOverlaySession overlay,Button? pageBack=null,WrapPanel? pageCommands=null)
+    private FrameworkElement BuildJobsWorkspace(NativeOverlaySession overlay,Button? pageBack=null,WrapPanel? pageCommands=null,NativeSideBar? side=null)
     {
         var root=new DockPanel{LastChildFill=true,MinHeight=280};
         Auto(root,"JobsWorkspace","Media jobs and recovery");
@@ -723,11 +740,12 @@ public partial class NativeWindow
         if(pageCommands==null){DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);}
         var tabs=new TabControl{MinHeight=180,FontSize=13};
         Auto(tabs,"JobsTabs","Job and recovery tabs");root.Children.Add(tabs);
-        var jobRows=new SemanticStack();Auto(jobRows,"JobsList","Media jobs");
+        var jobRows=new SemanticStack{ColumnWidth=side==null?0:620};Auto(jobRows,"JobsList","Media jobs");
         var jobScroll=NativeFocusRing.Scroller(jobRows);
         var jobTab=new TabItem{Header="Jobs",HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
         Auto(jobTab,"JobsActiveTab","Jobs");tabs.Items.Add(jobTab);
         var jobsFilter=JobsFilter.All;
+        string? jobsKind=null;
         Action? refreshJobs=null;
         void Filter(JobsFilter choice)
         {
@@ -738,29 +756,41 @@ public partial class NativeWindow
             refreshJobs?.Invoke();
             jobScroll.ScrollToTop();
         }
-        var filters=new JobsNavigation(this,Filter,pageBack==null?null:OpenActivityHistory);
-        StyleJobsTabs(tabs,pageBack==null?null:filters.Links);
+        void Kind(string? choice)
+        {
+            if (overlay.Busy) return;
+            jobTab.IsSelected=true;
+            jobsKind=choice;
+            refreshJobs?.Invoke();
+            jobScroll.ScrollToTop();
+            side?.Close();
+        }
+        var filters=new JobsNavigation(this,choice=>{Filter(choice);side?.Close();},side==null?null:Kind,side==null?null:OpenActivityHistory);
+        StyleJobsTabs(tabs);
         var history=new DockPanel();
-        if(pageBack==null)history.Children.Add(filters.Links);
+        if(side==null)history.Children.Add(filters.Links);
         else
         {
+            side.Items.Children.Add(filters.Links);
             history.Children.Add(filters.Metrics);
-            tabs.SizeChanged+=(_,_)=>filters.Arrange(tabs);
+            tabs.SizeChanged+=(_,_)=>filters.Metrics.Visibility=
+                tabs.ActualWidth>=700&&tabs.ActualHeight>=380?Visibility.Visible:Visibility.Collapsed;
         }
         history.Children.Add(jobScroll);
         jobTab.Content=history;
-        var retainedRows=new SemanticStack();Auto(retainedRows,"RetainedList","Retained originals");var retainedTab=new TabItem{Header="Retained originals",HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};Auto(retainedTab,"JobsRetainedTab","Retained originals");tabs.Items.Add(retainedTab);
+        var retainedRows=new SemanticStack{ColumnWidth=side==null?0:620};Auto(retainedRows,"RetainedList","Retained originals");var retainedTab=new TabItem{Header="Retained originals",HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};Auto(retainedTab,"JobsRetainedTab","Retained originals");tabs.Items.Add(retainedTab);
         var viewLife=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);var viewToken=viewLife.Token;
         bool ended=false,inventoryBusy=false,inventoryDirty=true;
         string? confirming=null;Button? recheck=null,clear=null;
         overlay.AllowOutsideDismiss=()=>confirming==null;
         string? lastJobStates=null;
         JobsFilter? lastFilter=null;
+        string? lastKind=null;
         var recoveryButtons=new List<Button>();
         var replacementButtons=new List<Button>();
         EditorReplacement.Retained[] replacementSnapshot=[];
         int replacementPage=0;
-        var replacementRows=new StackPanel();
+        var replacementRows=new SemanticStack{ColumnWidth=side==null?0:620};
         var pager=new WrapPanel{Visibility=Visibility.Collapsed};
         Action<int>? turnReplacementPage=null;
         var previousPage=Btn("Previous",()=>turnReplacementPage?.Invoke(-1),null,"GhostButton",28,"RecoveryPrevious");
@@ -815,18 +845,18 @@ public partial class NativeWindow
             if(ended)return;
             var every=MediaJobs.Current.Snapshot();
             string states=string.Join("|",every.Select(j=>$"{j.Id}:{j.State}:{JobsFilterRules.NeedsAttention(j)}"));
-            if(lastJobStates!=states||lastFilter!=jobsFilter)
+            if(lastJobStates!=states||lastFilter!=jobsFilter||lastKind!=jobsKind)
             {
                 if(lastJobStates!=states)inventoryDirty=true;
-                lastJobStates=states;lastFilter=jobsFilter;
-                filters.Update(every,jobsFilter);
+                lastJobStates=states;lastFilter=jobsFilter;lastKind=jobsKind;
+                filters.Update(every,jobsFilter,jobsKind);
             }
             var jobsHeader=$"Jobs  {every.Length}";
             if(!Equals(jobTab.Header,jobsHeader))jobTab.Header=jobsHeader;
             if(clear!=null)clear.IsEnabled=!overlay.Busy&&every.Any(j=>j.State==MediaJobState.Completed&&string.IsNullOrWhiteSpace(j.Message));
             // The filter only chooses which rows are shown; cancel, retry and clear keep acting on the real jobs.
-            var jobs=every.Where(j=>JobsFilterRules.Matches(jobsFilter,j)).ToArray();
-            noJobs.Text=JobsFilterRules.Empty(jobsFilter);
+            var jobs=every.Where(j=>(jobsKind==null||j.Kind==jobsKind)&&JobsFilterRules.Matches(jobsFilter,j)).ToArray();
+            noJobs.Text=jobsKind==null?JobsFilterRules.Empty(jobsFilter):RecordingText.Get("jobs.kind.empty");
             var ids=jobs.Select(j=>j.Id).ToHashSet();
             foreach(var id in renderedJobs.Keys.Where(id=>!ids.Contains(id)).ToArray()){jobRows.Children.Remove(renderedJobs[id].Card);renderedJobs.Remove(id);}
             if(jobs.Length==0){if(!jobRows.Children.Contains(emptyJobs))jobRows.Children.Add(emptyJobs);}else jobRows.Children.Remove(emptyJobs);

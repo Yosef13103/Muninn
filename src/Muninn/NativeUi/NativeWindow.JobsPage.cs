@@ -56,14 +56,22 @@ public partial class NativeWindow
         Res(layer, Panel.BackgroundProperty, "WorkspaceCanvas");
         KeyboardNavigation.SetTabNavigation(layer, KeyboardNavigationMode.Cycle);
         KeyboardNavigation.SetControlTabNavigation(layer, KeyboardNavigationMode.Cycle);
+        layer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        layer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         layer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layer.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var side = new NativeSideBar("Filters", "JobsSidebar", dense ? 228 : 248);
+        Grid.SetRowSpan(side, 2);
+        layer.Children.Add(side);
+        layer.SizeChanged += (_, e) => side.Fit(e.NewSize.Width);
 
         var back = jobsPageBack = Btn(RecordingText.Get("jobs.page.back"), () => session.RequestDismiss(false), "back", "StandardButton", 32, "JobsPageBack");
         Auto(back, "JobsPageBack", RecordingText.Get("jobs.page.back.name"));
-        var header = new NativeReflowRow { MinLead = 340, MaxWidth = 1320, Margin = new Thickness(20, 14, 20, 12) };
+        var header = new NativeReflowRow { MinLead = 340, Margin = new Thickness(20, 14, 20, 12) };
+        Grid.SetColumn(header, 1);
         var heading = new DockPanel();
         back.Margin = new Thickness(0, 0, 12, 0);
+        heading.Children.Add(side.Toggle);
         heading.Children.Add(back);
         var title = T(RecordingText.Get("jobs.page.title"), 20, "Fg1", true);
         Auto(title, "JobsPageTitle", RecordingText.Get("jobs.page.title"));
@@ -82,10 +90,10 @@ public partial class NativeWindow
         header.Children.Add(commands);
         layer.Children.Add(header);
 
-        var content = BuildJobsWorkspace(session, back, commands);
+        var content = BuildJobsWorkspace(session, back, commands, side);
         Grid.SetRow(content, 1);
+        Grid.SetColumn(content, 1);
         content.Margin = new Thickness(20, 0, 20, 14);
-        content.MaxWidth = 1320;
         content.HorizontalAlignment = HorizontalAlignment.Stretch;
         layer.Children.Add(content);
         // The workspace builds its own scrolling regions; the layer only bounds them.

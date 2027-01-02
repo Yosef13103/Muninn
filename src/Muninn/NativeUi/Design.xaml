@@ -502,6 +502,35 @@
         </Style.Triggers>
     </Style>
 
+    <!-- The same sidebar row as a list choice (Recently Deleted filters). -->
+    <Style x:Key="SidebarListItem" TargetType="ListBoxItem">
+        <Setter Property="OverridesDefaultStyle" Value="True"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Fg2}"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                    <Border CornerRadius="8" Padding="10,0,8,0" MinHeight="{DynamicResource NativeSettingsHeight32}" Background="{TemplateBinding Background}">
+                        <ContentPresenter VerticalAlignment="Center"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Raised}"/>
+                <Setter Property="Foreground" Value="{DynamicResource Fg1}"/>
+            </Trigger>
+            <Trigger Property="IsSelected" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Raised2}"/>
+                <Setter Property="Foreground" Value="{DynamicResource Fg1}"/>
+                <Setter Property="FontWeight" Value="Medium"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
+        </Style.Triggers>
+    </Style>
+
     <!-- Gallery card: transparent, radius 12, stretches content; IsChecked = selected -->
     <Style x:Key="CardButton" TargetType="ButtonBase" BasedOn="{StaticResource ButtonCore}">
         <Setter Property="Height" Value="Auto"/>
