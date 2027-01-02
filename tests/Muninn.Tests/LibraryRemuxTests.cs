@@ -65,6 +65,46 @@ public sealed class LibraryRemuxTests(MediaFixture media)
 
     private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
 
+    [Theory]
+    [InlineData("cancel")]
+    [InlineData("crash")]
+    [InlineData("crash-owned")]
+    [InlineData("crash-foreign")]
+    public async Task An_interrupted_early_copy_leaves_nothing_but_what_it_cannot_prove_is_its_own(string interruption)
+    {
+        var f = await Fixture();
+        string directory = Directory.CreateDirectory(Path.Combine(f.Root, "transfer", ReplayStorageJournal.Folder)).FullName;
+        string owner = Path.Combine(directory, "storage-receipt.json");
+        long bytes = new FileInfo(f.Source).Length;
+        using var cancellation = new CancellationTokenSource();
+        if (interruption == "cancel") cancellation.Cancel();
+        var transfer = RemuxTransfer.Start(f.Source, bytes, directory, owner, background: false, cancellation.Token);
+        if (interruption == "cancel")
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => transfer.Completion);
+            transfer.Dispose();
+            Assert.Empty(Directory.GetFiles(directory));
+            return;
+        }
+
+        // A crash never disposes: only the on-disk receipt is left to identify the copy.
+        var (copy, hash) = await transfer.Completion;
+        Assert.Equal(Hash(f.Source), hash);
+        if (interruption == "crash-owned") File.WriteAllText(owner, "pending");
+        if (interruption == "crash-foreign")
+        {
+            File.Delete(copy.Path);
+            File.WriteAllText(copy.Path, "someone else's file");
+        }
+        MediaStaging.RecoverEntries();
+        Assert.Equal(interruption != "crash", File.Exists(copy.Path));
+        if (interruption != "crash-owned") return;
+        File.Delete(owner);
+        MediaStaging.RecoverEntries();
+        Assert.False(File.Exists(copy.Path));
+        Assert.True(File.Exists(f.Source));
+    }
+
     [Fact]
     public async Task A_save_arriving_mid_conversion_keeps_the_work_and_the_commit_waits_for_it()
     {

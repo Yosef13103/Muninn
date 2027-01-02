@@ -34,6 +34,11 @@ internal static class MediaRemux
         // LIB must hash its flushed durable copy and compare to this receipt.
         internal string Sha256 { get; } = sha256;
 
+        // Started while the stage was being verified; the commit takes ownership of it.
+        private RemuxTransfer? _transfer;
+        internal void Attach(RemuxTransfer? transfer) => _transfer = transfer;
+        internal RemuxTransfer? TakeTransfer() => Interlocked.Exchange(ref _transfer, null);
+
         internal FileStream OpenVerifiedOutput()
         {
             var handle = Output.OpenVerified();
@@ -46,7 +51,11 @@ internal static class MediaRemux
             catch { handle.Dispose(); throw; }
         }
 
-        public void Dispose() => staging.Dispose();
+        public void Dispose()
+        {
+            TakeTransfer()?.Dispose();
+            staging.Dispose();
+        }
     }
 
     internal static string[] Args(MediaInfo source, string destination) => Args(source, destination, verify: false);
@@ -200,7 +209,7 @@ internal static class MediaRemux
     // exclusive library/journal reservation after queue read handles are released.
     internal static async Task<MediaJobView> ReplaceOneAsync(Candidate candidate,string sourceSha256,MediaJobs jobs,
         Func<StagedRemux,MediaJobContext,CancellationToken,Task<string>> commit,CancellationToken ct,bool automatic=false,
-        Action<MediaSource>? dismissFailure=null)
+        Action<MediaSource>? dismissFailure=null,Func<string,long,CancellationToken,RemuxTransfer>? transfer=null)
     {
         StagedRemux? staged=null;
         MediaJobContext? publication=null;
@@ -216,7 +225,7 @@ internal static class MediaRemux
                     using var source=candidate.Source.OpenVerified(sequential: true);
                     if(!LibraryFiles.HasSingleLink(source) || LibraryFiles.HashMedia(source,token)!=sourceSha256)
                         throw new ExportException("The original bytes changed since remux planning.");
-                    staged=await ProduceStageAsync(candidate,job,token).ConfigureAwait(false);
+                    staged=await ProduceStageAsync(candidate,job,token,transfer).ConfigureAwait(false);
                     return staged.Output.Path;
                 })
                 {
@@ -238,10 +247,12 @@ internal static class MediaRemux
         finally { staged?.Dispose(); }
     }
 
-    private static Task<StagedRemux> ProduceStageAsync(Candidate candidate, MediaJobContext job, CancellationToken ct) =>
-        job.RetryBusyFileAsync(attempt => ProduceStageAttemptAsync(candidate, job, attempt, ct), ct);
+    private static Task<StagedRemux> ProduceStageAsync(Candidate candidate, MediaJobContext job, CancellationToken ct,
+        Func<string, long, CancellationToken, RemuxTransfer>? transfer = null) =>
+        job.RetryBusyFileAsync(attempt => ProduceStageAttemptAsync(candidate, job, attempt, ct, transfer), ct);
 
-    private static async Task<StagedRemux> ProduceStageAttemptAsync(Candidate candidate, MediaJobContext job, int attempt, CancellationToken ct)
+    private static async Task<StagedRemux> ProduceStageAttemptAsync(Candidate candidate, MediaJobContext job, int attempt,
+        CancellationToken ct, Func<string, long, CancellationToken, RemuxTransfer>? transfer)
     {
         RequireAvailableDestination(candidate.Destination);
         string directory = Path.Combine(AppProfile.LocalDirectory, "media-staging", "remux");
@@ -252,6 +263,7 @@ internal static class MediaRemux
         SharedReplaySourceProtection.RequireMutableDirectory(directory);
         Directory.CreateDirectory(directory);
         var staging = MediaStaging.Reserve(directory, ".mp4");
+        RemuxTransfer? copy = null;
         try
         {
             using var pin = staging.HoldForExternalWrite();
@@ -269,6 +281,8 @@ internal static class MediaRemux
             if (!LibraryFiles.HasSingleLink(read))
                 throw new ExportException("The staged media has another link.");
             var stamp = staging.ReadCompletedStamp();
+            // The bytes are final: copy them to the destination drive while they are verified.
+            copy = transfer?.Invoke(staging.Path, stamp.Bytes, ct);
             await verification.VerifyAsync(staging.Path, ct).ConfigureAwait(false);
             // Keep the same verified read handle open while binding the exact bytes
             // to the handoff. Library may not substitute an unverified stage copy.
@@ -278,10 +292,13 @@ internal static class MediaRemux
                 throw new ExportException("The staged media changed during verification.");
             RequireAvailableDestination(candidate.Destination);
             ct.ThrowIfCancellationRequested();
-            return new(candidate, staging, stamp, sha256);
+            var verified = new StagedRemux(candidate, staging, stamp, sha256);
+            verified.Attach(copy);
+            return verified;
         }
         catch
         {
+            copy?.Dispose();
             staging.Dispose();
             throw;
         }

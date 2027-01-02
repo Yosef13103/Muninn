@@ -16,7 +16,7 @@ internal sealed class ReplayStorageJournal(LibraryDatabase database, Recording.R
     internal sealed record FolderMoveDecision(Guid ClipId, ClipDetails Details, Guid? ReplaySourceId, RemuxFolderBinding? Remux = null, MediaSource? LegacyProof = null);
     internal sealed record Intent(Guid ResultId, bool ActiveAfter, Move[] Moves, RemuxDecision? Remux = null,
         FolderMoveDecision[]? FolderMoves = null);
-    private string PathName => database.PathName + ".replay-storage.json";
+    internal string PathName => database.PathName + ".replay-storage.json";
     // In-memory authority belongs only to the instance that published this
     // exact receipt. Restarted and unrelated operations must re-admit it.
     private MediaSource? ownedReceipt;
