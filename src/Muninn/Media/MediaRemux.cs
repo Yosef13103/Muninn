@@ -205,6 +205,7 @@ internal static class MediaRemux
         StagedRemux? staged=null;
         MediaJobContext? publication=null;
         string sourceDirectory = Path.GetDirectoryName(candidate.Source.Path)!;
+        using var claim=await ClipProcessing.ClaimAsync(candidate.Source.Path,ct).ConfigureAwait(false);
         try
         {
             var submission=jobs.Submit(new MediaJobRequest("Remux "+Path.GetFileName(candidate.Source.Path),false,

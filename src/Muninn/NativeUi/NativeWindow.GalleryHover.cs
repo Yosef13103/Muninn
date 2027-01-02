@@ -48,6 +48,9 @@ public partial class NativeWindow
     private async Task RenderGalleryHoverAsync(HoverRequest request,CancellationToken token)
     {
         if(!ReferenceEquals(galleryHover,request)||!HoverAllowed(request.HitRegion,request.Qualification))return;
+        // A preview would hold a file that is about to be replaced.
+        if(session.Library.Registry.TryGetBinding(request.Id,out _,out var binding)&&binding is Muninn.Media.MediaSource file&&
+           Muninn.Media.ClipProcessing.IsClaimed(file.Path))return;
         await session.RunHoverAsync(request.Id,frame=>{
             // At most one publication queued. Wait only on worker,
             // never on UI. Cancellation unblocks a pending dispatch.

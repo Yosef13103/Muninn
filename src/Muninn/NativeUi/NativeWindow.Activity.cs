@@ -140,6 +140,10 @@ internal sealed class ShellActivityHistory(int capacity=ShellActivityHistory.Def
     {
         foreach(var job in jobs)RecordJob(job);
     }
+    internal void ResolveJob(Guid job)
+    {
+        lock(gate)entries.RemoveAll(e=>e.Source==ShellEventSource.Job&&e.JobId==job);
+    }
     internal void RecordJob(MediaJobView job)
     {
         if(job.Active)return;

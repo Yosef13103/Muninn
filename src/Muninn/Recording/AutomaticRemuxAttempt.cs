@@ -98,7 +98,6 @@ internal sealed class AutomaticRemuxScheduler
     private bool _stopped;
     internal AutomaticRemuxAttempt? Active { get; private set; }
     internal int Count => _accepted.Count;
-    internal MediaSource? Running => Active == null ? null : _running.Receipt.PublishedMedia;
 
     internal bool TryEnqueue(ReplaySaveReceipt receipt, long queued)
     {
@@ -114,12 +113,10 @@ internal sealed class AutomaticRemuxScheduler
     }
 
     internal AutomaticRemuxAttempt? TryStart((long Capture, long Save)? idle,
-        out (ReplaySaveReceipt Receipt, long Queued) work, Func<Guid, bool>? ready = null,
-        Func<MediaSource, bool>? viewed = null)
+        out (ReplaySaveReceipt Receipt, long Queued) work, Func<Guid, bool>? ready = null)
     {
         work = default;
-        if (Active != null || !_queue.TryTake(idle, out work, entry => (ready == null || ready(entry.Receipt.SessionId)) &&
-            viewed?.Invoke(entry.Receipt.PublishedMedia!) != true) || idle is not { } stamp) return null;
+        if (Active != null || !_queue.TryTake(idle, out work, entry => ready == null || ready(entry.Receipt.SessionId)) || idle is not { } stamp) return null;
         _running = work;
         return Active = new AutomaticRemuxAttempt(stamp);
     }

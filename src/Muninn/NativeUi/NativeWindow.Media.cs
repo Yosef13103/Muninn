@@ -117,6 +117,7 @@ public partial class NativeWindow
             return;
         }
         if(activeClip?.Id==clip.Id){await ChangeModeAsync(target);return;}
+        if(standalone==null&&ClipFile(clip) is {} file&&ClipProcessing.IsClaimed(file)){Notify(ProcessingOpenNotice);return;}
         transition=true;
         try
         {
@@ -1438,10 +1439,38 @@ public partial class NativeWindow
         }
         UpdateLayout();QueueMediaLayout();
     }
+    private const string ProcessingOpenNotice="This clip is being converted. You can open it when that finishes.";
+    private string? ClipFile(ClipDto clip) =>
+        session.Library.Registry.TryGetBinding(clip.Id,out _,out var binding)&&binding is MediaSource media?media.Path:null;
+
     /// <summary>Whether the player or an editor has this library file open.</summary>
-    internal bool IsViewing(Muninn.Media.MediaSource media) =>
-        activeClip is {} clip && session.Library.Registry.TryGetBinding(clip.Id,out _,out var binding) &&
-        binding is Muninn.Media.MediaSource open && string.Equals(open.Path,media.Path,StringComparison.OrdinalIgnoreCase);
+    internal bool IsViewing(string path) =>
+        activeClip is {} clip&&string.Equals(ClipFile(clip),path,StringComparison.OrdinalIgnoreCase);
+
+    private Task ReleaseForProcessingAsync(string path,CancellationToken token)=>
+        Dispatcher.HasShutdownStarted?Task.CompletedTask:
+        Dispatcher.InvokeAsync(()=>CloseForProcessingAsync(path,token)).Task.Unwrap();
+
+    private async Task CloseForProcessingAsync(string path,CancellationToken token)
+    {
+        int failed=0;
+        // Let an open or a dialog finish first. A draft that will not save keeps the editor open.
+        while(!closed&&!closingPending&&failed<20&&(transition||IsViewing(path)))
+        {
+            token.ThrowIfCancellationRequested();
+            if(!transition&&modalDepth==0)
+            {
+                if(await LeaveMediaAsync())
+                {
+                    await ReturnToLibraryAsync();
+                    Notify("Closed the clip so it can be converted. Your edits are saved.");
+                    return;
+                }
+                failed++;
+            }
+            await Task.Delay(100,token);
+        }
+    }
 
     private async Task<bool> LeaveMediaAsync(bool rememberEditor=false)
     {

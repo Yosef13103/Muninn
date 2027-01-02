@@ -144,25 +144,28 @@ public sealed class AutomaticRemuxAdmissionTests
     }
 
     [Fact]
-    public async Task A_clip_that_is_open_waits_without_blocking_the_rest_of_the_queue()
+    public async Task A_conversion_claims_its_file_only_after_viewers_let_go_of_it()
     {
-        var scheduler = new AutomaticRemuxScheduler();
-        var open = Saved(1);
-        Assert.True(scheduler.TryEnqueue(open, 1));
-        Assert.True(scheduler.TryEnqueue(Saved(2), 2));
-        bool Viewed(MediaSource media) => media == open.PublishedMedia;
-        Assert.Null(scheduler.TryStart((1, 1), out _, viewed: Viewed));
-        var other = Assert.IsType<AutomaticRemuxAttempt>(scheduler.TryStart((1, 1), out var work, viewed: Viewed));
-        Assert.Equal(2, work.Queued);
-        Assert.Equal(Saved(2).PublishedMedia, scheduler.Running);
-        await other.DisposeAsync();
-        scheduler.Finish(retry: false);
-        Assert.Equal(1, scheduler.Count);
-        // Closed again: the open clip is converted.
-        Assert.Null(scheduler.TryStart((2, 2), out _));
-        var resumed = Assert.IsType<AutomaticRemuxAttempt>(scheduler.TryStart((2, 2), out work));
-        Assert.Equal(1, work.Queued);
-        await resumed.DisposeAsync();
+        var path = $"Fixture/{Guid.NewGuid():N}.mkv";
+        var closed = new TaskCompletionSource();
+        bool claimedWhileReleasing = false;
+        Task Release(string file, CancellationToken token)
+        {
+            if (file != path) return Task.CompletedTask;
+            claimedWhileReleasing = ClipProcessing.IsClaimed(file);
+            return closed.Task;
+        }
+        ClipProcessing.Releasing += Release;
+        try
+        {
+            var claiming = ClipProcessing.ClaimAsync(path, CancellationToken.None);
+            Assert.False(claiming.IsCompleted);
+            closed.SetResult();
+            using (await claiming)
+                Assert.True(claimedWhileReleasing && ClipProcessing.IsClaimed(path.ToUpperInvariant()));
+            Assert.False(ClipProcessing.IsClaimed(path));
+        }
+        finally { ClipProcessing.Releasing -= Release; }
     }
 
     [Theory]
