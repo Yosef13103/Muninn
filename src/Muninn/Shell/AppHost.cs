@@ -447,13 +447,18 @@ internal sealed partial class AppHost : IDisposable
         _autoRemuxTimer.Start();
     }
 
+    private static bool ViewingClip(Media.MediaSource media) =>
+        Application.Current?.MainWindow is NativeUi.NativeWindow window && window.IsViewing(media);
+
     private void PollAutomaticRemux()
     {
         var recorder = Recorder.Instance;
         bool allowed = RecorderCommandsAllowed;
         if (_autoRemux.Active is { } active)
         {
-            if (!allowed || !recorder.TryWithAutomaticRemuxIdle(active.Idle, _ => true))
+            // An open clip cannot be replaced: step aside without a failure and convert it after it closes.
+            if (!allowed || _autoRemux.Running is { } converting && ViewingClip(converting) ||
+                !recorder.TryWithAutomaticRemuxIdle(active.Idle, _ => true))
                 active.Interrupt(recorderBusy: allowed);
             return;
         }
@@ -466,7 +471,7 @@ internal sealed partial class AppHost : IDisposable
         if (allowed)
             recorder.TryWithAutomaticRemuxIdle(null, observed => { idle = observed; return true; });
         if (_autoRemux.TryStart(idle, out var queued, session =>
-            !recorder.IsRecordingSession(session) && !ReplayAutoConsolidation.Current.BlocksSession(session)) is { } attempt)
+            !recorder.IsRecordingSession(session) && !ReplayAutoConsolidation.Current.BlocksSession(session), ViewingClip) is { } attempt)
         {
             var completion = _autoRemuxTail = RunAutomaticRemuxAsync(recorder, queued.Receipt, queued.Queued, attempt);
             var original = queued.Receipt.PublishedMedia;

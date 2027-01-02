@@ -26,7 +26,7 @@
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <data name="audio.exact.count" xml:space="preserve"><value>{0} of {1} devices configured. Disabled devices keep their settings.</value></data>
   <data name="audio.exact.help" xml:space="preserve"><value>Only enabled devices are recorded; no other desktop or microphone audio is added. With none enabled, recordings are video only.</value></data>
-  <data name="audio.miccheck.help" xml:space="preserve"><value>Activity shows audio the recorder already receives. Testing opens only the chosen microphone, records up to five seconds and plays it on the Windows default output. Nothing is saved. You can test while nothing is recording, even with Instant Replay armed. A new recording cancels the test.</value></data>
+  <data name="audio.miccheck.help" xml:space="preserve"><value>Testing opens only the chosen microphone, records up to five seconds and plays it on the Windows default output. Nothing is saved. You can test while nothing is recording, even with Instant Replay armed. A new recording cancels the test.</value></data>
   <data name="audio.simple.alias" xml:space="preserve"><value> Windows default matched a microphone you selected, so that device is recorded only once. If the default changes, it is added when recording reactivates.</value></data>
   <data name="audio.simple.unchecked" xml:space="preserve"><value> Devices are not checked yet.</value></data>
   <data name="camera.lock.help" xml:space="preserve"><value>Keeps the frame shape when you pick a preset or type a size. Corners drag proportionally; hold Shift to free them.</value></data>

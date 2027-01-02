@@ -185,6 +185,9 @@ internal sealed partial class NativeSettingsView
         chip.SetResourceReference(StyleProperty, "SentenceChip");
         // The sentence's open line spacing would otherwise push the label to the top of the button.
         chip.SetValue(TextBlock.LineHeightProperty, double.NaN);
+        // A chip sits inside a line of text. Give it the window's text mode itself, so it is never measured
+        // in the narrower default and then drawn wider, cutting off its last letters.
+        System.Windows.Media.TextOptions.SetTextFormattingMode(chip, System.Windows.Media.TextFormattingMode.Display);
         AutomationProperties.SetName(chip, text);
         return chip;
     }

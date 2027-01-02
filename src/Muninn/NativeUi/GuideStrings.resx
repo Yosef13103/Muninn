@@ -53,7 +53,7 @@
   <data name="tour.media.crop.1.term" xml:space="preserve"><value>Selected part</value></data>
   <data name="tour.media.crop.1.text" xml:space="preserve"><value>Check the part number, then pick an aspect ratio or use Auto Frame.</value></data>
   <data name="tour.media.crop.2.term" xml:space="preserve"><value>Edit crop on video</value></data>
-  <data name="tour.media.crop.2.text" xml:space="preserve"><value>Drag the handles on the video, then choose Done cropping.</value></data>
+  <data name="tour.media.crop.2.text" xml:space="preserve"><value>Drag the handles on the video. Hold Shift or Ctrl to keep the shape. Then choose Done cropping.</value></data>
   <data name="tour.media.crop.3.term" xml:space="preserve"><value>Copy crop</value></data>
   <data name="tour.media.crop.3.text" xml:space="preserve"><value>With more than one part, copy this crop to selected parts or all the others.</value></data>
   <data name="tour.media.export.1.term" xml:space="preserve"><value>File size</value><comment>Marker name; the real control it points at.</comment></data>

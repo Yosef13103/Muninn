@@ -34,7 +34,7 @@ internal sealed partial class NativeSettingsView
             var controls = new StackPanel();
             controls.Children.Add(request);
             controls.Children.Add(status);
-            Row(group, UiText.Get("borderlab.title"), UiText.Get("borderlab.description"), controls);
+            Row(borderGroup ?? group, UiText.Get("borderlab.title"), UiText.Get("borderlab.description"), controls);
             request.Click += async (_, _) =>
             {
                 if (!NativeWindow.LiveRecorderAllowed || App.Host is not { RecorderCommandsAllowed: true }) return;

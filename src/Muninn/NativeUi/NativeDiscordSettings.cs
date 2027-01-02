@@ -79,63 +79,81 @@ internal static class NativeDiscordSettings
         AutomationProperties.SetAutomationId(root, "DiscordSettingsContent");
         var heading=Word("Discord clips", "Fg1", 20, true);
         if(overlay==null)root.Children.Add(heading);else overlay.FixedHeader=heading;
-        root.Children.Add(Word("Record selected Discord windows together. Game and desktop recording take priority.", "Fg2"));
-        root.Children.Add(Word(InterfaceText.Get("discord.privacy"), "Fg2"));
+        root.Children.Add(Word("Record the Discord windows you pick. Games and the desktop come first.", "Fg2", 13));
+        root.Children.Add(Word(InterfaceText.Get("discord.privacy"), "Fg3"));
         if (commit == null) root.Children.Add(Word("Protected preview: synthetic composition only. No preferences, devices, images or recording are changed.", "Warn"));
 
-        var policy = Card(root, "Capture policy");
+        var policy = Section(root, "Capture");
         string[] editions = ["Discord", "DiscordPTB", "DiscordCanary"];
         DiscordCaptureMode[] modes = [DiscordCaptureMode.DuringCalls, DiscordCaptureMode.WhileOpen, DiscordCaptureMode.Manual, DiscordCaptureMode.Disabled];
         var enabled = Switch(policy, "Record Discord windows", "DiscordCaptureEnabled");
-        var edition = Choice(policy, "Discord edition (one installation)", "DiscordEdition", ["Stable", "PTB", "Canary"]);
         var mode = Choice(policy, "When to capture", "DiscordCaptureMode", ["During verified voice/video calls", "While open", "Manual (Start/Stop below)", "Disabled"]);
+        var edition = Choice(policy, "Discord edition", "DiscordEdition", ["Stable", "PTB", "Canary"], "One installation is recorded at a time.");
         var status = Word("", "Fg2");
         AutomationProperties.SetAutomationId(status, "DiscordStatus");
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
-        policy.Children.Add(status);
         var manualButton = Action("Start Discord capture", "ManualDiscordCapture");
-        policy.Children.Add(manualButton);
-        policy.Children.Add(Word(InterfaceText.Get("discord.manual.help"), "Fg2"));
+        manualButton.Margin = new Thickness(12, 0, 0, 0);
+        status.VerticalAlignment = VerticalAlignment.Center;
+        var manualLine = new DockPanel();
+        DockPanel.SetDock(manualButton, Dock.Right);
+        manualLine.Children.Add(manualButton);
+        var manualHelp = Help("DiscordCaptureStatus", "About manual capture", InterfaceText.Get("discord.manual.help"));
+        DockPanel.SetDock(manualHelp, Dock.Right);
+        manualLine.Children.Add(manualHelp);
+        manualLine.Children.Add(status);
+        Line(policy, manualLine);
 
-        var mirrorCard = Card(root, "Capture appearance");
-        var mirror = Switch(mirrorCard, "Mirror Discord windows", "DiscordCloakedMirror");
-        mirrorCard.Children.Add(Word(InterfaceText.Get("discord.composition.help"), "Fg2"));
+        var appearance = Section(root, "Appearance");
+        var mirror = Switch(appearance, "Mirror Discord windows", "DiscordCloakedMirror", InterfaceText.Get("discord.composition.help"));
 
-        var border = Card(root, "Capture border");
+        var border = new StackPanel();
+        var borderRow = Line(appearance, border);
+        borderRow.Padding = new Thickness(0);
         var showCaptureBorder = Switch(border, "Show capture border", "DiscordShowCaptureBorder");
         var allowBorderless = Action("Allow hiding capture border", "DiscordAllowHiddenCaptureBorder");
         var windowsSettings = Action("Open Windows settings", "DiscordBorderWindowsSettings");
-        var borderStatus = Word("", "Fg2");
+        var borderStatus = Word("", "Fg3");
         AutomationProperties.SetLiveSetting(borderStatus, AutomationLiveSetting.Polite);
-        border.Children.Add(borderStatus);
-        border.Children.Add(allowBorderless);
-        border.Children.Add(windowsSettings);
+        var borderDetail = new StackPanel { Margin = new Thickness(16, 0, 16, 10) };
+        borderDetail.Children.Add(borderStatus);
+        var borderButtons = new WrapPanel();
+        borderButtons.Children.Add(allowBorderless);
+        borderButtons.Children.Add(windowsSettings);
+        borderDetail.Children.Add(borderButtons);
+        border.Children.Add(borderDetail);
         if (!supportsBorderConsent)
         {
-            var card = (Border)border.Parent;
-            card.Visibility = Visibility.Collapsed;
-            card.IsEnabled = false;
+            borderRow.Visibility = Visibility.Collapsed;
+            borderRow.IsEnabled = false;
         }
         CaptureEngine.DiscordBorderPermission? permission = null;
         bool checkingBorder = false;
 
-        var layout = Card(root, "Windows and layout");
+        var layout = Section(root, "Windows and layout");
         var main = Switch(layout, "Capture main window", "DiscordIncludeMainWindow");
-        var popouts = Switch(layout, "Capture pop-outs", "DiscordIncludePopouts");
-        layout.Children.Add(Word(InterfaceText.Get("discord.popouts.help"), "Fg2"));
-        var aspect = Choice(layout, "Maximum canvas aspect ratio", "DiscordMaxLayoutAspectRatio", ["16:9", "Up to 21:9"]);
-        var widthLabel = Word("", "Fg1", 13, true);
-        layout.Children.Add(widthLabel);
+        var popouts = Switch(layout, "Capture pop-outs", "DiscordIncludePopouts", InterfaceText.Get("discord.popouts.help"));
+        var aspect = Choice(layout, "Widest canvas", "DiscordMaxLayoutAspectRatio", ["16:9", "Up to 21:9"]);
+        var widthLabel = Word("", "AccentFg", 14, true);
+        widthLabel.MinWidth = 44;
+        widthLabel.TextAlignment = TextAlignment.Right;
+        widthLabel.VerticalAlignment = VerticalAlignment.Center;
         var width = new Slider { Minimum = AppSettings.DiscordMainWidthMinimum, Maximum = AppSettings.DiscordMainWidthMaximum, TickFrequency = 1,
-            IsSnapToTickEnabled = true, IsMoveToPointEnabled = true, Margin = new Thickness(0, 4, 0, 6) };
+            IsSnapToTickEnabled = true, IsMoveToPointEnabled = true, Width = 220, VerticalAlignment = VerticalAlignment.Center };
+        width.SetResourceReference(FrameworkElement.StyleProperty, "EdScrub");
         Auto(width, "DiscordMainWindowWidthPercent", "Main Discord window width percent");
-        layout.Children.Add(width);
-        layout.Children.Add(Word("Synthetic layout preview — no Discord window or live frames", "Fg2"));
-        var scenario = Choice(layout, "Example", "DiscordLayoutScenario", ["Main window only", "Main + one pop-out", "Main + three pop-outs", "Four pop-outs, main minimized", "Main minimized, no pop-outs"]);
+        var widthControls = new StackPanel { Orientation = Orientation.Horizontal };
+        widthControls.Children.Add(width);
+        widthControls.Children.Add(widthLabel);
+        Setting(layout, "Main window width", widthControls);
+        var scenario = Choice(layout, "Preview", "DiscordLayoutScenario", ["Main window only", "Main + one pop-out", "Main + three pop-outs", "Four pop-outs, main minimized", "Main minimized, no pop-outs"], "A made-up layout. No Discord window or live frames are shown.");
         scenario.SelectedIndex = 1;
-        var previewAspect = new Slider { Minimum = 16d / 9, Maximum = 2560d / 1080, Value = 2560d / 1080, IsMoveToPointEnabled = true };
+        var previewAspect = new Slider { Minimum = 16d / 9, Maximum = 2560d / 1080, Value = 2560d / 1080, IsMoveToPointEnabled = true,
+            Margin = new Thickness(0, 0, 0, 6) };
+        previewAspect.SetResourceReference(FrameworkElement.StyleProperty, "EdScrub");
         Auto(previewAspect, "DiscordPreviewMainAspect", "Preview main window aspect ratio");
-        layout.Children.Add(previewAspect);
+        var previewArea = new StackPanel();
+        previewArea.Children.Add(previewAspect);
         var canvas = new Canvas { Background = Brushes.Black, Width = 1920, Height = 1080, ClipToBounds = true };
         AutomationProperties.SetAutomationId(canvas, "DiscordLayoutCanvas");
         var divider = new Thumb { Width = 56, Focusable = false, Cursor = System.Windows.Input.Cursors.SizeWE, Background = Brushes.LightSteelBlue };
@@ -151,30 +169,34 @@ internal static class NativeDiscordSettings
         hitArea.AppendChild(line);
         thumbTemplate.VisualTree = hitArea;
         divider.Template = thumbTemplate;
-        var viewbox = new Viewbox { Child = canvas, MaxHeight = 190, Stretch = Stretch.Uniform, Margin = new Thickness(0, 8, 0, 4) };
-        layout.Children.Add(viewbox);
-        var dimensions = Word("", "Fg2");
+        var viewbox = new Viewbox { Child = canvas, MaxHeight = 170, Stretch = Stretch.Uniform };
+        previewArea.Children.Add(viewbox);
+        var dimensions = Word("", "Fg3");
+        dimensions.HorizontalAlignment = HorizontalAlignment.Center;
         Auto(dimensions, "DiscordCanvasPreviewSize", "Preview canvas dimensions");
-        layout.Children.Add(dimensions);
+        previewArea.Children.Add(dimensions);
+        Line(layout, previewArea);
 
-        var placeholder = Card(root, "When no eligible windows are available");
+        var placeholder = Section(root, "When no windows are open");
         var placeholderMode = Choice(placeholder, "Placeholder", "DiscordPlaceholderMode", ["Discord is Minimized", "Custom image"]);
         var imageActions = new WrapPanel();
         var browse = Action("Choose image…", "DiscordChooseImage");
         var show = Action("Preview selected image", "DiscordPreviewImage");
         var remove = Action("Remove image", "DiscordRemoveImage");
         foreach (var button in new[] { browse, show, remove }) imageActions.Children.Add(button);
-        placeholder.Children.Add(imageActions);
+        var imageDetail = new StackPanel();
+        imageDetail.Children.Add(imageActions);
         var imageStatus = Word("", "Fg2");
         Auto(imageStatus, "DiscordPlaceholderImageStatus", "Placeholder image status");
-        placeholder.Children.Add(imageStatus);
+        imageDetail.Children.Add(imageStatus);
         var image = new Image { MaxHeight = 112, Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
         var graphic = new Border { Background = new SolidColorBrush(Color.FromRgb(27,29,47)), CornerRadius = new CornerRadius(8), Padding = new Thickness(16),
             Child = new TextBlock { Text = DiscordCompositionOptions.PlaceholderTitle, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center } };
         var preview = new Grid { Background = Brushes.Black, MinHeight = 88 };
         preview.Children.Add(graphic); preview.Children.Add(image);
-        placeholder.Children.Add(preview);
-        placeholder.Children.Add(Word("Local PNG, JPEG or WebP, up to 8 MiB and 4096 × 4096 pixels. Missing images use the default graphic.", "Fg2"));
+        imageDetail.Children.Add(preview);
+        imageDetail.Children.Add(Word("PNG, JPEG or WebP, up to 8 MiB and 4096 × 4096 pixels. A missing image uses the default.", "Fg3"));
+        var imageRow = Line(placeholder, imageDetail);
 
         var feedback = Word("", "Fg2");
         Auto(feedback, "DiscordConfigurationStatus", "Discord settings result");
@@ -188,7 +210,7 @@ internal static class NativeDiscordSettings
         if(done!=null)actions.Children.Add(done);
         var footer=new StackPanel();
         footer.Children.Add(feedback);
-        footer.Children.Add(Word(InterfaceText.Get("discord.apply.help"), "Fg2"));
+        footer.Children.Add(Word(InterfaceText.Get("discord.apply.help"), "Fg3"));
         footer.Children.Add(actions);
         if(overlay==null)root.Children.Add(footer);else overlay.FixedActions=footer;
 
@@ -217,7 +239,7 @@ internal static class NativeDiscordSettings
         void Draw()
         {
             var draft = Draft().Composition;
-            widthLabel.Text = $"Main window width: {draft.MainWidth}%";
+            widthLabel.Text = $"{draft.MainWidth}%";
             bool hasMain = draft.DiscordIncludeMainWindow && scenario.SelectedIndex < 3;
             int count = draft.DiscordIncludePopouts ? scenario.SelectedIndex switch { 1 => 1, 2 => 3, 3 => 4, _ => 0 } : 0;
             bool vary = hasMain && count == 0 && draft.AllowWide;
@@ -294,7 +316,7 @@ internal static class NativeDiscordSettings
             foreach (var control in new Control[] { enabled, edition, mode, main, popouts, aspect, width, placeholderMode, mirror, showCaptureBorder })
                 control.IsEnabled = editing;
             bool custom = placeholderMode.SelectedIndex == 1;
-            imageActions.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
+            imageActions.Visibility = imageRow.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
             browse.IsEnabled = editing && custom && chooseImage != null && decodeImage != null;
             show.IsEnabled = !busy && custom && decodeImage != null && imagePath.Length != 0;
             remove.IsEnabled = editing && custom && imagePath.Length != 0;
@@ -478,30 +500,55 @@ internal static class NativeDiscordSettings
         t.SetResourceReference(TextBlock.ForegroundProperty, brush);
         return t;
     }
-    private static StackPanel Card(StackPanel root, string heading)
+    // A captioned card of rows, matching the Settings pages.
+    private static StackPanel Section(StackPanel root, string caption)
     {
-        var content = new StackPanel();
-        var card = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(12), Margin = new Thickness(0, 8, 0, 4), Child = content };
+        var heading = Word(caption, "Fg2", 12, true);
+        heading.Margin = new Thickness(2, 14, 0, 6);
+        AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level3);
+        root.Children.Add(heading);
+        var rows = new StackPanel();
+        var card = new Border { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Child = rows };
         card.SetResourceReference(Border.BackgroundProperty, "Raised");
-        content.Children.Add(Word(heading, "Fg1", 15, true));
+        card.SetResourceReference(Border.BorderBrushProperty, "Line");
         root.Children.Add(card);
-        return content;
+        return rows;
     }
-    private static ToggleButton Switch(StackPanel panel, string name, string id)
+    private static Border Line(StackPanel rows, UIElement content)
     {
-        var line = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 5, 0, 5) };
+        var line = new Border { Child = content, Padding = new Thickness(16, 10, 16, 10),
+            BorderThickness = new Thickness(0, rows.Children.Count == 0 ? 0 : 1, 0, 0) };
+        line.SetResourceReference(Border.BorderBrushProperty, "Line");
+        rows.Children.Add(line);
+        return line;
+    }
+    private static NativeSettingsInfoButton Help(string id, string name, string text) => new("SettingHelp:discord:" + id, name, text);
+    private static void Setting(StackPanel rows, string name, FrameworkElement control, string? help = null, string? id = null)
+    {
+        var line = new DockPanel { MinHeight = 32 };
+        DockPanel.SetDock(control, Dock.Right);
+        control.VerticalAlignment = VerticalAlignment.Center;
+        line.Children.Add(control);
+        var title = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+        title.Children.Add(Word(name, "Fg1", 13, true));
+        if (help != null) title.Children.Add(Help(id ?? name, "About " + name, help));
+        line.Children.Add(title);
+        Line(rows, line);
+    }
+    private static ToggleButton Switch(StackPanel rows, string name, string id, string? help = null)
+    {
         var toggle = new ToggleButton { Width = 36, Height = 20 };
         toggle.SetResourceReference(Control.StyleProperty, "MuninnSettingsSwitch");
         Auto(toggle, id, name);
-        DockPanel.SetDock(toggle, Dock.Right); line.Children.Add(toggle);
-        line.Children.Add(Word(name, "Fg1", 13)); panel.Children.Add(line);
+        Setting(rows, name, toggle, help, id);
         return toggle;
     }
-    private static ComboBox Choice(StackPanel panel, string name, string id, string[] values)
+    private static ComboBox Choice(StackPanel rows, string name, string id, string[] values, string? help = null)
     {
-        panel.Children.Add(Word(name, "Fg1", 13));
-        var combo = new ComboBox { ItemsSource = values, MinWidth = 140, Margin = new Thickness(0, 2, 0, 5) };
-        Auto(combo, id, name); panel.Children.Add(combo); return combo;
+        var combo = new ComboBox { ItemsSource = values, Width = 240 };
+        Auto(combo, id, name);
+        Setting(rows, name, combo, help, id);
+        return combo;
     }
     private static Button Action(string label, string id)
     {

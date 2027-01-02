@@ -45,7 +45,7 @@ public partial class NativeWindow
 
     private void UpdateDateRail()
     {
-        GalleryList.Margin=new Thickness(dense?14:20,0,DateRailWidth,0);
+        GalleryList.Margin=new Thickness(dense?8:14,0,DateRailWidth,0);
         bool hasDateRail=DateRailWidth>0;
         // Hide only the built-in scrollbar chrome; Hidden preserves extent, offsets and virtualization.
         ScrollViewer.SetVerticalScrollBarVisibility(GalleryList,hasDateRail?ScrollBarVisibility.Hidden:ScrollBarVisibility.Auto);

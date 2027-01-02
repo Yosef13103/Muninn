@@ -556,7 +556,7 @@ public partial class EditorView : UserControl
                 _fullscreenLastMouse = (x, y);
                 RevealFullscreenControls();
             }
-            if (!_fullscreen && _crop.Enabled) _crop.MouseMove(x, y);
+            if (!_fullscreen && _crop.Enabled) _crop.MouseMove(x, y, (Keyboard.Modifiers & (ModifierKeys.Shift | ModifierKeys.Control)) != 0);
         };
         Video.VideoMouseUp += (_, _) => { if (_crop.Enabled) _crop.MouseUp(); };
 

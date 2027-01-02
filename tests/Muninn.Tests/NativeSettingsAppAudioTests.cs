@@ -74,14 +74,30 @@ public sealed partial class NativeSettingsPresentationTests
         Assert.Equal(0, lists);
     });
 
+    [Fact]
+    public Task Choosing_app_audio_records_every_app_until_one_is_switched_off() => Sta(() =>
+    {
+        var view = View();
+        var settings = new AppSettings();
+        var panel = view.CreateAudioRoutingPanel(settings,
+            () => Task.FromResult<IReadOnlyList<AudioEndpoint>>([]),
+            (_, after) => { after.Write(settings); return Task.FromResult(AudioRoutingApplyResult.SavedDeferred); },
+            listApps: () => Task.FromResult<IReadOnlyList<AppAudioCandidate>>([]), appAudioSupported: true);
+        Find<RadioButton>(panel, "AudioRouteChoice:Apps").IsChecked = true;
+        Assert.True(settings.AppAudio.Enabled);
+        Assert.True(settings.AppAudio.Mixer is { Enabled: true });
+        Assert.DoesNotContain(Walk(panel), e => System.Windows.Automation.AutomationProperties.GetAutomationId(e) == "AppAudioSearch");
+    });
+
     [Theory]
     [InlineData(560, "Light")]
     [InlineData(1280, "Dark")]
     public Task App_sources_are_explicit_stamped_and_no_default_microphone_is_added(int width, string theme) => Sta(() =>
     {
         var view = View(theme);
+        // "Record every app" switched off by hand: the pick-your-own-apps route.
         var settings = new AppSettings { UseAudioEndpoints = true,
-            EndpointTracks = [new(EndpointFlow.Playback, "sonar", "Sonar")] };
+            EndpointTracks = [new(EndpointFlow.Playback, "sonar", "Sonar")], AppAudio = new() { Mixer = new() } };
         var initial = AudioRoutingPreferences.Read(settings).Copy();
         var game = new AppAudioProcess(177777, 1234, "Game");
         var chat = new AppAudioProcess(177778, 1235, "Chat");
@@ -134,7 +150,7 @@ public sealed partial class NativeSettingsPresentationTests
         Assert.Equal(0, Find<ComboBox>(panel, "AppAudioMicrophone").SelectedIndex);
         Find<ComboBox>(panel, "AppAudioMicrophone").SelectedIndex = 1;
         Assert.Equal(6, calls);
-        Assert.Equal(new AppAudioSelection(true, game, chat, music, "mic"), settings.AppAudio);
+        Assert.Equal(new AppAudioSelection(true, game, chat, music, "mic") { Mixer = new() }, settings.AppAudio);
         Assert.Equal(initial.Tracks, settings.EndpointTracks);
         Assert.True(settings.UseAudioEndpoints);
         Find<ComboBox>(panel, "AudioRoutingMode").SelectedIndex = 1;
@@ -181,7 +197,7 @@ public sealed partial class NativeSettingsPresentationTests
     [Fact]
     public Task App_preview_never_enumerates_processes() => Sta(() =>
     {
-        var panel = View().CreateAudioRoutingPanel(new(), null, (_, _) => throw new InvalidOperationException(),
+        var panel = View().CreateAudioRoutingPanel(new() { AppAudio = new() { Mixer = new() } }, null, (_, _) => throw new InvalidOperationException(),
             preview: true, listApps: () => throw new InvalidOperationException(), appAudioSupported: true);
         Find<ComboBox>(panel, "AudioRoutingMode").SelectedIndex = 2;
         Assert.False(Find<Button>(panel, "AppAudioList").IsEnabled);

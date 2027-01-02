@@ -21,6 +21,13 @@ internal sealed partial class NativeSettingsView
         return tracks == 1 ? UiText.Get("appaudio.single") : UiText.Format("appaudio.summary.no.mic", tracks);
     }
 
+    // App audio starts with every app recorded; people untick what they don't want. A saved pick of
+    // specific apps, or the switch turned off by hand, stays as it was.
+    private static AppAudioSelection EveryAppByDefault(AppAudioSelection saved) =>
+        saved is { Mixer: null, Game: null, Chat: null, Music: null }
+            ? saved with { Enabled = true, Mixer = new(Enabled: true) }
+            : saved with { Enabled = true };
+
     // A list is a user-requested snapshot only. Never reattach a saved process by name or PID.
     private sealed class AppAudioPickers(Func<Task<IReadOnlyList<AppAudioCandidate>>>? listApps)
     {

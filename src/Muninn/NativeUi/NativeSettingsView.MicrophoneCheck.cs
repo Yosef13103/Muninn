@@ -115,7 +115,6 @@ internal sealed partial class NativeSettingsView
             CaptureEngine.ReadMicrophoneTest, CaptureEngine.ReadMicrophoneSample,
             CaptureEngine.FinishMicrophoneSample, CaptureEngine.StopMicrophoneTest,
             (wave, cancellation) => host!.RecorderCommandsAllowed && !Recorder.Instance.IsRunning && ClipSoundOutput.Play(null, 100, wave, cancellation));
-        var buffer = new CaptureEngine.NativeAudioSignal[32];
         var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(83) };
         bool enumerating = false, rendering = false, pending = false;
         int generation = 0;
@@ -127,29 +126,19 @@ internal sealed partial class NativeSettingsView
             var id = Selected();
             check.Tick(id);
             picker.IsEnabled = refresh.IsEnabled = !enumerating && !check.Busy;
-            test.IsEnabled = !enumerating && check.CanStart(id);
+            // While a test or its playback runs, the same button stops it, so stopping is never hidden.
+            test.Content = check.Busy ? "Stop" : "Test";
+            AutomationProperties.SetName(test, check.Busy ? "Stop microphone test" : "Record and play (5 sec)");
+            test.IsEnabled = check.Busy || !enumerating && check.CanStart(id);
             finish.IsEnabled = check.CanFinish;
             cancel.IsEnabled = check.Busy;
             double peak = check.Level;
             string words = check.Status;
-            if (!check.Busy && Recorder.Instance.IsRunning && id != null)
-            {
-                // ReadAudioSignals never initializes a device or starts a stream.
-                try
-                {
-                    int count = Math.Clamp(CaptureEngine.ReadAudioSignals(buffer), 0, buffer.Length);
-                    var signal = buffer.Take(count).Where(s => SettingsMicrophoneCheck.MatchesExact(s, id))
-                        .Select(s => (CaptureEngine.NativeAudioSignal?)s).FirstOrDefault();
-                    peak = signal.HasValue ? SettingsMicrophoneCheck.Meter(signal.Value) : 0;
-                    words = signal.HasValue ? MicrophoneSignal.Describe(signal.Value) : "No active recording lane for this microphone.";
-                }
-                catch (Exception ex)
-                {
-                    Log.Failure(DiagnosticCategory.Capture, "Microphone activity unavailable", ex);
-                    words = "Microphone activity unavailable.";
-                }
-                finally { Array.Clear(buffer); }
-            }
+            // The bar and its label belong to the test alone: a moving bar while replay records
+            // reads as a test that will not stop.
+            meterLabel.Visibility = level.Visibility = check.Busy ? Visibility.Visible : Visibility.Collapsed;
+            if (!check.Busy && Recorder.Instance.IsRunning)
+                words = "Testing is off while Muninn is recording.";
             else if (!check.Busy && settings.RecordingEnabled)
                 words = id == null ? "Choose a connected microphone." : "Instant Replay armed; no active recording. Ready to test.";
             else if (!check.Busy && id == null)
@@ -232,7 +221,10 @@ internal sealed partial class NativeSettingsView
         refresh.Click += async (_, _) => await EnumerateAsync();
         test.Click += (_, _) =>
         {
-            if (current() && !enumerating) { check.Start(Selected()); Update(); }
+            if (!current()) return;
+            if (check.Busy) check.Cancel();
+            else if (!enumerating) check.Start(Selected());
+            Update();
         };
         finish.Click += (_, _) => { if (current()) { check.Finish(); Update(); } };
         cancel.Click += (_, _) => { check.Cancel(); Update(); };
