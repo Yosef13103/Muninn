@@ -1439,7 +1439,7 @@ public partial class NativeWindow
         }
         UpdateLayout();QueueMediaLayout();
     }
-    private const string ProcessingOpenNotice="This clip is being converted. You can open it when that finishes.";
+    private const string ProcessingOpenNotice="This clip is switching to MP4. Try again in a moment.";
     private string? ClipFile(ClipDto clip) =>
         session.Library.Registry.TryGetBinding(clip.Id,out _,out var binding)&&binding is MediaSource media?media.Path:null;
 
@@ -1469,12 +1469,7 @@ public partial class NativeWindow
             token.ThrowIfCancellationRequested();
             if(!transition&&modalDepth==0)
             {
-                if(await LeaveMediaAsync())
-                {
-                    await ReturnToLibraryAsync();
-                    Notify("Closed the clip so it can be converted. Your edits are saved.");
-                    return;
-                }
+                if(await LeaveForSwapAsync(path))return;
                 failed++;
             }
             else waited++;
@@ -1484,7 +1479,52 @@ public partial class NativeWindow
         if(!closed&&Holds(path))throw new ClipProcessing.StillOpenException();
     }
 
-    private async Task<bool> LeaveMediaAsync(bool rememberEditor=false)
+    // The view closed for a swap, to be reopened on the replacement where it was.
+    private (string Path,EditorReturn Return,string Target,string Page)? swapping;
+
+    private async Task<bool> LeaveForSwapAsync(string path)
+    {
+        var back=standaloneMedia==null&&activeClip is {} clip
+            ?new EditorReturn(clip,lastEditorMode,CurrentEditorPosition,PlayingIntent,
+                mode=="Watch"?lastEditorPreview:previewEdits,loopPart,watch?.EntireSource??false)
+            :null;
+        var target=mode;
+        if(!await LeaveMediaViewAsync(false,keepWatch:back!=null&&target=="Watch"))return false;
+        if(back==null)await ReturnToLibraryAsync();
+        else swapping=(path,back,target,page);
+        return true;
+    }
+
+    private void OnProcessingSettled(string path,string? replacement)
+    {
+        if(!Dispatcher.HasShutdownStarted)Dispatcher.InvokeAsync(()=>ResumeAfterSwapAsync(path,replacement));
+    }
+
+    // With no replacement the swap did not happen, and the original reopens.
+    private async Task ResumeAfterSwapAsync(string path,string? replacement)
+    {
+        if(swapping is not {} held||!string.Equals(held.Path,path,StringComparison.OrdinalIgnoreCase))return;
+        swapping=null;
+        // Anyone who has moved on meanwhile is left where they are.
+        bool Waiting()=>!closed&&!closingPending&&activeClip==null&&page==held.Page;
+        try
+        {
+            for(int i=0;i<100&&Waiting()&&(transition||modalDepth>0||libraryMutation||session.MutationActive);i++)
+                await Task.Delay(50);
+            if(!Waiting())return;
+            session.Library.Invalidate();
+            var clip=await session.Library.FindIndexedFileAsync(replacement??path,lifetime.Token);
+            if(clip!=null&&Waiting())
+                await OpenMediaAsync(clip,held.Target,held.Return with{Clip=clip},null,galleryLaunchCard,
+                    held.Target=="Watch"?held.Return.Playing:null);
+        }
+        catch(OperationCanceledException){}
+        catch(Exception ex){Log.Failure(DiagnosticCategory.Editor,"Could not reopen a converted clip",ex);}
+        if(Waiting())await ReturnToLibraryAsync();
+    }
+
+    private Task<bool> LeaveMediaAsync(bool rememberEditor=false)=>LeaveMediaViewAsync(rememberEditor,keepWatch:false);
+    private async Task<bool> LeaveMediaViewAsync(bool rememberEditor,bool keepWatch)
     {
         if(transition)return false;transition=true;
         try
@@ -1493,7 +1533,7 @@ public partial class NativeWindow
             if(rememberEditor&&standaloneMedia?.Pending==null&&activeClip is {} clip)
                 editorReturn=new(clip,lastEditorMode,CurrentEditorPosition,PlayingIntent,
                     mode=="Watch"?lastEditorPreview:previewEdits,loopPart,watch?.EntireSource??false,standaloneMedia);
-            if(fullscreen!=null)ToggleVideoFullscreen();await DisposeMediaAsync();return true;
+            if(fullscreen!=null)ToggleVideoFullscreen();await DisposeMediaAsync(keepWatch);return true;
         }
         finally{transition=false;NotifyReplayViewerReleased();}
     }

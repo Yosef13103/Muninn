@@ -1,12 +1,15 @@
 namespace Muninn.Media;
 
-// A file being replaced comes first: open players and editors let go of it, and it cannot
-// be reopened until the work settles. Everything else stays usable.
+// For the moment a file is swapped, open players and editors let go of it and it cannot be
+// reopened. Once the swap settles they can open the replacement where they left off.
 internal static class ClipProcessing
 {
     /// <summary>A viewer that could not let go, typically because its edits would not save.</summary>
     internal sealed class StillOpenException() :
         Exception("This clip is still open. Save or close it, then convert it again.");
+
+    /// <summary>The last claim on a path ended: the path claimed, and the file that took its place, if any.</summary>
+    internal static event Action<string, string?>? Settled;
 
     private static readonly Dictionary<string, int> Claimed = new(StringComparer.OrdinalIgnoreCase);
 
@@ -18,7 +21,7 @@ internal static class ClipProcessing
         lock (Claimed) return Claimed.ContainsKey(path);
     }
 
-    internal static async Task<IDisposable> ClaimAsync(string path, CancellationToken token)
+    internal static async Task<Claim> ClaimAsync(string path, CancellationToken token)
     {
         lock (Claimed) Claimed[path] = Claimed.GetValueOrDefault(path) + 1;
         var claim = new Claim(path);
@@ -31,14 +34,19 @@ internal static class ClipProcessing
         catch { claim.Dispose(); throw; }
     }
 
-    private sealed class Claim(string path) : IDisposable
+    internal sealed class Claim(string path) : IDisposable
     {
         private int _disposed;
+        internal string? Replacement { get; set; }
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             lock (Claimed)
-                if (--Claimed[path] == 0) Claimed.Remove(path);
+            {
+                if (--Claimed[path] > 0) return;
+                Claimed.Remove(path);
+            }
+            Settled?.Invoke(path, Replacement);
         }
     }
 }

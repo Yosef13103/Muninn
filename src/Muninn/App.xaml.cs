@@ -320,6 +320,14 @@ public partial class App : Application
             window.Top = 0;
             window.Loaded += async (_, _) => { await window.QualifyAsync(); await QuitAsync(); };
         }
+        // Left to Windows, a first open cascades down the screen and can end up behind the taskbar.
+        // A placement kept from an earlier close replaces this one.
+        if (_nativeProduction && !_nativeTest)
+        {
+            var start = NativeUi.NativeWindow.StartBounds(SystemParameters.WorkArea, new Size(window.Width, window.Height));
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            (window.Left, window.Top, window.Width, window.Height) = (start.X, start.Y, start.Width, start.Height);
+        }
         if (_nativeProduction) _trayPlacement.Attach(window);
         window.Show();
     }

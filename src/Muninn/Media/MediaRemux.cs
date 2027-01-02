@@ -38,6 +38,8 @@ internal static class MediaRemux
         private RemuxTransfer? _transfer;
         internal void Attach(RemuxTransfer? transfer) => _transfer = transfer;
         internal RemuxTransfer? TakeTransfer() => Interlocked.Exchange(ref _transfer, null);
+        // Runs once everything is verified, just before the library moves the original.
+        internal Func<CancellationToken, Task>? BeforeSwap { get; set; }
 
         internal FileStream OpenVerifiedOutput()
         {
@@ -213,7 +215,7 @@ internal static class MediaRemux
         Action? clipStillOpen=null)
     {
         StagedRemux? staged=null;
-        IDisposable? claim=null;
+        ClipProcessing.Claim? claim=null;
         MediaJobContext? publication=null;
         string sourceDirectory = Path.GetDirectoryName(candidate.Source.Path)!;
         try
@@ -223,15 +225,6 @@ internal static class MediaRemux
                 {
                     publication=job;
                     await ReplayDiskAdmission.Current.WaitForBackgroundAsync(sourceDirectory, "remux", token, deferUntilIdle:automatic).ConfigureAwait(false);
-                    // Claimed only once this job runs, so a queued clip stays open and usable. Viewers
-                    // let go before the file is read for conversion or replaced.
-                    try { claim=await ClipProcessing.ClaimAsync(candidate.Source.Path,token).ConfigureAwait(false); }
-                    catch(ClipProcessing.StillOpenException) when(automatic)
-                    {
-                        clipStillOpen?.Invoke();
-                        throw new AutomaticRemuxDeferredException();
-                    }
-                    catch(ClipProcessing.StillOpenException ex){throw new ExportException(ex.Message);}
                     using var source=candidate.Source.OpenVerified(sequential: true);
                     if(!LibraryFiles.HasSingleLink(source) || LibraryFiles.HashMedia(source,token)!=sourceSha256)
                         throw new ExportException("The original bytes changed since remux planning.");
@@ -244,9 +237,30 @@ internal static class MediaRemux
                     Replace=async (_,token)=>
                     {
                         await ReplayDiskAdmission.Current.WaitForBackgroundAsync(sourceDirectory, "remux commit", token, deferUntilIdle:automatic).ConfigureAwait(false);
-                        try { return await commit(staged??throw new ExportException("Verified remux staging failed."),
-                            publication??throw new ExportException("Remux publication context is unavailable."),token).ConfigureAwait(false); }
-                        catch(LibraryConflictException ex){throw new ExportException(ex.Message);}
+                    // The clip stays open and usable while it converts. Only the swap needs it to itself:
+                    // shares finish first, then viewers let go.
+                    var verified=staged??throw new ExportException("Verified remux staging failed.");
+                    var context=publication??throw new ExportException("Remux publication context is unavailable.");
+                    verified.BeforeSwap=async swapping=>
+                    {
+                        await context.WaitForReadersAsync(candidate.Source,swapping).ConfigureAwait(false);
+                        claim??=await ClipProcessing.ClaimAsync(candidate.Source.Path,swapping).ConfigureAwait(false);
+                        // A share clicked while the viewers were letting go finishes too.
+                        await context.WaitForReadersAsync(candidate.Source,swapping).ConfigureAwait(false);
+                    };
+                    try
+                    {
+                        string output=await commit(verified,context,token).ConfigureAwait(false);
+                        if(claim!=null) claim.Replacement=output;
+                        return output;
+                    }
+                    catch(ClipProcessing.StillOpenException) when(automatic)
+                    {
+                        clipStillOpen?.Invoke();
+                        throw new AutomaticRemuxDeferredException();
+                    }
+                    catch(ClipProcessing.StillOpenException ex){throw new ExportException(ex.Message);}
+                    catch(LibraryConflictException ex){throw new ExportException(ex.Message);}
                     },
                     Cleanup=()=>{staged?.Dispose();claim?.Dispose();}
                 });

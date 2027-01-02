@@ -185,6 +185,11 @@ internal sealed class MediaOwnership
         }, this, reads);
     }
 
+    internal bool HasReaders(MediaSource source)
+    {
+        lock (_gate) return Keys(source).Any(_readers.ContainsKey);
+    }
+
     internal bool HasWriter(string path)
     {
         lock (_gate) return _writers.Contains(path);
