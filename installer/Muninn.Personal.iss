@@ -31,7 +31,11 @@ OutputDir={#OutputDir}
 OutputBaseFilename=Muninn-{#AppVersion}-setup
 SetupIconFile=..\src\Muninn\Assets\Muninn.ico
 UninstallDisplayIcon={app}\Muninn.exe
-WizardStyle=modern
+; Dark wizard in the brand colors. The custom screens in [Code] sit over the standard
+; pages; silent installs and high-contrast themes never build them.
+WizardStyle=modern dark hidebevels
+WizardBackColor=#171420
+SetupLogging=yes
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
@@ -58,6 +62,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\src\Muninn\Updates\PersonalInstall.ps1"; Flags: dontcopy
+Source: "Art\*.png"; Flags: dontcopy
+Source: "..\LICENSE"; DestName: "LICENSE.txt"; Flags: dontcopy
 #ifdef HrimthurTest
 Source: "{#HrimthurHost}"; Flags: dontcopy
 Source: "{#HrimthurHost}"; DestDir: "{app}"; DestName: "Muninn.exe"; Flags: ignoreversion; Check: CanUseHrimthur
@@ -187,7 +193,7 @@ begin
     (ExpandConstant('{param:QCUPDATE|}') = '');
 end;
 
-procedure CurPageChanged(CurPageID: Integer);
+procedure AddReadyNote(CurPageID: Integer);
 var
   Note: String;
 begin
@@ -287,6 +293,423 @@ begin
   Log(Result);
 end;
 
+{ ---- Custom screens -------------------------------------------------------------------
+  One panel per screen covers the wizard. The standard pages still run underneath and
+  are advanced through their own buttons, so every check and event behaves as before.
+  Any page without a screen of its own (such as closing applications) shows normally. }
+const
+  Card = $201417;
+  Track = $39292D;
+  Violet = $F5729B;
+  Ink = $FCF7F8;
+  Soft = $B8A5AA;
+  Faint = $9E8A8F;
+  Accent = $F79DB5;
+
+type
+  THighContrast = record
+    Size, Flags: Cardinal;
+    Scheme: Cardinal;
+  end;
+
+function HighContrastInfo(Action, Param: Cardinal; var Data: THighContrast; Update: Cardinal): Integer;
+  external 'SystemParametersInfoW@user32.dll stdcall';
+function AnimationInfo(Action, Param: Cardinal; var Data: Integer; Update: Cardinal): Integer;
+  external 'SystemParametersInfoW@user32.dll stdcall';
+function SetTimer(Wnd: HWND; Id, Elapse: Cardinal; Callback: Longword): Longword;
+  external 'SetTimer@user32.dll stdcall';
+function KillTimer(Wnd: HWND; Id: Longword): BOOL;
+  external 'KillTimer@user32.dll stdcall';
+
+var
+  CustomUi, Motion: Boolean;
+  HomeScreen, OptionsScreen, InstallScreen, DoneScreen, ErrorScreen: TPanel;
+  InstallMark, DoneMark: TBitmapImage;
+  InstallButton, OptionsInstallButton, OpenButton, RetryButton: TBitmapButton;
+  FolderBox: TNewEdit;
+  DesktopBox, HrimthurBox: TNewCheckBox;
+  ErrorLabel: TNewStaticText;
+  StatusText: TLabel;
+  BarFill: TPanel;
+  FrameTimer: Longword;
+  Frame: Integer;
+  Hopping: Boolean;
+  PrepareError: String;
+
+{ Extracted up front: taking a file out of the archive while Setup is installing from it fails. }
+function Art(Name: String): String;
+begin
+  Result := ExpandConstant('{tmp}\') + Name;
+end;
+
+function NewScreen(): TPanel;
+begin
+  Result := TPanel.Create(WizardForm);
+  Result.Parent := WizardForm;
+  Result.SetBounds(0, 0, WizardForm.ClientWidth, WizardForm.ClientHeight);
+  Result.Anchors := [akLeft, akTop, akRight, akBottom];
+  Result.BevelOuter := bvNone;
+  Result.StyleElements := [];
+  Result.ParentBackground := False;
+  Result.Color := Card;
+  Result.Visible := False;
+end;
+
+function NewText(Screen: TPanel; Text: String; Top, Height, Size: Integer; Color: TColor; Bold: Boolean): TLabel;
+begin
+  Result := TLabel.Create(WizardForm);
+  Result.Parent := Screen;
+  Result.StyleElements := [];
+  Result.AutoSize := False;
+  Result.WordWrap := True;
+  Result.Alignment := taCenter;
+  Result.Transparent := True;
+  Result.SetBounds(ScaleX(50), ScaleY(Top), ScaleX(360), ScaleY(Height));
+  Result.Font.Color := Color;
+  Result.Font.Size := Size;
+  if Bold then Result.Font.Style := [fsBold];
+  Result.Caption := Text;
+end;
+
+function NewButton(Screen: TPanel; Caption, Image: String; Top: Integer; OnClick: TNotifyEvent): TBitmapButton;
+begin
+  Result := TBitmapButton.Create(WizardForm);
+  Result.Parent := Screen;
+  Result.SetBounds(ScaleX(115), ScaleY(Top), ScaleX(230), ScaleY(44));
+  Result.BackColor := Card;
+  Result.Stretch := True;
+  Result.PngImage.LoadFromFile(Art(Image));
+  Result.Caption := Caption;
+  Result.Cursor := crHand;
+  Result.OnClick := OnClick;
+end;
+
+function NewPicture(Screen: TPanel; Image: String; Left, Top, Width, Height: Integer): TBitmapImage;
+begin
+  Result := TBitmapImage.Create(WizardForm);
+  Result.Parent := Screen;
+  Result.SetBounds(ScaleX(Left), ScaleY(Top), ScaleX(Width), ScaleY(Height));
+  Result.BackColor := clNone;
+  Result.Stretch := True;
+  Result.PngImage.LoadFromFile(Art(Image));
+end;
+
+{ A link is a small focusable button, so Tab, Space and Enter reach it. }
+function NewLink(Screen: TPanel; Caption, Image: String; Left, Top: Integer; OnClick: TNotifyEvent): TBitmapButton;
+begin
+  Result := NewButton(Screen, Caption, Image, Top, OnClick);
+  Result.SetBounds(ScaleX(Left), ScaleY(Top), ScaleX(60), ScaleY(20));
+end;
+
+procedure StopFrames();
+begin
+  if FrameTimer <> 0 then KillTimer(0, FrameTimer);
+  FrameTimer := 0;
+end;
+
+procedure NextFrame(Wnd: HWND; Msg: Cardinal; Id: Longword; Time: Cardinal);
+begin
+  Frame := Frame + 1;
+  if Hopping then
+  begin
+    if Frame > 6 then StopFrames()
+    else DoneMark.PngImage.LoadFromFile(Art(Format('hop%d.png', [Frame])));
+  end
+  else
+    InstallMark.PngImage.LoadFromFile(Art(Format('spin%.2d.png', [Frame mod 24])));
+end;
+
+procedure StartFrames(Hop: Boolean; Interval: Integer);
+begin
+  StopFrames();
+  Hopping := Hop;
+  Frame := 0;
+  if Motion then FrameTimer := SetTimer(0, 0, Interval, CreateCallback(@NextFrame));
+end;
+
+procedure ShowScreen(Screen: TPanel);
+var
+  Standard: Boolean;
+begin
+  HomeScreen.Visible := Screen = HomeScreen;
+  OptionsScreen.Visible := Screen = OptionsScreen;
+  InstallScreen.Visible := Screen = InstallScreen;
+  DoneScreen.Visible := Screen = DoneScreen;
+  ErrorScreen.Visible := Screen = ErrorScreen;
+  Standard := Screen = nil;
+  WizardForm.OuterNotebook.Visible := Standard;
+  if Standard then
+  begin
+    WizardForm.CancelButton.TabStop := True;
+    exit;
+  end;
+  WizardForm.NextButton.Visible := False;
+  WizardForm.BackButton.Visible := False;
+  { Cancel stays, covered by the panel: without it Setup ignores the title bar's close
+    button and Escape. It only leaves the Tab order. }
+  WizardForm.CancelButton.TabStop := False;
+  Screen.BringToFront;
+end;
+
+procedure StartInstall(Sender: TObject);
+begin
+  WizardForm.DirEdit.Text := FolderBox.Text;
+  WizardForm.NextButton.OnClick(WizardForm.NextButton);
+end;
+
+procedure OpenOptions(Sender: TObject);
+begin
+  ShowScreen(OptionsScreen);
+  FolderBox.SelStart := 0;
+  WizardForm.ActiveControl := OptionsInstallButton;
+end;
+
+procedure CloseOptions(Sender: TObject);
+begin
+  ShowScreen(HomeScreen);
+  WizardForm.ActiveControl := InstallButton;
+end;
+
+procedure ShowLicense(Sender: TObject);
+var
+  ExitCode: Integer;
+begin
+  ExtractTemporaryFile('LICENSE.txt');
+  Exec(ExpandConstant('{sys}\notepad.exe'), ExpandConstant('"{tmp}\LICENSE.txt"'), '', SW_SHOWNORMAL, ewNoWait, ExitCode);
+end;
+
+procedure ChooseFolder(Sender: TObject);
+var
+  Folder: String;
+begin
+  Folder := FolderBox.Text;
+  if BrowseForFolder('Choose the folder to install Muninn into.', Folder, True) then
+  begin
+    if CompareText(ExtractFileName(Folder), 'Muninn') <> 0 then Folder := AddBackslash(Folder) + 'Muninn';
+    FolderBox.Text := Folder;
+  end;
+end;
+
+{ Back lands on the tasks page, which moves forward again by itself; without tasks it
+  lands on the first page and installation is started from there. }
+procedure TryAgain(Sender: TObject);
+begin
+  WizardForm.BackButton.OnClick(WizardForm.BackButton);
+  if WizardForm.CurPageID = wpSelectDir then StartInstall(Sender);
+end;
+
+procedure ShowLog(Sender: TObject);
+var
+  ExitCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\notepad.exe'), '"' + ExpandConstant('{log}') + '"', '', SW_SHOWNORMAL, ewNoWait, ExitCode);
+end;
+
+procedure CancelSetup(Sender: TObject);
+begin
+  WizardForm.Close;
+end;
+
+procedure FinishSetup(Open: Boolean);
+begin
+  if WizardForm.RunList.Items.Count > 0 then WizardForm.RunList.Checked[0] := Open;
+  WizardForm.NextButton.OnClick(WizardForm.NextButton);
+end;
+
+procedure OpenMuninn(Sender: TObject);
+begin
+  FinishSetup(True);
+end;
+
+procedure FinishWithoutOpening(Sender: TObject);
+begin
+  FinishSetup(False);
+end;
+
+function NewPlainButton(Screen: TPanel; Caption: String; Left, Top, Width: Integer; OnClick: TNotifyEvent): TNewButton;
+begin
+  Result := TNewButton.Create(WizardForm);
+  Result.Parent := Screen;
+  Result.SetBounds(ScaleX(Left), ScaleY(Top), ScaleX(Width), ScaleY(28));
+  Result.Caption := Caption;
+  Result.OnClick := OnClick;
+end;
+
+procedure BuildScreens();
+var
+  Note: TLabel;
+  TrackPanel: TPanel;
+begin
+  ExtractTemporaryFiles('{tmp}\*.png');
+  WizardForm.ClientWidth := ScaleX(460);
+  WizardForm.ClientHeight := ScaleY(420);
+
+  HomeScreen := NewScreen();
+  NewPicture(HomeScreen, 'wordmark.png', 80, 92, 300, 89);
+  InstallButton := NewButton(HomeScreen, 'Install Muninn', 'btn-install.png', 232, @StartInstall);
+  NewLink(HomeScreen, 'Options', 'link-options.png', 200, 290, @OpenOptions);
+  Note := NewText(HomeScreen, 'Installs for you only, no admin needed  -', 388, 20, 8, Faint, False);
+  Note.Alignment := taRightJustify;
+  Note.SetBounds(ScaleX(40), ScaleY(389), ScaleX(264), ScaleY(18));
+  NewLink(HomeScreen, 'License', 'link-license.png', 304, 387, @ShowLicense);
+
+  OptionsScreen := NewScreen();
+  NewText(OptionsScreen, 'Options', 34, 30, 14, Ink, True);
+  Note := NewText(OptionsScreen, 'Install to', 86, 18, 8, Faint, False);
+  Note.Alignment := taLeftJustify;
+  FolderBox := TNewEdit.Create(WizardForm);
+  FolderBox.Parent := OptionsScreen;
+  FolderBox.SetBounds(ScaleX(50), ScaleY(106), ScaleX(280), ScaleY(24));
+  FolderBox.Text := WizardForm.DirEdit.Text;
+  NewPlainButton(OptionsScreen, 'Change', 338, 104, 72, @ChooseFolder);
+  if ShouldOfferDesktopShortcut() then
+  begin
+    DesktopBox := TNewCheckBox.Create(WizardForm);
+    DesktopBox.Parent := OptionsScreen;
+    DesktopBox.SetBounds(ScaleX(50), ScaleY(148), ScaleX(360), ScaleY(22));
+    DesktopBox.Caption := 'Desktop shortcut';
+    DesktopBox.Checked := Pos('desktopicon', Lowercase(ExpandConstant('{param:TASKS|}'))) > 0;
+  end;
+#ifdef HrimthurTest
+  if OfferHrimthur() then
+  begin
+    HrimthurBox := TNewCheckBox.Create(WizardForm);
+    HrimthurBox.Parent := OptionsScreen;
+    HrimthurBox.SetBounds(ScaleX(50), ScaleY(180), ScaleX(360), ScaleY(22));
+    HrimthurBox.Caption := 'No yellow capture border (Windows 11)';
+    Note := NewText(OptionsScreen, 'Adds Hrimthur: trusts a self-signed certificate on this PC for all users. ' +
+      'Asks for administrator approval; Windows asks separately about the border.', 204, 48, 8, Faint, False);
+    Note.Alignment := taLeftJustify;
+    Note.SetBounds(ScaleX(68), ScaleY(204), ScaleX(342), ScaleY(48));
+  end
+  else if not CompatibleHost then
+  begin
+    Note := NewText(OptionsScreen, HrimthurUnavailableNote(), 184, 72, 8, Faint, False);
+    Note.Alignment := taLeftJustify;
+  end;
+#endif
+  OptionsInstallButton := NewButton(OptionsScreen, 'Install Muninn', 'btn-install.png', 296, @StartInstall);
+  NewLink(OptionsScreen, 'Back', 'link-back.png', 200, 354, @CloseOptions);
+
+  InstallScreen := NewScreen();
+  InstallMark := NewPicture(InstallScreen, 'spin00.png', 178, 76, 104, 104);
+  NewText(InstallScreen, 'Installing', 198, 30, 14, Ink, True);
+  StatusText := NewText(InstallScreen, '', 232, 20, 9, Soft, False);
+  TrackPanel := NewScreen();
+  TrackPanel.Parent := InstallScreen;
+  TrackPanel.Anchors := [akLeft, akTop];
+  TrackPanel.SetBounds(ScaleX(135), ScaleY(264), ScaleX(190), ScaleY(4));
+  TrackPanel.Color := Track;
+  TrackPanel.Visible := True;
+  BarFill := NewScreen();
+  BarFill.Parent := TrackPanel;
+  BarFill.Anchors := [akLeft, akTop];
+  BarFill.SetBounds(0, 0, 0, ScaleY(4));
+  BarFill.Color := Violet;
+  BarFill.Visible := True;
+
+  DoneScreen := NewScreen();
+  DoneMark := NewPicture(DoneScreen, 'hop0.png', 178, 72, 104, 104);
+  NewText(DoneScreen, 'Muninn is ready', 194, 30, 14, Ink, True);
+  if ExistingInstall then
+    NewText(DoneScreen, 'Your clips and settings are as you left them.', 230, 40, 9, Soft, False)
+  else
+    NewText(DoneScreen, 'It lives in your tray. Alt+F10 saves the last moments.', 230, 40, 9, Soft, False);
+  OpenButton := NewButton(DoneScreen, 'Open Muninn', 'btn-open.png', 288, @OpenMuninn);
+  NewLink(DoneScreen, 'Close', 'link-close.png', 200, 346, @FinishWithoutOpening);
+
+  ErrorScreen := NewScreen();
+  NewPicture(ErrorScreen, 'failed.png', 178, 40, 104, 104);
+  NewText(ErrorScreen, 'Couldn''t install', 160, 30, 14, Ink, True);
+  ErrorLabel := TNewStaticText.Create(WizardForm);
+  ErrorLabel.Parent := ErrorScreen;
+  ErrorLabel.StyleElements := [];
+  ErrorLabel.AutoSize := False;
+  ErrorLabel.WordWrap := True;
+  ErrorLabel.Font.Color := Soft;
+  ErrorLabel.Color := Card;
+  ErrorLabel.SetBounds(ScaleX(50), ScaleY(194), ScaleX(360), ScaleY(92));
+  RetryButton := NewButton(ErrorScreen, 'Try again', 'btn-retry.png', 296, @TryAgain);
+  NewPlainButton(ErrorScreen, 'Show log', 135, 358, 90, @ShowLog);
+  NewPlainButton(ErrorScreen, 'Cancel', 235, 358, 90, @CancelSetup);
+end;
+
+procedure InitializeWizard();
+var
+  Contrast: THighContrast;
+  Animations: Integer;
+begin
+  if WizardSilent then exit;
+  Contrast.Size := SizeOf(Contrast);
+  if (HighContrastInfo($42, Contrast.Size, Contrast, 0) <> 0) and ((Contrast.Flags and 1) <> 0) then exit;
+  Motion := (AnimationInfo($1042, 0, Animations, 0) = 0) or (Animations <> 0);
+  BuildScreens();
+  CustomUi := True;
+end;
+
+procedure DeinitializeSetup();
+begin
+  StopFrames();
+end;
+
+procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
+begin
+  if not CustomUi or (MaxProgress <= 0) then exit;
+  StatusText.Caption := WizardForm.StatusLabel.Caption;
+  { Both values can be large; divide first so the product stays in range. }
+  BarFill.Width := (CurProgress div ((MaxProgress div 1000) + 1)) * ScaleX(190) div (MaxProgress div ((MaxProgress div 1000) + 1));
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := CustomUi and ((PageID = wpLicense) or (PageID = wpReady));
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+#ifdef HrimthurTest
+  AddReadyNote(CurPageID);
+#endif
+  if not CustomUi then exit;
+  StopFrames();
+  if CurPageID = wpSelectTasks then
+  begin
+    { The task list is only filled once this page is visited, so the options screen's
+      choices are applied here and the page is left again without being shown. }
+    if (DesktopBox <> nil) and DesktopBox.Checked then WizardSelectTasks('desktopicon')
+    else if DesktopBox <> nil then WizardSelectTasks('!desktopicon');
+#ifdef HrimthurTest
+    if (HrimthurBox <> nil) and HrimthurBox.Checked then WizardSelectTasks('hrimthur')
+    else if HrimthurBox <> nil then WizardSelectTasks('!hrimthur');
+#endif
+    WizardForm.NextButton.OnClick(WizardForm.NextButton);
+  end
+  else if CurPageID = wpSelectDir then
+  begin
+    ShowScreen(HomeScreen);
+    WizardForm.ActiveControl := InstallButton;
+  end
+  else if CurPageID = wpInstalling then
+  begin
+    ShowScreen(InstallScreen);
+    StartFrames(False, 83);
+  end
+  else if (CurPageID = wpPreparing) and (PrepareError <> '') then
+  begin
+    ErrorLabel.Caption := PrepareError;
+    ShowScreen(ErrorScreen);
+    WizardForm.ActiveControl := RetryButton;
+  end
+  else if (CurPageID = wpFinished) and not WizardForm.YesRadio.Visible then
+  begin
+    ShowScreen(DoneScreen);
+    WizardForm.ActiveControl := OpenButton;
+    StartFrames(True, 60);
+  end
+  else
+    ShowScreen(nil);
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   ErrorText: String;
@@ -322,7 +745,7 @@ begin
     Log('Could not move a loaded file aside: ' + Target);
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function InstallBlock(): String;
 var
   Previous, Exe, FileVersion: String;
 begin
@@ -342,6 +765,12 @@ begin
     end;
   end;
   Result := DestinationError(WizardDirValue);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  PrepareError := InstallBlock();
+  Result := PrepareError;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
