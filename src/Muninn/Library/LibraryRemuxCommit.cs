@@ -44,6 +44,7 @@ internal sealed partial class LibraryIndex
         using var pins = await Task.Run(() => RemuxPins.Hash(item, transfer, stage.Sha256, proofReceipt, token), token)
             .ConfigureAwait(false);
         hashed?.Invoke();
+        if (stage.BeforeSwap != null) await stage.BeforeSwap(token).ConfigureAwait(false);
         if (awaitSaves != null) await awaitSaves(token).ConfigureAwait(false);
         return await RunReplayStorageChange(token, (journal, cancellation) =>
         {
@@ -58,7 +59,14 @@ internal sealed partial class LibraryIndex
             using var db = _database.Open();
             using var tx = db.BeginTransaction(deferred: false);
             journal.Recover(db, tx, scope);
-            var root = RequireRemuxPlan(db, tx, item, catalog, configured);
+            // Favouriting, retitling or tagging while it converted is no reason to refuse: those are
+            // read again below. The file itself must still be the planned one.
+            var current = item with
+            {
+                Revision = Scalar(db, tx, "SELECT revision FROM clips WHERE id=$id;", ("$id", Id(item.ClipId))) is long latest
+                    ? latest : item.Revision
+            };
+            var root = RequireRemuxPlan(db, tx, current, catalog, configured);
             source.Verify();
             string id = Id(item.ClipId);
             var details=ReadRemuxDetails(db,tx,id,source.Path);
@@ -73,7 +81,7 @@ internal sealed partial class LibraryIndex
             cancellation.ThrowIfCancellationRequested();
             using var proofAdmission = catalog.ReserveRemuxAdmission();
             scope.RequireCurrent();
-            RequireRemuxPlan(db, tx, item, catalog, configured);
+            RequireRemuxPlan(db, tx, current, catalog, configured);
             // All expensive reversible staging above is still cancellable.
             // From durable journal intent onward, automatic interruption must
             // not compete with placement/recovery. Explicit cancellation retains

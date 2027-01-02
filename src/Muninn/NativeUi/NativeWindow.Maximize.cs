@@ -37,6 +37,13 @@ public partial class NativeWindow
         return 0;
     }
 
+    // Centred in the area the taskbar leaves free, and no larger than it.
+    internal static Rect StartBounds(Rect work, Size wanted)
+    {
+        double width = Math.Min(wanted.Width, work.Width), height = Math.Min(wanted.Height, work.Height);
+        return new(work.X + (work.Width - width) / 2, work.Y + (work.Height - height) / 2, width, height);
+    }
+
     internal static int MinimumTrack(double minimum, double scale, int available) =>
         (int)Math.Min(available, Math.Ceiling(minimum * scale));
 

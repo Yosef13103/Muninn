@@ -190,6 +190,7 @@ public partial class NativeWindow : Window
         Loaded+=(_,_)=>{ageTimer.Start();StartRecorderView();};
         Closed+=(_,_)=>{EndMediaTour();DisposeWindow();};
         Muninn.Media.ClipProcessing.Releasing+=ReleaseForProcessingAsync;
+        Muninn.Media.ClipProcessing.Settled+=OnProcessingSettled;
         if(LiveRecorderAllowed)
         {
             Title="Muninn";var settings=AppSettings.Current;
@@ -1810,6 +1811,6 @@ public partial class NativeWindow : Window
     private void DisposeWindow()
     {
         PendingSource.Changed -= QueueTransferRefresh;
-        if(closed)return;closed=true;CloseGalleryMenu();visibleGalleryReveals.Clear();StopRecorderView();StopTitleActivity();DisposeShellStorage();StopGalleryHover();StopGalleryZoom(false);StopGalleryWatcher();StopGalleryScroll(false);visibleAges.Clear();visibleFavoriteCards.Clear();visibleSelectionUpdates.Clear();StopDiscoveryView();searchTimer.Stop();resizeTimer.Stop();HideToast();ageTimer.Stop();queryLifetime?.Cancel();lifetime.Cancel();session.Published-=OnPublished;Muninn.Recording.ReplayAutoConsolidation.Current.Combined-=OnAutomaticCombination;Muninn.Media.ClipProcessing.Releasing-=ReleaseForProcessingAsync;System.Diagnostics.Debug.Assert(player==null&&surface==null&&edit==null,"Native close must await media release.");images.Clear();imageLru.Clear();GalleryList.ItemsSource=null;session.Dispose();lifetime.Dispose();
+        if(closed)return;closed=true;CloseGalleryMenu();visibleGalleryReveals.Clear();StopRecorderView();StopTitleActivity();DisposeShellStorage();StopGalleryHover();StopGalleryZoom(false);StopGalleryWatcher();StopGalleryScroll(false);visibleAges.Clear();visibleFavoriteCards.Clear();visibleSelectionUpdates.Clear();StopDiscoveryView();searchTimer.Stop();resizeTimer.Stop();HideToast();ageTimer.Stop();queryLifetime?.Cancel();lifetime.Cancel();session.Published-=OnPublished;Muninn.Recording.ReplayAutoConsolidation.Current.Combined-=OnAutomaticCombination;Muninn.Media.ClipProcessing.Releasing-=ReleaseForProcessingAsync;Muninn.Media.ClipProcessing.Settled-=OnProcessingSettled;System.Diagnostics.Debug.Assert(player==null&&surface==null&&edit==null,"Native close must await media release.");images.Clear();imageLru.Clear();GalleryList.ItemsSource=null;session.Dispose();lifetime.Dispose();
     }
 }

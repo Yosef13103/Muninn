@@ -41,8 +41,14 @@ internal sealed record MediaJobRequest(string Name, bool Share, IReadOnlyList<Me
     internal bool CommitWithOwnReservation { get; init; }
 }
 
-internal sealed class MediaJobContext(Action<MediaJobState, double?> report, SemaphoreSlim hardware)
+internal sealed class MediaJobContext(Action<MediaJobState, double?> report, SemaphoreSlim hardware,
+    Func<MediaSource, CancellationToken, Task>? waitForReaders = null)
 {
+    // Shares and exports of a file finish before it is moved. The wait gives up this job's queue
+    // slot, because the job being waited for may still be queued behind it.
+    internal Task WaitForReadersAsync(MediaSource source, CancellationToken token) =>
+        waitForReaders?.Invoke(source, token) ?? Task.CompletedTask;
+
     internal MediaSource? CommittedOutput { get; private set; }
     internal string? PublicationWarning { get; private set; }
     internal void WarnAfterPublication(string message)
@@ -302,6 +308,17 @@ internal sealed class MediaJobs
         await Task.WhenAll(pending);
     }
 
+    private async Task WaitForReadersAsync(MediaSource source, CancellationToken token)
+    {
+        if (!_ownership.HasReaders(source)) return;
+        lock (_gate) { _running--; Pump(); }
+        try
+        {
+            while (_ownership.HasReaders(source)) await Task.Delay(100, token).ConfigureAwait(false);
+        }
+        finally { lock (_gate) _running++; }
+    }
+
     private void Pump()
     {
         int limit = _capturing() ? 1 : Math.Clamp(_concurrency(), 1, 2);
@@ -341,7 +358,7 @@ internal sealed class MediaJobs
                 activity.Report(phase == MediaJobState.Validating ? "Validating media" :
                     phase == MediaJobState.Retrying ? "Retrying media job" :
                     activityName, value);
-            }, _hardware);
+            }, _hardware, WaitForReadersAsync);
             foreach (var source in entry.Request.Sources)
                 handles.Add(await context.RetryBusyFileAsync(_ => Task.FromResult(source.OpenVerified()), ct));
             phase = "produce";
