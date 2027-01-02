@@ -118,7 +118,7 @@ public partial class NativeWindow
         }
         if(activeClip?.Id==clip.Id){await ChangeModeAsync(target);return;}
         if(standalone==null&&ClipFile(clip) is {} file&&ClipProcessing.IsClaimed(file)){Notify(ProcessingOpenNotice);return;}
-        transition=true;
+        transition=true;openingFile=ClipFile(clip);
         try
         {
             await DrainGalleryHoverAsync();if(closed||closingPending||!await FlushMediaAsync())return;
@@ -189,7 +189,7 @@ public partial class NativeWindow
         {
             if(!closed&&watch is {} view&&activeClip is {} current)
                 SelectQueueClip(view,current);
-            transition=false;
+            transition=false;openingFile=null;
             NotifyReplayViewerReleased();
         }
     }
@@ -1447,6 +1447,10 @@ public partial class NativeWindow
     internal bool IsViewing(string path) =>
         activeClip is {} clip&&string.Equals(ClipFile(clip),path,StringComparison.OrdinalIgnoreCase);
 
+    // A clip on its way into the player holds its file before it becomes the active clip.
+    private string? openingFile;
+    private bool Holds(string path)=>IsViewing(path)||string.Equals(openingFile,path,StringComparison.OrdinalIgnoreCase);
+
     private Task ReleaseForProcessingAsync(string path,CancellationToken token)=>
         Dispatcher.HasShutdownStarted?Task.CompletedTask:
         Dispatcher.InvokeAsync(async()=>
@@ -1460,7 +1464,7 @@ public partial class NativeWindow
         int failed=0,waited=0;
         // Let an open or a dialog finish first. A draft that will not save keeps the editor open,
         // and neither may hold the media queue for long: the conversion gives up and is tried later.
-        while(!closed&&!closingPending&&failed<20&&waited<100&&(transition||IsViewing(path)))
+        while(!closed&&!closingPending&&failed<20&&waited<100&&Holds(path))
         {
             token.ThrowIfCancellationRequested();
             if(!transition&&modalDepth==0)
@@ -1477,7 +1481,7 @@ public partial class NativeWindow
             await Task.Delay(100,token);
         }
         token.ThrowIfCancellationRequested();
-        if(!closed&&(transition||IsViewing(path)))throw new ClipProcessing.StillOpenException();
+        if(!closed&&Holds(path))throw new ClipProcessing.StillOpenException();
     }
 
     private async Task<bool> LeaveMediaAsync(bool rememberEditor=false)
