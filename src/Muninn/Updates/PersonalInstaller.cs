@@ -112,7 +112,8 @@ internal static class PersonalInstaller
 
     // Never start a network request during shutdown. The worker verifies and locks
     // this separate copy again before it permits the parent to commit an exit.
-    internal static async Task<Handoff> PrepareCachedAsync(AutomaticUpdates.Download ready, string cache, CancellationToken ct)
+    internal static async Task<Handoff> PrepareCachedAsync(AutomaticUpdates.Download ready, string cache, CancellationToken ct,
+        bool showWindow = true)
     {
         string name = MuninnReleaseFeed.Name(ready.Release.Version, true);
         string source = Path.Combine(cache, name);
@@ -122,10 +123,11 @@ internal static class PersonalInstaller
         string package = Path.Combine(CreateStagingDirectory(), name);
         if (!await PackageCache.TryReuseAsync(source, package, ready.Release.Setup!, ct))
             throw new InvalidDataException("Cached package failed verification.");
-        return await PrepareAsync(ready.Release, package, ct, onExit: true);
+        return await PrepareAsync(ready.Release, package, ct, onExit: true, showWindow);
     }
 
-    internal static async Task<Handoff> PrepareAsync(ReleaseInfo release, string package, CancellationToken ct, bool onExit = false)
+    internal static async Task<Handoff> PrepareAsync(ReleaseInfo release, string package, CancellationToken ct, bool onExit = false,
+        bool showWindow = true)
     {
         if (!CanApply || release.Setup is not { Sha256: { } hash } asset || !SupportsHandoff(package, release.Version) ||
             !MuninnReleaseFeed.TryVersion(release.Tag, out var version) || version != release.Version ||
@@ -144,10 +146,11 @@ internal static class PersonalInstaller
         using (var resource = typeof(PersonalInstaller).Assembly.GetManifestResourceStream("Muninn.PersonalInstall.ps1")!)
         using (var output = new FileStream(script, FileMode.CreateNew))
             await resource.CopyToAsync(output, ct);
+        await WriteUpdateWindowAsync(work, ct);
 
         var plan = new
         {
-            Executable = exe, Package = Path.GetFileName(package), asset.Size, Sha256 = hash, OnExit = onExit,
+            Executable = exe, Package = Path.GetFileName(package), asset.Size, Sha256 = hash, OnExit = onExit, ShowWindow = showWindow,
             CurrentVersion = AppVersion.Current.ToString(), Version = version.ToString(), ParentId = current.Id,
             ParentStart = current.StartTime.ToFileTimeUtc().ToString(System.Globalization.CultureInfo.InvariantCulture)
         };
@@ -182,6 +185,21 @@ internal static class PersonalInstaller
         {
             handoff.Dispose();
             throw;
+        }
+    }
+
+    // The window is a courtesy: without it the update runs exactly the same.
+    private static async Task WriteUpdateWindowAsync(string work, CancellationToken ct)
+    {
+        try
+        {
+            using var resource = typeof(PersonalInstaller).Assembly.GetManifestResourceStream("Muninn.UpdateWindow.ps1")!;
+            using var output = new FileStream(Path.Combine(work, "window.ps1"), FileMode.CreateNew);
+            await resource.CopyToAsync(output, ct);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Failure(DiagnosticCategory.Updater, "The update window is unavailable", ex);
         }
     }
 

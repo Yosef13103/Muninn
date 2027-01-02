@@ -9,7 +9,7 @@ public partial class App
     internal static bool IsQuittingForUpdate => Current is App { _quittingForUpdate: true };
     private bool _quittingForUpdate;
 
-    private async Task<PersonalInstaller.Handoff?> PrepareExitUpdateAsync()
+    private async Task<PersonalInstaller.Handoff?> PrepareExitUpdateAsync(bool windowOpen)
     {
         if (!_nativeProduction || _quittingForUpdate || !Updater.IsEnabled ||
             Updater.Automatic.Ready is not { Setup: true } ready) return null;
@@ -20,7 +20,8 @@ public partial class App
         {
             if (!Eligible() || !PersonalInstaller.CanApply || PersonalInstaller.PendingRecoveryScript() != null) return null;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            var handoff = await Task.Run(() => PersonalInstaller.PrepareCachedAsync(ready, Updater.PackageCache, timeout.Token));
+            var handoff = await Task.Run(() => PersonalInstaller.PrepareCachedAsync(ready, Updater.PackageCache, timeout.Token,
+                showWindow: windowOpen));
             if (Eligible()) return handoff;
             handoff.Dispose();
         }

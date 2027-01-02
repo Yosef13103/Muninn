@@ -6,7 +6,7 @@ using Muninn.Updates;
 namespace Muninn.NativeUi;
 
 internal enum ShellActivityKind { None,Failure,Running,LowSpace,Update }
-internal enum ShellActivityTarget { None,Jobs,Recording,Storage,Updates,Library }
+internal enum ShellActivityTarget { None,Jobs,Recording,Storage,Updates,Library,ReleaseNotes }
 internal sealed record ShellLowSpace(ShellVolumeCapacity Volume,bool ShowAlert);
 internal sealed record ShellActivitySummary(int Active,int Queued,int Validating,int Failed,int Completed,
     int JobNeedsAttention,int? RecoveryNeedsAttention,bool RecoveryNeedsAttentionPartial,double? KnownProgress,bool JustCompleted,

@@ -180,6 +180,7 @@ public partial class NativeWindow : Window
         {
             ConnectPendingTransfers();
             ApplyViewport();
+            if (LiveRecorderAllowed) AnnounceInstalledUpdate();
             if (LiveRecorderAllowed && AppSettings.Current.ShouldStartSetupTour && IsGallery)
                 await StartSetupTourAsync();
             await InitializeLibraryAsync();

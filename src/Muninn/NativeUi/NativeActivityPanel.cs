@@ -224,7 +224,7 @@ internal sealed class NativeActivityPanel : Border
             Action(UiText.Get("transfer.edit"),"ActivityEdit"+entry.Id,()=>{close();openPending(pendingId,"Quick Edit");});
         }
         if(entry.Target!=ShellActivityTarget.None)
-            Action(entry.Pinned?"Open update settings":entry.Target==ShellActivityTarget.Storage?"Storage settings":entry.Target==ShellActivityTarget.Jobs?"Open Jobs":"Open",
+            Action(entry.Pinned?"Open update settings":entry.Target==ShellActivityTarget.Storage?"Storage settings":entry.Target==ShellActivityTarget.Jobs?"Open Jobs":entry.Target==ShellActivityTarget.ReleaseNotes?"See what's new":"Open",
                 "ActivityOpen"+entry.Id,()=>{close();navigate(entry.Target);},entry.Pinned);
         if (Copies is { } copies && copies.Find(entry.Id) is { } publication)
             actions.Children.Add(CopyButton(publication, source =>

@@ -60,6 +60,7 @@
     <EmbeddedResource Include="Assets\clip-saved.wav" LogicalName="Muninn.clip-saved.wav" />
     <EmbeddedResource Include="Assets\clip-saved.gif" LogicalName="Muninn.clip-saved.gif" Condition="'$(MuninnProfile)' == 'Personal' And Exists('Assets\clip-saved.gif')" />
     <EmbeddedResource Include="Updates\PersonalInstall.ps1" LogicalName="Muninn.PersonalInstall.ps1" />
+    <EmbeddedResource Include="Updates\UpdateWindow.ps1" LogicalName="Muninn.UpdateWindow.ps1" />
     <InternalsVisibleTo Include="Muninn.Tests" />
     <!-- Reviewed in-process QA adapter; access does not grant capture permission. -->
     <InternalsVisibleTo Include="MuninnNativeE2E" />
