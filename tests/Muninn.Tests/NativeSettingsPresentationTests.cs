@@ -43,6 +43,29 @@ public sealed partial class NativeSettingsPresentationTests
         return done.Task.WaitAsync(TimeSpan.FromSeconds(60));
     }
 
+    [Fact] public Task Theme_editor_is_built_when_Appearance_or_a_search_first_needs_it() => Sta(() =>
+    {
+        static bool Built(NativeSettingsView view) => Walk(view).OfType<NativeCustomThemeCard>().Any();
+
+        var view = View(dense: true);
+        Assert.False(Built(view));
+        view.SelectFromShell("recording");
+        Assert.False(Built(view));
+        view.SelectFromShell("appearance");
+        var card = Assert.Single(Walk(view).OfType<NativeCustomThemeCard>());
+        view.SelectFromShell("recording");
+        view.SelectFromShell("appearance");
+        Assert.Same(card, Assert.Single(Walk(view).OfType<NativeCustomThemeCard>()));
+        // A row added late still takes the current density.
+        DependencyObject host = card;
+        while (host is not Border { MinHeight: 40 or 48 or 60 }) host = LogicalTreeHelper.GetParent(host);
+        Assert.Equal(40, ((Border)host).MinHeight);
+
+        var searched = View();
+        Find<TextBox>(searched, "SettingsSearch").Text = "Paste JSON";
+        Assert.True(Built(searched));
+    });
+
     private static NativeSettingsView View(string theme = "Dark", bool dense = false,
         Func<CancellationToken, Task<Muninn.Library.NativeStorageUsage>>? readStorage = null)
     {

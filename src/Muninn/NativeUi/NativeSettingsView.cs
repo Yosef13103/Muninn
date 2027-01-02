@@ -892,8 +892,17 @@ internal sealed partial class NativeSettingsView : UserControl
 
 
         var custom = Group(section, "Custom theme", showHeading: false, grouped: true);
-        BuildCustomThemes(custom, theme);
+        // The editor is the costliest part of Settings and rarely seen: build it the first time
+        // Appearance, All settings or a search can show it.
+        buildThemeEditor = () =>
+        {
+            BuildCustomThemes(custom, theme);
+            ApplyDensity(densityShown);
+        };
+        // Registered ahead of the shared filter, so the first query already finds the editor.
+        search.TextChanged += (_, _) => { if (search.Text.Trim().Length > 0) EnsureThemeEditor(); };
         var layout = Group(section, "Layout");
+        densityShown = model.Dense;
         const string densityHelp = "Compact fits more on screen.";
         var densityState = Text(model.Dense ? "Compact" : "Default", "Fg3", 12, FontWeights.Normal);
         densityState.VerticalAlignment = VerticalAlignment.Center;
@@ -906,7 +915,7 @@ internal sealed partial class NativeSettingsView : UserControl
             bool actual=NativeWindow.LiveRecorderAllowed?AppSettings.Current.NativeDenseLayout:value;
             if(actual!=value){syncing=true;try{density.IsChecked=actual;}finally{syncing=false;}}
             densityState.Text = actual ? "Compact" : "Default";
-            ApplyDensity(actual);
+            ApplyDensity(densityShown = actual);
             Report("Density",actual==value);
         }
         density.Checked += (_, _) => DensityChanged(true);
@@ -944,6 +953,16 @@ internal sealed partial class NativeSettingsView : UserControl
         Present(() => state.Text = LayoutMotion.ReducedMotion
             ? UiText.Get("settings.motion.on") : UiText.Get("settings.motion.off"));
         Row(layout, motionLabel, UiText.Get("settings.motion.help"), motion);
+    }
+
+    private Action? buildThemeEditor;
+    private bool densityShown;
+
+    private void EnsureThemeEditor()
+    {
+        var build = buildThemeEditor;
+        buildThemeEditor = null;
+        build?.Invoke();
     }
 
     private void BuildDiagnostics(Panel page)
@@ -1124,6 +1143,7 @@ internal sealed partial class NativeSettingsView : UserControl
         if(selected!=key&&string.IsNullOrWhiteSpace(search.Text))categoryOffsets[selected]=scroller.VerticalOffset;
         selected = key;
         if (key is "notifications" or AllKey) notifications.EnsureBuilt();
+        if (key is "appearance" or AllKey) EnsureThemeEditor();
         ResetSurfaced();
         RefreshPresentation();
         if (search.Text.Length > 0)
