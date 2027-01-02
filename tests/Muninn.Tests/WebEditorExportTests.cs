@@ -1626,10 +1626,10 @@ public sealed class WebEditorExportTests(MediaFixture media)
                     timeline.Measure(new System.Windows.Size(800,340));timeline.Arrange(new System.Windows.Rect(0,0,800,340));timeline.UpdateLayout();
                     var lane=All<Muninn.NativeUi.NativeExternalSoundLane>(timeline).Single(c=>System.Windows.Automation.AutomationProperties.GetAutomationId(c)=="ExternalSoundLane"+info.Tracks.Length);
                     Assert.Equal(System.Windows.Visibility.Visible,lane.Visibility);Assert.True(lane.ActualWidth>0);
-                    var region=lane.Region(first.Offset);
+                    var region=lane.Region(first);
                     Assert.Equal(view.Timeline.TimeToX(first.Offset,lane.ActualWidth),region.Left,3);
                     Assert.Equal(first.TrimLength/view.Timeline.ViewSpan*lane.ActualWidth,region.Width,3);
-                    view.Timeline.SetView(2,4);region=lane.Region(first.Offset);
+                    view.Timeline.SetView(2,4);region=lane.Region(first);
                     Assert.Equal(0,region.Left,3);Assert.Equal(lane.ActualWidth,region.Width,3);view.Timeline.Fit();
                     view.MoveExternalSound(1,3);Assert.Equal(3,view.Selection.ExternalSounds[1].Offset);
                     view.Undo();Assert.Equal(second,view.Selection.ExternalSounds[1]);
@@ -1774,6 +1774,167 @@ public sealed class WebEditorExportTests(MediaFixture media)
         }
         finally{await jobs.StopAsync();}
     }
+    [Fact]
+    public async Task Added_sound_pieces_trim_split_delete_stay_inside_and_export_what_is_shown()
+    {
+        string folder=media.Out("sound-pieces");Directory.CreateDirectory(folder);
+        string video=Path.Combine(folder,"video.mp4"),song=Path.Combine(folder,"song.wav");
+        File.Copy(media.TwoTracks,video,true);
+        // Longer than the 6 s clip: 5 kHz for ten seconds, then 7 kHz, with a swell that shows in a waveform.
+        await MediaFixture.Run(["-f","lavfi","-i","sine=frequency=5000:sample_rate=48000:duration=10",
+            "-f","lavfi","-i","sine=frequency=7000:sample_rate=48000:duration=10",
+            "-filter_complex","[0:a][1:a]concat=n=2:v=0:a=1,volume='0.5+7*abs(sin(2*PI*t/3.7))':eval=frame[a]","-map","[a]","-c:a","pcm_s16le",song]);
+        var (library,id)=await Indexed(video);
+        var jobs=new MediaJobs(new MediaOwnership(),()=>1);
+        try
+        {
+            var service=new WebEditorService(library,jobs);
+            var info=await service.InspectAsync(id,default);
+            var imported=await EditorSound.ImportAsync(song,2,info.Duration,default);
+            Assert.Equal(2,imported.Offset,3);Assert.Equal(info.Duration-2,imported.TrimLength,3);Assert.InRange(imported.SourceDuration,19.9,20.1);
+            var peaks=await ExternalSoundWaveform.ExtractAsync(imported,default);
+            var parts=EditorParts.FromLegacy([new(0,info.Duration)],null);
+            var original=parts.Project(new EditSelection(parts.Ranges,null,info.Tracks.Select(t=>new EditTrack(t.Index,1)).ToArray(),"mp4","high",null));
+            var done=new TaskCompletionSource<EditSelection>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var sta=new Thread(()=>
+            {
+                try
+                {
+                    using var view=new Muninn.NativeUi.NativeEditView(info,original,null!,id,default);
+                    Assert.True(view.AddSounds([imported]));
+                    var timeline=view.AdvancedTimeline;
+                    foreach(var name in new[]{"Design","GalleryMenus","PlaybackControls","EditorInspectorControls","EditorControls"})
+                        timeline.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary{Source=new Uri($"/Muninn;component/NativeUi/{name}.xaml",UriKind.Relative)});
+                    void Layout(){timeline.Measure(new System.Windows.Size(1100,340));timeline.Arrange(new System.Windows.Rect(0,0,1100,340));timeline.UpdateLayout();}
+                    Layout();
+                    IEnumerable<T> All<T>(System.Windows.DependencyObject root)where T:System.Windows.DependencyObject
+                    {
+                        if(root is T item)yield return item;
+                        for(int i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);i++)
+                            foreach(var child in All<T>(System.Windows.Media.VisualTreeHelper.GetChild(root,i)))yield return child;
+                    }
+                    var lane=All<Muninn.NativeUi.NativeExternalSoundLane>(timeline).Single(c=>System.Windows.Automation.AutomationProperties.GetAutomationId(c)=="ExternalSoundLane"+info.Tracks.Length);
+                    void Shot(string name)
+                    {
+                        lane.SetPeaks(peaks);
+                        // Synthetic stem envelopes, so the added row can be compared with the clip's own.
+                        foreach(var stem in All<Muninn.NativeUi.NativeWaveformLane>(timeline))stem.SetPeaks(Enumerable.Range(0,600).Select(k=>(float)(.05+.5*Math.Abs(Math.Sin(k/37d)*Math.Sin(k/5d)))).ToArray());
+                        Layout();
+                        var bounds=new System.Windows.Size(1100,340);
+                        var visual=new System.Windows.Media.DrawingVisual();
+                        using(var dc=visual.RenderOpen())
+                        {
+                            dc.DrawRectangle(System.Windows.Media.Brushes.Black,null,new System.Windows.Rect(bounds));
+                            dc.DrawRectangle(new System.Windows.Media.VisualBrush(timeline){Stretch=System.Windows.Media.Stretch.None,AlignmentX=System.Windows.Media.AlignmentX.Left,AlignmentY=System.Windows.Media.AlignmentY.Top},null,new System.Windows.Rect(bounds));
+                        }
+                        var bitmap=new System.Windows.Media.Imaging.RenderTargetBitmap(1650,510,144,144,System.Windows.Media.PixelFormats.Pbgra32);
+                        bitmap.Render(visual);
+                        var png=new System.Windows.Media.Imaging.PngBitmapEncoder();png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                        string output=Environment.GetEnvironmentVariable("MUNINN_S3_UI_EVIDENCE")??folder;
+                        using var file=File.Create(Path.Combine(output,name+".png"));png.Save(file);
+                    }
+                    EditorSound Piece(int i=0)=>view.Selection.ExternalSounds[i];
+                    double Pixels(double seconds)=>seconds/view.Timeline.ViewSpan*lane.ActualWidth;
+                    // A drag of the named handle or block by a number of clip (or, on the strip, file) seconds.
+                    void Drag(System.Windows.Point from,double dx,Muninn.NativeUi.NativeExternalSoundLane.Gesture expected)
+                    {
+                        Assert.Equal(expected,lane.HitGesture(from,System.Windows.Input.ModifierKeys.None).Gesture);
+                        Assert.True(lane.BeginGesture(from,System.Windows.Input.ModifierKeys.None));
+                        lane.UpdateGesture(new(from.X+dx,from.Y));lane.FlushGesture();Layout();
+                    }
+                    System.Windows.Point Body(int i=0){var r=lane.Region(Piece(i));return new(r.Left+r.Width/2,r.Top+r.Height/2);}
+                    System.Windows.Point Left(int i=0){var r=lane.Region(Piece(i));return new(r.Left+2,r.Top+r.Height/2);}
+                    System.Windows.Point Right(int i=0){var r=lane.Region(Piece(i));return new(r.Right-2,r.Top+r.Height/2);}
+                    Shot("added-sound-imported");
+                    // It cannot be dragged off either end.
+                    Drag(Body(),-9000,Muninn.NativeUi.NativeExternalSoundLane.Gesture.Move);
+                    Assert.Equal(0,Piece().Offset,3);Assert.Equal(info.Duration-2,Piece().TrimLength,3);
+                    Drag(Body(),9000,Muninn.NativeUi.NativeExternalSoundLane.Gesture.Move);
+                    Assert.Equal(info.Duration,Piece().Offset+Piece().TrimLength,3);
+                    view.MoveExternalSound(0,-100);Assert.Equal(0,Piece().Offset,3);Layout();
+                    // Both edges trim; the audio stays put under the left edge.
+                    view.Timeline.Snap=false;
+                    Drag(Left(),Pixels(1),Muninn.NativeUi.NativeExternalSoundLane.Gesture.TrimIn);
+                    Assert.Equal(1,Piece().Offset,2);Assert.Equal(1,Piece().TrimStart,2);Assert.Equal(3,Piece().TrimLength,2);
+                    Drag(Left(),-9000,Muninn.NativeUi.NativeExternalSoundLane.Gesture.TrimIn);
+                    Assert.Equal(0,Piece().TrimStart,3);Assert.Equal(0,Piece().Offset,3);Assert.Equal(4,Piece().TrimLength,2);
+                    Drag(Right(),9000,Muninn.NativeUi.NativeExternalSoundLane.Gesture.TrimOut);
+                    Assert.Equal(info.Duration,Piece().TrimLength,3);
+                    // The strip shows the whole file; dragging its chosen part changes what plays, not where.
+                    var window=lane.SourceWindow(Piece());
+                    Assert.Equal(lane.ActualWidth*info.Duration/imported.SourceDuration,window.Width,1);
+                    Drag(new(window.Left+window.Width/2,lane.ActualHeight-12),lane.ActualWidth*10/imported.SourceDuration,Muninn.NativeUi.NativeExternalSoundLane.Gesture.SourceSlip);
+                    Assert.Equal(10,Piece().TrimStart,2);Assert.Equal(0,Piece().Offset,3);Assert.Equal(info.Duration,Piece().TrimLength,3);
+                    // Cut twice and take out the middle.
+                    lane.SplitAt(2);Layout();lane.SplitAt(4);Layout();
+                    Assert.Equal(3,view.Selection.ExternalSounds.Count);Assert.Equal(1,view.SoundRowCount);
+                    lane.Select(1);Assert.True(lane.HandleKey(System.Windows.Input.Key.Delete,System.Windows.Input.ModifierKeys.None));Layout();
+                    Assert.Equal(2,view.Selection.ExternalSounds.Count);
+                    Assert.Equal(0,Piece(0).Offset,3);Assert.Equal(2,Piece(0).TrimLength,2);Assert.Equal(4,Piece(1).Offset,2);Assert.Equal(14,Piece(1).TrimStart,2);
+                    view.Undo();Assert.Equal(3,view.Selection.ExternalSounds.Count);view.Redo();Assert.Equal(2,view.Selection.ExternalSounds.Count);Layout();
+                    // Neighbours stop a drag, and keys move and trim the selected piece.
+                    var kept=view.Selection.ExternalSounds.ToArray();
+                    Drag(Body(0),9000,Muninn.NativeUi.NativeExternalSoundLane.Gesture.Move);
+                    Assert.Equal(2,Piece(0).Offset,2);Assert.Equal(4,Piece(1).Offset,2);view.Undo();Layout();
+                    lane.Select(1);
+                    Assert.True(lane.HandleKey(System.Windows.Input.Key.Right,System.Windows.Input.ModifierKeys.Alt));Assert.Equal(4.1,Piece(1).Offset,2);
+                    Assert.True(lane.HandleKey(System.Windows.Input.Key.Left,System.Windows.Input.ModifierKeys.Alt));
+                    Assert.Equal(kept.Length,view.Selection.ExternalSounds.Count);Assert.Equal(4,Piece(1).Offset,2);
+                    // Escape leaves everything as it was.
+                    var before=view.Selection.ExternalSounds.ToArray();
+                    Assert.True(lane.BeginGesture(Body(0),System.Windows.Input.ModifierKeys.None));lane.UpdateGesture(new(900,Body(0).Y));
+                    Assert.True(view.CancelGestures());Assert.Equal(before,view.Selection.ExternalSounds);
+                    view.Timeline.SetPosition(1);
+                    Shot("added-sound-cut");
+                    done.SetResult(view.Selection);
+                }
+                catch(Exception ex){done.SetException(ex);}
+            }){IsBackground=true};sta.SetApartmentState(ApartmentState.STA);sta.Start();
+            var edited=await done.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            var sounds=edited.ExternalSounds;
+
+            // The draft keeps the pieces, and brings a saved out-of-reach block back without changing what is heard.
+            string database=Path.Combine(folder,"draft.sqlite3");
+            WebEditDraftService Drafts()
+            {
+                var index=new Muninn.Library.LibraryIndex(database);
+                return new(library,service,s=>index.ReadEditDraftAsync(s.Path,s.Stamp),(s,p,d,ct)=>index.SaveEditDraftAsync(s.Path,s.Stamp,p,d,ct));
+            }
+            var saved=await Drafts().SaveAsync(id,edited,null,0,default);
+            Assert.Equal(sounds,(await Drafts().ReadAsync(id,default,native:true)).Selection!.Sounds!);
+            var sliver=imported with{Offset=.02-imported.SourceDuration,TrimLength=imported.SourceDuration};
+            saved=await Drafts().SaveAsync(id,original with{Sound=sliver},saved.Revision,0,default);
+            var repaired=(await Drafts().ReadAsync(id,default,native:true)).Selection!.Sound!;
+            Assert.Equal(0,repaired.Offset);Assert.Equal(info.Duration,repaired.TrimLength,3);
+            var overhang=(imported with{Offset=-3,TrimLength=5}).Fit(info.Duration);
+            Assert.Equal((0d,3d,2d),(overhang.Offset,overhang.TrimStart,overhang.TrimLength));
+
+            // Preview and export carry the two pieces and the gap between them, as one track.
+            string preview=Path.Combine(folder,"preview.wv");
+            await EditorSound.RenderMixAsync(sounds,info.Duration,preview,default,compressed:true);
+            async Task<string> Export(EditSelection selection)
+            {
+                var submitted=await service.SubmitAsync(id,selection,default);
+                var result=await Terminal(jobs,submitted.Id);Assert.True(result.State==MediaJobState.Completed,result.Message);
+                return Assert.IsType<string>(result.Output);
+            }
+            async Task Heard(string file,double from,bool expected)
+            {
+                double level=await MediaFixture.BandLevel(file,0,7000,from,.5);
+                Assert.True(expected?level>-40:level<-55,$"{Path.GetFileName(file)} at {from} s: {level:0.0} dB");
+            }
+            var combined=await Export(edited);
+            foreach(var file in new[]{preview,combined}){await Heard(file,.7,true);await Heard(file,2.7,false);await Heard(file,4.7,true);}
+            var cuts=EditorParts.FromLegacy([new(1,3),new(3.5,6)],null);
+            var joined=await Export(cuts.Project(edited with{NativeParts=cuts,Ranges=cuts.Ranges}));
+            await Heard(joined,.2,true);await Heard(joined,1.2,false);await Heard(joined,3.2,true);
+            var plan=EditorExportService.Plan(await MediaInfo.ProbeAsync(video,localOnly:true),new ClipDetails(DateTimeOffset.UtcNow,null,null),edited,
+                Path.Combine(folder,"plan.mp4"),sounds.Select(s=>(s.Source.Path,new AudioStreamInfo{Index=s.StreamIndex,Codec="pcm_s16le",Channels=1})).ToArray(),mixAudio:false);
+            Assert.Equal(info.Tracks.Length+1,plan.Tracks.Count);
+        }
+        finally{await jobs.StopAsync();}
+    }
+
     [Fact]
     public async Task W05_First_native_edit_uses_frozen_mix_then_saved_draft_and_preserves_source()
     {

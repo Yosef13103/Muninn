@@ -81,7 +81,7 @@ public partial class NativeWindow
             token.ThrowIfCancellationRequested();
             var paths=dropped;
             view.IsEnabled=false;
-            if(paths.Length+view.Selection.ExternalSounds.Count>EditorSound.MaxCount)
+            if(paths.Length+view.SoundRowCount>EditorSound.MaxCount)
                 throw new ExportException("Keep at most eight added sounds.");
             var sounds=new List<EditorSound>();
             foreach(string path in paths)
@@ -96,7 +96,7 @@ public partial class NativeWindow
                 if (mode == "Advanced")
                 {
                     watch?.ShowInspector();
-                    view.RevealImportedSound(view.Selection.ExternalSounds.Count - sounds.Count);
+                    view.RevealImportedSound(view.SoundRowCount - sounds.Count);
                 }
                 Notify(UiText.Get("editor.audio.added"));
             }

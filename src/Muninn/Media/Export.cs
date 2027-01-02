@@ -82,11 +82,24 @@ internal sealed record TrackExport(int StreamIndex, string Codec, int Channels, 
     public double Offset { get; init; }
     internal double TrimStart { get; init; }
     internal double? TrimLength { get; init; }
+    /// <summary>Further pieces of the same added sound, mixed into this track.</summary>
+    internal TrackExport[]? Joined { get; init; }
 }
 
 internal static class ExportBuilder
 {
     private static string F(double v) => v.ToString("0.######", CultureInfo.InvariantCulture);
+
+    private static TrackExport[] Pieces(TrackExport t) => t.Joined == null ? [t] : [t, .. t.Joined];
+
+    // The pieces of one added sound never overlap, so adding them together joins them.
+    private static string Join(List<string> graph, string name, IReadOnlyList<string> pieces)
+    {
+        if (pieces.Count == 1) return pieces[0];
+        for (int k = 0; k < pieces.Count; k++) graph.Add($"{pieces[k]}[{name}_{k}]");
+        return string.Concat(Enumerable.Range(0, pieces.Count).Select(k => $"[{name}_{k}]")) +
+            $"amix=inputs={pieces.Count}:normalize=0:duration=longest:dropout_transition=0";
+    }
 
     // Writers use their compiled product identity. Both exact historical and
     // current markers remain readable, but neither can be assigned to a stem.
@@ -147,13 +160,18 @@ internal static class ExportBuilder
                 if (tracks[i].SoundPath is {} path)
                 {
                     var t = tracks[i];
-                    external.Add(i, r.Ranges!.Select(range =>
+                    external.Add(i, r.Ranges!.Select((range, k) =>
                     {
-                        string label = $"[{soundInputs.Count+1}:{t.StreamIndex}]";
-                        string placement = AddedSound.TrimmedPlacement(label,t.Offset,range.Start,
-                            range.End-range.Start,t.TrimStart,t.TrimLength!.Value);
-                        if (placement.StartsWith(label,StringComparison.Ordinal)) soundInputs.Add((path,true));
-                        return placement;
+                        var placements = new List<string>();
+                        foreach (var piece in Pieces(t))
+                        {
+                            string label = $"[{soundInputs.Count+1}:{piece.StreamIndex}]";
+                            string placement = AddedSound.TrimmedPlacement(label,piece.Offset,range.Start,
+                                range.End-range.Start,piece.TrimStart,piece.TrimLength!.Value);
+                            if (placement.StartsWith(label,StringComparison.Ordinal)) soundInputs.Add((piece.SoundPath!,true));
+                            placements.Add(placement);
+                        }
+                        return Join(graph, $"j{i}_{k}", placements);
                     }).ToArray());
                 }
             MultiRangeExportGraph.AddSegments(r, wantVideo ? media.Video : null, [.. tracks.Select(t => t.StreamIndex)], graph, external);
@@ -182,14 +200,15 @@ internal static class ExportBuilder
         // Added sounds are further inputs, placed on the clip's timeline by filters.
         var input = new int[tracks.Count];
         for (int i = 0; !multi && i < tracks.Count; i++)
-            if (tracks[i].SoundPath is { } sound)
+            if (tracks[i].SoundPath != null)
             {
-                soundInputs.Add((sound,tracks[i].TrimLength.HasValue));
-                input[i] = soundInputs.Count;
+                input[i] = soundInputs.Count + 1;
+                foreach (var piece in Pieces(tracks[i])) soundInputs.Add((piece.SoundPath!,piece.TrimLength.HasValue));
             }
         string Source(int i) => multi ? $"[macat{i}]" : input[i] == 0 ? $"[0:{tracks[i].StreamIndex}]"
-            : tracks[i].TrimLength is double length
-                ? AddedSound.TrimmedPlacement($"[{input[i]}:{tracks[i].StreamIndex}]",tracks[i].Offset,r.Start,r.Duration,tracks[i].TrimStart,length)+","
+            : tracks[i].TrimLength.HasValue
+                ? Join(graph, $"j{i}", Pieces(tracks[i]).Select((piece, k) => AddedSound.TrimmedPlacement(
+                    $"[{input[i]+k}:{piece.StreamIndex}]",piece.Offset,r.Start,r.Duration,piece.TrimStart,piece.TrimLength!.Value)).ToList())+","
                 : $"[{input[i]}:{tracks[i].StreamIndex}]{AddedSound.Placement(tracks[i].Offset, r.Start, r.Duration)},";
 
         if (tracks.Count > 0)

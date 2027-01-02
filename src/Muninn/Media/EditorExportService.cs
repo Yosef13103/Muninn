@@ -165,15 +165,21 @@ internal static partial class EditorExportService
             var sounds=selection.ExternalSounds;
             if(selection.NativeParts==null||!EditorSound.ValidCollection(sounds,source.Duration)||verifiedSounds?.Count!=sounds.Count)
                 throw new ExportException("Added sound requires verified audio sources and native parts.");
-            for(int i=0;i<sounds.Count;i++)
+            TrackExport Piece(int i)
             {
                 var sound=sounds[i];var verified=verifiedSounds![i];
                 if(verified.Info.Index!=sound.StreamIndex)throw new ExportException("Added sound stream changed.");
-                if(sound.Muted)continue;
-                tracks.Add(new TrackExport(sound.StreamIndex,verified.Info.Codec,verified.Info.Channels,verified.Info.BitRate,
+                return new TrackExport(sound.StreamIndex,verified.Info.Codec,verified.Info.Channels,verified.Info.BitRate,
                     Path.GetFileNameWithoutExtension(sound.Source.Path),sound.Gain)
-                    {SoundPath=verified.Path,Offset=sound.Offset,TrimStart=sound.TrimStart,TrimLength=sound.TrimLength});
+                    {SoundPath=verified.Path,Offset=sound.Offset,TrimStart=sound.TrimStart,TrimLength=sound.TrimLength};
             }
+            foreach(var lane in EditorSound.Lanes(sounds))
+                foreach(var group in lane.GroupBy(i=>sounds[i].Gain))
+                {
+                    var pieces=group.Select(Piece).ToArray(); // verify muted pieces too
+                    var audible=pieces.Where((_,k)=>!sounds[group.ElementAt(k)].Muted).ToArray();
+                    if(audible.Length>0)tracks.Add(audible[0] with{Joined=audible.Length>1?audible[1..]:null});
+                }
         }
         (int X, int Y, int W, int H)? crop = null;
         if (selection.Crop is { } c)

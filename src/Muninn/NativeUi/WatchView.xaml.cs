@@ -733,7 +733,7 @@ public partial class WatchView : UserControl
             double h=ClampTimelineHeight(requested);
             currentEditor.SetLaneHeight(Math.Floor((h-currentEditor.TimelineChrome)/stems)-3);return;
         }
-        double transport=advancedWrapped?Math.Max(80,advancedRows.ActualHeight):42,card=10+12+10+8+NativeTimeline.RulerHeight+currentEditor.TimelineExtraHeight+36,minStage=EditorLayoutMath.MinStage;
+        double transport=advancedWrapped?Math.Max(80,advancedRows.ActualHeight):42,card=10+12+10+8+NativeTimeline.RulerHeight+currentEditor.TimelineExtraHeight+36+currentEditor.SoundRowCount*NativeExternalSoundLane.StripHeight,minStage=EditorLayoutMath.MinStage;
         double row=Math.Floor((ActualHeight-minStage-transport-card)/stems)-3;
         currentEditor.SetLaneHeight(Math.Clamp(row,NativeEditView.MinStemRow,NativeEditView.StemRow));
     }

@@ -7,9 +7,31 @@ internal sealed record EditorSound(MediaSource Source,int StreamIndex,double Sou
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool Muted { get; init; }
-    internal const int MaxCount=8;
+    /// <summary>Pieces cut from one added sound share this and so one timeline row and one exported track.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? Lane { get; init; }
+    internal const int MaxCount=8,MaxPieces=32;
     internal static bool ValidCollection(IReadOnlyList<EditorSound> sounds,double duration=double.PositiveInfinity)=>
-        sounds.Count<=MaxCount&&sounds.All(s=>s!=null&&s.Valid(duration));
+        sounds.Count<=MaxPieces&&sounds.All(s=>s!=null&&s.Valid(duration))&&Lanes(sounds).Length<=MaxCount;
+    /// <summary>Indices of the pieces on each timeline row, in the order the rows first appear.</summary>
+    internal static int[][] Lanes(IReadOnlyList<EditorSound> sounds)=>
+        sounds.Select((s,i)=>(Key:(object?)s?.Lane??i,Index:i)).GroupBy(x=>x.Key,x=>x.Index).Select(g=>g.ToArray()).ToArray();
+    /// <summary>
+    /// The same sound kept inside a clip of this length, so the timeline shows exactly what plays. Overhang is
+    /// trimmed off (what is heard doesn't change). A block with less than half a second left inside could not be
+    /// grabbed, so it is moved back in instead.
+    /// </summary>
+    internal EditorSound Fit(double clipDuration)
+    {
+        if(!double.IsFinite(clipDuration)||clipDuration<MinTrim||!double.IsFinite(Offset)||!double.IsFinite(TrimLength)||TrimLength<=0)return this;
+        double head=Math.Max(0,-Offset),tail=Math.Max(0,Offset+TrimLength-clipDuration);
+        if(head<.000001&&tail<.000001)return this;
+        double inside=TrimLength-head-tail;
+        if(inside>=Math.Min(.5,Math.Min(TrimLength,clipDuration))-.000001)
+            return this with{Offset=Math.Max(0,Offset),TrimStart=TrimStart+head,TrimLength=inside};
+        double length=Math.Min(TrimLength,clipDuration);
+        return this with{Offset=Math.Clamp(Offset,0,clipDuration-length),TrimLength=length};
+    }
     internal const string Formats="wav,flac,mp3,ogg,mov,mp4,m4a,3gp,3g2,mj2,aac,matroska,webm";
     internal static bool IsVideoFile(string path)=>Path.GetExtension(path).ToLowerInvariant() is ".mp4" or ".mkv" or ".mov" or ".webm";
     internal const double MaxDuration=3600,MinTrim=.02;
@@ -40,6 +62,7 @@ internal sealed record EditorSound(MediaSource Source,int StreamIndex,double Sou
         if(info.Audio.Count==0||!IsVideoFile(source.Path)&&(info.Video!=null||info.Audio.Count!=1))
             throw new ExportException("Choose an audio file or a supported video containing audio.");
         var sound=new EditorSound(source,info.Audio[0].Index,info.Duration,Math.Clamp(offset,0,Math.Max(0,clipDuration-MinTrim)),0,info.Duration,1);
+        sound=sound.Fit(clipDuration);
         if(!sound.Valid(clipDuration))throw new ExportException("The audio duration or source identity is unavailable.");
         return sound;
     }
