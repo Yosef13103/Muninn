@@ -21,7 +21,7 @@ internal sealed record ReplayDashboardView(string Heading, string Ink, string? T
 
 /// <summary>The dashboard's offer to clip the desktop, or to stop doing so.</summary>
 internal sealed record DesktopOfferView(DesktopOfferAction Action, string Label, string Note);
-internal enum DesktopOfferAction { None, Start, Stop, Settings }
+internal enum DesktopOfferAction { None, Start, Stop, Settings, Enable }
 
 // A2 shows one live status at a time: the dashboard on Clips, the compact title bar everywhere else. Both are views of
 // UpdateCaptureChrome's single reading and call the same commands. Nothing here owns a timer, a capture session or a
@@ -285,6 +285,11 @@ public partial class NativeWindow
         if (status.CanStart)
             return new(DesktopOfferAction.Start, "Clip the desktop",
                 $"Keeps a replay of {status.DefaultDisplayLabel ?? "your display"}. Nothing is saved until you save a clip.");
+        // One click turns desktop recording on and starts it. A display that still needs
+        // permission then shows up as the next offer.
+        if (status.Availability == ManualDesktopAvailability.DesktopDisabled)
+            return new(DesktopOfferAction.Enable, "Clip the desktop",
+                "Turns on desktop recording and keeps a replay of your screen. Nothing is saved until you save a clip.");
         string reason = status.Reason ?? "Desktop clipping is unavailable.";
         return status.Availability == ManualDesktopAvailability.EngineUnavailable
             ? new(DesktopOfferAction.None, "", reason)
@@ -322,7 +327,7 @@ public partial class NativeWindow
         if (offer == null) return;
         dashboardDesktopNote.Text = desktopFailure ?? offer.Note;
         dashboardDesktop.IsEnabled = !desktopChanging;
-        Res(dashboardDesktop, StyleProperty, offer.Action == DesktopOfferAction.Start ? "PrimaryButton" : "StandardButton");
+        Res(dashboardDesktop, StyleProperty, offer.Action is DesktopOfferAction.Start or DesktopOfferAction.Enable ? "PrimaryButton" : "StandardButton");
         ((StackPanel)dashboardDesktop.Content).Children.OfType<TextBlock>().Single().Text = offer.Label;
         AutomationProperties.SetName(dashboardDesktop, offer.Label);
     }
@@ -337,7 +342,12 @@ public partial class NativeWindow
         dashboardDesktop!.IsEnabled = false;
         try
         {
-            if (!await host.RequestManualDesktopAsync(offer.Action == DesktopOfferAction.Start))
+            bool done;
+            if (offer.Action == DesktopOfferAction.Enable)
+                done = await host.RequestDesktopCaptureEnabledAsync(true) &&
+                    (!(await host.ReadManualDesktopStatusAsync()).CanStart || await host.RequestManualDesktopAsync(true));
+            else done = await host.RequestManualDesktopAsync(offer.Action == DesktopOfferAction.Start);
+            if (!done)
                 desktopFailure = "Desktop clipping could not be changed. Check Desktop capture settings.";
         }
         catch (Exception ex)

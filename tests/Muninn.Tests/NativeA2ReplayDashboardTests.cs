@@ -151,6 +151,7 @@ public sealed class NativeA2ReplayDashboardTests
         Assert.Equal(DesktopOfferAction.Start, Offer(Desktop(ManualDesktopAvailability.Eligible))!.Action);
         Assert.Equal(DesktopOfferAction.Stop, Offer(Desktop(ManualDesktopAvailability.Eligible, requested: true), live: true)!.Action);
         Assert.Equal(DesktopOfferAction.Settings, Offer(Desktop(ManualDesktopAvailability.DisplayPermissionRequired))!.Action);
+        Assert.Equal(DesktopOfferAction.Enable, Offer(Desktop(ManualDesktopAvailability.DesktopDisabled))!.Action);
         Assert.Equal(DesktopOfferAction.None, Offer(Desktop(ManualDesktopAvailability.EngineUnavailable))!.Action);
         Assert.Null(Offer(Desktop(ManualDesktopAvailability.Eligible), live: true));
         Assert.Null(Offer(Desktop(ManualDesktopAvailability.Eligible), on: false));
