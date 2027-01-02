@@ -29,7 +29,7 @@ Muninn can turn both saves into **one continuous 40-second replay**. The opening
 
 ![Two 30-second saves share 20 seconds. Muninn keeps that stretch once for a 40-second replay.](docs/assets/replay.svg)
 
-After the session, open **Gallery > Combine overlapping clips**. Muninn checks that both saves really share the same footage from the same recording buffer. Preview the overlap, name the clip and combine. Your tags, favorites and bookmarks come along. Keep the originals to preserve their edits and undo the combination later.
+After the session, open **Clips > Combine overlapping clips**. Muninn checks that both saves really share the same footage from the same recording buffer. Preview the overlap, name the clip and combine. Your tags, favorites and bookmarks come along. Keep the originals to preserve their edits and undo the combination later.
 
 Prefer a prompt? Set **Saved clips > Overlapping saves** to **After session**. Saves stay separate by default.
 
@@ -41,7 +41,7 @@ With **Parts**, you can turn a single clip into a little highlight reel. Keep th
 
 ![One 30-second recording, edited into a 19-second cut with an intentional replay and a different crop.](docs/assets/parts.svg)
 
-Add up to **10 color-coded Parts** in Quick Edit or Advanced. Set the edges with <kbd>I</kbd> and <kbd>O</kbd>, snap them together or type exact times. Move the punchline to the front. Give each Part its own crop or copy one across the edit.
+Add up to **10 color-coded Parts** in Quick Edit or Advanced. In the editor, the **+** beside Audio Tracks adds your own music or sound. Set the edges with <kbd>I</kbd> and <kbd>O</kbd>, snap them together or type exact times. Move the punchline to the front. Give each Part its own crop or copy one across the edit.
 
 **Export one cut in the order you chose, or save every Part as a separate file.** Overlap here is intentional. You get the replay, sound and all.
 
@@ -52,8 +52,8 @@ A 2560 &times; 1440 game centered on a 3440 &times; 1440 recording leaves **440 
 ![Automatic crop removes the 440-pixel side bars from a 3440 by 1440 recording, keeping the 2560 by 1440 image.](docs/assets/ultrawide.svg)
 
 - **Just watching?** Auto-fit hides the bars during playback. Toggle it with <kbd>Shift</kbd> + <kbd>C</kbd>.
-- **Sending the clip?** Choose **Crop > Auto crop**. Muninn watches for stable black bars as the video plays. Check the result, adjust it or undo it. Enable **Auto crop new recordings** under **Settings > General > Opening clips** to do this every time.
-- **Got a voice overlay in the margins?** Turn on **Preserve overlays during auto-fit and auto crop** to help keep it in frame.
+- **Sending the clip?** Choose **Crop > Auto crop**. Muninn watches for stable black bars as the video plays. Check the result, adjust it or undo it. Turn on **Crop on new clips** under **Settings > General > Opening clips** to do this every time. Crop by hand and you can hold <kbd>Shift</kbd> or <kbd>Ctrl</kbd> to keep the shape while you drag.
+- **Got a voice overlay in the margins?** Turn on **Keep overlays visible** to help keep it in frame.
 
 Keep the full 21:9 view for the match, make a 16:9 highlight or frame a 9:16 cut around the action. Check the transition out of a cutscene before exporting if the bars disappear mid-clip.
 
@@ -61,7 +61,7 @@ Keep the full 21:9 view for the match, make a 16:9 highlight or frame a 9:16 cut
 
 Muninn can also record multiple audio tracks from Windows audio devices, including a separate microphone. Some headsets expose individual Game and Chat playback devices, and virtual audio routing can provide separate outputs too. With those routes set up, you can adjust those tracks individually after recording.
 
-**Using one headset for game and chat?** On Windows build 20348 or later, open **Settings → Audio → App audio**. Turn on **Record app audio by group** to [mix apps into channels](docs/help.md#group-app-audio). New apps and background apps join Game by default. To record only the apps you choose, leave grouping off and follow these steps.
+**Using one headset for game and chat?** On Windows build 20348 or later, open **Settings → Audio** and choose **App audio**. Every app is recorded, and you untick the ones you want left out. Drag apps into [groups](docs/help.md#group-app-audio) such as Game, Chat and Media to mix them separately later. To record only a few apps instead, turn **Record every app** off and follow these steps.
 
 1. Open the apps you want to record. Choose **List running apps** and add up to three apps. Each gets its own track. The microphone is off unless you select a specific input.
 2. Changes save automatically. Compatible changes take effect live. Save any replay you want to keep before changing track layouts. If the new tracks do not fit, Muninn resets replay automatically once active saves and manual recordings finish. A yellow notice flags any audio that is silent while waiting.
@@ -70,6 +70,16 @@ Muninn can also record multiple audio tracks from Windows audio devices, includi
 Each selection includes the processes that app launches, potentially including a browser opened from a link. Avoid selecting a launcher if you only want the game. Muninn rejects overlapping or unverifiable process trees. If a selected app closes or the microphone disappears, capture stops without switching to desktop audio. Select the new process after an app restarts.
 
 Play the full mix in a regular media player, or open the individual recorded tracks in Muninn. Export a new mix as a copy while keeping your original recording.
+
+## Know it saved, without looking away
+
+A small pill appears over your game: **Clip saved**, what you were playing and how long it is. It turns amber if the clip came out shorter than you asked for, and red if it didn't save. Want more? Add resolution and frame rate in **Settings → Notifications**, or swap in your own image or sound.
+
+In-game notices can't draw over exclusive fullscreen. Use borderless mode if you want to see them, or turn on a notification sound.
+
+## Settings that start simple
+
+**Essentials** puts your setup in one sentence with a button for each choice. Everything deeper is still there, grouped under Record, Save & share and Help, and search finds any of it.
 
 ## Make it fit the group chat
 
@@ -86,7 +96,7 @@ Save your usual upload limits as presets, pick a one-off file size or keep the o
 | **Editing** | Mark in and out points, keep multiple ranges, step through frames, add bookmarks, crop and adjust levels. |
 | **Sharing** | Save named size limits, choose a one-off target or keep original quality. Track exports in Media Jobs and cancel queued work. |
 | **Storage** | Optional SSD staging can hold replays while they transfer to a slower recording drive. |
-| **Feedback** | Customize shortcuts, recording indicators, notification sounds, themes and colors. |
+| **Feedback** | Compact in-game notices, recording indicators, notification sounds and images, shortcuts, themes and colors. |
 | **Privacy** | Choose allowed displays and keep recordings on your own drives. Sharing creates a local file for you to send. |
 
 <details>
