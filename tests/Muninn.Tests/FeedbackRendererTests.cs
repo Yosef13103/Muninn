@@ -24,6 +24,10 @@ public sealed class FeedbackRendererTests
     private static readonly ClipNotificationDetails Details = new("Hollowmere", "Shared replay", "Game capture", "0:30",
         "1920 × 1080", "60 fps", "Alt+F10");
 
+    // Long enough to wrap, so the pill reaches its widest.
+    private static readonly ClipNotificationDetails Wide = Details with
+        { Game = "The Extraordinarily Long Chronicles of Hollowmere: The Definitive Anniversary Edition" };
+
     private static IEnumerable<DependencyObject> Walk(DependencyObject root)
     {
         yield return root;
@@ -104,8 +108,9 @@ public sealed class FeedbackRendererTests
             Assert.Equal(problem ? Color.FromArgb(0x73, 255, 107, 107) : Color.FromArgb(0x1A, 255, 255, 255),
                 ((SolidColorBrush)banner.Outline).Color);
             string words = Words(banner);
-            Assert.Equal(kind == BannerKind.GameStarted, words.Contains("GAME", StringComparison.Ordinal));
-            Assert.Equal(kind is BannerKind.DesktopStarted or BannerKind.DesktopStopped, words.Contains("DESKTOP", StringComparison.Ordinal));
+            // The pill names what is recorded in its second line, not with a source tag.
+            Assert.DoesNotContain("GAME", words, StringComparison.Ordinal);
+            Assert.DoesNotContain("DESKTOP", words, StringComparison.Ordinal);
         }
         return Task.CompletedTask;
     });
@@ -113,7 +118,7 @@ public sealed class FeedbackRendererTests
     [Fact]
     public Task Compact_and_detailed_keep_every_detail_toggle_and_only_saved_clips_are_detailed() => NativeOverlayTests.Sta(() =>
     {
-        var all = new ClipOverlayOptions { ShowHotkey = true };
+        var all = new ClipOverlayOptions { ShowTitle = true, ShowSource = true, ShowResolution = true, ShowFps = true, ShowHotkey = true };
         var toggles = new (Func<ClipOverlayOptions, ClipOverlayOptions> Off, string Value, string Label)[]
         {
             (o => o with { ShowTitle = false }, "Shared replay", ""),
@@ -135,20 +140,22 @@ public sealed class FeedbackRendererTests
             Assert.DoesNotContain(warning, Words(full));
             Assert.Equal(style == OverlayStyle.Detailed, full.Detailed);
             Measure(full);
+            // The pill shortens the resolution to its height.
+            string Shown(string value) => style == OverlayStyle.Compact && value == "1920 × 1080" ? "1080p" : value;
             foreach (var (_, value, label) in toggles)
             {
-                Assert.Contains(value, Words(full) + Keys(full));
+                Assert.Contains(Shown(value), Words(full) + Keys(full));
                 if (style == OverlayStyle.Detailed && label.Length > 0) Assert.Contains(label, Words(full));
             }
             foreach (var (off, value, _) in toggles)
             {
                 var banner = Banner(BannerKind.Saved, off(options), Details);
                 Measure(banner);
-                Assert.DoesNotContain(value, Words(banner) + Keys(banner));
+                Assert.DoesNotContain(Shown(value), Words(banner) + Keys(banner));
             }
         }
         var compact = Banner(BannerKind.Saved, all, Details);
-        Assert.Contains("Shared replay · Hollowmere · Game capture · 0:30 · 1920 × 1080 · 60 fps · Alt+F10", Words(compact));
+        Assert.Contains("Shared replay · Hollowmere · Game capture · 0:30 · 1080p · 60 fps · Alt+F10", Words(compact));
         // Other events and failures stay on the compact line even with the Detailed preference.
         var detailed = all with { Style = OverlayStyle.Detailed };
         Assert.False(Banner(BannerKind.GameStarted, detailed, Details).Detailed);
@@ -164,12 +171,40 @@ public sealed class FeedbackRendererTests
     });
 
     [Fact]
+    public Task The_pill_shows_name_and_duration_until_more_is_asked_for() => NativeOverlayTests.Sta(() =>
+    {
+        var saved = new ClipNotificationDetails("Overwatch", "Overwatch 12-00-00", "Game · Display 1", "01:00",
+            "1920 × 1080", "60 FPS");
+        string Said(ClipOverlayOptions options, ClipNotificationDetails details)
+        {
+            var banner = Banner(BannerKind.Saved, options, details, title: "Clip Saved");
+            Measure(banner);
+            return Words(banner);
+        }
+
+        Assert.Equal("Clip saved | Overwatch · 1:00", Said(new(), saved));
+        Assert.Equal("Clip saved | Overwatch · 1:00 · 1080p · 60 fps", Said(new() { ShowResolution = true, ShowFps = true }, saved));
+        Assert.Equal("Clip saved | Desktop · 1:00", Said(new(), saved with { Game = null, Subject = "Desktop" }));
+        // A warning takes the place of the details.
+        Assert.Equal("Clip saved | Partial clip · 24 s of 60 s saved", Said(new(), saved with { Partial = "Partial clip · 24 s of 60 s saved" }));
+        var started = Banner(BannerKind.GameStarted, details: new("Overwatch", null, null, null), title: "Game recording started");
+        Assert.Equal("Recording | Overwatch", Words(started));
+
+        // Values the fuller banner saved do not switch the extra details back on.
+        var restored = System.Text.Json.JsonSerializer.Deserialize<ClipOverlayOptions>(
+            """{"ShowResolution":true,"ShowFps":true,"ShowSource":true,"ShowTitle":true,"ShowDuration":true}""")!;
+        Assert.False(restored.ShowResolution || restored.ShowFps || restored.ShowSource || restored.ShowTitle);
+        Assert.True(restored.ShowDuration);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task Size_scales_the_reference_banner_and_opacity_stays_the_callers() => NativeOverlayTests.Sta(() =>
     {
-        var reference = Measure(Banner(BannerKind.Saved, new() { Size = 72 }, Details));
+        var reference = Measure(Banner(BannerKind.Saved, new() { Size = 72 }, Wide));
         foreach (double size in new[] { 24d, 72, 120, 240 })
         {
-            var scaled = Measure(Banner(BannerKind.Saved, new() { Size = size }, Details));
+            var scaled = Measure(Banner(BannerKind.Saved, new() { Size = size }, Wide));
             Assert.InRange(Math.Abs(scaled.Width - reference.Width * size / 72), 0, 1.5);
             Assert.InRange(Math.Abs(scaled.Height - reference.Height * size / 72), 0, 2.5);
         }
@@ -183,7 +218,7 @@ public sealed class FeedbackRendererTests
         (Rect Drawing, Rect Element, double Height) Draw(double size, int width, int height, double dpiScale = 1)
         {
             var stage = new Muninn.NativeUi.NativeFeedbackStage(null, _ => { });
-            var banner = Banner(BannerKind.Saved, new() { Size = size }, Details);
+            var banner = Banner(BannerKind.Saved, new() { Size = size }, Wide);
             void Update() => stage.Update(width, height, "Fixture display",
                 [new(Muninn.NativeUi.FeedbackLayer.Banner, banner, OverlayAnchor.BottomRight, .5, true, factor => factor)],
                 OverlayAnchor.BottomRight, false, "Fixture status", dpiScale);
