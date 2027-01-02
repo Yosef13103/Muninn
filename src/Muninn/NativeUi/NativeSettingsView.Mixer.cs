@@ -381,6 +381,14 @@ internal sealed partial class NativeSettingsView
 
             // Grip and name are the drag handle; the slider and the menu button keep their own input.
             var handle = new DockPanel { Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.SizeAll, VerticalAlignment = VerticalAlignment.Center };
+            var include = new CheckBox { IsChecked = row.Channel != Mx.Off, VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0), Cursor = System.Windows.Input.Cursors.Arrow };
+            AutomationProperties.SetAutomationId(include, "MixerInclude:" + row.Key);
+            AutomationProperties.SetName(include, MixerText.Format("mixer.app.include", row.Name));
+            include.ToolTip = MixerText.Format("mixer.app.include", row.Name);
+            include.Click += (_, _) => Move(row, include.IsChecked == true ? Mx.Game : Mx.Off);
+            DockPanel.SetDock(include, Dock.Left);
+            handle.Children.Add(include);
             var grip = Text("≡", "Fg3", 14, FontWeights.Normal);
             grip.Margin = new Thickness(0, 0, 8, 0);
             grip.VerticalAlignment = VerticalAlignment.Center;

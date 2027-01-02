@@ -86,6 +86,20 @@ public sealed class CropTests
         Assert.True(r.Bottom <= 1080 && r.Right <= 1920, r.ToString());
     }
 
+    [Theory]
+    [InlineData(true, 600, 300)]
+    [InlineData(false, 600, 600)]
+    public void Shift_or_Ctrl_keeps_the_shape_while_dragging(bool held, int width, int height)
+    {
+        var crop = Make();
+        crop.SetRect(0, 0, 400, 200);
+        crop.MouseDown(200, 100);    // bottom-right handle
+        crop.MouseMove(300, 300, held);
+        crop.MouseUp();
+        Assert.Equal(new System.Windows.Rect(0, 0, width, height), crop.Rect);
+        Assert.Null(crop.AspectRatio);
+    }
+
     [Fact]
     public void Moving_is_clamped_to_the_frame()
     {

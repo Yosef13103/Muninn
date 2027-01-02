@@ -141,7 +141,7 @@ public sealed class RecordingLifecycleTests
         settings.AllowRecordingDisplaysByDefault = true;
         Assert.False(Recorder.MaySaveFromDisplay(settings, RecordingMode.Companion,
             @"\\.\DISPLAY1", true));
-        Assert.Equal("Discord: authorized windows only",
+        Assert.Equal("Discord",
             Recorder.CaptureStatusLabel(RecordingMode.Companion, null, null, "Desktop"));
         Assert.Equal(Muninn.Shell.RecordingBadge.Companion,
             Muninn.Shell.RecordingStatusIcon.From(true,

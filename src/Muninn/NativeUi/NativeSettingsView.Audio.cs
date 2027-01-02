@@ -624,7 +624,7 @@ internal sealed partial class NativeSettingsView
                 draft = draft with
                 {
                     Exact = mode.SelectedIndex == 2 ? draft.Exact : mode.SelectedIndex == 1,
-                    AppAudio = draft.AppAudio with { Enabled = mode.SelectedIndex == 2 }
+                    AppAudio = mode.SelectedIndex == 2 ? EveryAppByDefault(draft.AppAudio) : draft.AppAudio with { Enabled = false }
                 };
                 Render(); Edited();
             }

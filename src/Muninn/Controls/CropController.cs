@@ -174,8 +174,10 @@ internal sealed class CropController
         _dragStartRect = _rect;
     }
 
-    public void MouseMove(int x, int y)
+    /// <param name="keepShape">Shift or Ctrl held: resize without changing the shape the drag started with.</param>
+    public void MouseMove(int x, int y, bool keepShape = false)
     {
+        _dragRatio = AspectRatio ?? (keepShape && _dragStartRect.Height > 0 ? _dragStartRect.Width / _dragStartRect.Height : null);
         if (!Enabled || _drag == Handle.None) return;
         var p = ToSource(x, y);
         switch (_drag)
@@ -207,6 +209,8 @@ internal sealed class CropController
         Changed?.Invoke();
     }
 
+    private double? _dragRatio;
+
     /// <summary>Rectangle spanned from a fixed anchor towards the pointer, honouring the aspect lock and bounds.</summary>
     private Rect Corner(Point anchor, Point p, int dirX, int dirY)
     {
@@ -216,7 +220,7 @@ internal sealed class CropController
         double maxH = dirY > 0 ? SourceHeight - anchor.Y : anchor.Y;
         double w = Math.Clamp((p.X - anchor.X) * dirX, MinSize, Math.Max(MinSize, maxW));
         double h = Math.Clamp((p.Y - anchor.Y) * dirY, MinSize, Math.Max(MinSize, maxH));
-        if (AspectRatio is double r)
+        if (_dragRatio is double r)
         {
             if (w / h > r) w = h * r; else h = w / r;
             if (w > maxW) { w = maxW; h = w / r; }
@@ -238,7 +242,7 @@ internal sealed class CropController
 
         double w = horizontal ? size : s.Width;
         double h = horizontal ? s.Height : size;
-        if (AspectRatio is double r)
+        if (_dragRatio is double r)
         {
             if (horizontal) h = w / r; else w = h * r;
             if (h > SourceHeight) { h = SourceHeight; w = h * r; }

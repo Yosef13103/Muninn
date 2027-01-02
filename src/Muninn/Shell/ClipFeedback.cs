@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Windows;
 
+using System.Text.Json.Serialization;
+
 namespace Muninn.Shell;
 
 internal enum OverlayAnchor { TopLeft, TopCenter, TopRight, MiddleLeft, Center, MiddleRight, BottomLeft, BottomCenter, BottomRight }
@@ -40,8 +42,10 @@ internal sealed record ClipImageAppearance
 internal sealed record ClipOverlayOptions
 {
     public OverlayStyle Style { get; init; }
-    public bool ShowResolution { get; init; } = true;
-    public bool ShowFps { get; init; } = true;
+    // The pill shows the name and duration unless asked for more. These are stored under new names
+    // so that values saved by the older, fuller banner do not carry over.
+    [JsonPropertyName("ShowClipResolution")] public bool ShowResolution { get; init; }
+    [JsonPropertyName("ShowClipFps")] public bool ShowFps { get; init; }
     public bool ShowHotkey { get; init; }
     public bool ImageOnly { get; init; }
     public bool HideSavedBannerFromCapture { get; init; }
@@ -50,8 +54,8 @@ internal sealed record ClipOverlayOptions
     internal bool WantsImage => ImageOnly || Style == OverlayStyle.ImageOnly;
     public OverlayImageFit ImageFit { get; init; } = OverlayImageFit.Contain;
     public bool ShowGame { get; init; } = true;
-    public bool ShowTitle { get; init; } = true;
-    public bool ShowSource { get; init; } = true;
+    [JsonPropertyName("ShowClipTitle")] public bool ShowTitle { get; init; }
+    [JsonPropertyName("ShowClipSource")] public bool ShowSource { get; init; }
     public bool ShowDuration { get; init; } = true;
     public string? ImagePath { get; init; }
     public bool Enabled { get; init; }
@@ -176,13 +180,15 @@ internal sealed record ClipNotificationDetails(string? Game, string? Title, stri
     internal string? StorageWarning { get; init; }
     internal string? Partial { get; init; }
     internal bool Pending { get; init; }
+    /// <summary>What was recorded when no game was, such as the desktop.</summary>
+    internal string? Subject { get; init; }
 
     internal static string? PartialWarning(Recording.ReplaySaveReceipt receipt) =>
         receipt.IsShorterThanRequested == true && receipt.ActualVideoDuration is { } actual
             ? string.Format(CopyText.Get("Partial"), actual.TotalSeconds, receipt.RequestedSeconds) : null;
 
     internal string[] Lines(ClipOverlayOptions options) =>
-        new[] { options.ShowTitle ? Title : null, options.ShowGame ? Game : null,
+        new[] { options.ShowTitle ? Title : null, options.ShowGame ? Game ?? Subject : null,
             options.ShowSource ? Source : null, options.ShowDuration ? Duration : null,
             options.ShowResolution ? Resolution : null, options.ShowFps ? Fps : null, options.ShowHotkey ? Hotkey : null }
         .Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value!)

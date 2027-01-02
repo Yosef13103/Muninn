@@ -143,6 +143,28 @@ public sealed class AutomaticRemuxAdmissionTests
         };
     }
 
+    [Fact]
+    public async Task A_clip_that_is_open_waits_without_blocking_the_rest_of_the_queue()
+    {
+        var scheduler = new AutomaticRemuxScheduler();
+        var open = Saved(1);
+        Assert.True(scheduler.TryEnqueue(open, 1));
+        Assert.True(scheduler.TryEnqueue(Saved(2), 2));
+        bool Viewed(MediaSource media) => media == open.PublishedMedia;
+        Assert.Null(scheduler.TryStart((1, 1), out _, viewed: Viewed));
+        var other = Assert.IsType<AutomaticRemuxAttempt>(scheduler.TryStart((1, 1), out var work, viewed: Viewed));
+        Assert.Equal(2, work.Queued);
+        Assert.Equal(Saved(2).PublishedMedia, scheduler.Running);
+        await other.DisposeAsync();
+        scheduler.Finish(retry: false);
+        Assert.Equal(1, scheduler.Count);
+        // Closed again: the open clip is converted.
+        Assert.Null(scheduler.TryStart((2, 2), out _));
+        var resumed = Assert.IsType<AutomaticRemuxAttempt>(scheduler.TryStart((2, 2), out work));
+        Assert.Equal(1, work.Queued);
+        await resumed.DisposeAsync();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

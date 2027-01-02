@@ -27,7 +27,11 @@ public sealed record RecorderState(bool Running, string? Error, string Summary, 
 }
 
 internal sealed record ReadyCapture(long Epoch, RecordingMode Mode, string Device, string Summary, long StartedAt, string[] Microphones,
-    string? SourceLabel = null);
+    string? SourceLabel = null)
+{
+    /// <summary>The game or app being recorded, when there is one.</summary>
+    internal string? Subject { get; init; }
+}
 
 /// <summary>Instant-replay service: keeps the capture engine running per the settings and saves clips on demand.</summary>
 internal sealed partial class Recorder
@@ -196,7 +200,7 @@ internal sealed partial class Recorder
                 $"Game: {game} · Entire display {DisplayLabel(display)} · Desktop Duplication fallback. {gameFallback}",
             RecordingMode.GameTriggered when !string.IsNullOrWhiteSpace(game) =>
                 $"Game: {game} · Entire display {DisplayLabel(display)} · Desktop Duplication",
-            RecordingMode.Companion => "Discord: authorized windows only",
+            RecordingMode.Companion => "Discord",
             RecordingMode.Utility => $"Application: {game} - window only",
             RecordingMode.ManualDesktop => $"Desktop recording · {DisplayLabel(display)}",
             _ => fallback,
@@ -948,7 +952,7 @@ internal sealed partial class Recorder
                     _appliedObsFallback == AutomaticObsFallback.WholeDisplay ? "Entire display (DDA) · OBS unavailable" :
                     _gameWindowSource ? "Game window · WGC" :
                     _gameFallbackReason != null ? "Display (DDA) · WGC unavailable" :
-                    _lifecycle.Mode == RecordingMode.GameTriggered ? "Display · DDA" : null));
+                    _lifecycle.Mode == RecordingMode.GameTriggered ? "Display · DDA" : null) { Subject = _sessionGame });
         Volatile.Write(ref _bufferStatus, RecordingBufferStatus.Create(epoch, position, retainedStart, _replayBufferSeconds));
         QuietReplay? quiet = null;
         if (admitted && !epoch.HasValue && _gameWindowSource && _obsTrial == null && !_discordActive)
@@ -1404,8 +1408,8 @@ internal sealed partial class Recorder
             _actualMonitorName = companion != null ? "Discord" :
                 string.IsNullOrWhiteSpace(monitor!.FriendlyName) ? monitor.DeviceName : monitor.FriendlyName;
             _monitorTarget = obsGame ? "Game window · OBS Game Capture" : gameWindow ? "Application window" :
-                cloakedMirror ? "Discord - authorized windows (window mirror)" :
-                companion != null ? "Discord - authorized windows" : _desktopSource?.Backend switch
+                cloakedMirror ? "Discord (window mirror)" :
+                companion != null ? "Discord" : _desktopSource?.Backend switch
             {
                 ReplayCaptureBackend.DesktopDuplication => $"Desktop · {monitor!.Label} · Desktop Duplication",
                 ReplayCaptureBackend.WindowsGraphicsCapture => $"Desktop · {monitor!.Label} · Windows Graphics Capture (capture border may appear)",

@@ -109,7 +109,7 @@
   <data name="editor.audio.import.help" xml:space="preserve"><value>Choose music, sound effects or audio from a video. Up to eight sounds can start at the playhead. Adjust timing and volume below.</value></data>
   <data name="appaudio.section" xml:space="preserve"><value>Choose all playback, exact Windows devices or individual applications.</value></data>
   <data name="appaudio.tile" xml:space="preserve"><value>App audio</value></data>
-  <data name="appaudio.tile.hint" xml:space="preserve"><value>Mix all apps into groups or choose specific apps</value></data>
+  <data name="appaudio.tile.hint" xml:space="preserve"><value>Every app, except the ones you untick</value></data>
   <data name="appaudio.route.help" xml:space="preserve"><value>Changes save automatically. Switching track layouts resets the replay buffer.</value></data>
   <data name="appaudio.apply" xml:space="preserve"><value>Choose a route above to change what gets recorded.</value></data>
   <data name="appaudio.silent" xml:space="preserve"><value>No apps or microphone selected. Recording is silent.</value></data>
@@ -201,12 +201,14 @@
   <data name="lab.saved" xml:space="preserve"><value>Saved {0}</value></data>
   <data name="lab.failed" xml:space="preserve"><value>Recording interrupted. Check display access, encoder speed and disk space. Check Recordings for partial files.</value></data>
   <data name="discord.preview.engine.unavailable" xml:space="preserve"><value>Preview unavailable. Run Muninn Setup again to repair the capture engine.</value></data>
-  <data name="border.title" xml:space="preserve"><value>Borderless window capture</value></data>
+  <data name="border.title" xml:space="preserve"><value>No yellow border (Windows 11)</value></data>
+  <data name="border.essentials" xml:space="preserve"><value>Windows 11 can record a window without it. Takes one install and one permission.</value></data>
+  <data name="border.essentials.open" xml:space="preserve"><value>Set up</value></data>
   <data name="border.app" xml:space="preserve"><value>Hrimthur</value></data>
-  <data name="border.scope" xml:space="preserve"><value>Adds a Windows permission request for Window only capture. Automatic stays unchanged.</value></data>
+  <data name="border.scope" xml:space="preserve"><value>Removes the yellow border Windows draws around a window recorded with Window only capture. Install, then allow it once. Automatic capture is unchanged.</value></data>
   <data name="border.active" xml:space="preserve"><value>Installed and active. See Windows border permission below.</value></data>
   <data name="border.registered" xml:space="preserve"><value>Installed but inactive. Restart Muninn to activate Hrimthur.</value></data>
-  <data name="border.idle" xml:space="preserve"><value>Optional offline test. Requires administrator approval to trust a self-signed certificate on this PC.</value></data>
+  <data name="border.idle" xml:space="preserve"><value>Not installed. Needs administrator approval to trust its self-signed certificate on this PC.</value></data>
   <data name="border.cleanup" xml:space="preserve"><value>Hrimthur setup was interrupted or belongs to another account. Use the original account to remove its certificate.</value></data>
   <data name="border.install" xml:space="preserve"><value>Install Hrimthur</value></data>
   <data name="border.remove" xml:space="preserve"><value>Uninstall Hrimthur</value></data>

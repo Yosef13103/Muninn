@@ -10,10 +10,14 @@ namespace Muninn.NativeUi;
 
 internal sealed partial class NativeSettingsView
 {
+    // Holds the add-on and, once it is active, the Windows permission: one place for the yellow border.
+    private GroupUi? borderGroup;
+
     private void BuildHrimthur(SectionUi section)
     {
         if (!AppProfile.IsPersonal || !Hrimthur.Supported) return;
-        var group = TechnicalGroup(section, UiText.Get("border.title"), UiText.Get("border.title"), () => Hrimthur.CanRemove);
+        BorderEssentialsLink(section);
+        var group = borderGroup = Group(section, UiText.Get("border.title"));
         var install=ActionButton(UiText.Get("border.install"),"HrimthurInstall");
         var remove=ActionButton(UiText.Get("border.remove"),"HrimthurRemove");
         var status = Note("");
@@ -89,5 +93,25 @@ internal sealed partial class NativeSettingsView
                 spinner.Visibility = Visibility.Collapsed;
             }
         }
+    }
+
+    // Essentials points Windows 11 people at it until the border is actually gone.
+    private void BorderEssentialsLink(SectionUi section)
+    {
+        if (CaptureSourcePolicy.ExplicitGameWindowOptionsAvailable) return;
+        var group = Group(section, UiText.Get("border.title"), showHeading: false);
+        group.EssentialsOnly = true;
+        var open = ActionButton(UiText.Get("border.essentials.open"), "SummaryOpenBorder");
+        open.Click += (_, _) => OpenCategory(section.Key);
+        var words = new StackPanel();
+        words.Children.Add(Text(UiText.Get("border.title"), "Fg1", null, FontWeights.SemiBold));
+        words.Children.Add(SubText(UiText.Get("border.essentials")));
+        var line = new DockPanel();
+        open.VerticalAlignment = VerticalAlignment.Center;
+        open.Margin = new Thickness(16, 0, 0, 0);
+        DockPanel.SetDock(open, Dock.Right);
+        line.Children.Add(open);
+        line.Children.Add(words);
+        AddRow(group, line, UiText.Get("border.title"), null);
     }
 }

@@ -21,7 +21,7 @@ internal sealed partial class NativeSettingsView
         var group = Group(section, VoiceText("title"));
         var choose = ActionButton(VoiceText("choose"), "VoiceChooseModels");
         var download = ActionButton(VoiceText("download"), "VoiceDownloadModels");
-        download.Margin = new Thickness(0, 0, 8, 6);
+        download.Margin = choose.Margin = new Thickness(0, 0, 8, 6); // one line, one level
         var model = Note("");
         model.TextWrapping = TextWrapping.Wrap;
         AutomationProperties.SetAutomationId(model, "VoiceModelState");

@@ -518,13 +518,13 @@ internal sealed partial class NativeSettingsView : UserControl
     private void BuildCapture(Panel page, AppSettings settings)
     {
         var section = Section(page, "capture", "Capture & displays", "Where Muninn is allowed to record, and how.");
+        BuildHrimthur(section);
 
         BoolRow(Group(section, "Cursor", showHeading: false), "Capture cursor", "Include the mouse pointer in recordings.", () => settings.CaptureCursor, value => settings.CaptureCursor = value);
         BuildDisplayPermissions(Group(section, "Displays", showHeading: false), settings);
         EssentialsLink(section, settings);
         // The status line belongs to the switch above it, so both share one card.
         BuildDesktopEligibility(Group(section, "Desktop recording", grouped: true), settings);
-        BuildHrimthur(section);
         BuildCaptureMethods(Group(section, "Capture Methods"), settings);
     }
 

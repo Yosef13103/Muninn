@@ -20,6 +20,7 @@ namespace Muninn.Shell;
 internal static class FeedbackPalette
 {
     internal static readonly SolidColorBrush Surface = Frozen(0xF0, 25, 25, 28);          // rgba(25,25,28,.94)
+    internal static readonly SolidColorBrush PillInk = Frozen(0xFF, 0x13, 0x13, 0x16);        // icon on a solid circle
     internal static readonly SolidColorBrush Hairline = Frozen(0x1A, 255, 255, 255);      // rgba(255,255,255,.10)
     internal static readonly SolidColorBrush ProblemLine = Frozen(0x73, 255, 107, 107);   // rgba(255,107,107,.45)
     internal static readonly SolidColorBrush Text = Frozen(0xFF, 0xED, 0xED, 0xEF);
@@ -205,7 +206,9 @@ internal sealed class NotificationBanner : Grid
         // Detail rows describe a saved clip; every other event is the compact line.
         Detailed = options.Style == OverlayStyle.Detailed && error == null && details != null && kind == BannerKind.Saved;
         bool compact = !Detailed;
-        MinWidth = compact ? 220 : 260;
+        // The everyday banner is a pill; the Detailed style keeps its card and table.
+        double radius = compact ? PillRadius : 12;
+        MinWidth = compact ? 180 : 260;
         MaxWidth = MaximumWidth;
         HorizontalAlignment = HorizontalAlignment.Left;
         VerticalAlignment = VerticalAlignment.Top;
@@ -213,38 +216,48 @@ internal sealed class NotificationBanner : Grid
         System.Windows.Automation.AutomationProperties.SetName(this, title);
 
         // Outer shadow only. Clipping out the interior keeps the translucent surface at .94.
-        _shadow.CornerRadius = new CornerRadius(12);
+        _shadow.CornerRadius = new CornerRadius(radius);
         _shadow.Background = Brushes.Black;
         _shadow.IsHitTestVisible = false;
         _shadow.Effect = new DropShadowEffect { BlurRadius = 32, ShadowDepth = 12, Direction = 270, Opacity = .45, Color = Colors.Black };
         Children.Add(_shadow);
 
-        _surface.CornerRadius = new CornerRadius(12);
+        _surface.CornerRadius = new CornerRadius(radius);
         _surface.BorderThickness = new Thickness(1);
         _surface.Background = FeedbackPalette.Surface;
         _surface.BorderBrush = style.Problem ? FeedbackPalette.ProblemLine : FeedbackPalette.Hairline;
         // The hairline is inside the design's padding, so one DIP of it comes out of each side.
-        _surface.Padding = compact ? new Thickness(9, 9, 11, 9) : new Thickness(11, 11, 13, 11);
+        _surface.Padding = compact ? new Thickness(7, 7, 23, 7) : new Thickness(11, 11, 13, 11);
         Children.Add(_surface);
 
         var content = new Grid();
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _surface.Child = content;
-        double tile = compact ? 28 : 32;
+        // A warning turns the circle amber, so a short or untransferred clip is seen at a glance.
+        bool warned = kind == BannerKind.Saved && details is { } saved &&
+            (saved.Partial != null || saved.Pending || saved.StorageWarning != null);
+        var colour = warned && compact ? FeedbackPalette.Warn : style.Colour;
+        var ink = compact ? FeedbackPalette.PillInk : style.Colour;
+        double tile = compact ? 40 : 32;
         var iconPaths = new List<Path>();
         var icon = new Border
         {
-            Width = tile, Height = tile, CornerRadius = new CornerRadius(compact ? 8 : 9),
-            Background = FeedbackPalette.Tint(style.Colour, .18), Margin = new Thickness(0, 0, 12, 0),
-            VerticalAlignment = VerticalAlignment.Top, Child = FeedbackIcons.Create(style.Icon, style.Colour, 18, iconPaths),
+            Width = tile, Height = tile, CornerRadius = new CornerRadius(compact ? tile / 2 : 9),
+            Background = compact ? colour : FeedbackPalette.Tint(colour, .18), Margin = new Thickness(0, 0, 12, 0),
+            VerticalAlignment = compact ? VerticalAlignment.Center : VerticalAlignment.Top,
+            Child = FeedbackIcons.Create(style.Icon, ink, compact ? 22 : 18, iconPaths),
         };
         content.Children.Add(icon);
 
         SetColumn(words, 1);
         content.Children.Add(words);
-        var heading = Line(title, compact ? 13 : 14, FeedbackPalette.Text, 18, FontWeights.SemiBold);
-        if (style.Source is { } source)
+        if (compact) words.VerticalAlignment = VerticalAlignment.Center;
+        // Short headings; the live titles still name the event to Windows and assistive tools.
+        string shown = kind == BannerKind.Saved && title == "Clip Saved" ? "Clip saved"
+            : kind == BannerKind.GameStarted && details?.Game != null ? "Recording" : title;
+        var heading = Line(shown, compact ? 16 : 14, FeedbackPalette.Text, compact ? 20 : 18, FontWeights.SemiBold);
+        if (!compact && style.Source is { } source)
         {
             var row = new DockPanel { HorizontalAlignment = HorizontalAlignment.Left };
             var tag = Line(source.ToUpperInvariant(), 10, style.SourceColour ?? FeedbackPalette.Meta, 18, FontWeights.Bold);
@@ -262,7 +275,7 @@ internal sealed class NotificationBanner : Grid
             _surface.SetResourceReference(Border.BorderBrushProperty,style.Problem?"Err":
                 kind is BannerKind.ProposedLowSpace or BannerKind.JobAttention?"Warn":"Line2");
             heading.SetResourceReference(TextBlock.ForegroundProperty,"Fg1");
-            string ink=kind switch
+            string themeInk=kind switch
             {
                 BannerKind.ProposedJobDone=>"Ok",
                 BannerKind.ProposedJobFailed or BannerKind.CriticalSpace=>"Err",
@@ -271,17 +284,19 @@ internal sealed class NotificationBanner : Grid
                 _=>"AccentFg"
             };
             foreach(var path in iconPaths)
-                path.SetResourceReference(Equals(path.Tag,"fill")?Path.FillProperty:Path.StrokeProperty,ink);
+                path.SetResourceReference(Equals(path.Tag,"fill")?Path.FillProperty:Path.StrokeProperty,themeInk);
+            if (compact) icon.Background = System.Windows.Media.Brushes.Transparent;
         }
         if (error != null)
         {
             var message=Meta(error);
+            if(compact&&style.Problem)message.Foreground=FeedbackPalette.Error;
             if(themed)message.SetResourceReference(TextBlock.ForegroundProperty,"Fg2");
             words.Children.Add(message);
         }
         else if (details != null && Detailed)
             AddDetails(words, options, details);
-        else if (details != null && details.Lines(options) is { Length: > 0 } lines)
+        else if (details != null && !(warned && compact) && PillLines(details, options) is { Length: > 0 } lines)
         {
             // The shortcut is drawn as a key only when it is the shown hotkey segment.
             var summary = Segments(lines, options.ShowHotkey ? details.Hotkey : null);
@@ -305,6 +320,8 @@ internal sealed class NotificationBanner : Grid
 
         _timer.Height = 2;
         _timer.Background = style.Colour;
+        // Keep the countdown on the pill's straight edge.
+        if (compact) _timer.Margin = new Thickness(PillRadius, 0, PillRadius, 0);
         _timer.Opacity = .75;
         _timer.Visibility = Visibility.Collapsed;
         _timer.VerticalAlignment = VerticalAlignment.Bottom;
@@ -316,12 +333,23 @@ internal sealed class NotificationBanner : Grid
         SizeChanged += (_, e) =>
         {
             var bounds = new Rect(e.NewSize);
-            var inner = new RectangleGeometry(bounds, 12, 12);
+            double corner = Math.Min(radius, bounds.Height / 2);
+            var inner = new RectangleGeometry(bounds, corner, corner);
             track.Clip = inner;
             var outer = new RectangleGeometry(new Rect(-64, -64, bounds.Width + 128, bounds.Height + 128));
             _shadow.Clip = new CombinedGeometry(GeometryCombineMode.Exclude, outer, inner);
         };
     }
+
+    internal const double PillRadius = 28;
+
+    // "1:00 · 1080p · 60 fps": the recorder's fuller wording, shortened for a glance.
+    private static string[] PillLines(ClipNotificationDetails details, ClipOverlayOptions options) => (details with
+    {
+        Duration = details.Duration is ['0', _, ':', ..] padded ? padded[1..] : details.Duration,
+        Resolution = details.Resolution?.Split('×') is [_, var height] ? height.Trim() + "p" : details.Resolution,
+        Fps = details.Fps?.Replace("FPS", "fps", StringComparison.Ordinal),
+    }).Lines(options);
 
     // As in the design, a banner that has to wrap takes the full maximum width instead of
     // shrinking to its widest wrapped line.

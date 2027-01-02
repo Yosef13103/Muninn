@@ -84,7 +84,8 @@ public partial class NativeWindow
     private void MoveVideoCropDrag(int x,int y)
     {
         if(videoCrop is not {Dragging:true} c||videoCropGeometry is not {} g)return;
-        var pt=g.Map(x,y);c.MouseMove(pt.X,pt.Y);
+        var pt=g.Map(x,y);
+        c.MouseMove(pt.X,pt.Y,(System.Windows.Input.Keyboard.Modifiers&(System.Windows.Input.ModifierKeys.Shift|System.Windows.Input.ModifierKeys.Control))!=0);
     }
 
     private void EndVideoCropDrag(bool commit)

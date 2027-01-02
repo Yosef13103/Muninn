@@ -345,7 +345,8 @@ internal sealed partial class AppHost : IDisposable
             receipt.VideoOutput is { Width: > 0, Height: > 0 } video ? $"{video.Width} × {video.Height}" : null,
             receipt.VideoOutput?.AverageFps is > 0 and var fps && double.IsFinite(fps) ? $"{fps:0.##} FPS" : null,
             HotkeyActive ? $"Save clip · {new Hotkey(AppSettings.Current.HotkeyModifiers, AppSettings.Current.HotkeyKey)}" : null)
-        { StorageWarning = storageWarning, Partial = partial, Pending = receipt.ArchivePending };
+        { StorageWarning = storageWarning, Partial = partial, Pending = receipt.ArchivePending,
+            Subject = receipt.DesktopSource != null ? "Desktop" : null };
         var activityId = Application.Current is App { NativeProduction: true } ? NativeUi.ShellActivityHistory.Current.RecordSaved(receipt) : (long?)null;
         if (activityId is long id) Copies.Publish(id, receipt);
         ShowClipFeedback(ClipEvent.Saved, message, details, activityId);
@@ -447,13 +448,18 @@ internal sealed partial class AppHost : IDisposable
         _autoRemuxTimer.Start();
     }
 
+    private static bool ViewingClip(Media.MediaSource media) =>
+        Application.Current?.MainWindow is NativeUi.NativeWindow window && window.IsViewing(media);
+
     private void PollAutomaticRemux()
     {
         var recorder = Recorder.Instance;
         bool allowed = RecorderCommandsAllowed;
         if (_autoRemux.Active is { } active)
         {
-            if (!allowed || !recorder.TryWithAutomaticRemuxIdle(active.Idle, _ => true))
+            // An open clip cannot be replaced: step aside without a failure and convert it after it closes.
+            if (!allowed || _autoRemux.Running is { } converting && ViewingClip(converting) ||
+                !recorder.TryWithAutomaticRemuxIdle(active.Idle, _ => true))
                 active.Interrupt(recorderBusy: allowed);
             return;
         }
@@ -466,7 +472,7 @@ internal sealed partial class AppHost : IDisposable
         if (allowed)
             recorder.TryWithAutomaticRemuxIdle(null, observed => { idle = observed; return true; });
         if (_autoRemux.TryStart(idle, out var queued, session =>
-            !recorder.IsRecordingSession(session) && !ReplayAutoConsolidation.Current.BlocksSession(session)) is { } attempt)
+            !recorder.IsRecordingSession(session) && !ReplayAutoConsolidation.Current.BlocksSession(session), ViewingClip) is { } attempt)
         {
             var completion = _autoRemuxTail = RunAutomaticRemuxAsync(recorder, queued.Receipt, queued.Queued, attempt);
             var original = queued.Receipt.PublishedMedia;
@@ -566,18 +572,21 @@ internal sealed partial class AppHost : IDisposable
             bool desktopActive = state.Running && state.Mode == RecordingMode.ManualDesktop && enabled;
             if (!_desktopRunning && current?.Mode == RecordingMode.ManualDesktop)
             {
-                ShowClipFeedback(ClipEvent.DesktopStarted, current.Summary);
+                ShowClipFeedback(ClipEvent.DesktopStarted, current.Summary,
+                    new(null, null, null, null) { Subject = "Desktop" });
                 _desktopRunning = true;
             }
             else if (_desktopRunning && !desktopActive)
             {
-                ShowClipFeedback(ClipEvent.DesktopStopped, "Manual desktop capture has ended.");
+                ShowClipFeedback(ClipEvent.DesktopStopped, "Manual desktop capture has ended.",
+                    new(null, null, null, null) { Subject = "Desktop" });
                 _desktopRunning = false;
             }
             _recordingIndicator.Refresh(current);
             if (TryAnnounceGame(current, ref _announcedGameEpoch))
             {
-                ShowClipFeedback(ClipEvent.GameStarted, current!.Summary);
+                ShowClipFeedback(ClipEvent.GameStarted, current!.Summary,
+                    current.Subject is { } game ? new(game, null, null, null) : null);
             }
         }
         // Critical recorder failures use independently enabled Windows and overlay channels.

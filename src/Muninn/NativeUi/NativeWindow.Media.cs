@@ -1438,6 +1438,11 @@ public partial class NativeWindow
         }
         UpdateLayout();QueueMediaLayout();
     }
+    /// <summary>Whether the player or an editor has this library file open.</summary>
+    internal bool IsViewing(Muninn.Media.MediaSource media) =>
+        activeClip is {} clip && session.Library.Registry.TryGetBinding(clip.Id,out _,out var binding) &&
+        binding is Muninn.Media.MediaSource open && string.Equals(open.Path,media.Path,StringComparison.OrdinalIgnoreCase);
+
     private async Task<bool> LeaveMediaAsync(bool rememberEditor=false)
     {
         if(transition)return false;transition=true;

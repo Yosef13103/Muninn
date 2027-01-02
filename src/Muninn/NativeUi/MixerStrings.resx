@@ -25,8 +25,8 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <data name="mixer.title" xml:space="preserve"><value>App mixer</value></data>
-  <data name="mixer.enabled" xml:space="preserve"><value>Record app audio by group</value></data>
-  <data name="mixer.enabled.help" xml:space="preserve"><value>Records every app that plays sound. New apps start in Game; move an app to Off to leave it out. Levels change the recording, never Windows volume.</value></data>
+  <data name="mixer.enabled" xml:space="preserve"><value>Record every app</value></data>
+  <data name="mixer.enabled.help" xml:space="preserve"><value>Every app that plays sound is recorded, new ones included. Untick one to leave it out, or drag it to another group. Levels change the recording, never Windows volume. Turn this off to pick up to three apps instead.</value></data>
   <data name="mixer.search" xml:space="preserve"><value>Search apps</value></data>
   <data name="mixer.search.help" xml:space="preserve"><value>Filters by name, including background apps. Esc clears.</value></data>
   <data name="mixer.refresh" xml:space="preserve"><value>Refresh</value></data>
@@ -34,7 +34,7 @@
   <data name="mixer.refreshing" xml:space="preserve"><value>Looking for apps…</value></data>
   <data name="mixer.list.failed" xml:space="preserve"><value>Couldn’t list apps. Saved choices still apply.</value></data>
   <data name="mixer.background" xml:space="preserve"><value>Show background apps</value></data>
-  <data name="mixer.hint" xml:space="preserve"><value>Drag apps between groups, or use an app’s ⋯ menu.</value></data>
+  <data name="mixer.hint" xml:space="preserve"><value>Untick an app to leave it out. Drag it between groups, or use its ⋯ menu.</value></data>
   <data name="mixer.summary.one" xml:space="preserve"><value>{0} app</value></data>
   <data name="mixer.summary.other" xml:space="preserve"><value>{0} apps</value></data>
   <data name="mixer.summary.hidden" xml:space="preserve"><value>{0} shown · {1} background hidden</value></data>
@@ -58,6 +58,7 @@
   <data name="mixer.level.help" xml:space="preserve"><value>0 to 150 percent. Changes the recording only.</value></data>
   <data name="mixer.app.absent" xml:space="preserve"><value>Not running</value></data>
   <data name="mixer.app.background" xml:space="preserve"><value>Background</value></data>
+  <data name="mixer.app.include" xml:space="preserve"><value>Record {0}</value></data>
   <data name="mixer.app.name" xml:space="preserve"><value>{0}, {1}</value></data>
   <data name="mixer.app.name.state" xml:space="preserve"><value>{0}, {1}, {2}</value></data>
   <data name="mixer.menu.button" xml:space="preserve"><value>Move {0}</value></data>

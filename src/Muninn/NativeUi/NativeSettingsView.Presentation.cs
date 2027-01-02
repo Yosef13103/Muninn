@@ -253,6 +253,13 @@ internal sealed partial class NativeSettingsView
             customStatus.Text = !valid ? "Enter " + NativeReplayDuration.Range + "."
                 : seconds == settings.BufferSeconds ? "Current duration." : LengthEstimate(settings, seconds);
         }
+        string MemoryLine(int seconds)
+        {
+            if (!RecordingPresets.ValidEngineBufferSeconds(seconds)) return LengthEstimate(settings, seconds);
+            var output = ReferenceOutput(settings, 1920, 1080);
+            long bytes = RecordingPresets.EstimateRamBytes(output.Kbps, Math.Clamp(RecordingPresets.AudioTrackCount(settings), 0, 17), seconds);
+            return SettingsLayoutText.Format("summary.memory", Fmt.Size(bytes));
+        }
         void Refresh()
         {
             if (dragging) return;
@@ -284,13 +291,7 @@ internal sealed partial class NativeSettingsView
             string full = LengthEstimate(settings, settings.BufferSeconds);
             estimate.ToolTip = full;
             AutomationProperties.SetHelpText(estimate, full);
-            if (RecordingPresets.ValidEngineBufferSeconds(settings.BufferSeconds))
-            {
-                var output = ReferenceOutput(settings, 1920, 1080);
-                long bytes = RecordingPresets.EstimateRamBytes(output.Kbps, Math.Clamp(RecordingPresets.AudioTrackCount(settings), 0, 17), settings.BufferSeconds);
-                estimate.Text = SettingsLayoutText.Format("summary.memory", Fmt.Size(bytes));
-            }
-            else estimate.Text = full;
+            estimate.Text = MemoryLine(settings.BufferSeconds);
             UpdateCustom();
         }
         void Commit(int seconds)
@@ -315,9 +316,10 @@ internal sealed partial class NativeSettingsView
         slider.ValueChanged += (_, _) =>
         {
             if (moving) return;
-            // One preference commit per drag, on release.
-            if (dragging) estimate.Text = "Release to use " + RecordingPresets.DurationLabel(steps[Index()]) + ".";
-            else Apply();
+            // The length follows the thumb; one preference commit per drag, on release.
+            if (!dragging) { Apply(); return; }
+            currentLabel.Text = RecordingPresets.DurationLabel(steps[Index()]);
+            estimate.Text = MemoryLine(steps[Index()]);
         };
         selector.SelectionChanged += (_, _) =>
         {

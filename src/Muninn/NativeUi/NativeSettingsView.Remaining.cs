@@ -99,6 +99,7 @@ internal sealed partial class NativeSettingsView
     {
         var text = new TextBlock { Text = key };
         text.SetResourceReference(StyleProperty, "ShellKeycapText");
+        text.Margin = new Thickness(0, 2, 0, 0); // the mono face sits a pixel high in this taller cap
         var cap = new Border { Child = text, Height = 24, MinWidth = 28, Padding = new Thickness(8, 0, 8, 0) };
         cap.SetResourceReference(StyleProperty, "ShellKeycap");
         if (border is not null) cap.SetResourceReference(Border.BorderBrushProperty, border);

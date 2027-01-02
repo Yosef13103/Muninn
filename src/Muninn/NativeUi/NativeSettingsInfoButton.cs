@@ -23,7 +23,9 @@ internal sealed class NativeSettingsInfoButton : Button
         Width = Height = 22;
         MinWidth = MinHeight = 0;
         Padding = new Thickness(0);
-        Margin = new Thickness(6, 0, 0, 0);
+        // The 22px target must not make its title line taller than one without help,
+        // or the text under it sits lower than everywhere else.
+        Margin = new Thickness(6, -3, 0, -3);
         VerticalAlignment = VerticalAlignment.Center;
         FocusVisualStyle = null;
         var icon = new System.Windows.Shapes.Path

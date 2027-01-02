@@ -336,6 +336,21 @@ public sealed partial class NativeSettingsPresentationTests
     });
 
     [Fact]
+    public Task Dragging_clip_length_shows_each_value_and_saves_on_release() => WithSettings(settings =>
+    {
+        var view = View();
+        var slider = Find<Slider>(view, "CliplengthSlider");
+        var shown = Find<TextBlock>(view, "SummaryLength");
+        int before = settings.BufferSeconds;
+        slider.RaiseEvent(new System.Windows.Controls.Primitives.DragStartedEventArgs(0, 0));
+        slider.Value = 0;
+        Assert.Equal(RecordingPresets.DurationLabel(RecordingPresets.BufferSteps[0]), shown.Text);
+        Assert.Equal(before, settings.BufferSeconds);
+        slider.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(0, 0, false));
+        Assert.Equal(RecordingPresets.BufferSteps[0], settings.BufferSeconds);
+    });
+
+    [Fact]
     public Task Rejected_and_stored_custom_values_are_shown_and_never_rewritten() => WithSettings(settings =>
     {
         var view = View();
@@ -639,14 +654,43 @@ public sealed partial class NativeSettingsPresentationTests
             Assert.DoesNotContain(Walk(view).OfType<TextBlock>(), x => x.Text == UiText.Get("border.title"));
             return;
         }
-        // The add-on lives under Advanced on the Displays page.
-        Find<ToggleButton>(view, "SettingsAdvanced:capture").IsChecked = true;
-        Arrange(view, 640);
+        // The add-on is in plain sight on the Displays page, no Advanced disclosure to open.
         var install = Find<Button>(view, "HrimthurInstall");
         Assert.True(VisibleLayout(install));
         Assert.False(install.IsEnabled);
         Assert.Equal(Visibility.Collapsed, Find<Button>(view, "HrimthurRemove").Visibility);
         Assert.Equal(UiText.Get(Hrimthur.BlockedReason(false)!), Find<TextBlock>(view, "HrimthurStatus").Text);
+    });
+
+    [Fact]
+    public Task Essentials_sentence_chips_show_their_whole_label() => WithSettings(_ =>
+    {
+        foreach (string theme in new[] { "Dark", "Onyx" })
+        {
+            var view = View(theme);
+            // The app window draws in Display mode, whose text is wider than the default.
+            var window = new Window { Content = view, Width = 850, Height = 900, ShowInTaskbar = false, ShowActivated = false };
+            TextOptions.SetTextFormattingMode(window, TextFormattingMode.Display);
+            // The font, size and rounding the app window hands down.
+            window.FontFamily = (FontFamily)view.FindResource("UiFont");
+            window.FontSize = (double)view.FindResource("FontBody");
+            window.UseLayoutRounding = window.SnapsToDevicePixels = true;
+            window.Show();
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Render(view, $"essentials-chips-{theme}", 832);
+            var chips = Walk(view).OfType<Button>()
+                .Where(b => AutomationProperties.GetAutomationId(b).StartsWith("EssentialToken:")).ToArray();
+            Assert.NotEmpty(chips);
+            foreach (var chip in chips)
+            {
+                double shown = chip.ActualWidth;
+                chip.InvalidateMeasure();
+                chip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                Assert.True(shown + chip.Margin.Left + chip.Margin.Right >= chip.DesiredSize.Width - .5,
+                    $"{theme} '{chip.Content}' shown {shown}, needs {chip.DesiredSize.Width}");
+            }
+            window.Close();
+        }
     });
 
     [Fact]

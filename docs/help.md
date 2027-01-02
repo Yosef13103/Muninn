@@ -29,7 +29,7 @@ In Settings, the recorded area example shows the estimated total MB for your sel
 
 ## Group app audio
 
-On Windows build 20348 or later, open **Settings → Audio → App audio** and turn on **Record app audio by group**. This includes new apps and background apps unless you exclude them. Use the individual picker with grouping off if you only want specific apps. Microphone capture is a separate choice.
+On Windows build 20348 or later, open **Settings → Audio** and choose **App audio**. **Record every app** is on, which includes new apps and background apps unless you untick them. Turn it off and use **List running apps** if you only want specific apps. Microphone capture is a separate choice.
 
 1. New apps start in **Game**. Drag Chrome and Spotify to **Media** and Discord to **Chat**, or open each app's menu. Use **Aux** for another group. Empty optional groups add no tracks.
 2. Choose **Own track** to edit an app separately later. Up to three apps can have their own tracks. Choose **Don't record** to exclude an app. Search or show background apps to find hidden helpers.
