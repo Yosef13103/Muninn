@@ -31,7 +31,7 @@ internal static class MediaRemuxProof
         using var proofBytes = new FileStream(proof.OpenVerified(), FileAccess.Read);
         int streams = RequireFullProof(proofBytes, epoch, firstUs, lastUs, ct);
         var info = await MediaInfo.ProbeAsync(original.Path, ct, localOnly: true,
-            formatWhitelist: "matroska,webm", verifyCodecData: true).ConfigureAwait(false);
+            formatWhitelist: "matroska,webm", verifyCodecData: true, background: true).ConfigureAwait(false);
         if (info.Video is null || info.StreamCount != streams || info.Audio.Count != streams - 1)
             throw new ExportException("The registered capture stream layout is not qualified.");
         await MediaRemuxVerification.VerifyAsync(info, stage.Output.Path, ct, exactProofClock: true)

@@ -177,7 +177,7 @@ internal static class MediaRemuxVerification
         IReadOnlyList<MediaRemuxAacEdits.Track> primingEdits, IReadOnlyDictionary<int, int> untrimmedTails,
         int movieOffsetMs, CancellationToken ct, bool exactProofClock)
     {
-        var output = await MediaInfo.ProbeAsync(path, ct, localOnly: true, formatWhitelist: Mp4, verifyCodecData: true).ConfigureAwait(false);
+        var output = await MediaInfo.ProbeAsync(path, ct, localOnly: true, formatWhitelist: Mp4, verifyCodecData: true, background: true).ConfigureAwait(false);
         if (original.Video is not { } before || output.Video is not { } after ||
             before.Codec != after.Codec || before.Width != after.Width || before.Height != after.Height ||
             KnownChanged(before.ColorSpace, after.ColorSpace) || KnownChanged(before.ColorTransfer, after.ColorTransfer) ||
@@ -237,9 +237,10 @@ internal static class MediaRemuxVerification
                 verify.Add(ordinal);
         }
         if (verify.Count == 0) return;
-        var beforeAudio = await DecodedAudioHashes(original.Path, "matroska,webm", verify, ct).ConfigureAwait(false);
-        var afterAudio = await DecodedAudioHashes(path, Mp4, verify, ct).ConfigureAwait(false);
-        if (!beforeAudio.SequenceEqual(afterAudio))
+        // Two independent decodes of two different files: each file is still read once.
+        var hashes = await Task.WhenAll(DecodedAudioHashes(original.Path, "matroska,webm", verify, ct),
+            DecodedAudioHashes(path, Mp4, verify, ct)).ConfigureAwait(false);
+        if (!hashes[0].SequenceEqual(hashes[1]))
             throw new ExportException("Remux verification failed: AAC priming or decoded samples changed.");
     }
 
@@ -251,7 +252,7 @@ internal static class MediaRemuxVerification
         foreach (int ordinal in ordinals)
             args.AddRange(["-map", FormattableString.Invariant($"0:a:{ordinal}")]);
         args.AddRange(["-c:a", "pcm_s32le", "-f", "streamhash", "-hash", "sha256", "-"]);
-        var (code, stdout, stderr) = await Proc.RunAsync(Deps.FFmpeg!, [.. args], ct).ConfigureAwait(false);
+        var (code, stdout, stderr) = await Proc.RunAsync(Deps.FFmpeg!, [.. args], ct, background: true).ConfigureAwait(false);
         if (code != 0 || !string.IsNullOrWhiteSpace(stderr))
             throw new ExportException(DecodeFailure);
         return ParseAudioHashes(stdout, ordinals.Count);
@@ -297,6 +298,7 @@ internal static class MediaRemuxVerification
         ct.ThrowIfCancellationRequested();
         process.Start();
         using var owned=LiveOwnedProcesses.Track(process);
+        Proc.LowerPriority(process);
         using var cancellation = ct.Register(() => Proc.KillQuietly(process));
         var errors = process.StandardError.ReadToEndAsync();
         try

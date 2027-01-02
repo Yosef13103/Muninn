@@ -146,8 +146,8 @@ internal static class MediaRemux
                 if (plannedDestination != null && !IsSibling(source.Path, destination))
                     throw new ExportException("The planned MP4 is not a sibling of this MKV.");
                 RequireAvailableDestination(destination);
-                var info = await MediaInfo.ProbeAsync(source.Path, ct, localOnly: true, formatWhitelist: Matroska, verifyCodecData: true)
-                    .ConfigureAwait(false);
+                var info = await MediaInfo.ProbeAsync(source.Path, ct, localOnly: true, formatWhitelist: Matroska, verifyCodecData: true,
+                    background: true).ConfigureAwait(false);
                 if (info.Video is not { Codec: "h264" or "hevc" or "av1", Width: > 0, Height: > 0 } ||
                     info.StreamCount != 1 + info.Audio.Count || info.Audio.Count > 16 ||
                     info.Audio.Any(a => a.Codec != "aac" || a.Title is { } title &&
@@ -293,11 +293,20 @@ internal static class MediaRemux
             var stamp = staging.ReadCompletedStamp();
             // The bytes are final: copy them to the destination drive while they are verified.
             copy = transfer?.Invoke(staging.Path, stamp.Bytes, ct);
-            await verification.VerifyAsync(staging.Path, ct).ConfigureAwait(false);
             // Keep the same verified read handle open while binding the exact bytes
             // to the handoff. Library may not substitute an unverified stage copy.
+            // Writers are already denied, so the bytes are hashed beside their verification.
             using var bytes = new FileStream(read, FileAccess.Read);
-            string sha256 = Convert.ToHexString(await SHA256.HashDataAsync(bytes, ct).ConfigureAwait(false));
+            using var unneeded = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var hashing = SHA256.HashDataAsync(bytes, unneeded.Token).AsTask();
+            try { await verification.VerifyAsync(staging.Path, ct).ConfigureAwait(false); }
+            catch
+            {
+                unneeded.Cancel();
+                await Task.WhenAny(hashing).ConfigureAwait(false);
+                throw;
+            }
+            string sha256 = Convert.ToHexString(await hashing.ConfigureAwait(false));
             if (LibraryFiles.ReadStamp(read) != stamp || !LibraryFiles.HasSingleLink(read))
                 throw new ExportException("The staged media changed during verification.");
             RequireAvailableDestination(candidate.Destination);
@@ -332,19 +341,19 @@ internal static class MediaRemux
             {
                 if (Deps.FFmpeg == null || Deps.FFprobe == null)
                     throw new ExportException("FFmpeg and FFprobe are required for MP4 remuxing.");
-                var original = await MediaInfo.ProbeAsync(source, ct, localOnly: true);
+                var original = await MediaInfo.ProbeAsync(source, ct, localOnly: true, background: true);
                 MediaProcessing.CheckFreeSpace(Path.GetDirectoryName(destination)!, media.Stamp.Bytes);
                 return await MediaProcessing.PublishAsync(destination, ".mp4", details,
                     async staged =>
                     {
                         var (code, _, error) = await Proc.RunAsync(Deps.FFmpeg,
-                            Args(original, staged), ct);
+                            Args(original, staged), ct, background: true);
                         if (code != 0)
                             throw new ExportException("Remux failed: " +
                                 (string.IsNullOrWhiteSpace(error) ? "FFmpeg rejected the source." :
                                 error.Trim()[..Math.Min(error.Trim().Length, 800)]));
                         job.Validating();
-                        var result = await MediaInfo.ProbeAsync(staged, ct, localOnly: true);
+                        var result = await MediaInfo.ProbeAsync(staged, ct, localOnly: true, background: true);
                         if (original.Video?.Codec != result.Video?.Codec ||
                             result.Video?.Width != original.Video?.Width ||
                             result.Video?.Height != original.Video?.Height ||

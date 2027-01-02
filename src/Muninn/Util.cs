@@ -49,16 +49,25 @@ internal static class Proc
         return psi;
     }
 
-    public static async Task<(int ExitCode, string StdOut, string StdErr)> RunAsync(string exe, IEnumerable<string> args, CancellationToken ct = default)
+    /// <param name="background">Work nobody is waiting on, such as conversion: it yields the CPU to a game.</param>
+    public static async Task<(int ExitCode, string StdOut, string StdErr)> RunAsync(string exe, IEnumerable<string> args, CancellationToken ct = default,
+        bool background = false)
     {
         using var p = Process.Start(StartInfo(exe, args)) ?? throw new InvalidOperationException($"Could not start {exe}");
         using var owned = LiveOwnedProcesses.Track(p);
+        if (background) LowerPriority(p);
         using var reg = ct.Register(() => KillQuietly(p));
         var stdout = p.StandardOutput.ReadToEndAsync();
         var stderr = p.StandardError.ReadToEndAsync();
         await p.WaitForExitAsync();
         ct.ThrowIfCancellationRequested();
         return (p.ExitCode, await stdout, await stderr);
+    }
+
+    public static void LowerPriority(Process p)
+    {
+        // A child that has already exited has no priority left to set.
+        try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
     }
 
     public static void KillQuietly(Process p)
