@@ -50,7 +50,15 @@ $UpdateWindowXaml = @'
     <Border x:Name="Card" CornerRadius="16" Background="#171420" BorderBrush="#2D2939" BorderThickness="1">
       <Grid>
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-          <Viewbox Width="104" Height="104">
+          <Grid Width="128" Height="128" Margin="0,-12">
+          <!-- The mark's own arrows cross the raven at any other angle, so the turning part sits outside the tile. -->
+          <Canvas x:Name="Halo">
+            <Ellipse Canvas.Left="1.5" Canvas.Top="1.5" Width="125" Height="125" Stroke="#2D2939" StrokeThickness="3"/>
+            <Path Stroke="#9B72F5" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M 64,2.5 A 61.5,61.5 0 0 1 121.8,85.03">
+              <Path.RenderTransform><RotateTransform x:Name="Ring" CenterX="64" CenterY="64"/></Path.RenderTransform>
+            </Path>
+          </Canvas>
+        <Viewbox Width="104" Height="104">
             <Canvas Width="100" Height="100">
               <Rectangle x:Name="Tile" Canvas.Left="3" Canvas.Top="3" Width="94" Height="94" RadiusX="23" RadiusY="23" Fill="#7951D0"/>
               <Canvas>
@@ -58,8 +66,7 @@ $UpdateWindowXaml = @'
                   <TransformGroup><ScaleTransform ScaleX="0.8" ScaleY="0.8"/><TranslateTransform X="10" Y="10"/></TransformGroup>
                 </Canvas.RenderTransform>
                 <Path Fill="#F8F7FC" Data="F1 M 69 18 A 37 37 0 0 0 18 69 L 25 65 A 29 29 0 0 1 66 25 L 60 31 L 81 31 L 76 12 Z M 87 58 A 38 38 0 0 1 43 88 L 47 80 A 30 30 0 0 0 79 58 Z">
-                  <Path.RenderTransform><RotateTransform x:Name="Ring" CenterX="53" CenterY="53"/></Path.RenderTransform>
-                </Path>
+                    </Path>
                 <Canvas>
                   <Canvas.RenderTransform><TranslateTransform x:Name="Hop"/></Canvas.RenderTransform>
                   <Path Fill="#F8F7FC" Data="F0 M 18 69 C 21 51 32 36 48 33 C 60 30 70 34 75 41 C 84 43 91 48 94 55 C 84 51 75 52 68 56 C 60 61 57 71 56 81 L 38 87 C 39 75 45 66 52 60 C 39 65 30 74 25 83 C 24 75 27 67 33 61 Z M 62 40 A 3.3 3.3 0 1 0 62 46.6 A 3.3 3.3 0 1 0 62 40 Z"/>
@@ -68,6 +75,7 @@ $UpdateWindowXaml = @'
               </Canvas>
             </Canvas>
           </Viewbox>
+        </Grid>
           <TextBlock x:Name="Heading" Margin="16,20,16,0" FontSize="18" FontWeight="Bold" Foreground="#F8F7FC" TextAlignment="Center" AutomationProperties.LiveSetting="Assertive"/>
           <TextBlock x:Name="Detail" Margin="0,8,0,0" MaxWidth="240" FontSize="12.5" LineHeight="19" Foreground="#AAA5B8" TextAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
           <Border x:Name="Bar" Margin="0,18,0,0" Width="190" Height="4" CornerRadius="2" Background="#2D2939">
@@ -92,7 +100,7 @@ $UpdateWindowXaml = @'
 function New-UpdateWindow([string]$Icon) {
     $window = [Windows.Markup.XamlReader]::Parse($UpdateWindowXaml)
     $ui = @{ Window = $window; Motion = [Windows.SystemParameters]::ClientAreaAnimation }
-    foreach ($name in 'Card', 'Tile', 'Ring', 'Hop', 'Lid', 'Heading', 'Detail', 'Bar', 'Slide', 'Actions', 'Again', 'Open', 'ShowLog', 'Close') {
+    foreach ($name in 'Card', 'Tile', 'Halo', 'Ring', 'Hop', 'Lid', 'Heading', 'Detail', 'Bar', 'Slide', 'Actions', 'Again', 'Open', 'ShowLog', 'Close') {
         $ui[$name] = $window.FindName($name)
     }
     $window.Add_MouseLeftButtonDown({ if ($_.ButtonState -eq 'Pressed') { $this.DragMove() } })
@@ -139,8 +147,7 @@ function Set-UpdateMotion($Ui, [string]$State) {
         $Ui.Slide.BeginAnimation($x, (New-KeyframeAnimation 1.4 @(
             @(0, -84, 0, 0, 1, 1), @(1.4, 198, 0.42, 0, 0.58, 1)) $true))
     } else {
-        # The ring settles once and the raven hops.
-        $Ui.Ring.BeginAnimation($angle, (New-KeyframeAnimation 0.9 @(, @(0.9, 360, 0.2, 0.7, 0.2, 1)) $false))
+        # The raven hops.
         $Ui.Hop.BeginAnimation($y, (New-KeyframeAnimation 1.1 @(
             @(0.6, 0, 0, 0, 1, 1), @(0.82, -7, 0, 0, 0.58, 1), @(1.1, 0, 0.42, 0, 1, 1)) $false))
     }
@@ -150,6 +157,8 @@ function Set-UpdateMotion($Ui, [string]$State) {
 # (installed, but Muninn did not stay open).
 function Set-UpdateState($Ui, [string]$State, [string]$Version, [string]$Kind = 'restored', [bool]$CanRetry = $false, [bool]$Reopens = $true) {
     $Ui.Bar.Visibility = if ($State -eq 'Installing') { 'Visible' } else { 'Collapsed' }
+    # Hidden rather than collapsed: the raven stays put when the ring goes.
+    $Ui.Halo.Visibility = if ($State -eq 'Installing') { 'Visible' } else { 'Hidden' }
     $failed = $State -eq 'Failed'
     $Ui.Actions.Visibility = $Ui.ShowLog.Visibility = if ($failed) { 'Visible' } else { 'Collapsed' }
     $Ui.Tile.Fill = [Windows.Media.BrushConverter]::new().ConvertFromString($(if ($failed) { '#4A4458' } else { '#7951D0' }))
