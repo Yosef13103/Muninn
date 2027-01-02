@@ -28,17 +28,9 @@ internal sealed partial class LibraryIndex
         if (legacyDetailsDirectory != null && !Path.IsPathFullyQualified(legacyDetailsDirectory))
             throw new ArgumentException("Use an absolute metadata directory.", nameof(legacyDetailsDirectory));
         _legacyDetails = legacyDetailsDirectory;
-        _readHeader = readHeader ?? ReadDefaultHeader;
+        _readHeader = readHeader ?? ClipLibrary.ReadHeader;
         _folderMoveCatalog = folderMoveCatalog;
         _galleryReadScope = galleryReadScope;
-    }
-
-    private static ClipHeader ReadDefaultHeader(string path)
-    {
-        if (!AppProfile.IsPersonal || !Recording.SharedReplayManifest.IsManifest(path))
-            return Mp4Info.Read(path);
-        var manifest = Recording.SharedReplayManifest.Read(path);
-        return new(manifest.Duration, manifest.CapturedAt) { IsCombined = manifest.IsCombined };
     }
 
     public static LibraryIndex ForCurrentProfile(Func<GalleryReadScope>? galleryReadScope = null)
@@ -167,13 +159,29 @@ internal sealed partial class LibraryIndex
     private sealed record Observation(string Path, FileStamp Stamp, ClipHeader? Header, LegacyRead? Legacy,
         long? RecordedTicks = null);
 
-    // The default header reader cannot parse MKV. A native save records the
+    // MKV needs a probe and may have failed one. A native save records the
     // published file's duration in its identity-stamped sidecar; that is exact
     // for this occupant only and never overrides a readable header.
     private long? RecordedTicks(string path, FileStamp stamp, LegacyRead? legacy)
     {
         var read = legacy ?? LegacyLibraryMetadata.Read(_legacyDetails, path, stamp);
         return read.Status == LegacyMetadataStatus.Imported ? Ticks(read.Details?.RecordedDurationSeconds) : null;
+    }
+
+    // Headers this process already failed to get a length from, so an unreadable
+    // file is not probed again on every scan until its content changes.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string, FileStamp), bool> NoDuration = new();
+
+    private long? MissingTicks(string path, string key, FileStamp stamp)
+    {
+        if (RecordedTicks(path, stamp, null) is long recorded) return recorded;
+        if (NoDuration.ContainsKey((key, stamp))) return null;
+        long? ticks = null;
+        try { ticks = Ticks(_readHeader(path).Duration); }
+        catch (Exception ex) when (LibraryFiles.IsAccessError(ex) ||
+            ex is InvalidDataException or System.Text.Json.JsonException or NotSupportedException) { }
+        if (ticks == null) NoDuration[(key, stamp)] = true;
+        return ticks;
     }
 
     private static long? Ticks(double? seconds) => seconds is double s && s > 0 && double.IsFinite(s) &&
@@ -299,9 +307,10 @@ internal sealed partial class LibraryIndex
                         }
                         if (existing.TryGetValue(key, out var previous) && previous.Stamp == stamp)
                         {
-                            // Heal rows indexed before the sidecar duration was used.
-                            if (previous.MissingDuration && RecordedTicks(path, stamp, null) is long recorded)
-                                durationRepairs[previous.Id] = (stamp, recorded);
+                            // Heal rows indexed without a length. A save over and a
+                            // format conversion both keep that gap for the same file.
+                            if (previous.MissingDuration && MissingTicks(path, key, stamp) is long found)
+                                durationRepairs[previous.Id] = (stamp, found);
                             seen[key] = new(path, stamp, null, null);
                             continue;
                         }
@@ -461,9 +470,9 @@ internal sealed partial class LibraryIndex
             : " AND path_key IN (SELECT value FROM json_each($keys))";
         using var command = Command(connection, null, """
             SELECT id,path,path_key,created_ticks,modified_ticks,bytes,file_id,availability,
-                duration_ticks IS NULL AND legacy_metadata=$imported FROM clips
+                duration_ticks IS NULL FROM clips
             WHERE root_id=$root AND path_key IS NOT NULL
-            """ + filter, ("$root", Id(rootId)), ("$imported", (int)LegacyMetadataStatus.Imported));
+            """ + filter, ("$root", Id(rootId)));
         if (keys != null) command.Parameters.AddWithValue("$keys", JsonSerializer.Serialize(keys));
         using var reader = command.ExecuteReader();
         var result = new Dictionary<string, Existing>(StringComparer.Ordinal);
