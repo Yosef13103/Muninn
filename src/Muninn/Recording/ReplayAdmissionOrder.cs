@@ -59,6 +59,9 @@ internal sealed class ReplayAdmissionOrder(IReplayAdmissionQueue queue)
         internal bool Discord { get; init; }
         internal Guid DiagnosticId { get; } = Guid.NewGuid();
         internal bool Combines => Indexed && Mode == ReplayOverlapMode.CombineAfterRecording;
+        // A staged save is followed to its archived file when it can join later saves (which needs its
+        // packet proof) or when it never can, so that it closes on the final file.
+        internal bool TracksPlacement(bool proof) => !Combines || proof;
     }
 
     private readonly HashSet<Guid> _queued = [];

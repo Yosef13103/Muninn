@@ -797,6 +797,41 @@ public sealed class SaveFeedbackLifecycleTests(MediaFixture media, ITestOutputHe
         Assert.DoesNotContain("ShowClipFeedback(ClipEvent.SaveAccepted,", source);
     }
 
+    [Fact]
+    public async Task A_staged_save_that_nothing_can_join_closes_on_its_archived_file()
+    {
+        var (store, _, directory, settings) = Archive("separate");
+        var queue = new ReplayAutoConsolidation(() => throw new InvalidOperationException(), () => settings);
+        var order = new ReplayAdmissionOrder(queue);
+        var worker = new ReplayStagingRuntime(store, _ => { }, (_, _) => { }, _ => { });
+        try
+        {
+            string temp = ClipNaming.ReserveStagingPath(store.MediaDirectory, ".mkv");
+            File.WriteAllBytes(temp, [1, 2, 3, 4]);
+            var receipt = new ReplaySaveReceipt(temp, "Game", Guid.NewGuid(), 1, TimeSpan.FromSeconds(1),
+                TimeSpan.FromSeconds(1), TimeSpan.Zero, TimeSpan.FromSeconds(1), 1, 1, DateTimeOffset.UnixEpoch, []);
+            var boundary = new ReplayAdmissionOrder.Boundary(receipt.SessionId, 1, ReplayOverlapMode.Separate,
+                120, settings.ClipsFolder, queue.Version, true);
+            Assert.True(boundary.TracksPlacement(proof: false));
+            Assert.False((boundary with { Mode = ReplayOverlapMode.CombineAfterRecording }).TracksPlacement(proof: false));
+            Task<MediaSource?>? placement = null;
+            var details = new ClipDetails(DateTimeOffset.UnixEpoch, "Game") { RecordingSessionId = receipt.SessionId };
+            var job = store.Stage(receipt, details, settings.ClipsFolder, directory, "Game", null,
+                (id, publish) => placement = worker.FollowPlacement(id, publish));
+            // The arguments the recorder's staged path supplies.
+            order.Saved(boundary, true, placement == null ? null : job.Original, details, placement);
+            worker.Wake();
+            await worker.WhenIdle().WaitAsync(Limit);
+            var final = await placement!.WaitAsync(Limit);
+            Assert.Equal(Path.Combine(directory, "Game.mkv"), final!.Path);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (!queue.IsClosedClip(final) && clock.Elapsed < Limit) await Task.Delay(10);
+            Assert.True(queue.IsClosedClip(final));
+            Assert.False(queue.IsClosedClip(job.Original));
+        }
+        finally { await worker.StopAsync(); }
+    }
+
     private (ReplayArchiveStore Store, string Root, string Directory, AppSettings Settings) Archive(string name)
     {
         string root = Directory.CreateDirectory(media.Out($"feedback-{name}")).FullName;

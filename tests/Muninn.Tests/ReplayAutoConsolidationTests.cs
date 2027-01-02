@@ -31,6 +31,32 @@ public sealed class ReplayAdmissionOrderTests
     private static ClipDetails Details(Guid session) => new(DateTimeOffset.UnixEpoch, "Game") { RecordingSessionId = session };
 
     [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void A_published_clip_that_nothing_can_join_closes_with_what_the_recorder_verified(
+        bool combining, bool indexed)
+    {
+        var mode = combining ? ReplayOverlapMode.CombineAfterRecording : ReplayOverlapMode.Separate;
+        var session = Guid.NewGuid();
+        var folder = Directory.CreateTempSubdirectory("muninn-closed-");
+        try
+        {
+            string path = Path.Combine(folder.FullName, "clip.mkv");
+            File.WriteAllBytes(path, [1, 2, 3, 4]);
+            ClipDetailsStore.Write(path, Details(session));
+            // The recorder hands over exactly this, whatever the mode.
+            var verified = Recorder.VerifyAdmission(path, session);
+            Assert.NotNull(verified);
+            var queue = new ReplayAutoConsolidation(() => throw new InvalidOperationException(), () => new AppSettings());
+            var order = new ReplayAdmissionOrder(queue);
+            Assert.False(order.Saved(Boundary(session, mode: mode, indexed: indexed, version: queue.Version),
+                true, verified, Details(session)));
+            Assert.True(queue.IsClosedClip(verified));
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Theory]
     [InlineData(false, true, false, false)]
     [InlineData(true, true, false, true)]
     [InlineData(true, false, false, false)]

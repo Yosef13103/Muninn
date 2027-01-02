@@ -2305,8 +2305,9 @@ internal sealed partial class Recorder
                     lock (_gate)
                     {
                         if (!MayPublish()) throw new IOException("Recording permission changed before staging.");
-                        if (request.Admission.Combines && privateProof != null)
-                            placement = archive!.TrackPlacement(id, install);
+                        if (request.Admission.TracksPlacement(privateProof != null))
+                            placement = request.Admission.Combines ? archive!.TrackPlacement(id, install)
+                                : archive!.FollowPlacement(id, install);
                         else install();
                     }
                 }, archiveDirectory);
@@ -2360,7 +2361,7 @@ internal sealed partial class Recorder
                 var details = await BuildDetailsAsync().ConfigureAwait(false);
                 // The media is durable now. Optional metadata/admission failures only keep it
                 // independent; they never turn this save into a reported failure.
-                MediaSource? admitted = null;
+                MediaSource? verified = null;
                 // Identity capture and metadata read-back run outside the recorder gate.
                 if (WriteDetails(path, details) && VerifyAdmission(path, sessionId) is { } published)
                 {
@@ -2371,8 +2372,7 @@ internal sealed partial class Recorder
                         catch (Exception ex) when (ex is not OutOfMemoryException)
                         { Log.Failure(DiagnosticCategory.Library, "Could not persist automatic replay work", ex); }
                     }
-                    if (admission is { Combines: true } boundary && boundary.Session == sessionId)
-                        admitted = published;
+                    verified = published;
                 }
                 // The successful save is a marker for later clips, not this clip's own timeline.
                 // Anchor it to the original request frame so slow muxing cannot move the marker.
@@ -2381,7 +2381,8 @@ internal sealed partial class Recorder
                     if (admission != null)
                     {
                         bool live = AdmissionLive(admission) && SourceAuthorized(afterPublication: admission.Combines) || CompletedStopAuthorized();
-                        _admission.Saved(admission, live, admitted, admitted == null ? null : details);
+                        // Passed whatever the mode: a clip no later save can join closes here.
+                        _admission.Saved(admission, live, verified, details);
                         admissionSettled = true;
                     }
                     if (IsRunning && _replaySession == sessionId && CaptureEngine.GetReplayPosition() is { } active)
