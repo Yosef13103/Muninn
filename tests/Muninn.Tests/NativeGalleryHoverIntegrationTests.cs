@@ -147,6 +147,28 @@ public sealed class NativeGalleryHoverIntegrationTests(ITestOutputHelper output)
                 measurements.Add(new{trigger,activeMs,elapsedMs=clock.ElapsedMilliseconds,frames,before,active,after});
                 if(trigger=="unload"){panel.Children.Add(card);await Wait(()=>card.IsLoaded&&card.IsVisible,"Reload card");}
             }
+            // A conversion claim retires the playing preview before it touches the file.
+            Start();
+            await Wait(()=>Current() is {} playing&&Frames(playing)>=2,"Preview before the claim");
+            Assert.True(Locked(path));
+            using(await Muninn.Media.ClipProcessing.ClaimAsync(path,CancellationToken.None))
+            {
+                Released();Assert.False(Locked(path));
+            }
+            // An open clip whose edits will not save is reported, not converted under the viewer.
+            typeof(NativeWindow).GetField("activeClip",Private)!.SetValue(window,clip);
+            typeof(NativeWindow).GetField("draftDirty",Private)!.SetValue(window,true);
+            try
+            {
+                await Assert.ThrowsAsync<Muninn.Media.ClipProcessing.StillOpenException>(
+                    ()=>Muninn.Media.ClipProcessing.ClaimAsync(path,CancellationToken.None));
+                Assert.False(Muninn.Media.ClipProcessing.IsClaimed(path));
+            }
+            finally
+            {
+                typeof(NativeWindow).GetField("activeClip",Private)!.SetValue(window,null);
+                typeof(NativeWindow).GetField("draftDirty",Private)!.SetValue(window,false);
+            }
             Assert.False(window.IsVisible);
             Assert.Equal(hash,Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))));
             output.WriteLine("GALLERY_LIFETIME "+JsonSerializer.Serialize(new{sourceSha256=hash,measurements,scope="real card and session, hidden HwndSource, qualification admission; no visible window, physical input or forced GC"}));

@@ -4,6 +4,10 @@ namespace Muninn.Media;
 // be reopened until the work settles. Everything else stays usable.
 internal static class ClipProcessing
 {
+    /// <summary>A viewer that could not let go, typically because its edits would not save.</summary>
+    internal sealed class StillOpenException() :
+        Exception("This clip is still open. Save or close it, then convert it again.");
+
     private static readonly Dictionary<string, int> Claimed = new(StringComparer.OrdinalIgnoreCase);
 
     // Each subscriber completes once it no longer holds the file.

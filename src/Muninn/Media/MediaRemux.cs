@@ -209,12 +209,13 @@ internal static class MediaRemux
     // exclusive library/journal reservation after queue read handles are released.
     internal static async Task<MediaJobView> ReplaceOneAsync(Candidate candidate,string sourceSha256,MediaJobs jobs,
         Func<StagedRemux,MediaJobContext,CancellationToken,Task<string>> commit,CancellationToken ct,bool automatic=false,
-        Action<MediaSource>? dismissFailure=null,Func<string,long,CancellationToken,RemuxTransfer>? transfer=null)
+        Action<MediaSource>? dismissFailure=null,Func<string,long,CancellationToken,RemuxTransfer>? transfer=null,
+        Action? clipStillOpen=null)
     {
         StagedRemux? staged=null;
+        IDisposable? claim=null;
         MediaJobContext? publication=null;
         string sourceDirectory = Path.GetDirectoryName(candidate.Source.Path)!;
-        using var claim=await ClipProcessing.ClaimAsync(candidate.Source.Path,ct).ConfigureAwait(false);
         try
         {
             var submission=jobs.Submit(new MediaJobRequest("Remux "+Path.GetFileName(candidate.Source.Path),false,
@@ -222,6 +223,15 @@ internal static class MediaRemux
                 {
                     publication=job;
                     await ReplayDiskAdmission.Current.WaitForBackgroundAsync(sourceDirectory, "remux", token, deferUntilIdle:automatic).ConfigureAwait(false);
+                    // Claimed only once this job runs, so a queued clip stays open and usable. Viewers
+                    // let go before the file is read for conversion or replaced.
+                    try { claim=await ClipProcessing.ClaimAsync(candidate.Source.Path,token).ConfigureAwait(false); }
+                    catch(ClipProcessing.StillOpenException) when(automatic)
+                    {
+                        clipStillOpen?.Invoke();
+                        throw new AutomaticRemuxDeferredException();
+                    }
+                    catch(ClipProcessing.StillOpenException ex){throw new ExportException(ex.Message);}
                     using var source=candidate.Source.OpenVerified(sequential: true);
                     if(!LibraryFiles.HasSingleLink(source) || LibraryFiles.HashMedia(source,token)!=sourceSha256)
                         throw new ExportException("The original bytes changed since remux planning.");
@@ -238,13 +248,13 @@ internal static class MediaRemux
                             publication??throw new ExportException("Remux publication context is unavailable."),token).ConfigureAwait(false); }
                         catch(LibraryConflictException ex){throw new ExportException(ex.Message);}
                     },
-                    Cleanup=()=>staged?.Dispose()
+                    Cleanup=()=>{staged?.Dispose();claim?.Dispose();}
                 });
             using var cancellation=ct.Register(()=>jobs.Cancel(submission.Id, defer: automatic));
             var completed=await submission.Completion.ConfigureAwait(false);
             return completed;
         }
-        finally { staged?.Dispose(); }
+        finally { staged?.Dispose(); claim?.Dispose(); }
     }
 
     private static Task<StagedRemux> ProduceStageAsync(Candidate candidate, MediaJobContext job, CancellationToken ct,

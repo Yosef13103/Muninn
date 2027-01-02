@@ -1449,13 +1449,18 @@ public partial class NativeWindow
 
     private Task ReleaseForProcessingAsync(string path,CancellationToken token)=>
         Dispatcher.HasShutdownStarted?Task.CompletedTask:
-        Dispatcher.InvokeAsync(()=>CloseForProcessingAsync(path,token)).Task.Unwrap();
+        Dispatcher.InvokeAsync(async()=>
+        {
+            await ReleaseHoverForProcessingAsync(path);
+            await CloseForProcessingAsync(path,token);
+        }).Task.Unwrap();
 
     private async Task CloseForProcessingAsync(string path,CancellationToken token)
     {
-        int failed=0;
-        // Let an open or a dialog finish first. A draft that will not save keeps the editor open.
-        while(!closed&&!closingPending&&failed<20&&(transition||IsViewing(path)))
+        int failed=0,waited=0;
+        // Let an open or a dialog finish first. A draft that will not save keeps the editor open,
+        // and neither may hold the media queue for long: the conversion gives up and is tried later.
+        while(!closed&&!closingPending&&failed<20&&waited<100&&(transition||IsViewing(path)))
         {
             token.ThrowIfCancellationRequested();
             if(!transition&&modalDepth==0)
@@ -1468,8 +1473,11 @@ public partial class NativeWindow
                 }
                 failed++;
             }
+            else waited++;
             await Task.Delay(100,token);
         }
+        token.ThrowIfCancellationRequested();
+        if(!closed&&(transition||IsViewing(path)))throw new ClipProcessing.StillOpenException();
     }
 
     private async Task<bool> LeaveMediaAsync(bool rememberEditor=false)

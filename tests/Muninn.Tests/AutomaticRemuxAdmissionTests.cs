@@ -171,6 +171,76 @@ public sealed class AutomaticRemuxAdmissionTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task A_queued_conversion_claims_only_when_it_runs_and_gives_up_on_a_clip_that_stays_open(bool automatic)
+    {
+        var folder = Directory.CreateTempSubdirectory("muninn-claim-");
+        var jobs = new MediaJobs(new MediaOwnership(), () => 1);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string source = Path.Combine(folder.FullName, "clip.mkv");
+        int asked = 0;
+        Task Release(string file, CancellationToken token)
+        {
+            if (file != source) return Task.CompletedTask;
+            asked++;
+            throw new ClipProcessing.StillOpenException();
+        }
+        ClipProcessing.Releasing += Release;
+        try
+        {
+            File.WriteAllBytes(source, [1, 2, 3, 4]);
+            jobs.Submit(new("Blocker", false, [], Path.Combine(folder.FullName, "other.mp4"),
+                async (_, _) => { await release.Task; return ""; }) { PublishesOutput = false });
+            bool postponed = false;
+            var conversion = MediaRemux.ReplaceOneAsync(
+                new(MediaSource.Capture(source), Path.ChangeExtension(source, ".mp4"), null!), "", jobs,
+                (_, _, _) => throw new InvalidOperationException("Nothing may be committed."), default,
+                automatic: automatic, clipStillOpen: () => postponed = true);
+            await Task.Delay(100);
+            Assert.False(ClipProcessing.IsClaimed(source));
+            Assert.Equal(0, asked);
+            release.SetResult();
+            var done = await conversion.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Equal(1, asked);
+            Assert.False(ClipProcessing.IsClaimed(source));
+            Assert.Equal(automatic, postponed);
+            Assert.Equal(automatic, done.Deferred);
+            Assert.Equal(automatic ? MediaJobState.Cancelled : MediaJobState.Failed, done.State);
+            if (!automatic) Assert.Contains("still open", done.Message);
+            Assert.Equal(automatic ? 1 : 2, jobs.Snapshot().Length);
+        }
+        finally
+        {
+            ClipProcessing.Releasing -= Release;
+            release.TrySetResult();
+            await jobs.StopAsync();
+            folder.Delete(true);
+        }
+    }
+
+    [Fact]
+    public async Task A_clip_that_would_not_close_stays_queued_and_is_left_alone_for_a_while()
+    {
+        long now = 0;
+        var scheduler = new AutomaticRemuxScheduler { Clock = () => now };
+        Assert.True(scheduler.TryEnqueue(Saved(1), 1));
+        Assert.Null(scheduler.TryStart((1, 1), out _));
+        var attempt = Assert.IsType<AutomaticRemuxAttempt>(scheduler.TryStart((1, 1), out _));
+        attempt.WaitForViewer();
+        Assert.True(attempt.ShouldRetry(new(Guid.Empty, "clip.mkv", null, "Conversion cancelled.")
+            { Status = LibraryIndex.RemuxStatus.Cancelled, Deferred = true }));
+        await attempt.DisposeAsync();
+        scheduler.Finish(true);
+        Assert.Equal(1, scheduler.Count);
+        Assert.Null(scheduler.TryStart((1, 1), out _));
+        Assert.Null(scheduler.TryStart((1, 1), out _));
+        now = (long)AutomaticRemuxScheduler.ViewerRetry.TotalMilliseconds;
+        Assert.Null(scheduler.TryStart((1, 1), out _));
+        await using var again = Assert.IsType<AutomaticRemuxAttempt>(scheduler.TryStart((1, 1), out _));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Busy_retry_keeps_exact_receipt_and_requires_fresh_idle_even_at_capacity(bool polled)
     {
         var scheduler = new AutomaticRemuxScheduler();

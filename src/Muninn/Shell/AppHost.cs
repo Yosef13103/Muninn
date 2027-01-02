@@ -494,7 +494,8 @@ internal sealed partial class AppHost : IDisposable
                 token.ThrowIfCancellationRequested();
                 return await Library.PersonalLibrary.Current.RemuxFreshRecordingAsync(receipt, token,
                     beginAutomaticCommit: () => attempt.RequireAdmission(attempt.TryBeginCommit()),
-                    awaitSaves: cancel => recorder.WhenSavesIdleAsync().WaitAsync(cancel))
+                    awaitSaves: cancel => recorder.WhenSavesIdleAsync().WaitAsync(cancel),
+                    clipStillOpen: attempt.WaitForViewer)
                     .ConfigureAwait(false);
             }, token);
             retry = attempt.ShouldRetry(result);

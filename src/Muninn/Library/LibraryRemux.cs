@@ -153,7 +153,7 @@ internal sealed partial class LibraryIndex
 
     internal async IAsyncEnumerable<RemuxResult> RemuxBatchAsync(RemuxPlan plan, ReplaySegmentCatalog catalog,
         Func<AppSettings> settings, MediaJobs jobs, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token, Action? beginAutomaticCommit = null,
-        Func<CancellationToken, Task>? awaitSaves = null)
+        Func<CancellationToken, Task>? awaitSaves = null, Action? clipStillOpen = null)
     {
         string? stopped = null;
         foreach (var item in plan.Eligible)
@@ -176,6 +176,7 @@ internal sealed partial class LibraryIndex
                     (stage,job,ct)=>CommitRemuxAsync(item,stage,catalog,settings,ct,publication:job,
                         beginAutomaticCommit:beginAutomaticCommit,awaitSaves:awaitSaves),token,
                     automatic:beginAutomaticCommit != null, dismissFailure:catalog.DismissAutomaticRemux,
+                    clipStillOpen:clipStillOpen,
                     transfer:(stage,bytes,ct)=>StartRemuxTransfer(root,stage,bytes,beginAutomaticCommit != null,ct))
                     .ConfigureAwait(false);
                 result = RemuxJobResult(item, completed);
@@ -203,7 +204,8 @@ internal sealed partial class LibraryIndex
 
     internal async Task<RemuxResult?> RemuxFreshRecordingAsync(MediaSource media, ClipDetails details,
         ReplaySegmentCatalog catalog, Func<AppSettings> settings, MediaJobs jobs,
-        CancellationToken token, Action? beginAutomaticCommit = null, Func<CancellationToken, Task>? awaitSaves = null)
+        CancellationToken token, Action? beginAutomaticCommit = null, Func<CancellationToken, Task>? awaitSaves = null,
+        Action? clipStillOpen = null)
     {
         var current = settings();
         if (!current.EnableLibraryIndex || !SavedRecordingFolders.ContainsMedia(current, media.Path) ||
@@ -237,7 +239,7 @@ internal sealed partial class LibraryIndex
                 { Status = RemuxStatus.Rejected };
 
         await foreach (var result in RemuxBatchAsync(plan, catalog, settings, jobs, token,
-            beginAutomaticCommit, awaitSaves).ConfigureAwait(false))
+            beginAutomaticCommit, awaitSaves, clipStillOpen).ConfigureAwait(false))
             return result;
         return null;
     }
