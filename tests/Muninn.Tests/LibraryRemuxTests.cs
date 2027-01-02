@@ -1032,6 +1032,50 @@ public sealed class LibraryRemuxTests(MediaFixture media)
             1, 1, DateTimeOffset.UtcNow, []) { VideoOutput = new(640, 360, 30) }));
     }
 
+    // A save registering its replay waits for the catalog lock, so nothing may be hashed under it.
+    [Fact]
+    public async Task Commit_hashes_before_the_catalog_lock_and_keeps_writers_out()
+    {
+        var f = await Fixture();
+        var plan = await f.Index.PlanRemuxAsync(f.Catalog, () => f.Settings, null, default);
+        var item = Assert.Single(plan.Eligible);
+        var jobs = new MediaJobs(MediaOwnership.Current, () => 1);
+        try
+        {
+            await foreach (var staged in MediaRemux.StageBatchAsync(new([item.Media], []), jobs, default))
+            {
+                Assert.True(staged.Stage != null, staged.Message);
+                using var stage = staged.Stage!;
+                stage.Attach(RemuxTransfer.Start(stage.Output.Path, stage.Output.Stamp.Bytes,
+                    ReplayStorageJournal.PrepareManagedDirectory(f.Root), f.Db + ".replay-storage.json", false, default));
+                using var locked = new ManualResetEventSlim();
+                using var unlock = new ManualResetEventSlim();
+                var holder = new Thread(() =>
+                {
+                    using var admission = f.Catalog.ReserveRemuxAdmission();
+                    locked.Set();
+                    unlock.Wait(TimeSpan.FromMinutes(2));
+                });
+                holder.Start();
+                locked.Wait();
+                var hashed = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Task<string> commit;
+                try
+                {
+                    commit = Task.Run(() => f.Index.CommitRemuxAsync(item, stage, f.Catalog, () => f.Settings, default,
+                        hashed: () => hashed.TrySetResult(Record.Exception(() => File.OpenWrite(f.Source).Dispose()))));
+                    Assert.IsType<IOException>(await hashed.Task.WaitAsync(TimeSpan.FromSeconds(60)));
+                    Assert.False(commit.IsCompleted);
+                }
+                finally { unlock.Set(); holder.Join(); }
+                string destination = await commit.WaitAsync(TimeSpan.FromSeconds(60));
+                Assert.Equal(stage.Sha256, Hash(destination));
+                Assert.False(File.Exists(f.Source));
+            }
+        }
+        finally { await jobs.StopAsync(); }
+    }
+
     [Fact]
     public async Task Committed_receipt_recovery_is_idempotent_after_reopen()
     {

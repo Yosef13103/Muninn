@@ -12,7 +12,7 @@ internal sealed partial class LibraryIndex
     internal async Task<string> CommitRemuxAsync(RemuxCandidate item, MediaRemux.StagedRemux stage,
         ReplaySegmentCatalog catalog, Func<AppSettings> settings, CancellationToken token, Action? beforeCommit = null,
         MediaJobContext? publication = null, Action? beginAutomaticCommit = null,
-        Func<CancellationToken, Task>? awaitSaves = null)
+        Func<CancellationToken, Task>? awaitSaves = null, Action? hashed = null)
     {
         var configured = GalleryReadScope.ForSettings(settings(), settings);
         var scope = CaptureGalleryReadScope() ?? configured;
@@ -39,8 +39,16 @@ internal sealed partial class LibraryIndex
             throw new LibraryConflictException("The durable MP4 copy differs from the verified stage.");
         // A save in progress finishes first. Waiting happens before the library is locked.
         if (awaitSaves != null) await awaitSaves(token).ConfigureAwait(false);
+        // A save registering its replay waits for the catalog lock, so every file the commit trusts is
+        // hashed here, through pins that keep writers out until the commit has ended.
+        using var pins = await Task.Run(() => RemuxPins.Hash(item, transfer, stage.Sha256, proofReceipt, token), token)
+            .ConfigureAwait(false);
+        hashed?.Invoke();
+        if (awaitSaves != null) await awaitSaves(token).ConfigureAwait(false);
         return await RunReplayStorageChange(token, (journal, cancellation) =>
         {
+            // A rollback moves the media back, so the pins end with this attempt, before recovery runs.
+            using var held = pins;
             var source = item.Media.Source;
             string destination = item.Media.Destination;
             if (stage.Candidate != item.Media || !MediaRemux.IsSibling(source.Path, destination))
@@ -66,9 +74,6 @@ internal sealed partial class LibraryIndex
             using var proofAdmission = catalog.ReserveRemuxAdmission();
             scope.RequireCurrent();
             RequireRemuxPlan(db, tx, item, catalog, configured);
-            using var proofRead = proofReceipt?.Proof.OpenVerified();
-            if (proofReceipt != null && LibraryFiles.HashMedia(proofRead!, cancellation) != proofReceipt.ProofSha256)
-                throw new LibraryConflictException("The verified replay proof changed.");
             // All expensive reversible staging above is still cancellable.
             // From durable journal intent onward, automatic interruption must
             // not compete with placement/recovery. Explicit cancellation retains
@@ -80,7 +85,7 @@ internal sealed partial class LibraryIndex
             journal.Apply(new(item.ClipId, true,
                 [new(root.Directory, source, retained, item.SourceSha256),
                  new(root.Directory, transfer, destination, stage.Sha256)],
-                new(operation, details)), cancellation, scope: scope);
+                new(operation, details)), cancellation, scope: scope, hashPinned: true);
             var stamp2 = transfer.Stamp;
             Execute(db, tx, """
                 INSERT INTO remux_retained_media(operation_id,clip_id,original_path,retained_path,original_stamp,
@@ -110,12 +115,11 @@ internal sealed partial class LibraryIndex
                     ("$newModified", stamp2.Modified), ("$newBytes", stamp2.Bytes)]);
             beforeCommit?.Invoke();
             cancellation.ThrowIfCancellationRequested();
-            // Pin both final files through commit against outside replacement.
+            // Pin both final files through commit against outside replacement. Their bytes were
+            // hashed before the lock and no writer could open them since: identity is what remains.
             using var finalRead = (transfer with { Path = destination }).OpenVerified();
             using var originalRead = (source with { Path = retained }).OpenVerified();
-            if (LibraryFiles.InspectPath(source.Path, false) != ClipAvailability.Missing ||
-                LibraryFiles.HashMedia(finalRead, cancellation) != stage.Sha256 ||
-                LibraryFiles.HashMedia(originalRead, cancellation) != item.SourceSha256)
+            if (LibraryFiles.InspectPath(source.Path, false) != ClipAvailability.Missing)
                 throw new LibraryConflictException("Media placement changed before remux commit.");
             // If the folder was removed or excluded during the transfer,
             // roll back even after successful physical placement.
@@ -124,8 +128,7 @@ internal sealed partial class LibraryIndex
             if (!currentSettings.EnableLibraryIndex || !SavedRecordingFolders.ContainsMedia(currentSettings, source.Path) ||
                 !SavedRecordingFolders.ContainsMedia(currentSettings, destination))
                 throw new LibraryConflictException("The recording folder changed during remux.");
-            if (proofReceipt != null && LibraryFiles.HashMedia(proofRead!, cancellation) != proofReceipt.ProofSha256)
-                throw new LibraryConflictException("The replay proof changed before commit.");
+            proofReceipt?.Proof.Verify();
             // Bind queue completion to the verified final file while it is
             // still pinned. A later path occupant must never become success.
             var committed = new MediaSource(destination, LibraryFiles.ReadStamp(finalRead));
@@ -133,6 +136,41 @@ internal sealed partial class LibraryIndex
             publication?.Published(committed);
             return destination;
         }).ConfigureAwait(false);
+    }
+
+    // Read handles that refuse writers but allow the journal to rename what they hold.
+    private sealed class RemuxPins : IDisposable
+    {
+        private readonly List<Microsoft.Win32.SafeHandles.SafeFileHandle> _handles = [];
+
+        internal static RemuxPins Hash(RemuxCandidate item, MediaSource transfer, string stageSha256,
+            MediaRemuxProof.Receipt? proof, CancellationToken token)
+        {
+            var pins = new RemuxPins();
+            try
+            {
+                pins.Add(item.Media.Source, item.SourceSha256, "Media placement changed before remux commit.", token);
+                pins.Add(transfer, stageSha256, "Media placement changed before remux commit.", token);
+                if (proof != null)
+                    pins.Add(proof.Proof, proof.ProofSha256, "The verified replay proof changed.", token);
+                return pins;
+            }
+            catch
+            {
+                pins.Dispose();
+                throw;
+            }
+        }
+
+        private void Add(MediaSource media, string sha256, string changed, CancellationToken token)
+        {
+            var handle = LibraryFiles.OpenPinned(media.Path);
+            _handles.Add(handle);
+            if (LibraryFiles.ReadStamp(handle) != media.Stamp || LibraryFiles.HashMedia(handle, token) != sha256)
+                throw new LibraryConflictException(changed);
+        }
+
+        public void Dispose() => _handles.ForEach(handle => handle.Dispose());
     }
 
     private static ClipDetails ReadRemuxDetails(Microsoft.Data.Sqlite.SqliteConnection db,Microsoft.Data.Sqlite.SqliteTransaction tx,string id,string sourcePath)

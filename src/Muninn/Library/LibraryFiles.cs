@@ -132,10 +132,15 @@ internal static partial class LibraryFiles
         return handle.IsInvalid ? null : NativeIdentity(handle)?.Volume;
     }
 
-    public static SafeFileHandle OpenMedia(string path, bool sequential = false)
+    public static SafeFileHandle OpenMedia(string path, bool sequential = false) => OpenRead(path, 1, sequential);
+
+    // Keeps every writer out like OpenMedia, but lets a rename move the file while it stays held.
+    internal static SafeFileHandle OpenPinned(string path) => OpenRead(path, 1 | 4, sequential: true);
+
+    private static SafeFileHandle OpenRead(string path, uint share, bool sequential)
     {
         // Open the final path component itself, even if it changed to a link after enumeration.
-        var handle = CreateFileW(path, 0x80000000, 1, IntPtr.Zero, 3,
+        var handle = CreateFileW(path, 0x80000000, share, IntPtr.Zero, 3,
             0x00200000 | (sequential ? SequentialScanFlag : 0), IntPtr.Zero);
         if (handle.IsInvalid)
         {
@@ -268,15 +273,17 @@ internal static partial class LibraryFiles
     // The dirs and the exact single-link file are pinned through the rename.
     // Volume-GUID destinations and no replacement make cross-volume or locked moves fail closed.
     internal static bool TryPlaceReplayMedia(string from, string to, FileStamp expected, bool recovering = false, string? sha256 = null, CancellationToken token = default,
-        string? folderMoveRoot = null)
+        string? folderMoveRoot = null, bool hashPinned = false)
     {
+        // hashPinned: the caller hashed this file and still holds the OpenPinned handle, so the rename
+        // shares reading with it and does not read the file again.
         using var source = OpenSafeDirectory(Path.GetDirectoryName(from)!);
         using var target = OpenSafeDirectory(Path.GetDirectoryName(to)!);
         if (NativeIdentity(source)?.Volume is not { } volume || NativeIdentity(target)?.Volume != volume)
             return false;
         string physicalFrom = Path.Combine(StablePath(source), Path.GetFileName(from));
         string physicalTo = Path.Combine(StablePath(target), Path.GetFileName(to));
-        using var file = CreateFileW(physicalFrom, 0x80010100, 0, IntPtr.Zero, 3,
+        using var file = CreateFileW(physicalFrom, 0x80010100, hashPinned ? 1u : 0u, IntPtr.Zero, 3,
             0x00200000 | (sha256 != null ? SequentialScanFlag : 0), IntPtr.Zero);
         if (file.IsInvalid || IsUnavailable(File.GetAttributes(file)) ||
             !(folderMoveRoot == null ? HasSingleLink(file) :
@@ -285,7 +292,7 @@ internal static partial class LibraryFiles
             return false;
         var actual = ReadStamp(file);
         if (recovering ? !expected.MatchesPublishedRename(actual) : expected != actual) return false;
-        if (sha256 != null && !string.Equals(sha256, HashMedia(file, token), StringComparison.Ordinal)) return false;
+        if (sha256 != null && !hashPinned && !string.Equals(sha256, HashMedia(file, token), StringComparison.Ordinal)) return false;
         token.ThrowIfCancellationRequested();
         if (!string.Equals(physicalFrom, physicalTo, StringComparison.OrdinalIgnoreCase) && !Rename(file, physicalTo))
             return false;
