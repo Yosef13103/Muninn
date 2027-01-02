@@ -157,7 +157,7 @@ internal sealed class NativeExternalSoundLane : FrameworkElement, IDisposable
     }
 
     // ---------- drawing ----------
-    private Brush Ink(string key,Brush fallback)=>TryFindResource(key) as Brush??fallback;
+    private Brush Ink(string key)=>TryFindResource(key) as Brush??Brushes.Transparent;
     private Geometry? Wave(double left,double right,double mid,double half,double gain,Func<double,double> sourceAt,double from,double to)
     {
         if(peaks.Length==0||right-left<1)return null;
@@ -196,11 +196,11 @@ internal sealed class NativeExternalSoundLane : FrameworkElement, IDisposable
     {
         base.OnRender(dc);
         double w=ActualWidth,h=MainHeight;if(w<2||h<4)return;
-        dc.DrawRoundedRectangle(Ink("Raised",Brushes.DimGray),null,new Rect(0,0,w,h),4,4);
+        dc.DrawRoundedRectangle(Ink("Raised"),null,new Rect(0,0,w,h),4,4);
         var shown=Gesturing?pending:pieces;
         if(shown.Length==0||model.Duration<=0)return;
         BuildWaves(shown);
-        dc.DrawLine(new Pen(Ink("Line2",Brushes.DimGray),1),new Point(0,h/2),new Point(w,h/2));
+        dc.DrawLine(new Pen(Ink("Line2"),1),new Point(0,h/2),new Point(w,h/2));
         for(int i=0;i<shown.Length;i++)
         {
             var region=Region(shown[i]);if(region.IsEmpty)continue;
@@ -208,7 +208,7 @@ internal sealed class NativeExternalSoundLane : FrameworkElement, IDisposable
             dc.PushOpacity(dim?.08:.18);dc.DrawRoundedRectangle(ink,null,region,3,3);dc.Pop();
             dc.PushOpacity(dim?.35:1);
             if(waves[i] is {} g){dc.PushClip(new RectangleGeometry(region,3,3));dc.DrawGeometry(ink,null,g);dc.Pop();}
-            dc.DrawRoundedRectangle(null,new Pen(current&&IsKeyboardFocused?Ink("Fg1",Brushes.White):ink,current||soloed?2:1),region,3,3);
+            dc.DrawRoundedRectangle(null,new Pen(current&&IsKeyboardFocused?Ink("Fg1"):ink,current||soloed?2:1),region,3,3);
             // Trim handles.
             double bar=Math.Min(4,region.Width/3),tall=Math.Max(8,region.Height-10),y=region.Top+(region.Height-tall)/2;
             dc.DrawRoundedRectangle(ink,null,new Rect(region.Left,y,bar,tall),1.5,1.5);
@@ -217,7 +217,7 @@ internal sealed class NativeExternalSoundLane : FrameworkElement, IDisposable
         }
         NativeTimeline.ShadeOutsideRanges(dc,model,w,h);
         NativeTimeline.DrawLaneBoundaries(dc,model,this,w,h);
-        var playhead=new Pen(Ink("Fg1",Brushes.White),1.5);
+        var playhead=new Pen(Ink("Fg1"),1.5);
         double at=model.TimeToX(model.Position,w);
         if(at>=0&&at<=w)dc.DrawLine(playhead,new Point(at,0),new Point(at,h));
         DrawStrip(dc,shown,playhead);
@@ -225,12 +225,12 @@ internal sealed class NativeExternalSoundLane : FrameworkElement, IDisposable
     private void DrawStrip(DrawingContext dc,EditorSound[] shown,Pen playhead)
     {
         var strip=Strip;double w=ActualWidth;var selected=shown[Math.Clamp(active,0,shown.Length-1)];
-        dc.DrawRoundedRectangle(Ink("Raised2",Brushes.DimGray),null,strip,3,3);
+        dc.DrawRoundedRectangle(Ink("Raised2"),null,strip,3,3);
         var window=SourceWindow(selected);
         // The whole file, faint; the chosen part at full strength.
         if(sourceWave!=null)
         {
-            dc.PushOpacity(.3);dc.DrawGeometry(Ink("Fg3",Brushes.Gray),null,sourceWave);dc.Pop();
+            dc.PushOpacity(.3);dc.DrawGeometry(Ink("Fg3"),null,sourceWave);dc.Pop();
             dc.PushClip(new RectangleGeometry(window));dc.DrawGeometry(ink,null,sourceWave);dc.Pop();
         }
         for(int i=0;i<shown.Length;i++)
@@ -248,11 +248,11 @@ internal sealed class NativeExternalSoundLane : FrameworkElement, IDisposable
             dc.DrawLine(playhead,new Point(x,strip.Y),new Point(x,strip.Bottom));
         }
         var text=new FormattedText($"{Fmt.Time(selected.TrimStart)}–{Fmt.Time(selected.TrimStart+selected.TrimLength)} of {Fmt.Time(selected.SourceDuration)}",
-            CultureInfo.InvariantCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI"),10,Ink("Fg1",Brushes.White),VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            CultureInfo.InvariantCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI"),10,Ink("Fg1"),VisualTreeHelper.GetDpi(this).PixelsPerDip);
         if(text.Width+16>w)return;
         // The label sits on whichever end is clear of the chosen part.
         double labelX=window.Left+window.Width/2>w/2?6:w-text.Width-6;
-        dc.PushOpacity(.85);dc.DrawRoundedRectangle(Ink("Sunken",Brushes.Black),null,new Rect(labelX-3,strip.Y+(strip.Height-text.Height)/2,text.Width+6,text.Height),3,3);dc.Pop();
+        dc.PushOpacity(.85);dc.DrawRoundedRectangle(Ink("Sunken"),null,new Rect(labelX-3,strip.Y+(strip.Height-text.Height)/2,text.Width+6,text.Height),3,3);dc.Pop();
         dc.DrawText(text,new Point(labelX,strip.Y+(strip.Height-text.Height)/2));
     }
 
