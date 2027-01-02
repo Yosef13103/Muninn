@@ -9,6 +9,14 @@ Optional Discord window capture is off unless you turn it on. Microphone and pla
 
 When you enable Discord capture, Muninn normally records hidden copies of your selected Discord windows and combines the main window and selected pop-outs into one clip. This usually keeps the Windows capture outline off the original Discord windows. Turn off **Mirror Discord windows** in **Discord clips** to capture the original windows directly.
 
+## Add your own music or sound
+
+In the editor, choose **+** beside **Audio Tracks**. Drag either edge to trim and the middle to move. Press **S** or the scissors button to split at the playhead, and **Del** to remove a piece. The strip under the track shows the whole file: drag the highlighted window to choose which part plays.
+
+## MP4 conversion
+
+Muninn converts saved MKV clips to MP4 in the background. A replay converts once no later save can combine with it, without waiting for the session to end. If the clip is open when conversion starts, Muninn keeps your edits and closes it until the conversion finishes. The rest of the app stays usable.
+
 ## Use a clip while it transfers
 
 When Muninn saves a replay to an SSD first, open **Clips** and choose **Watch** or **Edit** on the transfer card. You can export or prepare a share while the clip moves to your library drive. Keep working in the same editor. Your draft follows the clip.
@@ -89,6 +97,8 @@ To undo this, use **Uninstall Hrimthur** from the same Windows account. Approve 
 In **Settings → General → Updates**, leave **Check automatically** on to hear about new stable releases. Turn it off to stop automatic downloads and installs too. **Check for updates** still works.
 
 Enable **Download automatically** to prepare the package in the background. If Muninn has the matching previous package and a smaller patch is available, it rebuilds and verifies the new package locally. Otherwise it downloads the full package.
+
+While an update installs, a small window shows its progress. If it does not finish, your current version stays and you can choose **Try again**, **Open Muninn** or **Show log**. Updates applied when you quit from the tray stay hidden unless they fail.
 
 Enable **Install when I quit** to apply a verified update after your saves finish. Closing to the tray keeps Muninn running. Choose **Quit** from the tray to exit. The next launch uses the new version. If the download is unfinished, installation waits for a later quit.
 
